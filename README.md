@@ -28,11 +28,15 @@ For each release, update `APP_RELEASE` in the service-worker registration block 
 
 ## Local scene recovery
 
-Bl3nd automatically saves the last committed scene in this browser after a short pause. When you reopen or refresh the app, it restores that scene before creating the starter cube. The recovery includes mesh edits, object transforms, modifiers, visibility, selection, mode, pivot and 3D cursor position. The footer shows checking, ready, pending, saving, saved, restored or unavailable/error status.
+Bl3nd automatically saves the last committed scene in this browser after a short pause. When you reopen or refresh the app, it restores that scene before creating the starter cube. The recovery includes mesh edits, object transforms, modifiers, visibility, selection, mode, pivot and 3D cursor position. The footer shows checking, ready, pending, saving, saved, restored or unavailable/error status. Open System → Local Saved Work → **Clear saved work & start fresh** to delete the recovered scene on this browser, clear its Undo/Redo history and start with a new cube. The action requires confirmation; downloaded GLB exports are not affected.
 
-Recovery is stored in this browser/device only; it is not synced to GitHub or another device. Active Move/Rotate/Scale, Bevel, Loop Cut and Extrude/Inset previews are not saved until Apply, and the last committed scene is checkpointed before those operations begin. Camera position and undo/redo history are not restored. Export a GLB regularly for a portable copy, and avoid clearing this site's browser storage while relying on local recovery.
+Recovery is stored in this browser/device only; it is not synced to GitHub or another device. Active Move/Rotate/Scale, Bevel, Loop Cut and Extrude/Inset previews are not saved until Apply, and the last committed scene is checkpointed before those operations begin. Camera position and undo/redo history are not restored. Export a GLB regularly for a portable copy. The explicit Clear Saved Work action removes only the local recovery entry plus the active in-app scene/history; it does not delete files already exported to your device.
 
 ## Controls
+
+### Contextual help
+
+The Scene and Mods tabs each have one **Help & controls** disclosure. Open it to branch into individual topics such as snapping, Extrude/Inset, Loop Cut, Bevel, Mirror and Solidify. The topic details stay hidden until selected, so the property tabs remain compact while modeling.
 
 ### Command search
 

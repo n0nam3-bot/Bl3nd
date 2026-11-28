@@ -240,3 +240,15 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .reset-workspace-action:hover{background:#493729;border-color:#a8754d}
 .reset-workspace-action:active{background:#5a3d29}
 @media(max-width:650px){.reset-workspace-action{min-height:46px;font-size:12px}}
+
+/* One compact Help entry per panel tab; topics branch out only after Help opens. */
+.panel-help-hub{margin:0 0 14px;border-color:#5a4939;background:#1b2027}
+.panel-help-hub>summary{min-height:38px;font-size:10px;color:#ffd0a7}
+.panel-help-topics,.help-topic-list{display:flex;flex-direction:column;gap:5px;padding:7px}
+.help-topic{border:1px solid #343d49;border-radius:5px;background:#20252d;overflow:hidden}
+.help-topic>summary{min-height:32px;display:flex;align-items:center;padding:6px 8px;color:#d7dee8;font-size:9px;font-weight:700;cursor:pointer;list-style-position:inside}
+.help-topic[open]>summary{color:#ffd0a7;border-bottom:1px solid #343d49}
+.help-topic .panel-note{margin:0;padding:8px 9px 10px;font-size:9px}
+.clear-saved-work-action{width:100%;min-height:38px;padding:8px 10px;text-align:left;background:#382528;border-color:#75424a;color:#ffd4d6;font-size:10px;font-weight:750}
+.clear-saved-work-action:hover{background:#4b2c31;border-color:#a65d66}
+@media(max-width:650px){.panel-help-hub>summary{min-height:42px}.help-topic>summary{min-height:40px;font-size:10px}.help-topic .panel-note{font-size:10px}.clear-saved-work-action{min-height:42px}}

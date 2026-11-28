@@ -51,7 +51,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
     async match(key) { return cache.match(key); }
   };
   const self = {
-    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.87'),
+    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.88'),
     registration: { scope: 'https://example.test/Bl3nd/' },
     clients: { async claim() {} },
     addEventListener(type, listener) { listeners.set(type, listener); },
@@ -68,7 +68,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
 }
 
 test('app entry versions the worker URL and checks for updates on startup/foreground return', () => {
-  assert.match(entrySource, /const APP_RELEASE = '0\.1\.87'/);
+  assert.match(entrySource, /const APP_RELEASE = '0\.1\.88'/);
   assert.match(entrySource, /workerURL\.searchParams\.set\('v', APP_RELEASE\)/);
   assert.match(entrySource, /updateViaCache: 'none'/);
   assert.match(entrySource, /serviceWorkerRegistration\.update\(\)/);
@@ -101,13 +101,22 @@ test('workspace exposes current values, feature help, separate versions and a sc
   assert.match(mainSource, /reset-workspace-panel-btn/);
   assert.match(entrySource, /id=\"reset-workspace-panel-btn\"/);
   assert.match(mainSource, /Your current scene and model are kept/);
+  assert.match(mainSource, /sceneAutosave\.clear\(\)/);
+  assert.match(mainSource, /undoManager\.clear\(\)/);
+  assert.match(mainSource, /Clear saved work and start a new scene/);
+  assert.match(entrySource, /id="clear-saved-work-btn"/);
+  assert.match(entrySource, /id="scene-help-hub"/);
+  assert.match(entrySource, /id="modifier-help-hub"/);
+  assert.doesNotMatch(mainSource, /const addHelp=/);
   assert.match(mainSource, /cursor.set',\{point:\[0,0,0\]\}/);
   assert.match(mainSource, /shading.set',\{mode:'solid'\}/);
   assert.match(entrySource, /id="app-version-badge"/);
   assert.match(entrySource, /id="running-version"/);
   assert.match(entrySource, /id="repository-version"/);
-  assert.match(entrySource, /<details class="panel-help/);
-  assert.match(mainSource, /className='modifier-help'/);
+  assert.match(entrySource, /class="panel-help panel-help-hub"/);
+  assert.match(entrySource, /id="scene-help-hub"[\s\S]*?Help\s*&amp; controls/);
+  assert.match(entrySource, /id="modifier-help-hub"/);
+  assert.doesNotMatch(entrySource, /<summary>Help · (?:Bevel|Loop Cut|Extrude and Inset)/);
 });
 
 test('new release derives fresh shell/runtime caches and bypasses HTTP cache for app-shell precache', async () => {
@@ -116,7 +125,7 @@ test('new release derives fresh shell/runtime caches and bypasses HTTP cache for
   harness.listeners.get('install')({ waitUntil(promise) { installPromise = promise; } });
   await installPromise;
 
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.87'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.88'));
   assert.ok(harness.precacheRequests.length > 0);
   assert.ok(harness.precacheRequests.every(request => request.cache === 'reload'));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/index.html')));
@@ -144,7 +153,7 @@ test('page navigation bypasses HTTP cache, returns the network page and stores a
   assert.equal(harness.fetchCalls.length, 1);
   assert.equal(harness.fetchCalls[0].cache, 'no-store');
   assert.equal(response.body, 'fresh-page');
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.87'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.88'));
 });
 
 test('offline navigation keeps the last cached app page available', async () => {
@@ -176,8 +185,8 @@ test('mobile modifier panel exposes three large, named subdivision-level choices
 
 test('modifier panel exposes Mirror bisect, side flip and center-plane merge distance', () => {
   assert.match(mainSource, /addField\('Merge Distance','mergeDistance',clampMirrorMergeDistance\(mod\.mergeDistance\)/);
-  assert.match(mainSource, /Bisect keeps only one side of the object origin plane/);
-  assert.match(mainSource, /Flip retained side switches from the positive half to the negative half/);
+  assert.match(entrySource, /Bisect keeps one side before reflecting/);
+  assert.match(entrySource, /Flip retained side chooses the opposite half/);
   assert.match(mainSource, /addToggleField\('Bisect at center plane','bisect'/);
   assert.match(mainSource, /field === 'mergeDistance' \? clampMirrorMergeDistance\(value\)/);
   assert.match(mainSource, /DEFAULT_MIRROR_MERGE_DISTANCE|clampMirrorMergeDistance/);

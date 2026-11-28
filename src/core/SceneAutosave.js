@@ -98,6 +98,23 @@ export class IndexedDBSceneStore {
       transaction.onabort = () => reject(transaction.error || new Error('Saving the local recovery snapshot was interrupted.'));
     });
   }
+
+  async clear() {
+    const database = await this.open();
+    return new Promise((resolve, reject) => {
+      let transaction;
+      try {
+        transaction = database.transaction(OBJECT_STORE, 'readwrite');
+        transaction.objectStore(OBJECT_STORE).delete(ACTIVE_SCENE_KEY);
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      transaction.oncomplete = () => resolve(true);
+      transaction.onerror = () => reject(transaction.error || new Error('Could not delete the local recovery snapshot.'));
+      transaction.onabort = () => reject(transaction.error || new Error('Deleting the local recovery snapshot was interrupted.'));
+    });
+  }
 }
 
 /** Debounced scene recovery writer. The caller supplies a guard to exclude live modal previews. */
@@ -191,6 +208,23 @@ export class SceneAutosave {
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
     this.pending = null;
+  }
+
+  async clear() {
+    this.cancel();
+    if (this.disposed) return false;
+    try {
+      // Let any already-started write finish before deleting the recovery key.
+      await this.writeQueue;
+      await this.store.clear();
+      this.disabled = false;
+      this.setState('cleared', Date.now());
+      return true;
+    } catch (error) {
+      this.disabled = true;
+      this.setState('error', error);
+      throw error;
+    }
   }
 
   dispose() {

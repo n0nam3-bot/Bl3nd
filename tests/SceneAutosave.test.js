@@ -28,7 +28,8 @@ function memoryStore(initial = null) {
       this.saves.push(value);
       this.record = { snapshot: value, savedAt: this.saves.length + 100 };
       return true;
-    }
+    },
+    async clear() { this.record = null; return true; }
   };
 }
 
@@ -116,6 +117,36 @@ test('serialized writes remain ordered when saves overlap', async () => {
   autosave.dispose();
 });
 
+test('clear cancels a pending autosave and deletes the previous local recovery record', async () => {
+  const store = memoryStore(snapshot(11));
+  const autosave = new SceneAutosave({ store, debounceMs: 35 });
+  autosave.schedule(() => snapshot(12));
+  assert.equal(await autosave.clear(), true);
+  await delay(50);
+  assert.equal(store.record, null);
+  assert.equal(store.saves.length, 0);
+  autosave.dispose();
+});
+
+test('clear waits for an already-started save before deleting its recovery record', async () => {
+  const store = {
+    record: null,
+    async load() { return this.record; },
+    async save(value) {
+      await delay(20);
+      this.record = { snapshot: value, savedAt: Date.now() };
+      return true;
+    },
+    async clear() { this.record = null; return true; }
+  };
+  const autosave = new SceneAutosave({ store, debounceMs: 0 });
+  autosave.schedule(() => snapshot(21));
+  await delay(5);
+  assert.equal(await autosave.clear(), true);
+  assert.equal(store.record, null);
+  autosave.dispose();
+});
+
 test('storage failures are surfaced as state without escaping the scheduled writer', async () => {
   const states = [];
   const store = { async load() { return null; }, async save() { throw new Error('quota'); } };
@@ -148,6 +179,10 @@ function fakeIndexedDB() {
         put(value, key) {
           records.set(key, value);
           queueMicrotask(() => transaction.oncomplete?.());
+        },
+        delete(key) {
+          records.delete(key);
+          queueMicrotask(() => transaction.oncomplete?.());
         }
       };
       transaction.objectStore = () => objectStore;
@@ -177,4 +212,6 @@ test('IndexedDB scene store persists one recoverable document record across stor
   const record = await secondStore.load();
   assert.equal(record.snapshot.objects[0].positions[0][0], 12);
   assert.ok(record.savedAt > 0);
+  await secondStore.clear();
+  assert.equal(await secondStore.load(), null);
 });

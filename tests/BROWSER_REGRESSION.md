@@ -4,12 +4,20 @@ This is a manual acceptance run for the deployed Bl3nd app. It checks the real b
 
 ## Build under test
 
-Current accepted mobile baseline: v0.1.80. The owner confirmed that v0.1.77 local scene recovery works after reload and that the explicit Subdivision Level 1/2/3 controls work on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes the v0.1.78 update-delivery checks and the v0.1.81 Mirror checks below.
+Current deployed build under test: v0.1.88. The owner confirmed Android acceptance for the v0.1.80 level controls, v0.1.81 Mirror baseline, v0.1.82 Solidify, v0.1.83 selection overlay, v0.1.84 staged progress/cancel, and v0.1.85 modifier reordering. The owner confirmed that v0.1.77 local scene recovery works after reload and that the explicit Subdivision Level 1/2/3 controls work on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes the v0.1.78 update-delivery checks and the v0.1.81 Mirror checks below.
 
 Open the deployed app only after the latest Pages workflow succeeds:
 
 `https://n0nam3-bot.github.io/Bl3nd/`
 
+
+## v0.1.88 — Saved-work clearing and compact Help hubs
+
+1. Open the Scene tab. Confirm there is only one visible **Help & controls** entry, and the detailed snapping, Extrude/Inset, Loop Cut, Bevel and Proportional Editing explanations are hidden until Help is opened and a topic is selected.
+2. Open the Mods tab. Confirm there is only one visible **Help & modifiers** entry; open it and inspect the Stack, Subdivision, Mirror, Array and Solidify topics. Confirm individual modifier cards no longer add separate help buttons.
+3. Create and edit a scene, reload, and confirm local recovery still restores it. Open System → Local Saved Work and press **Clear saved work & start fresh**; cancel the confirmation once and verify the current scene remains unchanged.
+4. Press the clear action again and confirm. The scene should be replaced by one fresh cube, the previous objects/modifiers should be gone, and Undo/Redo should not recover the deleted scene. Wait for the fresh scene's local autosave, then reload and confirm only the fresh cube is restored. Downloaded GLB exports must remain unaffected.
+5. Repeat the clear flow on Android. Confirm the confirmation dialog and System action are reachable without the panel overflowing the screen.
 
 ## Desktop — Chrome or Edge
 

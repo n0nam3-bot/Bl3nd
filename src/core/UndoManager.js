@@ -50,6 +50,13 @@ export class UndoManager {
     const entry = this.entries[++this.index];
     await this.onRestore(await this.loadSnapshot(entry.after)); this.status?.(`Redo: ${entry.label}`); return true;
   }
+  async clear() {
+    const entries = this.entries.splice(0);
+    this.index = -1;
+    await Promise.all(entries.flatMap(entry => [this.removeSnapshot(entry.before), this.removeSnapshot(entry.after)]));
+    this.status?.('Undo history cleared');
+    return entries.length;
+  }
   get canUndo() { return this.index >= 0; }
   get canRedo() { return this.index + 1 < this.entries.length; }
 }
