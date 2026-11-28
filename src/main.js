@@ -20,7 +20,7 @@ import { clampSubdivisionLevel, getSubdivisionLevelOptions } from './modifiers/C
 import { clampMirrorMergeDistance, normalizeMirrorAxis } from './modifiers/MirrorGeometry.js';
 import { clampSolidifyOffset, clampSolidifyThickness } from './modifiers/SolidifyGeometry.js';
 import { getModifierBudget } from './modifiers/ModifierBudget.js';
-import { reorderModifierAndEvaluate, summarizeModifierStack } from './modifiers/ModifierStackOrder.js';
+import { moveModifierToIndexAndEvaluate, reorderModifierAndEvaluate, resolveModifierDropIndex, summarizeModifierStack } from './modifiers/ModifierStackOrder.js';
 import { Viewport } from './ui/Viewport.js';
 import { ModelIO } from './io/ModelIO.js';
 import { KeyboardController } from './input/KeyboardController.js';
@@ -113,6 +113,7 @@ function setActiveTransformTool(tool) {
 }
 const statusEl = $('#status-message');
 const toastRegion = $('#toast-region');
+let activeModifierDragSession = null;
 const loading = window.Bl3ndLoading;
 function loadingProgress(value, message) { loading?.update(value, message); }
 
@@ -155,6 +156,10 @@ function syncModifierBusyControls() {
   });
   $$('.modifier-card button').forEach(control => {
     control.disabled = busy || control.dataset.stackBoundary === 'true';
+  });
+  $$('.modifier-drag-handle').forEach(handle => {
+    handle.classList.toggle('is-disabled', busy);
+    handle.setAttribute('aria-disabled', String(busy));
   });
   const cancel = $('#modifier-cancel-btn');
   if (cancel) cancel.disabled = !busy;
@@ -934,6 +939,23 @@ function registerCommands() {
     refreshModifiers();
     return true;
   });
+  commandBus.register('modifier.move_to', async ({ id, targetIndex }) => {
+    assertStableModelForModifiers();
+    const mesh = sceneDocument.activeObject;
+    if (!mesh) return false;
+    let moved;
+    try {
+      moved = await moveModifierToIndexAndEvaluate(
+        mesh, id, targetIndex, target => modifierStack.evaluate(target)
+      );
+    } catch (error) {
+      refreshModifiers();
+      throw error;
+    }
+    if (!moved) return false;
+    refreshModifiers();
+    return true;
+  });
   commandBus.register('modifier.toggle', async ({ id }) => {
     assertStableModelForModifiers();
     const mesh = sceneDocument.activeObject; const item = mesh?.userData?.modifiers?.find(m => m.id === id); if (!item) return;
@@ -1001,6 +1023,126 @@ function refreshCursor() {
   const projected = p.clone().project(viewport.camera), rect = $('#viewport').getBoundingClientRect();
   const el = $('#cursor-reticle'); el.style.left = `${(projected.x+1)*rect.width/2}px`; el.style.top = `${(-projected.y+1)*rect.height/2}px`; el.hidden = projected.z > 1;
 }
+function bindModifierDragHandle(handle, card, modifierId, modifierType, listHost) {
+  handle.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || modifierStack.busy || activeModifierDragSession) return;
+    event.preventDefault();
+    const session = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      modifierId,
+      modifierType,
+      sourceCard: card,
+      handle,
+      listHost,
+      moved: false,
+      targetIndex: null
+    };
+    activeModifierDragSession = session;
+    try { handle.setPointerCapture(event.pointerId); } catch {}
+
+    const clearTargets = () => {
+      listHost.querySelectorAll('.modifier-card.is-drop-before,.modifier-card.is-drop-after')
+        .forEach(target => target.classList.remove('is-drop-before', 'is-drop-after'));
+    };
+    const setAnnouncedPosition = () => {
+      const output = listHost.querySelector('.modifier-drag-announcer');
+      if (output && session.targetIndex !== null) {
+        output.textContent = `${modifierType} moved preview · position ${session.targetIndex + 1} of ${sceneDocument.activeObject?.userData?.modifiers?.length || 0}`;
+      }
+    };
+    const chooseDropTarget = pointerEvent => {
+      const cards = [...listHost.querySelectorAll('.modifier-card[data-modifier-id]')];
+      if (!cards.length) return null;
+      const hostRect = listHost.getBoundingClientRect();
+      if (pointerEvent.clientX < hostRect.left || pointerEvent.clientX > hostRect.right) return null;
+      let target = document.elementFromPoint(pointerEvent.clientX, pointerEvent.clientY)?.closest?.('.modifier-card[data-modifier-id]');
+      if (!target || target.parentElement !== listHost) {
+        const firstRect = cards[0].getBoundingClientRect();
+        const lastRect = cards[cards.length - 1].getBoundingClientRect();
+        if (pointerEvent.clientY <= firstRect.top) target = cards[0];
+        else if (pointerEvent.clientY >= lastRect.bottom) target = cards[cards.length - 1];
+        else {
+          target = cards.reduce((nearest, candidate) => {
+            const rect = candidate.getBoundingClientRect();
+            const distance = Math.abs(pointerEvent.clientY - (rect.top + rect.height / 2));
+            return !nearest || distance < nearest.distance ? { card: candidate, distance } : nearest;
+          }, null)?.card || null;
+        }
+      }
+      if (!target) return null;
+      const rect = target.getBoundingClientRect();
+      const after = pointerEvent.clientY >= rect.top + rect.height / 2;
+      const modifiers = sceneDocument.activeObject?.userData?.modifiers || [];
+      const targetIndex = resolveModifierDropIndex(modifiers, modifierId, target.dataset.modifierId, after);
+      return targetIndex === null ? null : { card: target, after, targetIndex };
+    };
+    const onMove = pointerEvent => {
+      if (pointerEvent.pointerId !== session.pointerId) return;
+      const distance = Math.hypot(pointerEvent.clientX - session.startX, pointerEvent.clientY - session.startY);
+      if (!session.moved && distance < 7) return;
+      session.moved = true;
+      pointerEvent.preventDefault();
+      card.classList.add('is-dragging');
+      handle.setAttribute('aria-grabbed', 'true');
+      const target = chooseDropTarget(pointerEvent);
+      clearTargets();
+      session.targetIndex = target?.targetIndex ?? null;
+      if (target) target.card.classList.add(target.after ? 'is-drop-after' : 'is-drop-before');
+      setAnnouncedPosition();
+      if (session.targetIndex !== null) status(`Reordering ${modifierType} · release to place at ${session.targetIndex + 1}`);
+    };
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('blur', onBlur);
+      clearTargets();
+      card.classList.remove('is-dragging');
+      handle.setAttribute('aria-grabbed', 'false');
+      if (activeModifierDragSession === session) activeModifierDragSession = null;
+    };
+    const onUp = async pointerEvent => {
+      if (pointerEvent.pointerId !== session.pointerId) return;
+      cleanup();
+      if (!session.moved) return;
+      if (session.targetIndex === null) {
+        status('Modifier reorder cancelled · drop inside the modifier list');
+        return;
+      }
+      const originalIndex = (sceneDocument.activeObject?.userData?.modifiers || []).findIndex(item => item?.id === modifierId);
+      if (originalIndex < 0 || originalIndex === session.targetIndex) {
+        status('Modifier order unchanged');
+        return;
+      }
+      const accepted = await run('modifier.move_to', { id: modifierId, targetIndex: session.targetIndex });
+      if (accepted) notify(`${modifierType} moved to stage ${session.targetIndex + 1}.`, 'success');
+    };
+    const onCancel = pointerEvent => {
+      if (pointerEvent.pointerId !== session.pointerId) return;
+      cleanup();
+      status('Modifier reorder cancelled · original order kept');
+    };
+    const onKeyDown = keyEvent => {
+      if (keyEvent.key !== 'Escape') return;
+      keyEvent.preventDefault();
+      cleanup();
+      status('Modifier reorder cancelled · original order kept');
+    };
+    const onBlur = () => {
+      cleanup();
+      status('Modifier reorder cancelled · original order kept');
+    };
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('blur', onBlur);
+  });
+}
+
 function refreshModifiers() {
   const host = $('#modifier-list'), mesh = sceneDocument.activeObject, modifiers = mesh?.userData.modifiers || [];
   host.replaceChildren();
@@ -1030,6 +1172,11 @@ function refreshModifiers() {
     : 'Displayed mesh statistics unavailable';
   diagnostics.append(diagnosticsHeading, diagnosticsCounts, diagnosticsOrder, diagnosticsOutput);
   host.append(diagnostics);
+  const dragAnnouncer = document.createElement('div');
+  dragAnnouncer.className = 'modifier-drag-announcer visually-hidden';
+  dragAnnouncer.setAttribute('role', 'status');
+  dragAnnouncer.setAttribute('aria-live', 'polite');
+  host.append(dragAnnouncer);
 
   for (const [index, mod] of modifiers.entries()) {
     const card = document.createElement('div');
@@ -1037,7 +1184,16 @@ function refreshModifiers() {
     card.dataset.modifierId = mod.id;
     card.dataset.stackPosition = String(index + 1);
     const title = document.createElement('header');
-    title.textContent = mod.type[0].toUpperCase()+mod.type.slice(1);
+    const titleGroup = document.createElement('span');
+    titleGroup.className = 'modifier-card-title';
+    const dragHandle = document.createElement('span');
+    dragHandle.className = 'modifier-drag-handle';
+    dragHandle.textContent = '⠿';
+    dragHandle.title = 'Drag to move this modifier to any stack position';
+    dragHandle.setAttribute('aria-hidden', 'true');
+    const titleText = document.createElement('span');
+    titleText.textContent = mod.type[0].toUpperCase()+mod.type.slice(1);
+    titleGroup.append(dragHandle, titleText);
     const actions = document.createElement('span');
     actions.className = 'modifier-card-actions';
     const moveUp = document.createElement('button');
@@ -1070,7 +1226,8 @@ function refreshModifiers() {
     remove.setAttribute('aria-label', `Remove ${mod.type} modifier`);
     remove.addEventListener('click', () => run('modifier.remove', { id: mod.id }));
     actions.append(moveUp, moveDown, toggle, remove);
-    title.append(actions);
+    title.append(titleGroup, actions);
+    bindModifierDragHandle(dragHandle, card, mod.id, titleText.textContent, host);
     card.append(title);
 
     const stage = document.createElement('div');

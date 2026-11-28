@@ -20,6 +20,61 @@ export function reorderModifier(modifiers, modifierId, direction) {
   return { modifiers: nextModifiers, fromIndex, toIndex };
 }
 
+
+
+/** Move one unique modifier directly to a zero-based final stack position. */
+export function moveModifierToIndex(modifiers, modifierId, targetIndex) {
+  if (!Array.isArray(modifiers) || !Number.isInteger(targetIndex)) return null;
+  const sourceIndexes = [];
+  modifiers.forEach((modifier, index) => {
+    if (modifier?.id === modifierId) sourceIndexes.push(index);
+  });
+  if (sourceIndexes.length !== 1 || targetIndex < 0 || targetIndex >= modifiers.length) return null;
+  const fromIndex = sourceIndexes[0];
+  if (fromIndex === targetIndex) return null;
+  const nextModifiers = [...modifiers];
+  const [item] = nextModifiers.splice(fromIndex, 1);
+  nextModifiers.splice(targetIndex, 0, item);
+  return { modifiers: nextModifiers, fromIndex, toIndex: targetIndex };
+}
+
+/**
+ * Resolve a drop before/after a target card into the source's final index.
+ * The result accounts for removing the source before inserting it and rejects
+ * ambiguous/missing IDs rather than guessing at a stack position.
+ */
+export function resolveModifierDropIndex(modifiers, sourceId, targetId, insertAfter = false) {
+  if (!Array.isArray(modifiers) || typeof insertAfter !== 'boolean') return null;
+  const sourceIndexes = [];
+  const targetIndexes = [];
+  modifiers.forEach((modifier, index) => {
+    if (modifier?.id === sourceId) sourceIndexes.push(index);
+    if (modifier?.id === targetId) targetIndexes.push(index);
+  });
+  if (sourceIndexes.length !== 1 || targetIndexes.length !== 1) return null;
+  const sourceIndex = sourceIndexes[0];
+  const targetIndex = targetIndexes[0];
+  const insertionIndex = targetIndex + (insertAfter ? 1 : 0);
+  const finalIndex = insertionIndex > sourceIndex ? insertionIndex - 1 : insertionIndex;
+  return Math.max(0, Math.min(modifiers.length - 1, finalIndex));
+}
+
+/** Evaluate a direct multi-position reorder with the same all-or-nothing policy. */
+export async function moveModifierToIndexAndEvaluate(mesh, modifierId, targetIndex, evaluate) {
+  if (!mesh?.userData || typeof evaluate !== 'function') return false;
+  const previousModifiers = mesh.userData.modifiers;
+  const moved = moveModifierToIndex(previousModifiers, modifierId, targetIndex);
+  if (!moved) return false;
+  mesh.userData.modifiers = moved.modifiers;
+  try {
+    await evaluate(mesh);
+  } catch (error) {
+    mesh.userData.modifiers = previousModifiers;
+    throw error;
+  }
+  return moved;
+}
+
 /** Build a renderer-independent summary for the stack diagnostics UI. */
 export function summarizeModifierStack(modifiers) {
   const items = Array.isArray(modifiers) ? modifiers : [];

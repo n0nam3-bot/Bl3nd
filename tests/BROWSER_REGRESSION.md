@@ -4,12 +4,27 @@ This is a manual acceptance run for the deployed Bl3nd app. It checks the real b
 
 ## Build under test
 
-Current deployed build under test: v0.1.88. The owner confirmed Android acceptance for the v0.1.80 level controls, v0.1.81 Mirror baseline, v0.1.82 Solidify, v0.1.83 selection overlay, v0.1.84 staged progress/cancel, and v0.1.85 modifier reordering. The owner confirmed that v0.1.77 local scene recovery works after reload and that the explicit Subdivision Level 1/2/3 controls work on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes the v0.1.78 update-delivery checks and the v0.1.81 Mirror checks below.
+Current deployed build under test: v0.1.88 (v0.1.89 is the pending drag-reorder package). The owner confirmed Android acceptance for the v0.1.80 level controls, v0.1.81 Mirror baseline, v0.1.82 Solidify, v0.1.83 selection overlay, v0.1.84 staged progress/cancel, and v0.1.85 modifier reordering. The owner confirmed that v0.1.77 local scene recovery works after reload and that the explicit Subdivision Level 1/2/3 controls work on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes the v0.1.78 update-delivery checks and the v0.1.81 Mirror checks below.
 
 Open the deployed app only after the latest Pages workflow succeeds:
 
 `https://n0nam3-bot.github.io/Bl3nd/`
 
+
+## v0.1.89 — Pointer/touch multi-position modifier reorder
+
+### Android — Chrome / Samsung Internet
+1. Open **More → Mods** and add at least four modifiers to a supported low-complexity mesh. Confirm every card has a visible grip (⠿), while the existing **↑**/**↓** buttons remain available.
+2. Press and drag the grip on the last card to the first position. Confirm the source card dims, a highlighted insertion edge follows the touch, and the card moves only after release. The order summary and stage labels must update.
+3. Drag a middle card across two or more positions, including to the very top and bottom. Confirm the chosen position is exact and the viewport remains independently scrollable when the drag does not start on the grip.
+4. Drag a disabled/bypassed modifier. Confirm it remains in the stack at its new position and continues to be labeled bypassed.
+5. Start a reorder that triggers a failed or over-budget evaluation, then one that is cancelled while the worker runs. Confirm the old order and previously displayed valid geometry return, and all controls re-enable.
+6. Undo and Redo a successful drag reorder. Wait for `LOCAL · SAVED`, refresh and verify the new order recovers. Repeat using the Up/Down fallback buttons.
+
+### Desktop — Chrome / Edge (deferred)
+1. Drag a grip with the mouse through several positions, confirming before/after insertion highlighting and exact placement when released.
+2. Verify a click without movement does not change order, a pointer cancel/Escape/blur leaves the stack unchanged, and dragging over the source card is a no-op.
+3. Repeat with enabled and bypassed modifiers; test full-stack evaluation failure/cancellation and Undo/Redo/reload recovery. Confirm ordinary input editing and card selection do not start a drag unless the grip is used.
 
 ## v0.1.88 — Saved-work clearing and compact Help hubs
 

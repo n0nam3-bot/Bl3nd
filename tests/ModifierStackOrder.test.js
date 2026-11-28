@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reorderModifier, reorderModifierAndEvaluate, summarizeModifierStack, getModifierGeometryCounts, describeModifierSettings, createModifierStageDiagnostic, copyModifierStageDiagnostics } from '../src/modifiers/ModifierStackOrder.js';
+import { moveModifierToIndex, moveModifierToIndexAndEvaluate, reorderModifier, reorderModifierAndEvaluate, resolveModifierDropIndex, summarizeModifierStack, getModifierGeometryCounts, describeModifierSettings, createModifierStageDiagnostic, copyModifierStageDiagnostics } from '../src/modifiers/ModifierStackOrder.js';
 
 const stack = () => [
   { id: 'mirror-a', type: 'mirror', enabled: true },
@@ -139,4 +139,61 @@ test('stage diagnostic snapshots deep-copy their count records', () => {
 
 test('legacy Mirror diagnostics report default Bisect as on', () => {
   assert.match(describeModifierSettings({ type: 'mirror' }), /Bisect on/);
+});
+
+
+test('direct modifier movement can move a stage across multiple positions without mutating the source', () => {
+  const source = stack();
+  const result = moveModifierToIndex(source, 'solidify-a', 0);
+  assert.deepEqual(result.modifiers.map(item => item.id), ['solidify-a', 'mirror-a', 'subdivision-a']);
+  assert.equal(result.fromIndex, 2);
+  assert.equal(result.toIndex, 0);
+  assert.deepEqual(source.map(item => item.id), ['mirror-a', 'subdivision-a', 'solidify-a']);
+  assert.equal(result.modifiers[0], source[2]);
+  assert.equal(moveModifierToIndex(source, 'mirror-a', 0), null);
+});
+
+test('direct modifier movement rejects invalid targets and ambiguous identifiers', () => {
+  const source = stack();
+  assert.equal(moveModifierToIndex(source, 'mirror-a', -1), null);
+  assert.equal(moveModifierToIndex(source, 'mirror-a', 3), null);
+  assert.equal(moveModifierToIndex(source, 'missing', 1), null);
+  assert.equal(moveModifierToIndex(source, 'mirror-a', 1.5), null);
+  assert.equal(moveModifierToIndex([{ id: 'dup' }, { id: 'dup' }], 'dup', 0), null);
+  assert.equal(moveModifierToIndex(null, 'mirror-a', 0), null);
+});
+
+test('pointer drop resolution maps before/after card targets to final indexes', () => {
+  const source = stack();
+  assert.equal(resolveModifierDropIndex(source, 'mirror-a', 'solidify-a', true), 2);
+  assert.equal(resolveModifierDropIndex(source, 'solidify-a', 'mirror-a', false), 0);
+  assert.equal(resolveModifierDropIndex(source, 'subdivision-a', 'solidify-a', true), 2);
+  assert.equal(resolveModifierDropIndex(source, 'subdivision-a', 'mirror-a', false), 0);
+  assert.equal(resolveModifierDropIndex(source, 'mirror-a', 'mirror-a', true), 0);
+  assert.equal(resolveModifierDropIndex(source, 'missing', 'mirror-a', false), null);
+  assert.equal(resolveModifierDropIndex(source, 'mirror-a', 'missing', false), null);
+  assert.equal(resolveModifierDropIndex([{ id: 'dup' }, { id: 'dup' }], 'dup', 'dup', true), null);
+});
+
+test('direct move evaluates the full stack before retaining the new order', async () => {
+  const modifiers = stack();
+  const mesh = { userData: { modifiers } };
+  const result = await moveModifierToIndexAndEvaluate(mesh, 'solidify-a', 0, async target => assert.equal(target, mesh));
+  assert.deepEqual(mesh.userData.modifiers.map(item => item.id), ['solidify-a', 'mirror-a', 'subdivision-a']);
+  assert.deepEqual(modifiers.map(item => item.id), ['mirror-a', 'subdivision-a', 'solidify-a']);
+  assert.equal(result.fromIndex, 2);
+  assert.equal(result.toIndex, 0);
+});
+
+test('direct move restores the exact prior modifier array when evaluation fails or is cancelled', async () => {
+  for (const failure of [new Error('Evaluation failed.'), Object.assign(new Error('Cancelled.'), { name: 'AbortError' })]) {
+    const modifiers = stack();
+    const mesh = { userData: { modifiers } };
+    await assert.rejects(
+      moveModifierToIndexAndEvaluate(mesh, 'solidify-a', 0, async () => { throw failure; }),
+      error => error === failure
+    );
+    assert.equal(mesh.userData.modifiers, modifiers);
+    assert.deepEqual(mesh.userData.modifiers.map(item => item.id), ['mirror-a', 'subdivision-a', 'solidify-a']);
+  }
 });

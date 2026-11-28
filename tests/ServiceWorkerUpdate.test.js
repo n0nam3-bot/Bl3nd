@@ -51,7 +51,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
     async match(key) { return cache.match(key); }
   };
   const self = {
-    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.88'),
+    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.89'),
     registration: { scope: 'https://example.test/Bl3nd/' },
     clients: { async claim() {} },
     addEventListener(type, listener) { listeners.set(type, listener); },
@@ -68,7 +68,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
 }
 
 test('app entry versions the worker URL and checks for updates on startup/foreground return', () => {
-  assert.match(entrySource, /const APP_RELEASE = '0\.1\.88'/);
+  assert.match(entrySource, /const APP_RELEASE = '0\.1\.89'/);
   assert.match(entrySource, /workerURL\.searchParams\.set\('v', APP_RELEASE\)/);
   assert.match(entrySource, /updateViaCache: 'none'/);
   assert.match(entrySource, /serviceWorkerRegistration\.update\(\)/);
@@ -125,7 +125,7 @@ test('new release derives fresh shell/runtime caches and bypasses HTTP cache for
   harness.listeners.get('install')({ waitUntil(promise) { installPromise = promise; } });
   await installPromise;
 
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.88'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.89'));
   assert.ok(harness.precacheRequests.length > 0);
   assert.ok(harness.precacheRequests.every(request => request.cache === 'reload'));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/index.html')));
@@ -153,7 +153,7 @@ test('page navigation bypasses HTTP cache, returns the network page and stores a
   assert.equal(harness.fetchCalls.length, 1);
   assert.equal(harness.fetchCalls[0].cache, 'no-store');
   assert.equal(response.body, 'fresh-page');
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.88'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.89'));
 });
 
 test('offline navigation keeps the last cached app page available', async () => {
@@ -232,6 +232,25 @@ test('modifier panel exposes staged progress, an explicit cancel action and devi
   assert.match(styleSource, /@media\(max-width:650px\).*modifier-progress-heading button/s);
 });
 
+
+test('modifier cards expose touch/mouse drag handles with transactional direct-position commands', () => {
+  assert.match(mainSource, /className = 'modifier-drag-handle'/);
+  assert.match(mainSource, /bindModifierDragHandle\(dragHandle, card, mod\.id/);
+  assert.match(mainSource, /addEventListener\('pointerdown'/);
+  assert.match(mainSource, /distance < 7/);
+  assert.match(mainSource, /addEventListener\('pointermove'/);
+  assert.match(mainSource, /addEventListener\('pointercancel'/);
+  assert.match(mainSource, /addEventListener\('keydown', onKeyDown, true\)/);
+  assert.match(mainSource, /run\('modifier\.move_to'/);
+  assert.match(mainSource, /commandBus\.register\('modifier\.move_to'/);
+  assert.match(mainSource, /modifierStack\.busy/);
+  assert.match(mainSource, /resolveModifierDropIndex/);
+  assert.match(orderSource, /export function moveModifierToIndex\(/);
+  assert.match(orderSource, /export async function moveModifierToIndexAndEvaluate\(/);
+  assert.match(styleSource, /\.modifier-drag-handle[^}]*touch-action:none/);
+  assert.match(styleSource, /\.modifier-card\.is-drop-before/);
+  assert.match(styleSource, /\.modifier-card\.is-drop-after/);
+});
 
 test('modifier cards expose safe per-stage reordering and visible stack diagnostics', () => {
   assert.match(mainSource, /commandBus\.register\('modifier\.move'/);
