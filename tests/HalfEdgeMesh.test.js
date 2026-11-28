@@ -109,6 +109,9 @@ test('topology validator reports non-manifold shared edges', () => {
   const report = hem.validateTopology();
   assert.equal(report.counts.nonManifoldEdges, 1);
   assert.equal(report.valid, false);
+  assert.deepEqual(report.details.nonManifoldEdgeDetails[0].vertices, [0, 1]);
+  assert.deepEqual(report.details.nonManifoldEdgeDetails[0].incidentFaceIds, [0, 1, 2]);
+  assert.equal(report.details.nonManifoldEdgeDetails[0].incidentCount, 3);
 });
 
 test('ear clipping preserves reversed face winding', () => {
@@ -142,6 +145,20 @@ test('triangle-to-face mapping omits invalid polygons consistently with rendered
   assert.equal(hem.toBufferGeometry().indices.length, 6);
 });
 
+test('topology validator reports exact face directions for inconsistent winding edges', () => {
+  const hem = new HalfEdgeMesh(
+    [[0,0,0],[1,0,0],[1,1,0],[0,1,0],[2,1,0]],
+    [[0,1,2,3],[1,2,4]]
+  );
+  const report = hem.validateTopology();
+  assert.equal(report.counts.inconsistentWinding, 1);
+  assert.deepEqual(report.details.inconsistentWindingEdgeDetails[0].vertices, [1,2]);
+  assert.deepEqual(report.details.inconsistentWindingEdgeDetails[0].incidentFaceIds, [0,1]);
+  assert.deepEqual(report.details.inconsistentWindingEdgeDetails[0].directions, [
+    { faceId: 0, from: 1, to: 2 }, { faceId: 1, from: 1, to: 2 }
+  ]);
+});
+
 test('safe topology repair removes duplicate faces and isolated vertices and fixes winding', () => {
   const positions = [[0,0,0],[1,0,0],[1,1,0],[0,1,0],[3,0,0],[3,1,0],[9,9,9]];
   // The second quad shares the edge 1-2 in the same direction as the first.
@@ -150,8 +167,9 @@ test('safe topology repair removes duplicate faces and isolated vertices and fix
   assert.equal(result.removedDuplicateFaces, 1);
   assert.equal(result.flippedFaces, 1);
   assert.equal(result.removedIsolatedVertices, 1);
-  assert.equal(hem.validateTopology().counts.inconsistentWinding, 0);
-  assert.equal(hem.validateTopology().counts.duplicateFaces, 0);
+  const repairedReport = hem.validateTopology();
+  assert.equal(repairedReport.counts.inconsistentWinding, 0);
+  assert.equal(repairedReport.counts.duplicateFaces, 0);
   assert.equal(hem.positions.length, 6);
 });
 

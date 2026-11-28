@@ -3878,6 +3878,7 @@ export class HalfEdgeMesh {
     const invalidPositions = [], invalidFaces = [], duplicateFaces = [], nonManifoldEdges = [];
     const inconsistentWinding = [], isolatedVertices = [], nonPlanarFaces = [];
     const selfIntersectingFaces = [], triangulationFailures = [];
+    const nonManifoldEdgeDetails = [], inconsistentWindingEdgeDetails = [];
     const edgeUses = new Map(), usedVertices = new Set(), faceKeys = new Set();
     this.positions.forEach((position, id) => {
       if (!Array.isArray(position) || position.length < 3 || !position.slice(0, 3).every(Number.isFinite)) invalidPositions.push(id);
@@ -3895,7 +3896,7 @@ export class HalfEdgeMesh {
       for (let i = 0; i < face.length; i++) {
         const a = face[i], b = face[(i + 1) % face.length], key = keyFor(a, b);
         if (!edgeUses.has(key)) edgeUses.set(key, []);
-        edgeUses.get(key).push({ a, b });
+        edgeUses.get(key).push({ faceId, a, b });
       }
       const projection = projectedPolygon(this.positions, face);
       if (!projection) { invalidFaces.push(faceId); triangulationFailures.push(faceId); return; }
@@ -3919,8 +3920,17 @@ export class HalfEdgeMesh {
       if (!triangulatePolygon(this.positions, face) && !safeWarpedQuad) triangulationFailures.push(faceId);
     });
     for (const [key, incidents] of edgeUses) {
-      if (incidents.length > 2) nonManifoldEdges.push(key);
-      else if (incidents.length === 2 && incidents[0].a === incidents[1].a && incidents[0].b === incidents[1].b) inconsistentWinding.push(key);
+      const vertices = key.split(':').map(Number);
+      const directions = incidents.map(({ faceId, a, b }) => ({ faceId, from: a, to: b }));
+      if (incidents.length > 2) {
+        nonManifoldEdges.push(key);
+        nonManifoldEdgeDetails.push({ edge: key, vertices, incidentCount: incidents.length,
+          incidentFaceIds: incidents.map(item => item.faceId).sort((a, b) => a - b), directions });
+      } else if (incidents.length === 2 && incidents[0].a === incidents[1].a && incidents[0].b === incidents[1].b) {
+        inconsistentWinding.push(key);
+        inconsistentWindingEdgeDetails.push({ edge: key, vertices,
+          incidentFaceIds: incidents.map(item => item.faceId).sort((a, b) => a - b), directions });
+      }
     }
     for (let id = 0; id < this.positions.length; id++) if (!usedVertices.has(id)) isolatedVertices.push(id);
     const boundaryEdges = [...edgeUses.values()].filter(incidents => incidents.length === 1).length;
@@ -3937,7 +3947,8 @@ export class HalfEdgeMesh {
     return {
       valid: issueCount === 0, issueCount, counts,
       details: { invalidPositions, invalidFaces, duplicateFaces, nonManifoldEdges,
-        inconsistentWinding, isolatedVertices, nonPlanarFaces, selfIntersectingFaces, triangulationFailures }
+        inconsistentWinding, isolatedVertices, nonPlanarFaces, selfIntersectingFaces, triangulationFailures,
+        nonManifoldEdgeDetails, inconsistentWindingEdgeDetails }
     };
   }
 

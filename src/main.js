@@ -28,9 +28,96 @@ import { TouchController } from './input/TouchController.js';
 import { SelectionGestureController } from './input/SelectionGestureController.js';
 import { RadialPieMenu } from './ui/RadialPieMenu.js';
 import { SceneExplorer } from './ui/SceneExplorer.js';
+import { buildTopologyDiagnostics } from './core/TopologyDiagnostics.js';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
+
+function renderTopologyDiagnostics(report, repairResult = null, objectName = '') {
+  const panel = $('#topology-diagnostics-panel');
+  const model = buildTopologyDiagnostics(report, repairResult, { objectName, limit: 24 });
+  if (!panel || !model) return false;
+  const title = $('#topology-diagnostics-title');
+  const summary = $('#topology-diagnostics-summary');
+  const repairSummary = $('#topology-repair-summary');
+  const issueHost = $('#topology-diagnostics-issues');
+  const policyHost = $('#topology-repair-policies');
+  if (title) title.textContent = model.title;
+  if (summary) {
+    const boundaries = Number(model.counts.boundaryEdges) || 0;
+    summary.textContent = model.valid
+      ? `No topology errors found · ${boundaries} boundary edge(s)${model.objectName ? ` · ${model.objectName}` : ''}. Open boundaries are not automatically errors.`
+      : `${model.issueCount} topology issue(s) remain · ${boundaries} boundary edge(s)${model.objectName ? ` · ${model.objectName}` : ''}.`;
+  }
+  if (repairSummary) {
+    repairSummary.hidden = !model.repair;
+    repairSummary.replaceChildren();
+    if (model.repair) {
+      const r = model.repair;
+      const applied = document.createElement('p');
+      applied.textContent = `Applied: removed ${r.removedInvalidFaces} invalid face(s), ${r.removedDuplicateFaces} duplicate face(s), reoriented ${r.flippedFaces} face(s), and compacted ${r.removedIsolatedVertices} unused vertex/vertices.`;
+      const preserved = document.createElement('p');
+      const ids = (values, omitted) => values.length ? `${values.join(', ')}${omitted ? ` + ${omitted} more` : ''}` : 'none';
+      preserved.textContent = `Preserved: ${r.preservedNonManifoldEdges} non-manifold edge(s) / face IDs [${ids(r.preservedNonManifoldFaceIds, r.omittedNonManifoldFaceIds)}], ${r.preservedWindingConflicts} contradictory winding component(s) / face IDs [${ids(r.preservedWindingConflictFaceIds, r.omittedWindingConflictFaceIds)}], and ${r.preservedAdjacentComponents} component(s) adjacent to non-manifold fans / face IDs [${ids(r.preservedAdjacentFaceIds, r.omittedAdjacentFaceIds)}].`;
+      repairSummary.append(applied, preserved);
+    }
+  }
+  if (issueHost) {
+    issueHost.replaceChildren();
+    if (!model.sections.length) {
+      const clean = document.createElement('p');
+      clean.className = 'topology-diagnostics-clean';
+      clean.textContent = 'There are no remaining validation issues.';
+      issueHost.append(clean);
+    }
+    for (const section of model.sections) {
+      const details = document.createElement('details');
+      details.className = 'topology-diagnostic-group';
+      const heading = document.createElement('summary');
+      heading.textContent = `${section.label} · ${section.count}`;
+      details.append(heading);
+      const list = document.createElement('ul');
+      for (const item of section.items) {
+        const row = document.createElement('li');
+        row.textContent = item;
+        list.append(row);
+      }
+      if (section.omitted) {
+        const row = document.createElement('li');
+        row.className = 'topology-diagnostics-more';
+        row.textContent = `${section.omitted} more item(s) not shown.`;
+        list.append(row);
+      }
+      details.append(list);
+      issueHost.append(details);
+    }
+  }
+  if (policyHost) {
+    policyHost.replaceChildren();
+    const policyDetails = document.createElement('details');
+    policyDetails.className = 'topology-policy-disclosure';
+    const policyHeading = document.createElement('summary');
+    policyHeading.textContent = 'What Safe Repair changes and preserves';
+    policyDetails.append(policyHeading);
+    for (const policy of model.policies) {
+      const group = document.createElement('section');
+      const heading = document.createElement('strong');
+      heading.textContent = policy.group;
+      const list = document.createElement('ul');
+      for (const item of policy.items) {
+        const row = document.createElement('li');
+        row.textContent = item;
+        list.append(row);
+      }
+      group.append(heading, list);
+      policyDetails.append(group);
+    }
+    policyHost.append(policyDetails);
+  }
+  panel.hidden = false;
+  panel.dataset.valid = String(model.valid);
+  return true;
+}
 const APP_RELEASE = document.querySelector('meta[name="app-release"]')?.content || 'unknown';
 let repositoryRelease = 'checking…';
 const appVersionBadge = $('#app-version-badge');
@@ -650,6 +737,7 @@ function registerCommands() {
     const report = MeshOperators.validateTopology(sceneDocument);
     if (!report) { notify('Select a mesh before validating topology.'); return false; }
     console.info('[Bl3nd topology validation]', report);
+    renderTopologyDiagnostics(report, null, sceneDocument.activeObject?.name || 'Active mesh');
     const c = report.counts;
     if (report.issueCount === 0) notify(`Topology check passed · ${c.boundaryEdges} boundary edges`, 'success');
     else notify(`Topology warnings · ${c.invalidPositions} invalid positions · ${c.invalidFaces} invalid faces · ${c.duplicateFaces} duplicates · ${c.nonManifoldEdges} non-manifold · ${c.inconsistentWinding} winding · ${c.nonPlanarFaces} non-planar · ${c.selfIntersectingFaces} self-intersecting · ${c.triangulationFailures} triangulation failures`, 'error');
@@ -662,6 +750,7 @@ function registerCommands() {
     if (!result) { notify('Select a mesh before repairing topology.'); return false; }
     if (result.changed) await reapplyActiveModifiers();
     const remaining = result.remaining;
+    renderTopologyDiagnostics(remaining, result, sceneDocument.activeObject?.name || 'Active mesh');
     const preservedNonManifold = result.skippedNonManifoldEdges?.length || 0;
     const preservedOrientation = result.skippedWindingConflictComponents?.length || 0;
     notify(`Safe repair · removed ${result.removedInvalidFaces} invalid / ${result.removedDuplicateFaces} duplicate face(s), flipped ${result.flippedFaces}; preserved ${preservedNonManifold} non-manifold edge(s) and ${preservedOrientation} winding-conflict component(s). ${remaining.issueCount} issue(s) remain.`, remaining.issueCount ? 'error' : 'success');
@@ -1902,6 +1991,7 @@ $('#selection-menu-btn').addEventListener('click',()=>ui.togglePie('selection'))
 $('#dissolve-panel-btn').addEventListener('click',()=>run('mesh.dissolve'));
 $('#bevel-panel-btn').addEventListener('click',()=>run('mesh.bevel'));
 $('#validate-topology-btn').addEventListener('click',()=>run('mesh.validate_topology'));
+$('#topology-diagnostics-close-btn').addEventListener('click',()=>{ $('#topology-diagnostics-panel').hidden = true; });
 $('#repair-topology-btn').addEventListener('click',()=>run('mesh.repair_topology')); $('#loop-cut-btn').addEventListener('click',()=>run('mesh.loop_cut'));
 $('#frame-btn').addEventListener('click',()=>run('view.frame'));
 $('#proportional-editing-enabled').addEventListener('change',event=>run('transform.proportional_settings',{settings:{enabled:event.target.checked}}));

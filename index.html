@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17191e">
   <meta name="application-name" content="Bl3nd">
-  <meta name="app-release" content="0.1.92">
+  <meta name="app-release" content="0.1.93">
   <meta name="apple-mobile-web-app-title" content="Bl3nd">
   <meta name="description" content="Bl3nd is a mobile-first, browser-native 3D modeling workspace.">
   <title>Bl3nd — 3D Workspace</title>
@@ -25,7 +25,7 @@
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.92</small></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.93</small></div>
       <div class="top-actions">
         <button class="mode-pill active" id="object-mode-btn" title="Object Mode (Tab)">Object</button>
         <button class="mode-pill" id="edit-mode-btn" title="Edit Mode (Tab)">Edit</button>
@@ -241,8 +241,17 @@
             <button id="validate-topology-btn" disabled>Validate Mesh</button>
             <button id="repair-topology-btn" disabled>Repair Safe Issues</button>
           </div>
-
-
+          <section id="topology-diagnostics-panel" class="topology-diagnostics-panel" hidden aria-live="polite" aria-label="Mesh topology diagnostics">
+            <header class="topology-diagnostics-header">
+              <div><strong id="topology-diagnostics-title">Mesh validation report</strong><small>Active mesh · last check</small></div>
+              <button id="topology-diagnostics-close-btn" type="button" aria-label="Close topology report" title="Close report">×</button>
+            </header>
+            <p id="topology-diagnostics-summary" class="topology-diagnostics-summary"></p>
+            <div id="topology-repair-summary" class="topology-repair-summary" hidden></div>
+            <div id="topology-diagnostics-issues" class="topology-diagnostics-issues"></div>
+            <div id="topology-repair-policies" class="topology-repair-policies"></div>
+            <small class="topology-diagnostics-footnote">Face IDs refer to the mesh at the time of this report. Run Validate Mesh again after making edits.</small>
+          </section>
 
           <div class="panel-heading section-gap">PIVOT POINT</div>
           <select id="pivot-select"><option value="median">Median Point</option><option value="bounds">Bounding Box Center</option><option value="individual">Individual Origins</option><option value="cursor">3D Cursor</option></select>
@@ -282,8 +291,8 @@
         </section>
         <section class="panel-content" id="panel-system" hidden>
           <div class="panel-heading">VERSION</div>
-          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.92</b></div>
-          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.92</b></div>
+          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.93</b></div>
+          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.93</b></div>
           <div class="panel-heading section-gap">RUNTIME PROFILE</div>
           <div class="system-row"><span>Renderer</span><b id="renderer-profile">Detecting…</b></div>
           <div class="system-row"><span>Memory hint</span><b id="memory-profile">Unknown</b></div>
@@ -377,7 +386,7 @@
       if ('serviceWorker' in navigator) {
         // Bump this once per app release. The query string changes the worker script URL,
         // while updateViaCache:'none' prevents HTTP cache reuse for the worker and imports.
-        const APP_RELEASE = '0.1.92';
+        const APP_RELEASE = '0.1.93';
         const hadController = Boolean(navigator.serviceWorker.controller);
         let controllerReloaded = false;
         if (hadController) {

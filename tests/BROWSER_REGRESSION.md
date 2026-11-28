@@ -4,7 +4,7 @@ This is a manual acceptance run for the deployed Bl3nd app. It checks the real b
 
 ## Build under test
 
-Current deployed build under test: v0.1.91. v0.1.90 adds automatic Mirror retained-side detection and removes center-plane cap triangles before reflection; the owner confirmed Mirror works on Android. v0.1.91 adds on-demand preview of one modifier-stage output by re-evaluating only the preceding stack prefix; the owner confirmed stage previews work on Android. The owner confirmed Android acceptance for the v0.1.80 level controls, v0.1.81 Mirror baseline, v0.1.82 Solidify, v0.1.83 selection overlay, v0.1.84 staged progress/cancel, and v0.1.85 modifier reordering. The owner confirmed that v0.1.77 local scene recovery works after reload and that the explicit Subdivision Level 1/2/3 controls work on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes the v0.1.78 update-delivery checks and the v0.1.81 Mirror checks below.
+Current deployed build under test: v0.1.92. The owner confirmed v0.1.90 Mirror repair and v0.1.91 on-demand modifier-stage previews work on Android. v0.1.92 adds bounded Catmull–Clark worker chunks with phase/level progress and immediate worker termination on Cancel; Android acceptance of level 1/2/3 progress, cancellation and restart is pending. v0.1.93 adds the on-screen detailed topology report and is packaged but not yet deployed. The owner also confirmed Android acceptance for v0.1.80 level controls, v0.1.81 Mirror baseline, v0.1.82 Solidify, v0.1.83 selection overlay, v0.1.84 staged progress/cancel, v0.1.85 modifier reordering and v0.1.89 modifier drag-and-drop. The owner confirmed that v0.1.77 local scene recovery works after reload. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes historical v0.1.78 update-delivery checks and Mirror checks below.
 
 Open the deployed app only after the latest Pages workflow succeeds:
 
@@ -733,6 +733,25 @@ Full Blender keymap parity is not claimed by this build. Android touch acceptanc
 10. Refresh after `LOCAL · SAVED`. Confirm stage preview was not saved, and the normal final modifier stack is restored and evaluated on reload. Verify modifier settings, order, Undo/Redo and the last accepted stage diagnostics remain unchanged throughout preview/restore.
 11. Repeat on a narrow Android viewport using touch targets, then on desktop Chrome/Edge with a mouse when available. Check that the inspector, preview banner and return button fit without hiding modifier controls.
 
+
+## v0.1.93 — Detailed topology diagnostics
+
+### Desktop — Chrome / Edge
+
+1. Enter Edit Mode on a clean cube and click **Validate Mesh**. Confirm the report opens in the Scene/Edit Mesh properties, shows no topology errors and lists boundary edges separately without treating an open boundary by itself as a failure.
+2. Import or construct a test mesh with one edge shared by three faces. Validate it. Expand **Non-manifold edges** and confirm the report shows the exact edge endpoints, incident-face count, all face IDs and each face's directed edge use.
+3. Validate a mesh with two adjacent faces using their shared edge in the same direction. Expand **Inconsistent edge winding** and confirm both face IDs and both identical edge directions are shown.
+4. Include invalid/duplicate faces, isolated vertices, a non-planar face and a self-intersecting face where the test fixture supports them. Confirm each appears under its own category and exact face/vertex IDs are readable; long categories show a remaining-item count after the first 24 rows.
+5. Click **Repair Safe Issues**. Confirm the report changes to **Safe repair results**, states how many invalid/duplicate faces were removed, how many faces were reoriented, and how many isolated vertices were compacted. Expand the policy disclosure and confirm non-manifold fans, winding-conflict components, adjacent components and geometric-invalid faces are explicitly preserved.
+6. Confirm the remaining issue list still includes preserved non-manifold/winding/geometric issues. Re-run Validate Mesh after any further edits; the report labels IDs as belonging to the mesh state at its last check.
+7. Confirm report expand/collapse and Close work without changing selection, source topology, modifiers, Undo/Redo or local scene recovery. Repeat at a narrow viewport width.
+
+### Android — Chrome
+
+1. Open **More → Scene**, enter Edit Mode, then **Validate Mesh**. Confirm the report appears below Edit Mesh controls, remains scrollable and its category headers are easy to tap.
+2. Use a mesh with a non-manifold edge and expand the group. Confirm the edge endpoint pair, incident count, face IDs and directions remain legible on the phone.
+3. Run Safe Repair on a fixture containing safe and unsafe issues. Confirm the report explains what was repaired and what was preserved; the app must not auto-delete non-manifold fans or contradictory components.
+4. Expand/collapse issue categories and the policy details, close the report, orbit the viewport and repeat Validate Mesh. Confirm there is no stale selection overlay or accidental topology change.
 
 ## v0.1.92 — Incremental Catmull–Clark worker progress
 
