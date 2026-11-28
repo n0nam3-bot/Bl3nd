@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17191e">
   <meta name="application-name" content="Bl3nd">
-  <meta name="app-release" content="0.1.89">
+  <meta name="app-release" content="0.1.90">
   <meta name="apple-mobile-web-app-title" content="Bl3nd">
   <meta name="description" content="Bl3nd is a mobile-first, browser-native 3D modeling workspace.">
   <title>Bl3nd — 3D Workspace</title>
@@ -25,7 +25,7 @@
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.89</small></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.90</small></div>
       <div class="top-actions">
         <button class="mode-pill active" id="object-mode-btn" title="Object Mode (Tab)">Object</button>
         <button class="mode-pill" id="edit-mode-btn" title="Edit Mode (Tab)">Edit</button>
@@ -265,7 +265,7 @@
             <div class="help-topic-list">
               <details class="help-topic"><summary>Modifier stack &amp; inspection</summary><p class="panel-note">Modifiers are evaluated in cancellable worker stages. The editable base mesh remains unchanged. Change their order with the arrows and expand a stage inspector to see the last accepted geometry counts, settings and elapsed worker round-trip time. A failed or cancelled run keeps the previous accepted result.</p></details>
               <details class="help-topic"><summary>Subdivision</summary><p class="panel-note">Catmull–Clark smooths a polygon cage. Levels 1–3 increase smoothness and geometry cost; higher levels can use substantially more memory. The current implementation conservatively rejects unsupported non-manifold, inconsistent-winding and ambiguous vertex-fan input.</p></details>
-              <details class="help-topic"><summary>Mirror</summary><p class="panel-note">Mirror reflects the editable base across its local object-origin plane. Bisect keeps one side before reflecting so a complete centered object does not overlap itself. Flip retained side chooses the opposite half. Turn Bisect off to reflect the full source. Merge Distance controls seam snapping/welding; keep it small relative to model size.</p></details>
+              <details class="help-topic"><summary>Mirror</summary><p class="panel-note">Mirror reflects the editable base across its local object-origin plane. Bisect keeps one modeled half before reflecting so a complete centered object does not overlap itself. Bl3nd detects which side contains geometry beyond the plane and automatically switches sides when the preferred side contains only a flat center cap. Plane-only cap faces are removed so they do not remain inside the mirrored result. Flip retained side selects the preferred negative side when both halves contain geometry. Turn Bisect off to reflect the full source. Merge Distance controls seam snapping/welding; keep it small relative to model size.</p></details>
               <details class="help-topic"><summary>Array</summary><p class="panel-note">Array creates a simple object-space sequence of copies using the current count/offset settings. It is a basic straight offset, not Blender's full relative/constant-offset or curve-following array system.</p></details>
               <details class="help-topic"><summary>Solidify</summary><p class="panel-note">Solidify builds an inner and outer shell and closes open boundary rims. Inside keeps the original surface in place; Center splits thickness evenly; Outside keeps the inner surface in place. Unsupported or folded offsets are rejected without replacing the last valid result.</p></details>
             </div>
@@ -282,8 +282,8 @@
         </section>
         <section class="panel-content" id="panel-system" hidden>
           <div class="panel-heading">VERSION</div>
-          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.89</b></div>
-          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.89</b></div>
+          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.90</b></div>
+          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.90</b></div>
           <div class="panel-heading section-gap">RUNTIME PROFILE</div>
           <div class="system-row"><span>Renderer</span><b id="renderer-profile">Detecting…</b></div>
           <div class="system-row"><span>Memory hint</span><b id="memory-profile">Unknown</b></div>
@@ -377,7 +377,7 @@
       if ('serviceWorker' in navigator) {
         // Bump this once per app release. The query string changes the worker script URL,
         // while updateViaCache:'none' prevents HTTP cache reuse for the worker and imports.
-        const APP_RELEASE = '0.1.89';
+        const APP_RELEASE = '0.1.90';
         const hadController = Boolean(navigator.serviceWorker.controller);
         let controllerReloaded = false;
         if (hadController) {

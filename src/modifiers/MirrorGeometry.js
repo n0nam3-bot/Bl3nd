@@ -12,10 +12,31 @@ export function clampMirrorMergeDistance(value) {
   return Math.max(0, Math.min(MAX_MIRROR_MERGE_DISTANCE, number));
 }
 
+/**
+ * Detect whether the requested half contains actual surface away from the
+ * mirror plane. Plane-only cap triangles do not count as a retained half.
+ */
+function sideHasOffPlaneSurface(positions, indices, axisIndex, mergeDistance, flip) {
+  const side = flip ? -1 : 1;
+  for (const vertex of indices) {
+    const coordinate = Number(positions[vertex * 3 + axisIndex]) * side;
+    if (coordinate > mergeDistance) return true;
+  }
+  return false;
+}
+
 /** Clip a triangle surface to one side of the local origin plane. */
 function bisectToHalf(positions, indices, axisIndex, mergeDistance, flip) {
+  // A common half-mesh has a cap face exactly on the mirror plane. Treating
+  // that cap as positive-side geometry would retain only the cap when the
+  // modeled half is actually negative. Prefer the requested side when it has
+  // off-plane surface; otherwise automatically retain the opposite side.
+  const requestedSideHasSurface = sideHasOffPlaneSurface(positions, indices, axisIndex, mergeDistance, flip);
+  const oppositeSideHasSurface = sideHasOffPlaneSurface(positions, indices, axisIndex, mergeDistance, !flip);
+  const effectiveFlip = !requestedSideHasSurface && oppositeSideHasSurface ? !flip : flip;
+  const sideFallback = effectiveFlip !== flip;
   const points = Array.from(positions);
-  const side = flip ? -1 : 1;
+  const side = effectiveFlip ? -1 : 1;
   for (let vertex = 0; vertex < points.length / 3; vertex++) {
     const offset = vertex * 3 + axisIndex;
     if (Math.abs(points[offset]) <= mergeDistance) points[offset] = 0;
@@ -48,6 +69,10 @@ function bisectToHalf(positions, indices, axisIndex, mergeDistance, flip) {
   const clippedTriangles = [];
   for (let offset = 0; offset < indices.length; offset += 3) {
     const triangle = [indices[offset], indices[offset + 1], indices[offset + 2]];
+    // A source cap exactly on the mirror plane becomes an internal face after
+    // reflection. Remove it from the retained half instead of carrying it
+    // through once, which would leave a doubled/non-manifold seam boundary.
+    if (triangle.every(vertex => Math.abs(points[vertex * 3 + axisIndex]) <= mergeDistance)) continue;
     const polygon = [];
     let previous = triangle[triangle.length - 1];
     let previousInside = inside(previous);
@@ -90,7 +115,9 @@ function bisectToHalf(positions, indices, axisIndex, mergeDistance, flip) {
   return {
     positions: new Float32Array(compactPoints),
     indices: new Uint32Array(compactIndices),
-    intersectionCount
+    intersectionCount,
+    sideFallback,
+    effectiveFlip
   };
 }
 
@@ -126,7 +153,7 @@ export function mirrorGeometry(positions, indices, modifier = {}) {
   const bisectFlip = modifier.bisectFlip === true;
   const source = bisect
     ? bisectToHalf(positions, indices, axisIndex, mergeDistance, bisectFlip)
-    : { positions: new Float32Array(positions), indices: new Uint32Array(indices), intersectionCount: 0 };
+    : { positions: new Float32Array(positions), indices: new Uint32Array(indices), intersectionCount: 0, sideFallback: false, effectiveFlip: bisectFlip };
   const sourcePositions = source.positions;
   const sourceIndices = source.indices;
   const sourceVertexCount = sourcePositions.length / 3;
@@ -185,6 +212,8 @@ export function mirrorGeometry(positions, indices, modifier = {}) {
       mergeDistance,
       bisect,
       bisectFlip,
+      bisectSideFallback: source.sideFallback,
+      bisectEffectiveFlip: source.effectiveFlip,
       bisectedIntersectionVertices: source.intersectionCount,
       mergedCenterVertices,
       mirroredVertices,

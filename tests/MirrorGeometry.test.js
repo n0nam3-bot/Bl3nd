@@ -38,6 +38,7 @@ test('Mirror reflects a half-surface and shares exact center-plane seam indices'
   assert.deepEqual([...seamTriangle.indices], [...sourceIndices]);
   assert.deepEqual(result.stats, {
     axis: 'x', mergeDistance: 0, bisect: false, bisectFlip: false,
+    bisectSideFallback: false, bisectEffectiveFlip: false,
     bisectedIntersectionVertices: 0, mergedCenterVertices: 2, mirroredVertices: 1,
     mirroredTriangles: 1, skippedCenterPlaneTriangles: 0, skippedCollapsedTriangles: 0
   });
@@ -71,6 +72,8 @@ test('Mirror Bisect turns a complete centered cube into one clean reflected resu
   }
   const coordinates = [...result.positions];
   assert.equal(result.stats.bisect, true);
+  assert.equal(result.stats.bisectSideFallback, false, 'a centered object uses the requested positive side');
+  assert.equal(result.stats.bisectEffectiveFlip, false);
   assert.ok(result.stats.bisectedIntersectionVertices >= 4);
   assert.ok(coordinates.some((value, index) => index % 3 === 0 && value === -1));
   assert.ok(coordinates.some((value, index) => index % 3 === 0 && value === 1));
@@ -85,11 +88,13 @@ test('Mirror Bisect turns a complete centered cube into one clean reflected resu
 test('Mirror Bisect can retain the negative side when Flip Side is enabled', () => {
   const positions = new Float32Array([-1,0,0, -1,1,0, -0.5,0,1]);
   const indices = new Uint32Array([0,1,2]);
-  assert.throws(() => mirrorGeometry(positions, indices, { axis: 'x', bisect: true }), /selected bisect side contains no surface/);
+  const automatic = mirrorGeometry(positions, indices, { axis: 'x', bisect: true, mergeDistance: 0 });
+  assert.equal(automatic.stats.bisectSideFallback, true);
   const result = mirrorGeometry(positions, indices, { axis: 'x', bisect: true, bisectFlip: true, mergeDistance: 0 });
   assert.ok([...result.positions].some((value, index) => index % 3 === 0 && value === 1));
   assert.ok([...result.positions].every(Number.isFinite));
   assert.equal(result.stats.bisectFlip, true);
+  assert.equal(result.stats.bisectEffectiveFlip, true);
 });
 
 test('Mirror snaps near-plane vertices only in the evaluated copy and honours merge distance', () => {
@@ -179,4 +184,51 @@ test('Mirror closes a one-sided cube surface with exactly two uses per seam edge
   assert.equal(result.positions.length / 3, 12);
   assert.equal(result.indices.length / 3, 20);
   assert.ok([...edgeUses.values()].every(count => count === 2), 'the mirrored shell has no boundary or doubled seam edge');
+});
+
+
+test('Mirror automatically retains a negative half when the requested side contains only its center-plane cap', () => {
+  // A closed half-cube modeled on X<=0. The X=0 cap is real geometry, but it
+  // must not be mistaken for the positive-side half when Bisect is enabled.
+  const positions = new Float32Array([
+    0,-1,-1, 0,1,-1, 0,1,1, 0,-1,1,
+    -1,-1,-1, -1,1,-1, -1,1,1, -1,-1,1
+  ]);
+  const quads = [
+    [0,3,2,1], [4,5,6,7], [0,1,5,4],
+    [1,2,6,5], [3,7,6,2], [0,4,7,3]
+  ];
+  const indices = [];
+  for (const face of quads) {
+    for (let corner = 1; corner < face.length - 1; corner++) indices.push(face[0], face[corner], face[corner + 1]);
+  }
+  const result = mirrorGeometry(positions, new Uint32Array(indices), {
+    axis: 'x', mergeDistance: 0.001, bisect: true, bisectFlip: false
+  });
+
+  assert.equal(result.stats.bisectSideFallback, true);
+  assert.equal(result.stats.bisectEffectiveFlip, true);
+  assert.ok([...result.positions].some((value, index) => index % 3 === 0 && value === -1));
+  assert.ok([...result.positions].some((value, index) => index % 3 === 0 && value === 1));
+  assert.ok([...result.positions].every(Number.isFinite));
+  const edgeUses = new Map();
+  for (let offset = 0; offset < result.indices.length; offset += 3) {
+    const tri = [result.indices[offset], result.indices[offset + 1], result.indices[offset + 2]];
+    for (let corner = 0; corner < 3; corner++) {
+      const a = tri[corner], b = tri[(corner + 1) % 3];
+      const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+      edgeUses.set(key, (edgeUses.get(key) || 0) + 1);
+    }
+  }
+  assert.ok([...edgeUses.values()].every(count => count === 2), 'the result is a closed cube with a welded center seam');
+});
+
+test('Mirror automatically chooses the only occupied side when the half has no plane cap', () => {
+  const positions = new Float32Array([-2,0,0, -1,1,0, -1,0,1]);
+  const indices = new Uint32Array([0,1,2]);
+  const result = mirrorGeometry(positions, indices, { axis: 'x', bisect: true, bisectFlip: false, mergeDistance: 0 });
+  assert.equal(result.stats.bisectSideFallback, true);
+  assert.equal(result.stats.bisectEffectiveFlip, true);
+  assert.ok([...result.positions].some((value, index) => index % 3 === 0 && value === 2));
+  assert.ok([...result.positions].some((value, index) => index % 3 === 0 && value === -2));
 });

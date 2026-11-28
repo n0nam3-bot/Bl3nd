@@ -4,7 +4,7 @@ This is a manual acceptance run for the deployed Bl3nd app. It checks the real b
 
 ## Build under test
 
-Current deployed build under test: v0.1.88 (v0.1.89 is the pending drag-reorder package). The owner confirmed Android acceptance for the v0.1.80 level controls, v0.1.81 Mirror baseline, v0.1.82 Solidify, v0.1.83 selection overlay, v0.1.84 staged progress/cancel, and v0.1.85 modifier reordering. The owner confirmed that v0.1.77 local scene recovery works after reload and that the explicit Subdivision Level 1/2/3 controls work on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes the v0.1.78 update-delivery checks and the v0.1.81 Mirror checks below.
+Current deployed build under test: v0.1.89. v0.1.90 adds automatic Mirror retained-side detection and removes center-plane cap triangles before reflection. The owner confirmed Android acceptance for the v0.1.80 level controls, v0.1.81 Mirror baseline, v0.1.82 Solidify, v0.1.83 selection overlay, v0.1.84 staged progress/cancel, and v0.1.85 modifier reordering. The owner confirmed that v0.1.77 local scene recovery works after reload and that the explicit Subdivision Level 1/2/3 controls work on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes the v0.1.78 update-delivery checks and the v0.1.81 Mirror checks below.
 
 Open the deployed app only after the latest Pages workflow succeeds:
 
@@ -702,3 +702,18 @@ Full Blender keymap parity is not claimed by this build. Android touch acceptanc
 
 ### Desktop — Chrome / Edge (deferred)
 - Repeat per-stage inspection for enabled and bypassed modifiers, verify worker round-trip timing/count deltas, and check disclosure keyboard/focus behavior, narrow panel widths, failed/cancelled evaluation retention and Undo/Redo.
+
+
+## v0.1.90 — Mirror side detection and center-cap repair
+
+### Desktop — Chrome / Edge
+- Add a cube, enter Edit Mode and remove one side so only the negative-X half remains, including the flat face on X=0. Add Mirror with Bisect on and the default Flip setting. Confirm the complete mirrored result appears rather than only a flat center cap.
+- Repeat after removing the center cap so the half-mesh has an open boundary on X=0. Confirm the same full result appears.
+- Repeat with the modeled half on positive X, then switch the Axis to Y and Z with a matching half mesh. Confirm the requested side is retained when it contains actual geometry.
+- For a source with geometry on both sides, confirm the requested side remains preferred and the **Flip retained side** control switches to the opposite half. Turn Bisect off and confirm whole-source reflection remains available.
+- Confirm the source cage remains unchanged, the mirrored seam is welded, and no internal cap face remains. Undo/Redo, disable/enable, reorder and reload the Mirror stack.
+
+### Android — Chrome
+- Repeat the negative-X half with a center cap, then with an open center boundary. Confirm Mirror displays the complete result and the source mesh is unchanged.
+- Test positive-X and all three axes, then test Flip retained side and Bisect off. Confirm progress completes and the modifier card remains responsive.
+- A complete centered symmetric cube may look unchanged after Mirror; use a one-sided fixture to visually confirm reflection.
