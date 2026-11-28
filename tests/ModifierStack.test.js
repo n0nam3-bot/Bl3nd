@@ -384,3 +384,30 @@ test('A full modifier evaluation exits stage preview before committing the final
   assert.equal(mesh.userData.evaluatedGeometry, finalGeometry);
   assert.equal(stack.isPreviewing, false);
 });
+
+
+test('ModifierStack forwards inner subdivision progress with level and phase context', async () => {
+  const { stack, progress, workers } = setup();
+  const mesh = makeMesh([{ id: 'sub-progress', type: 'subdivision', level: 3, enabled: true }]);
+  const pending = stack.evaluate(mesh);
+  const worker = workers[0];
+  worker.emit({
+    id: worker.messages[0].id,
+    stageIndex: 0,
+    type: 'stage-progress',
+    progress: 37.5,
+    phase: 'Building shared edge topology',
+    level: 2,
+    levelCount: 3
+  });
+  const update = progress.at(-1);
+  assert.equal(update.state, 'running');
+  assert.equal(update.progress, 37.5);
+  assert.equal(update.stageIndex, 0);
+  assert.equal(update.stageCount, 1);
+  assert.equal(update.phase, 'Building shared edge topology');
+  assert.equal(update.level, 2);
+  assert.equal(update.levelCount, 3);
+  stack.cancel('Progress test complete.');
+  await assert.rejects(pending, { name: 'AbortError' });
+});

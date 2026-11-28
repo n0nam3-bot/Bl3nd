@@ -19,6 +19,11 @@ function runWorkerStage(data) {
     globalThis.self.postMessage = message => {
       originalPost(message);
       if (message.id !== data.id) return;
+      if (message.type === 'stage-progress') {
+        data.progressMessages?.push(message);
+        return;
+      }
+      if (message.type !== 'stage-result' && message.type !== 'stage-error') return;
       clearTimeout(timeout);
       globalThis.self.postMessage = originalPost;
       resolve(message);
@@ -197,4 +202,45 @@ test('worker passes disabled modifier stages through without changing geometry',
   const result = await runWorker({ id: 20, ...quad, modifiers: [{ type: 'solidify', enabled: false }] });
   assert.deepEqual([...result.positions], [...quad.positions]);
   assert.deepEqual([...result.indices], [...quad.indices]);
+});
+
+
+test('worker reports incremental subdivision progress throughout a large Catmull-Clark pass', async () => {
+  const size = 40;
+  const positions = [];
+  const faces = [];
+  const indices = [];
+  for (let y = 0; y <= size; y++) {
+    for (let x = 0; x <= size; x++) positions.push(x, y, 0);
+  }
+  const row = size + 1;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const a = y * row + x;
+      const face = [a, a + 1, a + row + 1, a + row];
+      faces.push(face);
+      indices.push(a, a + 1, a + row + 1, a, a + row + 1, a + row);
+    }
+  }
+  const progressMessages = [];
+  const result = await runWorkerStage({
+    type: 'evaluate-stage', id: 91, stageIndex: 0,
+    positions: new Float32Array(positions),
+    indices: new Uint32Array(indices),
+    faces,
+    modifier: { type: 'subdivision', level: 2, enabled: true },
+    progressMessages
+  });
+  assert.equal(result.type, 'stage-result');
+  assert.equal(result.error, undefined);
+  assert.ok(progressMessages.length > 10, 'the worker sends repeated chunk progress before returning geometry');
+  const values = progressMessages.map(item => item.progress);
+  assert.ok(values.every(value => Number.isFinite(value) && value >= 0 && value <= 100));
+  assert.deepEqual(values, [...values].sort((a, b) => a - b));
+  assert.ok(progressMessages.some(item => /Building shared edge topology/.test(item.phase)));
+  assert.ok(progressMessages.some(item => /Smoothing original vertices/.test(item.phase)));
+  assert.deepEqual([...new Set(progressMessages.map(item => item.level))].sort(), [1, 2]);
+  assert.ok(progressMessages.every(item => item.levelCount === 2));
+  assert.ok(result.positions.length > positions.length);
+  assert.ok(result.indices.length > indices.length);
 });

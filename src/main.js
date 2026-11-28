@@ -186,9 +186,12 @@ function updateModifierProgress(info = {}) {
     if (fill) fill.style.width = isIndeterminate ? '32%' : `${Math.max(0, Math.min(100, info.progress || 0))}%`;
     if (detail) {
       const estimate = info.estimate;
-      detail.textContent = estimate
+      const level = info.level && info.levelCount ? `Level ${info.level}/${info.levelCount} · ` : '';
+      const phase = info.phase ? `${info.phase} · ` : '';
+      const deviceEstimate = estimate
         ? `Device-safe estimate · ${(estimate.estimatedWorkingBytes / (1024 * 1024)).toFixed(1)} MB · ${estimate.estimatedVertices.toLocaleString()} vertices`
         : 'Processing modifier stage';
+      detail.textContent = `${level}${phase}${deviceEstimate}`;
     }
   } else {
     panel.hidden = true;

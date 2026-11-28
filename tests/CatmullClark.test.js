@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clampSubdivisionLevel, getSubdivisionLevelOptions, subdivideCatmullClark } from '../src/modifiers/CatmullClark.js';
+import { clampSubdivisionLevel, getSubdivisionLevelOptions, subdivideCatmullClark, subdivideCatmullClarkSteps } from '../src/modifiers/CatmullClark.js';
 
 const quad = {
   positions: new Float32Array([0,0,0, 1,0,0, 1,1,0, 0,1,0]),
@@ -121,4 +121,37 @@ test('subdivision level control exposes explicit Level 1, Level 2 and Level 3 ch
     assert.equal(options.find(option => option.selected)?.level, level);
   }
   assert.equal(getSubdivisionLevelOptions(99).find(option => option.selected)?.level, 3);
+});
+
+
+test('Catmull-Clark exposes monotonic bounded work checkpoints and the same final geometry', () => {
+  const size = 20;
+  const positions = [];
+  const faces = [];
+  for (let y = 0; y <= size; y++) {
+    for (let x = 0; x <= size; x++) positions.push(x, y, 0);
+  }
+  const row = size + 1;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const a = y * row + x;
+      faces.push([a, a + 1, a + row + 1, a + row]);
+    }
+  }
+  const checkpoints = [];
+  const iterator = subdivideCatmullClarkSteps(new Float32Array(positions), faces, { chunkSize: 64 });
+  let step = iterator.next();
+  while (!step.done) {
+    checkpoints.push(step.value);
+    step = iterator.next();
+  }
+  const incremental = step.value;
+  const synchronous = subdivideCatmullClark(new Float32Array(positions), faces);
+  assert.ok(checkpoints.length > 10, 'large topology yields repeatedly rather than completing in one uninterrupted pass');
+  assert.ok(checkpoints.every(item => Number.isFinite(item.progress) && item.progress >= 0 && item.progress <= 100));
+  assert.deepEqual(checkpoints.map(item => item.progress), [...checkpoints.map(item => item.progress)].sort((a, b) => a - b));
+  assert.ok(checkpoints.some(item => /vertex adjacency|edge topology|boundary|vertex points|output faces/i.test(item.phase)));
+  assert.deepEqual([...incremental.positions], [...synchronous.positions]);
+  assert.deepEqual(incremental.faces, synchronous.faces);
+  assert.deepEqual(incremental.stats, synchronous.stats);
 });

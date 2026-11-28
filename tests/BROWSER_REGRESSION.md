@@ -4,7 +4,7 @@ This is a manual acceptance run for the deployed Bl3nd app. It checks the real b
 
 ## Build under test
 
-Current deployed build under test: v0.1.90. v0.1.90 adds automatic Mirror retained-side detection and removes center-plane cap triangles before reflection. v0.1.91 adds on-demand preview of one modifier-stage output by re-evaluating only the preceding stack prefix. The owner confirmed Android acceptance for the v0.1.80 level controls, v0.1.81 Mirror baseline, v0.1.82 Solidify, v0.1.83 selection overlay, v0.1.84 staged progress/cancel, and v0.1.85 modifier reordering. The owner confirmed that v0.1.77 local scene recovery works after reload and that the explicit Subdivision Level 1/2/3 controls work on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes the v0.1.78 update-delivery checks and the v0.1.81 Mirror checks below.
+Current deployed build under test: v0.1.91. v0.1.90 adds automatic Mirror retained-side detection and removes center-plane cap triangles before reflection; the owner confirmed Mirror works on Android. v0.1.91 adds on-demand preview of one modifier-stage output by re-evaluating only the preceding stack prefix; the owner confirmed stage previews work on Android. The owner confirmed Android acceptance for the v0.1.80 level controls, v0.1.81 Mirror baseline, v0.1.82 Solidify, v0.1.83 selection overlay, v0.1.84 staged progress/cancel, and v0.1.85 modifier reordering. The owner confirmed that v0.1.77 local scene recovery works after reload and that the explicit Subdivision Level 1/2/3 controls work on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes the v0.1.78 update-delivery checks and the v0.1.81 Mirror checks below.
 
 Open the deployed app only after the latest Pages workflow succeeds:
 
@@ -732,3 +732,22 @@ Full Blender keymap parity is not claimed by this build. Android touch acceptanc
 9. Start a preview and cancel it during worker progress, or use a stack that exceeds the device budget. Confirm the final accepted result remains visible and the stage preview banner does not appear.
 10. Refresh after `LOCAL · SAVED`. Confirm stage preview was not saved, and the normal final modifier stack is restored and evaluated on reload. Verify modifier settings, order, Undo/Redo and the last accepted stage diagnostics remain unchanged throughout preview/restore.
 11. Repeat on a narrow Android viewport using touch targets, then on desktop Chrome/Edge with a mouse when available. Check that the inspector, preview banner and return button fit without hiding modifier controls.
+
+
+## v0.1.92 — Incremental Catmull–Clark worker progress
+
+### Desktop — Chrome / Edge
+
+1. Create or import a medium quad grid, add Subdivision and set Level 1. Confirm the Modifiers progress card updates during the stage with a changing percentage and phase label (for example, topology construction, manifold fan checks, edge-point generation, vertex smoothing and output-face generation), rather than remaining indeterminate for the entire pass.
+2. Set Level 2 and Level 3. Confirm the current `Level N/3` label advances for each Catmull–Clark pass and the overall stage progress continues forward without jumping backwards.
+3. Cancel during a visible middle phase. Confirm the worker terminates, the last accepted evaluated geometry remains visible, the editable source cage remains unchanged, and the controls re-enable. Start another subdivision and confirm a fresh worker completes normally.
+4. Repeat with Mirror → Subdivision and Subdivision → Solidify. Confirm progress is attributed to the active stage, non-subdivision modifiers retain their normal stage behavior, and the final stack commits only after every stage succeeds.
+5. Preview a Subdivision modifier stage using the inspector. Confirm its prefix evaluation displays the inner subdivision phases too; Return to final result restores the accepted full stack.
+6. Trigger a device-budget rejection. Confirm it still occurs before worker creation and does not leave the progress panel or busy state stuck.
+
+### Android — Chrome
+
+1. Open **More → Mods**, add Subdivision to a medium quad grid and choose Level 1. Confirm progress text reports a phase and the percentage advances while the phone remains responsive to viewport orbit/pan/zoom.
+2. Repeat Level 2/3 and confirm the level label changes at each pass. Do not judge performance from the starter cube alone; its small geometry may finish before the first progress checkpoint.
+3. Tap Cancel while a phase is visibly running. Confirm the previous result remains visible and the modifier controls become active again. Restart and confirm it can complete.
+4. Test a multi-modifier stack and a Subdivision stage preview. Confirm both report their subdivision phases, while other modifier stages still complete in order.

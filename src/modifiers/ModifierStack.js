@@ -197,6 +197,25 @@ export class ModifierStack {
   async handleWorkerMessage(worker, message) {
     const task = this.activeTask;
     if (worker !== this.worker || !task || message?.id !== task.id) return;
+    if (message.type === 'stage-progress') {
+      if (message.stageIndex !== task.stageIndex) return;
+      const localProgress = Math.max(0, Math.min(100, Number(message.progress) || 0));
+      const progress = ((task.stageIndex + localProgress / 100) / Math.max(1, task.modifiers.length)) * 100;
+      const modifier = task.modifiers[task.stageIndex];
+      this.report({
+        state: 'running', progress,
+        stageIndex: task.stageIndex,
+        stageCount: task.modifiers.length,
+        modifierType: modifier?.type || 'modifier',
+        phase: String(message.phase || 'Processing geometry'),
+        level: Number.isInteger(message.level) ? message.level : null,
+        levelCount: Number.isInteger(message.levelCount) ? message.levelCount : null,
+        estimate: task.estimate,
+        stageDiagnostics: copyModifierStageDiagnostics(task.stageDiagnostics),
+        preview: Boolean(task.previewInfo)
+      });
+      return;
+    }
     if (message.type === 'stage-error' || message.error) {
       this.failTask(new Error(message.error || 'Modifier evaluation failed.'));
       return;

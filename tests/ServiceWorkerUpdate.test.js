@@ -8,6 +8,9 @@ const entrySource = await readFile(new URL('../index.html', import.meta.url), 'u
 const mainSource = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
 const styleSource = await readFile(new URL('../src/styles.css', import.meta.url), 'utf8');
 const orderSource = await readFile(new URL('../src/modifiers/ModifierStackOrder.js', import.meta.url), 'utf8');
+const catmullSource = await readFile(new URL('../src/modifiers/CatmullClark.js', import.meta.url), 'utf8');
+const modifierWorkerSource = await readFile(new URL('../src/workers/modifier.worker.js', import.meta.url), 'utf8');
+const modifierStackSource = await readFile(new URL('../src/modifiers/ModifierStack.js', import.meta.url), 'utf8');
 
 class FakeRequest {
   constructor(input, init = {}) {
@@ -51,7 +54,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
     async match(key) { return cache.match(key); }
   };
   const self = {
-    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.91'),
+    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.92'),
     registration: { scope: 'https://example.test/Bl3nd/' },
     clients: { async claim() {} },
     addEventListener(type, listener) { listeners.set(type, listener); },
@@ -68,7 +71,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
 }
 
 test('app entry versions the worker URL and checks for updates on startup/foreground return', () => {
-  assert.match(entrySource, /const APP_RELEASE = '0\.1\.91'/);
+  assert.match(entrySource, /const APP_RELEASE = '0\.1\.92'/);
   assert.match(entrySource, /workerURL\.searchParams\.set\('v', APP_RELEASE\)/);
   assert.match(entrySource, /updateViaCache: 'none'/);
   assert.match(entrySource, /serviceWorkerRegistration\.update\(\)/);
@@ -146,7 +149,7 @@ test('new release derives fresh shell/runtime caches and bypasses HTTP cache for
   harness.listeners.get('install')({ waitUntil(promise) { installPromise = promise; } });
   await installPromise;
 
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.91'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.92'));
   assert.ok(harness.precacheRequests.length > 0);
   assert.ok(harness.precacheRequests.every(request => request.cache === 'reload'));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/index.html')));
@@ -174,7 +177,7 @@ test('page navigation bypasses HTTP cache, returns the network page and stores a
   assert.equal(harness.fetchCalls.length, 1);
   assert.equal(harness.fetchCalls[0].cache, 'no-store');
   assert.equal(response.body, 'fresh-page');
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.91'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.92'));
 });
 
 test('offline navigation keeps the last cached app page available', async () => {
@@ -253,6 +256,18 @@ test('modifier panel exposes staged progress, an explicit cancel action and devi
   assert.match(styleSource, /@media\(max-width:650px\).*modifier-progress-heading button/s);
 });
 
+
+test('Subdivision exposes chunked inner-loop progress and level/phase details', () => {
+  assert.match(catmullSource, /export function\* subdivideCatmullClarkSteps/);
+  assert.match(catmullSource, /yield \{ progress:/);
+  assert.match(modifierWorkerSource, /WORK_CHUNK_SIZE = 2048/);
+  assert.match(modifierWorkerSource, /type: 'stage-progress'/);
+  assert.match(modifierWorkerSource, /await new Promise\(resolve => setTimeout\(resolve, 0\)\)/);
+  assert.match(modifierStackSource, /message\.type === 'stage-progress'/);
+  assert.match(modifierStackSource, /levelCount: Number\.isInteger\(message\.levelCount\)/);
+  assert.match(mainSource, /const level = info\.level && info\.levelCount/);
+  assert.match(mainSource, /const phase = info\.phase/);
+});
 
 test('modifier cards expose touch/mouse drag handles with transactional direct-position commands', () => {
   assert.match(mainSource, /className = 'modifier-drag-handle'/);
