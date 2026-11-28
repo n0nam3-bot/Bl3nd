@@ -15,6 +15,7 @@ export class Viewport {
     this.editOverlay = null;
     this.selectionTool = 'tap';
     this.onSelectionGestureStart = null;
+    this.onBeforePick = null;
     this.scene = new THREE.Scene(); this.scene.background = new THREE.Color(0x252a33);
     this.camera = new THREE.PerspectiveCamera(this.perspectiveFov, 1, 0.05, 2000); this.camera.up.set(0,0,1); this.camera.position.set(7, -9, 7);
     this.renderer = new THREE.WebGLRenderer({ antialias: pixelRatio > 1.1, alpha: false, powerPreference: 'high-performance' });
@@ -351,6 +352,7 @@ export class Viewport {
       return;
     }
     if (event.button === 0 && this.selectionTool !== 'tap') {
+      this.onBeforePick?.({ x: event.clientX, y: event.clientY, event });
       event.preventDefault();
       event.stopImmediatePropagation();
       this.onSelectionGestureStart?.(event, this.selectionTool);
@@ -400,12 +402,14 @@ export class Viewport {
 
   pick(x,y,event = null) {
     if (!this.contentGroup) return;
+    this.onBeforePick?.({ x, y, event });
     this.pointer.copy(this.pointerToNdc(x,y)); this.raycaster.setFromCamera(this.pointer,this.camera);
     const hits = this.raycaster.intersectObjects(this.contentGroup.children,true).filter(hit => hit.object.isMesh && hit.object.userData.hem);
     this.onSelect?.(hits[0] || null, this.pointer, event);
   }
 
   placeCursorFromPointer(x,y) {
+    this.onBeforePick?.({ x, y, event: null });
     this.pointer.copy(this.pointerToNdc(x,y)); this.raycaster.setFromCamera(this.pointer,this.camera);
     const hits = this.contentGroup ? this.raycaster.intersectObjects(this.contentGroup.children,true) : [];
     let point;

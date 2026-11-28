@@ -224,6 +224,13 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .modifier-stage-inspector-row span{color:#8f9cac;font-weight:750;letter-spacing:.35px}
 .modifier-stage-inspector-row b{min-width:0;color:#dbe2eb;text-align:right;overflow-wrap:anywhere;font-weight:650}
 .modifier-stage-inspector-empty,.modifier-stage-inspector-body small{margin:0;color:#98a5b5;font-size:9px;line-height:1.5}
+
+.modifier-stage-preview-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 8px;border:1px solid #8a6343;border-radius:6px;background:#30271f;color:#ffd0a7;font-size:8px;font-weight:850;letter-spacing:.35px}
+.modifier-stage-preview-banner span{min-width:0;overflow-wrap:anywhere}
+.modifier-stage-preview-banner button,.modifier-stage-preview-button{min-height:32px;padding:6px 9px;border:1px solid #8a6343;border-radius:6px;background:#3a3027;color:#ffd0a7;font-size:9px;font-weight:800;touch-action:manipulation}
+.modifier-stage-preview-button{width:100%;margin-top:4px;text-align:center}
+.modifier-stage-preview-button:disabled{opacity:.55;cursor:default}
+@media(max-width:650px){.modifier-stage-preview-banner{align-items:stretch;flex-direction:column;font-size:9px}.modifier-stage-preview-banner button,.modifier-stage-preview-button{min-height:42px;font-size:11px}}
 @media(max-width:650px){.modifier-stage-inspector>summary{min-height:42px;padding:9px 10px;font-size:10px}.modifier-stage-inspector-body{gap:7px;padding:10px}.modifier-stage-inspector-row{grid-template-columns:74px minmax(0,1fr);font-size:10px}.modifier-stage-inspector-empty,.modifier-stage-inspector-body small{font-size:10px}}
 
 /* Compact, on-demand feature help and live current-value indicators. */

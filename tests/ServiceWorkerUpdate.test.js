@@ -51,7 +51,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
     async match(key) { return cache.match(key); }
   };
   const self = {
-    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.90'),
+    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.91'),
     registration: { scope: 'https://example.test/Bl3nd/' },
     clients: { async claim() {} },
     addEventListener(type, listener) { listeners.set(type, listener); },
@@ -68,7 +68,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
 }
 
 test('app entry versions the worker URL and checks for updates on startup/foreground return', () => {
-  assert.match(entrySource, /const APP_RELEASE = '0\.1\.90'/);
+  assert.match(entrySource, /const APP_RELEASE = '0\.1\.91'/);
   assert.match(entrySource, /workerURL\.searchParams\.set\('v', APP_RELEASE\)/);
   assert.match(entrySource, /updateViaCache: 'none'/);
   assert.match(entrySource, /serviceWorkerRegistration\.update\(\)/);
@@ -119,13 +119,34 @@ test('workspace exposes current values, feature help, separate versions and a sc
   assert.doesNotMatch(entrySource, /<summary>Help · (?:Bevel|Loop Cut|Extrude and Inset)/);
 });
 
+
+test('modifier stage inspector exposes non-destructive on-demand prefix preview and restore', async () => {
+  const modifierStackSource = await readFile(new URL('../src/modifiers/ModifierStack.js', import.meta.url), 'utf8');
+  const commandBusSource = await readFile(new URL('../src/core/CommandBus.js', import.meta.url), 'utf8');
+  const viewportSource = await readFile(new URL('../src/ui/Viewport.js', import.meta.url), 'utf8');
+  assert.match(mainSource, /modifierStack\.previewStage\(mesh, index\)/);
+  assert.match(mainSource, /Preview output after this stage/);
+  assert.match(mainSource, /Return to final result/);
+  assert.match(mainSource, /modifierStack\.restoreStagePreview\(mesh\)/);
+  assert.match(mainSource, /Temporary stage preview/);
+  assert.match(modifierStackSource, /async previewStage\(mesh, stageIndex\)/);
+  assert.match(modifierStackSource, /savedModifiers\.slice\(0, stageIndex \+ 1\)/);
+  assert.match(modifierStackSource, /restoreStagePreview\(/);
+  assert.match(modifierStackSource, /state: 'previewed'/);
+  assert.match(commandBusSource, /onBeforeCommand/);
+  assert.match(mainSource, /onBeforeCommand: \(\{ name \}\)/);
+  assert.match(mainSource, /viewport\.onBeforePick/);
+  assert.match(viewportSource, /onBeforePick\?\.\(\{ x, y, event \}\)/);
+  assert.match(viewportSource, /onBeforePick\?\.\(\{ x, y, event: null \}\)/);
+});
+
 test('new release derives fresh shell/runtime caches and bypasses HTTP cache for app-shell precache', async () => {
   const harness = createWorkerHarness();
   let installPromise;
   harness.listeners.get('install')({ waitUntil(promise) { installPromise = promise; } });
   await installPromise;
 
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.90'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.91'));
   assert.ok(harness.precacheRequests.length > 0);
   assert.ok(harness.precacheRequests.every(request => request.cache === 'reload'));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/index.html')));
@@ -153,7 +174,7 @@ test('page navigation bypasses HTTP cache, returns the network page and stores a
   assert.equal(harness.fetchCalls.length, 1);
   assert.equal(harness.fetchCalls[0].cache, 'no-store');
   assert.equal(response.body, 'fresh-page');
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.90'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.91'));
 });
 
 test('offline navigation keeps the last cached app page available', async () => {
@@ -274,7 +295,8 @@ test('modifier cards expose expandable per-stage input/output and timing inspect
   assert.match(mainSource, /OUTPUT/);
   assert.match(mainSource, /STAGE TIME/);
   assert.match(mainSource, /worker round-trip/);
-  assert.match(mainSource, /Intermediate geometry buffers are not retained/);
+  assert.match(mainSource, /Stage previews re-run only the stack prefix/);
+  assert.match(styleSource, /modifier-stage-preview-banner/);
   assert.match(styleSource, /\.modifier-stage-inspector/);
   assert.match(styleSource, /@media\(max-width:650px\).*modifier-stage-inspector>summary/s);
 });

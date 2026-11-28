@@ -4,7 +4,7 @@ This is a manual acceptance run for the deployed Bl3nd app. It checks the real b
 
 ## Build under test
 
-Current deployed build under test: v0.1.89. v0.1.90 adds automatic Mirror retained-side detection and removes center-plane cap triangles before reflection. The owner confirmed Android acceptance for the v0.1.80 level controls, v0.1.81 Mirror baseline, v0.1.82 Solidify, v0.1.83 selection overlay, v0.1.84 staged progress/cancel, and v0.1.85 modifier reordering. The owner confirmed that v0.1.77 local scene recovery works after reload and that the explicit Subdivision Level 1/2/3 controls work on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes the v0.1.78 update-delivery checks and the v0.1.81 Mirror checks below.
+Current deployed build under test: v0.1.90. v0.1.90 adds automatic Mirror retained-side detection and removes center-plane cap triangles before reflection. v0.1.91 adds on-demand preview of one modifier-stage output by re-evaluating only the preceding stack prefix. The owner confirmed Android acceptance for the v0.1.80 level controls, v0.1.81 Mirror baseline, v0.1.82 Solidify, v0.1.83 selection overlay, v0.1.84 staged progress/cancel, and v0.1.85 modifier reordering. The owner confirmed that v0.1.77 local scene recovery works after reload and that the explicit Subdivision Level 1/2/3 controls work on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes the v0.1.78 update-delivery checks and the v0.1.81 Mirror checks below.
 
 Open the deployed app only after the latest Pages workflow succeeds:
 
@@ -717,3 +717,18 @@ Full Blender keymap parity is not claimed by this build. Android touch acceptanc
 - Repeat the negative-X half with a center cap, then with an open center boundary. Confirm Mirror displays the complete result and the source mesh is unchanged.
 - Test positive-X and all three axes, then test Flip retained side and Bisect off. Confirm progress completes and the modifier card remains responsive.
 - A complete centered symmetric cube may look unchanged after Mirror; use a one-sided fixture to visually confirm reflection.
+
+
+## v0.1.91 — On-demand intermediate modifier output preview
+
+1. Open **More → Mods** and create a three- or four-stage stack using a small source mesh. Run the complete stack and wait for it to finish.
+2. Expand the inspector on a middle modifier and tap/click **Preview output after this stage**. Confirm the viewport now shows the geometry after that modifier, without applying any later stages.
+3. Confirm the stack summary explicitly shows **PREVIEW** and the displayed vertex/triangle counts match the temporary stage output. The chosen stage button shows that it is currently previewed.
+4. Tap/click **Return to final result**. Confirm the last fully evaluated stack result returns exactly and the temporary preview is no longer displayed.
+5. Preview the first, middle and last stages in sequence. Each new preview must replace and dispose the previous temporary output; it must never accumulate copies of intermediate geometry.
+6. Preview a disabled/bypassed stage. Confirm it shows the unchanged input passed through that position and later enabled modifiers are not run.
+7. While a stage preview is visible, change a modifier setting, toggle/remove a modifier, reorder the stack, select another object, invoke Undo/Redo, or start a modeling command. Confirm the app first restores the final accepted result and then performs the requested action normally. Tap/click a viewport object/face while previewing and confirm it restores the final mesh before raycasting, so source-cage face IDs remain correct. Orbit/pan/zoom should leave the preview visible.
+8. Export and import while a preview is visible. Confirm export contains the final accepted result, not the temporary stage output, and import works normally.
+9. Start a preview and cancel it during worker progress, or use a stack that exceeds the device budget. Confirm the final accepted result remains visible and the stage preview banner does not appear.
+10. Refresh after `LOCAL · SAVED`. Confirm stage preview was not saved, and the normal final modifier stack is restored and evaluated on reload. Verify modifier settings, order, Undo/Redo and the last accepted stage diagnostics remain unchanged throughout preview/restore.
+11. Repeat on a narrow Android viewport using touch targets, then on desktop Chrome/Edge with a mouse when available. Check that the inspector, preview banner and return button fit without hiding modifier controls.

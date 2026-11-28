@@ -40,9 +40,27 @@ export class ModifierStack {
     this.requestId = 0;
     this.activeTask = null;
     this.lastDiagnostics = new WeakMap();
+    this.stagePreview = null;
   }
 
   get busy() { return Boolean(this.activeTask); }
+
+  get isPreviewing() { return Boolean(this.stagePreview); }
+
+  getStagePreviewInfo(mesh) {
+    const preview = this.stagePreview;
+    if (!preview || (mesh && preview.mesh !== mesh)) return null;
+    return { stageIndex: preview.stageIndex, modifierId: preview.modifierId, modifierType: preview.modifierType };
+  }
+
+  restoreStagePreview(mesh = null) {
+    const preview = this.stagePreview;
+    if (!preview || (mesh && preview.mesh !== mesh)) return false;
+    this.stagePreview = null;
+    if (preview.mesh?.geometry === preview.previewGeometry) preview.mesh.geometry = preview.originalGeometry;
+    preview.previewGeometry?.dispose?.();
+    return true;
+  }
 
   getLastDiagnostics(mesh) {
     if (!mesh || (typeof mesh !== 'object' && typeof mesh !== 'function')) return [];
@@ -84,6 +102,7 @@ export class ModifierStack {
   async evaluate(mesh) {
     if (!mesh?.userData?.hem) return null;
     if (this.activeTask) throw new Error('A modifier evaluation is already running. Cancel it before starting another.');
+    this.restoreStagePreview();
     const base = mesh.userData.hem.toBufferGeometry();
     const modifiers = (mesh.userData.modifiers || []).map(copyModifier);
     if (!modifiers.length) { this.lastDiagnostics.delete(mesh); return null; }
@@ -95,12 +114,41 @@ export class ModifierStack {
       modifiers
     });
     validateModifierBudget(estimate, this.budget);
+    return this.startEvaluation(mesh, base, modifiers, estimate);
+  }
 
+  /** Re-evaluate only the modifier prefix ending at stageIndex and display it temporarily. */
+  async previewStage(mesh, stageIndex) {
+    if (!mesh?.userData?.hem) throw new Error('Select an editable mesh before previewing a modifier stage.');
+    if (this.activeTask) throw new Error('A modifier evaluation is already running. Cancel it before previewing a stage.');
+    const savedModifiers = mesh.userData.modifiers || [];
+    if (!Number.isInteger(stageIndex) || stageIndex < 0 || stageIndex >= savedModifiers.length) {
+      throw new Error('The requested modifier stage no longer exists.');
+    }
+    this.restoreStagePreview();
+    const base = mesh.userData.hem.toBufferGeometry();
+    const modifiers = savedModifiers.slice(0, stageIndex + 1).map(copyModifier);
+    const estimate = estimateModifierWorkingSet({
+      positions: base.positions,
+      indices: base.indices,
+      faces: mesh.userData.hem.faces,
+      modifiers
+    });
+    validateModifierBudget(estimate, this.budget);
+    const modifier = modifiers.at(-1);
+    return this.startEvaluation(mesh, base, modifiers, estimate, {
+      stageIndex,
+      modifierId: modifier?.id || null,
+      modifierType: modifier?.type || 'modifier'
+    });
+  }
+
+  startEvaluation(mesh, base, modifiers, estimate, previewInfo = null) {
     const worker = this.ensureWorker();
     const id = ++this.requestId;
-    return await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const task = {
-        id, mesh, worker, modifiers, estimate, resolve, reject,
+        id, mesh, worker, modifiers, estimate, resolve, reject, previewInfo,
         stageIndex: 0,
         stageStartedAt: null,
         stageInputCounts: null,
@@ -112,8 +160,8 @@ export class ModifierStack {
         }
       };
       this.activeTask = task;
-      this.onStatus?.('Evaluating modifier stack…');
-      this.report({ state: 'running', progress: 0, stageIndex: 0, stageCount: modifiers.length, modifierType: modifiers[0]?.type || 'modifier', estimate, stageDiagnostics: [] });
+      this.onStatus?.(previewInfo ? `Inspecting output after ${previewInfo.modifierType}…` : 'Evaluating modifier stack…');
+      this.report({ state: 'running', progress: 0, stageIndex: 0, stageCount: modifiers.length, modifierType: modifiers[0]?.type || 'modifier', estimate, stageDiagnostics: [], preview: Boolean(previewInfo) });
       this.postStage(task);
     });
   }
@@ -194,6 +242,21 @@ export class ModifierStack {
         geometry?.dispose?.();
         return;
       }
+      if (task.previewInfo) {
+        const originalGeometry = task.mesh.geometry;
+        task.mesh.geometry = geometry;
+        this.stagePreview = {
+          mesh: task.mesh,
+          originalGeometry,
+          previewGeometry: geometry,
+          ...task.previewInfo
+        };
+        this.activeTask = null;
+        this.onStatus?.(`Previewing output after stage ${task.previewInfo.stageIndex + 1} · return to final result when finished`);
+        this.report({ state: 'previewed', progress: 100, estimate: task.estimate, stageDiagnostics: copyModifierStageDiagnostics(task.stageDiagnostics), preview: true });
+        task.resolve(geometry);
+        return;
+      }
       const old = task.mesh.userData.evaluatedGeometry;
       this.lastDiagnostics.set(task.mesh, copyModifierStageDiagnostics(task.stageDiagnostics));
       task.mesh.userData.evaluatedGeometry = geometry;
@@ -234,6 +297,7 @@ export class ModifierStack {
 
   clearEvaluation(mesh) {
     if (!mesh) return;
+    this.restoreStagePreview(mesh);
     this.lastDiagnostics.delete(mesh);
     mesh.userData.evaluatedGeometry?.dispose?.();
     delete mesh.userData.evaluatedGeometry;
@@ -241,6 +305,7 @@ export class ModifierStack {
 
   dispose() {
     this.cancel('Modifier stack disposed.');
+    this.restoreStagePreview();
     this.worker?.terminate?.();
     this.worker = null;
   }

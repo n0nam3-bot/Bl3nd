@@ -1,9 +1,10 @@
 export class CommandBus {
-  constructor({ undoManager, status, onCommand = null }) {
+  constructor({ undoManager, status, onCommand = null, onBeforeCommand = null }) {
     this.handlers = new Map();
     this.undoManager = undoManager;
     this.status = status;
     this.onCommand = onCommand;
+    this.onBeforeCommand = onBeforeCommand;
     this.running = false;
   }
 
@@ -18,6 +19,8 @@ export class CommandBus {
     if (this.running) return false;
     this.running = true;
     try {
+      try { this.onBeforeCommand?.({ name, payload }); }
+      catch (error) { this.status?.(`Command preflight failed · ${error?.message || String(error)}`); throw error; }
       const before = entry.recordUndo ? await payload.document?.serialize?.() : null;
       const result = await entry.handler(payload);
       if (entry.recordUndo && result !== false && before && payload.document) {

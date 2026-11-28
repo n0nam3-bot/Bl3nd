@@ -43,3 +43,27 @@ test('observer errors do not convert a completed command into a failure', async 
   bus.register('mesh.ok', () => true, { recordUndo: false });
   assert.equal(await bus.dispatch('mesh.ok'), true);
 });
+
+test('CommandBus runs the pre-command hook before serialization and handler execution', async () => {
+  const order = [];
+  const document = {
+    async serialize() { order.push('serialize'); return { revision: 0 }; }
+  };
+  const bus = new CommandBus({
+    onBeforeCommand: ({ name, payload }) => order.push(`before:${name}:${payload.flag}`),
+    undoManager: { async record() { order.push('undo'); } },
+    onCommand: () => order.push('after')
+  });
+  bus.register('scene.change', () => { order.push('handler'); return true; });
+  await bus.dispatch('scene.change', { document, flag: 'x' });
+  assert.deepEqual(order, ['before:scene.change:x', 'serialize', 'handler', 'serialize', 'undo', 'after']);
+});
+
+test('CommandBus does not execute a command when its pre-command hook rejects', async () => {
+  let handled = false;
+  const bus = new CommandBus({ onBeforeCommand() { throw new Error('restore failed'); } });
+  bus.register('scene.change', () => { handled = true; }, { recordUndo: false });
+  await assert.rejects(bus.dispatch('scene.change'), /restore failed/);
+  assert.equal(handled, false);
+  assert.equal(bus.running, false);
+});

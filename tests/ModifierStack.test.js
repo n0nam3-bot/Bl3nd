@@ -270,3 +270,117 @@ test('ModifierStack clears derived diagnostics when evaluated geometry is remove
   stack.clearEvaluation(mesh);
   assert.deepEqual(stack.getLastDiagnostics(mesh), []);
 });
+
+test('ModifierStack previews only the selected stage prefix without replacing the accepted stack result', async () => {
+  const { stack, progress, workers } = setup();
+  const mesh = makeMesh([
+    { id: 'mirror-preview', type: 'mirror', enabled: true },
+    { id: 'array-preview', type: 'array', count: 3, enabled: true },
+    { id: 'solidify-preview', type: 'solidify', thickness: 0.2, enabled: true }
+  ]);
+  const acceptedGeometry = { name: 'accepted-final', dispose() { this.disposed = true; } };
+  mesh.geometry = acceptedGeometry;
+  mesh.userData.evaluatedGeometry = acceptedGeometry;
+  stack.lastDiagnostics.set(mesh, [{ modifierId: 'accepted', input: {}, output: { vertices: 4, triangles: 2 }, delta: {} }]);
+  const acceptedDiagnostics = stack.getLastDiagnostics(mesh);
+
+  const pending = stack.previewStage(mesh, 1);
+  assert.equal(stack.busy, true);
+  assert.equal(workers[0].messages.length, 1);
+  assert.equal(workers[0].messages[0].modifier.id, 'mirror-preview');
+  workers[0].emit(stageResult(workers[0].messages[0], {
+    positions: new Float32Array(15), indices: new Uint32Array(9), faces: null
+  }));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(workers[0].messages.length, 2);
+  assert.equal(workers[0].messages[1].modifier.id, 'array-preview');
+  workers[0].emit(stageResult(workers[0].messages[1], {
+    positions: new Float32Array(24), indices: new Uint32Array(18), faces: null
+  }));
+  const previewGeometry = await pending;
+
+  assert.equal(mesh.geometry, previewGeometry);
+  assert.notEqual(mesh.geometry, acceptedGeometry);
+  assert.equal(mesh.userData.evaluatedGeometry, acceptedGeometry, 'final stack geometry reference remains unchanged');
+  assert.deepEqual(stack.getStagePreviewInfo(mesh), {
+    stageIndex: 1, modifierId: 'array-preview', modifierType: 'array'
+  });
+  assert.deepEqual(stack.getLastDiagnostics(mesh), acceptedDiagnostics, 'preview does not replace accepted diagnostics');
+  assert.equal(progress.at(-1).state, 'previewed');
+  assert.equal(stack.busy, false);
+
+  assert.equal(stack.restoreStagePreview(mesh), true);
+  assert.equal(mesh.geometry, acceptedGeometry);
+  assert.equal(previewGeometry.disposed, true);
+  assert.equal(stack.getStagePreviewInfo(mesh), null);
+  assert.equal(stack.isPreviewing, false);
+  assert.equal(stack.restoreStagePreview(mesh), false);
+});
+
+test('ModifierStack switches stage previews by disposing the previous temporary geometry', async () => {
+  const { stack, workers } = setup();
+  const mesh = makeMesh([
+    { id: 'sub-first', type: 'subdivision', level: 1, enabled: true },
+    { id: 'array-second', type: 'array', count: 2, enabled: true }
+  ]);
+  const original = mesh.geometry;
+  const firstPending = stack.previewStage(mesh, 0);
+  workers[0].emit(stageResult(workers[0].messages[0]));
+  const firstPreview = await firstPending;
+  assert.equal(mesh.geometry, firstPreview);
+
+  const secondPending = stack.previewStage(mesh, 1);
+  assert.equal(mesh.geometry, original, 'the first temporary stage is restored before the next prefix starts');
+  assert.equal(firstPreview.disposed, true);
+  workers[0].emit(stageResult(workers[0].messages[1]));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  workers[0].emit(stageResult(workers[0].messages[2]));
+  const secondPreview = await secondPending;
+  assert.equal(mesh.geometry, secondPreview);
+  assert.deepEqual(stack.getStagePreviewInfo(mesh), {
+    stageIndex: 1, modifierId: 'array-second', modifierType: 'array'
+  });
+  stack.restoreStagePreview();
+  assert.equal(mesh.geometry, original);
+  assert.equal(secondPreview.disposed, true);
+});
+
+test('ModifierStack preview failure keeps the complete evaluated geometry visible', async () => {
+  const { stack, workers } = setup();
+  const mesh = makeMesh([{ id: 'sub', type: 'subdivision', level: 1, enabled: true }]);
+  const finalGeometry = { name: 'final', dispose() { this.disposed = true; } };
+  mesh.geometry = finalGeometry;
+  mesh.userData.evaluatedGeometry = finalGeometry;
+  const pending = stack.previewStage(mesh, 0);
+  workers[0].emit({ id: workers[0].messages[0].id, stageIndex: 0, type: 'stage-error', error: 'Preview is unsupported.' });
+  await assert.rejects(pending, /Preview is unsupported/);
+  assert.equal(mesh.geometry, finalGeometry);
+  assert.equal(mesh.userData.evaluatedGeometry, finalGeometry);
+  assert.equal(stack.getStagePreviewInfo(mesh), null);
+  assert.equal(stack.busy, false);
+});
+
+test('A full modifier evaluation exits stage preview before committing the final stack', async () => {
+  const { stack, workers } = setup();
+  const mesh = makeMesh([
+    { id: 'sub', type: 'subdivision', level: 1, enabled: true },
+    { id: 'array', type: 'array', count: 2, enabled: true }
+  ]);
+  const previewPending = stack.previewStage(mesh, 0);
+  workers[0].emit(stageResult(workers[0].messages[0]));
+  const previewGeometry = await previewPending;
+  const fullPending = stack.evaluate(mesh);
+  assert.equal(previewGeometry.disposed, true);
+  assert.equal(stack.getStagePreviewInfo(mesh), null);
+  assert.notEqual(mesh.geometry, previewGeometry);
+  const fullWorker = workers[0];
+  const first = fullWorker.messages.at(-1);
+  fullWorker.emit(stageResult(first));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const second = fullWorker.messages.at(-1);
+  fullWorker.emit(stageResult(second));
+  const finalGeometry = await fullPending;
+  assert.equal(mesh.geometry, finalGeometry);
+  assert.equal(mesh.userData.evaluatedGeometry, finalGeometry);
+  assert.equal(stack.isPreviewing, false);
+});

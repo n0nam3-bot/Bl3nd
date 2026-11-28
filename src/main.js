@@ -155,7 +155,7 @@ function syncModifierBusyControls() {
     control.disabled = busy;
   });
   $$('.modifier-card button').forEach(control => {
-    control.disabled = busy || control.dataset.stackBoundary === 'true';
+    control.disabled = busy || control.dataset.stackBoundary === 'true' || control.dataset.previewActive === 'true';
   });
   $$('.modifier-drag-handle').forEach(handle => {
     handle.classList.toggle('is-disabled', busy);
@@ -283,7 +283,19 @@ const bevelModal = new BevelModal({ document: sceneDocument, undoManager, viewpo
 const faceOperationModal = new FaceOperationModal({ document: sceneDocument, undoManager, viewport, status, onChange: () => { refresh(); ui?.refreshModal(); } });
 sceneAutosave = new SceneAutosave({ onState: updateAutosaveIndicator });
 viewport.onModalPointerStart = event => faceOperationModal.setPointerAnchor({ x: event.clientX, y: event.clientY });
-const commandBus = new CommandBus({ undoManager, status, onCommand: () => scheduleSceneAutosave() });
+const commandBus = new CommandBus({
+  undoManager,
+  status,
+  onBeforeCommand: ({ name }) => {
+    // Keyboard/touch controllers can dispatch directly; restore transient stage
+    // geometry before every scene command, not only commands routed through run().
+    if (!name.startsWith('view.') && modifierStack?.isPreviewing) {
+      modifierStack.restoreStagePreview();
+      refreshModifiers();
+    }
+  },
+  onCommand: () => scheduleSceneAutosave()
+});
 viewport.onTransformGizmoStart = ({ handle, point }) => {
   if (!modalTransform.active) return false;
   if (handle.kind === 'free') return modalTransform.setFreeConstraint(point);
@@ -299,6 +311,14 @@ viewport.onTransformGizmoMove = point => commandBus.dispatch('transform.modal_up
 viewport.onTransformGizmoEnd = () => run('transform.modal_confirm');
 viewport.onTransformGizmoCancel = () => run('transform.modal_cancel');
 const modifierStack = new ModifierStack({ onStatus: status, onProgress: updateModifierProgress, budget: getModifierBudget(capabilities) });
+viewport.onBeforePick = () => {
+  // A preview can change triangle/face indices. Restore the accepted result
+  // before any viewport raycast maps a hit back to the editable source cage.
+  if (modifierStack.isPreviewing) {
+    modifierStack.restoreStagePreview();
+    refreshModifiers();
+  }
+};
 $('#modifier-cancel-btn').addEventListener('click', () => modifierStack.cancel('Cancelled by user. The previous evaluated mesh was kept.'));
 syncModifierBusyControls();
 const modelIO = new ModelIO(sceneDocument, notify);
@@ -308,6 +328,10 @@ async function run(name, payload = {}) {
   if (modifierStack.busy && !name.startsWith('view.')) {
     status('Modifier evaluation is running. Cancel or wait before editing the scene.');
     return false;
+  }
+  if (modifierStack.isPreviewing && !name.startsWith('view.')) {
+    modifierStack.restoreStagePreview();
+    refreshModifiers();
   }
   try { return await commandBus.dispatch(name, { ...payload, document: sceneDocument }); }
   catch (error) {
@@ -1151,7 +1175,8 @@ function refreshModifiers() {
 
   const summary = summarizeModifierStack(modifiers);
   const lastStageDiagnostics = new Map(modifierStack.getLastDiagnostics(mesh).map(item => [item.modifierId, item]));
-  const displayedGeometry = mesh.userData.evaluatedGeometry || mesh.geometry;
+  const stagePreview = modifierStack.getStagePreviewInfo(mesh);
+  const displayedGeometry = stagePreview ? mesh.geometry : (mesh.userData.evaluatedGeometry || mesh.geometry);
   const displayedVertices = displayedGeometry?.getAttribute?.('position')?.count ?? displayedGeometry?.attributes?.position?.count ?? 0;
   const displayedIndices = displayedGeometry?.index?.count ?? displayedGeometry?.index?.array?.length ?? 0;
   const diagnostics = document.createElement('section');
@@ -1168,9 +1193,26 @@ function refreshModifiers() {
   const diagnosticsOutput = document.createElement('div');
   diagnosticsOutput.className = 'modifier-stack-output';
   diagnosticsOutput.textContent = displayedGeometry
-    ? `Displayed mesh · ${displayedVertices.toLocaleString()} vertices · ${Math.floor(displayedIndices / 3).toLocaleString()} triangles`
+    ? `${stagePreview ? 'Temporary stage preview' : 'Displayed mesh'} · ${displayedVertices.toLocaleString()} vertices · ${Math.floor(displayedIndices / 3).toLocaleString()} triangles`
     : 'Displayed mesh statistics unavailable';
   diagnostics.append(diagnosticsHeading, diagnosticsCounts, diagnosticsOrder, diagnosticsOutput);
+  if (stagePreview) {
+    const previewBanner = document.createElement('div');
+    previewBanner.className = 'modifier-stage-preview-banner';
+    const previewLabel = document.createElement('span');
+    const previewName = String(stagePreview.modifierType || 'modifier').replace(/^./, value => value.toUpperCase());
+    previewLabel.textContent = `PREVIEW · output after stage ${stagePreview.stageIndex + 1} (${previewName})`;
+    const restoreButton = document.createElement('button');
+    restoreButton.type = 'button';
+    restoreButton.textContent = 'Return to final result';
+    restoreButton.addEventListener('click', () => {
+      modifierStack.restoreStagePreview(mesh);
+      status('Final modifier stack result restored');
+      refreshModifiers();
+    });
+    previewBanner.append(previewLabel, restoreButton);
+    diagnostics.append(previewBanner);
+  }
   host.append(diagnostics);
   const dragAnnouncer = document.createElement('div');
   dragAnnouncer.className = 'modifier-drag-announcer visually-hidden';
@@ -1271,8 +1313,32 @@ function refreshModifiers() {
       empty.textContent = 'No successful stage result is recorded yet. Details appear after the complete modifier stack finishes.';
       inspectorBody.append(empty);
     }
+    const previewButton = document.createElement('button');
+    previewButton.type = 'button';
+    previewButton.className = 'modifier-stage-preview-button';
+    const isCurrentPreview = stagePreview?.modifierId === mod.id;
+    previewButton.textContent = isCurrentPreview ? 'Currently previewing this stage' : 'Preview output after this stage';
+    previewButton.disabled = isCurrentPreview;
+    previewButton.dataset.previewActive = String(isCurrentPreview);
+    previewButton.setAttribute('aria-label', `Preview output after ${mod.type} stage ${index + 1}`);
+    previewButton.addEventListener('click', async () => {
+      if (modifierStack.busy) return;
+      previewButton.disabled = true;
+      try {
+        await modifierStack.previewStage(mesh, index);
+        status(`Previewing output after ${mod.type} stage ${index + 1}`);
+        refreshModifiers();
+      } catch (error) {
+        notify(error?.message || String(error), 'error');
+        status(`Stage preview failed · ${error?.message || 'unknown error'}`);
+        refreshModifiers();
+      } finally {
+        syncModifierBusyControls();
+      }
+    });
+    inspectorBody.append(previewButton);
     const retentionNote = document.createElement('small');
-    retentionNote.textContent = 'Metadata from the last fully successful stack run. Intermediate geometry buffers are not retained.';
+    retentionNote.textContent = 'Stage previews re-run only the stack prefix and temporarily display one output. Intermediate geometry buffers are discarded when you return to the final result.';
     inspectorBody.append(retentionNote);
     inspector.append(inspectorBody);
     card.append(inspector);
@@ -1802,9 +1868,9 @@ $('#reset-workspace-btn').addEventListener('click',async()=>{
 syncTransformToolButtons();
 $('#object-mode-btn').addEventListener('click',()=>run('mode.set',{mode:'object'}));
 $('#edit-mode-btn').addEventListener('click',()=>run('mode.set',{mode:'edit'}));
-$('#save-btn').addEventListener('click',async()=>{if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Export.');return;}try{await modelIO.exportFile('glb');}catch(e){notify(e.message,'error');}});
-$('#open-btn').addEventListener('click',()=>{if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Import.');return;}$('#file-input').click();});
-$('#file-input').addEventListener('change',async event=>{const file=event.target.files?.[0];if(!file)return;if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Import.');event.target.value='';return;}try{const meshes=await modelIO.importFile(file);const issues=meshes.reduce((sum,mesh)=>sum+(mesh.userData.hem?.validateTopology().issueCount||0),0);if(issues)notify(`Imported mesh validation found ${issues} topology issue(s). Use Validate Mesh for details.`,'error');refresh();viewport.frame(meshes[0]);scheduleSceneAutosave();}catch(e){notify(e.message,'error');}finally{event.target.value='';}});
+$('#save-btn').addEventListener('click',async()=>{if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Export.');return;}if(modifierStack.isPreviewing){modifierStack.restoreStagePreview();refreshModifiers();}try{await modelIO.exportFile('glb');}catch(e){notify(e.message,'error');}});
+$('#open-btn').addEventListener('click',()=>{if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Import.');return;}if(modifierStack.isPreviewing){modifierStack.restoreStagePreview();refreshModifiers();}$('#file-input').click();});
+$('#file-input').addEventListener('change',async event=>{const file=event.target.files?.[0];if(!file)return;if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Import.');event.target.value='';return;}if(modifierStack.isPreviewing){modifierStack.restoreStagePreview();refreshModifiers();}try{const meshes=await modelIO.importFile(file);const issues=meshes.reduce((sum,mesh)=>sum+(mesh.userData.hem?.validateTopology().issueCount||0),0);if(issues)notify(`Imported mesh validation found ${issues} topology issue(s). Use Validate Mesh for details.`,'error');refresh();viewport.frame(meshes[0]);scheduleSceneAutosave();}catch(e){notify(e.message,'error');}finally{event.target.value='';}});
 $('#add-menu-btn').addEventListener('click',()=>ui.togglePie('add'));
 $('#mobile-add').addEventListener('click',()=>ui.togglePie('add'));
 $('#mobile-proportional').addEventListener('click',()=>run('transform.proportional_toggle'));
