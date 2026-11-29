@@ -4,7 +4,7 @@ This is a manual acceptance run for the deployed Bl3nd app. It checks the real b
 
 ## Build under test
 
-Current deployed build under test: v0.1.94 (candidate package; not yet deployed). The owner confirmed Android Subdivision Level 1/2/3 controls work; pressing X dismisses the progress panel, but actual mid-phase worker cancellation/restart is not independently confirmed. The owner reports v0.1.93 Validate Mesh and Safe Repair appear functional on a clean mesh, but no issue fixture was available to verify repair/preservation details. v0.1.94 adds Loop Cut status feedback for extraordinary-pole continuations and regression coverage for closed valence-seven/eight fans plus a four-pole traversal. v0.1.90 Mirror repair and v0.1.91 on-demand modifier-stage preview remain owner-confirmed on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes historical v0.1.78 update-delivery checks and Mirror checks below.
+Current deployed build under test: v0.1.94 is owner-confirmed working on Android. v0.1.95 is the next candidate and adds multiple independent Loop Cut paths in one preview/undo transaction. The owner confirmed Android Subdivision Level 1/2/3 controls work; pressing X dismisses the progress panel, but actual mid-phase worker cancellation/restart is not independently confirmed. The owner reports v0.1.93 Validate Mesh and Safe Repair appear functional on a clean mesh, but no issue fixture was available to verify repair/preservation details. v0.1.94 adds Loop Cut status feedback and automated coverage for closed valence-seven/eight fans plus a four-pole traversal. v0.1.90 Mirror repair and v0.1.91 on-demand modifier-stage preview remain owner-confirmed on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes historical v0.1.78 update-delivery checks and Mirror checks below.
 
 Open the deployed app only after the latest Pages workflow succeeds:
 
@@ -783,3 +783,18 @@ Full Blender keymap parity is not claimed by this build. Android touch acceptanc
 
 ### Desktop — Chrome / Edge
 Repeat the same valence-seven/eight, multi-pole, unsafe-fan, multi-cut, slide, Apply, Cancel and Undo/Redo checks with a mouse. Desktop acceptance remains deferred until a desktop browser is available.
+
+
+## v0.1.95 — Multiple independent Loop Cut paths
+
+### Android — Chrome
+1. Create a 2×2 quad grid or an equivalent two-column quad surface. Enter Edit Mode and Edge Select.
+2. Select one bottom edge in the left column. Enable touch **Add to Selection** and select the bottom edge in the right column. Confirm exactly two seed edges are selected.
+3. Start Loop Cut. Confirm the preview reports **2 loops**. Increase to two cuts and slide the group; both paths must move together while remaining aligned within their own quads.
+4. Apply. Confirm both paths are cut, every new cut edge is selected, the mesh remains manifold/winding-valid, and one Undo removes both paths while Redo restores both.
+5. Select two seed edges on the same path. Loop Cut should deduplicate them and report one loop, not perform the same cut twice.
+6. Select two edges whose paths cross in one quad. Loop Cut must reject without changing positions, faces or selection. Escape from a valid multi-loop preview must restore the exact original scene and create no undo entry.
+7. Confirm one seed edge still behaves exactly as before. Desktop Chrome/Edge acceptance remains deferred.
+
+### Desktop — Chrome / Edge
+Repeat the same checks using Shift-click to add the second seed edge. Confirm one operation applies/undoes every independent loop together, and intersecting selections reject non-destructively.

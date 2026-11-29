@@ -3572,8 +3572,8 @@ export class HalfEdgeMesh {
    * faces are checked before any vertex or face data is changed.
    */
   cutEdgeLoop({ offset = 0.5, cuts = 1, offsets = null } = {}) {
-    if (this.selectionMode !== 'edge' || this.edgeSelection.size !== 1) {
-      return { changed: false, reason: 'Select exactly one seed edge in Edge Select mode.' };
+    if (this.selectionMode !== 'edge' || this.edgeSelection.size < 1 || this.edgeSelection.size > 8) {
+      return { changed: false, reason: 'Select between one and eight seed edges in Edge Select mode.' };
     }
     if (!Number.isInteger(cuts) || cuts < 1 || cuts > 8) {
       return { changed: false, reason: 'Loop Cut supports between 1 and 8 cuts per operation.' };
@@ -3588,10 +3588,49 @@ export class HalfEdgeMesh {
       return { changed: false, reason: 'Loop Cut positions are too close together to create stable topology.' };
     }
 
-    const traversal = this.collectEdgeLoopForCut([...this.edgeSelection]);
-    if (!traversal.valid) return { changed: false, reason: traversal.reason };
-    const loopEdgeIds = traversal.edgeIds;
+    // Trace each selected seed independently. Selecting two edges on the same
+    // loop is harmless (the canonical path is deduplicated), while distinct
+    // paths must not share edges or source quads. This lets several separated
+    // cuts commit atomically without allowing crossing/overlapping plans.
+    const loopGroups = [];
+    const loopSignatures = new Set();
+    for (const seedEdgeId of this.edgeSelection) {
+      const path = this.collectEdgeLoopForCut([seedEdgeId]);
+      if (!path.valid) return { changed: false, reason: path.reason };
+      const edgeIds = [...path.edgeIds];
+      const signature = [...edgeIds].sort((a, b) => a - b).join(',');
+      if (loopSignatures.has(signature)) continue;
+
+      const faceIds = new Set();
+      for (const edgeId of edgeIds) {
+        for (const halfEdge of this.edges[edgeId]?.halfEdges || []) {
+          const faceId = halfEdge.face?.id;
+          if (Number.isInteger(faceId)) faceIds.add(faceId);
+        }
+      }
+      const edgeSet = new Set(edgeIds);
+      for (const existing of loopGroups) {
+        if (edgeIds.some(edgeId => existing.edgeSet.has(edgeId))) {
+          return { changed: false, reason: 'Selected Loop Cut paths overlap; use one seed for each separate loop.' };
+        }
+        if ([...faceIds].some(faceId => existing.faceIds.has(faceId))) {
+          return { changed: false, reason: 'Selected Loop Cut paths intersect in a source face; no topology was changed.' };
+        }
+      }
+      loopSignatures.add(signature);
+      loopGroups.push({
+        seedEdgeId,
+        edgeIds,
+        edgeSet,
+        faceIds,
+        extraordinaryPoleIds: path.extraordinaryPoleIds
+      });
+    }
+    if (!loopGroups.length) return { changed: false, reason: 'No supported quad loop was found from the selected edges.' };
+    const loopEdgeIds = [...new Set(loopGroups.flatMap(group => group.edgeIds))];
     const loopEdgeSet = new Set(loopEdgeIds);
+    const extraordinaryPoleIds = [...new Set(loopGroups.flatMap(group => group.extraordinaryPoleIds))];
+    const traversal = { extraordinaryPoleIds };
     const edgeFaces = new Map();
     for (const edgeId of loopEdgeIds) {
       const edge = this.edges[edgeId];
@@ -3663,24 +3702,38 @@ export class HalfEdgeMesh {
       parameterAdjacency.get(plan.edgeABId)?.push([plan.edgeCDId, plan.sameEdgeOrientation]);
       parameterAdjacency.get(plan.edgeCDId)?.push([plan.edgeABId, plan.sameEdgeOrientation]);
     }
-    const seedEdgeId = this.edgeSelection.values().next().value;
-    const edgeParameters = new Map([[seedEdgeId, [...requestedOffsets]]]);
-    const parameterQueue = [seedEdgeId];
-    for (let cursor = 0; cursor < parameterQueue.length; cursor++) {
-      const edgeId = parameterQueue[cursor];
-      const parameters = edgeParameters.get(edgeId);
-      for (const [nextEdgeId, sameEdgeOrientation] of parameterAdjacency.get(edgeId) || []) {
-        const nextParameters = (sameEdgeOrientation ? parameters.map(value => 1 - value) : [...parameters]).sort((a, b) => a - b);
-        if (!edgeParameters.has(nextEdgeId)) {
-          edgeParameters.set(nextEdgeId, nextParameters);
-          parameterQueue.push(nextEdgeId);
-        } else if (edgeParameters.get(nextEdgeId).some((value, index) => Math.abs(value - nextParameters[index]) > 1e-8)) {
-          return { changed: false, reason: 'The loop returns with inconsistent cut offsets; no topology was changed.' };
+    const edgeParameters = new Map();
+    for (const group of loopGroups) {
+      // Each independent path has its own orientation anchor. Reusing the
+      // first selected seed for every loop would reverse or mis-map offsets on
+      // other paths, especially when their canonical edge directions differ.
+      const groupParameters = new Map([[group.seedEdgeId, [...requestedOffsets]]]);
+      const parameterQueue = [group.seedEdgeId];
+      for (let cursor = 0; cursor < parameterQueue.length; cursor++) {
+        const edgeId = parameterQueue[cursor];
+        const parameters = groupParameters.get(edgeId);
+        for (const [nextEdgeId, sameEdgeOrientation] of parameterAdjacency.get(edgeId) || []) {
+          const nextParameters = (sameEdgeOrientation ? parameters.map(value => 1 - value) : [...parameters]).sort((a, b) => a - b);
+          if (!groupParameters.has(nextEdgeId)) {
+            groupParameters.set(nextEdgeId, nextParameters);
+            parameterQueue.push(nextEdgeId);
+          } else if (groupParameters.get(nextEdgeId).some((value, index) => Math.abs(value - nextParameters[index]) > 1e-8)) {
+            return { changed: false, reason: 'A Loop Cut path returns with inconsistent cut offsets; no topology was changed.' };
+          }
         }
+      }
+      if (groupParameters.size !== group.edgeIds.length) {
+        return { changed: false, reason: 'The cut offsets could not be propagated across one complete Loop Cut path.' };
+      }
+      for (const [edgeId, parameters] of groupParameters) {
+        if (edgeParameters.has(edgeId)) {
+          return { changed: false, reason: 'The selected Loop Cut paths share an edge; no topology was changed.' };
+        }
+        edgeParameters.set(edgeId, parameters);
       }
     }
     if (edgeParameters.size !== loopEdgeSet.size) {
-      return { changed: false, reason: 'The cut offsets could not be propagated across the complete loop.' };
+      return { changed: false, reason: 'The cut offsets could not be propagated across every selected loop.' };
     }
 
     const nextPositions = this.positions.map(position => [...position]);
@@ -3741,6 +3794,7 @@ export class HalfEdgeMesh {
       createdFaces: splitPlans.length * (cuts + 1),
       createdCutEdges: cutPairs.length,
       selectedCutEdges: this.edgeSelection.size,
+      loopCount: loopGroups.length,
       extraordinaryPoleContinuations: traversal.extraordinaryPoleIds.length
     };
   }

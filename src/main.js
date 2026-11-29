@@ -938,7 +938,8 @@ function registerCommands() {
     document.body.classList.remove('loop-cut-modal-active');
     if (result) {
       await reapplyActiveModifiers();
-      notify(`Loop Cut applied · ${result.cuts} cut(s) · ${result.insertedVertices} vertices · ${result.splitFaces} quads · slide ${result.offset.toFixed(2)}.`, 'success');
+      const loopSummary = Number(result.loopCount) > 1 ? ` · ${result.loopCount} loops` : '';
+      notify(`Loop Cut applied${loopSummary} · ${result.cuts} cut(s) per loop · ${result.insertedVertices} vertices · ${result.splitFaces} quads · slide ${result.offset.toFixed(2)}.`, 'success');
     }
     refresh(); ui.refreshModal();
     return Boolean(result);
@@ -1783,7 +1784,7 @@ ui = {
     if(loopCutModal.active){
       negativeKey.hidden=true;
       readout.hidden=false;
-      readout.textContent=`LOOP CUT · ${loopCutModal.cuts} cut(s) · Offset ${loopCutModal.offset.toFixed(2)} · Wheel / +/- count · Enter apply / Esc cancel`;
+      readout.textContent=`LOOP CUT${loopCutModal.loopSummary()} · ${loopCutModal.cuts} cut(s) · Offset ${loopCutModal.offset.toFixed(2)} · Wheel / +/- count · Enter apply / Esc cancel`;
       pad.hidden=!capabilities.tier.includes('Mobile');
       pad.classList.remove('bevel-mode');
       pad.classList.add('loop-cut-mode');

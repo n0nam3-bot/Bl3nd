@@ -94,12 +94,12 @@ test('Loop Cut modal confirm stores one undo transaction at the selected offset'
   assert.equal(session.commits[0].after.faces.length, 2);
 });
 
-test('Loop Cut modal refuses to start without exactly one selected edge', async () => {
+test('Loop Cut modal refuses to start without a selected edge', async () => {
   const session = makeSession();
   session.mesh.userData.hem.edgeSelection.clear();
   const modal = new LoopCutModal(session);
   assert.equal(await modal.begin(), false);
-  assert.match(modal.lastError, /exactly one/i);
+  assert.match(modal.lastError, /between one and eight/i);
   assert.equal(session.mesh.userData.hem.faces.length, 1);
 });
 
@@ -169,4 +169,30 @@ test('Loop Cut modal reports extraordinary pole continuations during preview and
   const result = await modal.confirm();
   assert.equal(result.extraordinaryPoleContinuations, 2);
   assert.match(messages.at(-1), /Loop Cut applied.*2 extraordinary pole continuations/);
+});
+
+
+test('Loop Cut modal previews multiple independent loops and reports the committed loop count', async () => {
+  const session = makeSession();
+  const positions = [[0,0,0],[1,0,0],[2,0,0],[0,1,0],[1,1,0],[2,1,0],[0,2,0],[1,2,0],[2,2,0]];
+  const faces = [[0,1,4,3],[1,2,5,4],[3,4,7,6],[4,5,8,7]];
+  const hem = new HalfEdgeMesh(positions, faces);
+  hem.setSelectionMode('edge');
+  const key = (a,b) => a < b ? `${a}:${b}` : `${b}:${a}`;
+  const edgeByKey = new Map(hem.edges.map(edge => [key(...edge.vertices), edge.id]));
+  hem.edgeSelection = new Set([edgeByKey.get('0:1'), edgeByKey.get('1:2')]);
+  session.mesh.userData.hem = hem;
+  const messages = [];
+  const modal = new LoopCutModal({ ...session, status: message => messages.push(message) });
+
+  assert.equal(await modal.begin(), true, modal.lastError);
+  assert.equal(modal.lastResult.loopCount, 2);
+  assert.match(messages.at(-1), /2 loops/);
+  assert.equal(modal.setCutCount(2), true);
+  assert.equal(modal.lastResult.splitFaces, 4);
+  const result = await modal.confirm();
+  assert.equal(result.loopCount, 2);
+  assert.equal(result.cuts, 2);
+  assert.match(messages.at(-1), /Loop Cut applied.*2 loops/);
+  assert.equal(session.commits.length, 1);
 });

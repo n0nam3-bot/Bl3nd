@@ -411,6 +411,63 @@ test('Multiple Loop Cuts reject excessive counts and too-close parameters transa
   assert.equal(JSON.stringify({ positions: hem.positions, faces: hem.faces }), before);
 });
 
+
+test('Loop Cut applies multiple independent seed loops in one atomic multi-cut operation', () => {
+  const { hem, id } = makeGrid(2, 2);
+  hem.setSelectionMode('edge');
+  const edgeByKey = new Map(hem.edges.map(edge => [keyFor(...edge.vertices), edge.id]));
+  const firstSeed = edgeByKey.get(keyFor(id(0,0), id(1,0)));
+  const secondSeed = edgeByKey.get(keyFor(id(1,0), id(2,0)));
+  assert.notEqual(firstSeed, undefined);
+  assert.notEqual(secondSeed, undefined);
+  hem.edgeSelection = new Set([firstSeed, secondSeed]);
+
+  const result = hem.cutEdgeLoop({ cuts: 2, offset: 0.6 });
+  assert.equal(result.changed, true, result.reason);
+  assert.equal(result.loopCount, 2);
+  assert.equal(result.cuts, 2);
+  assert.equal(result.splitFaces, 4);
+  assert.equal(result.insertedVertices, 12);
+  assert.equal(result.createdCutEdges, 8);
+  assert.equal(result.selectedCutEdges, 8);
+  assert.equal(hem.faces.length, 12);
+  assert.equal(hem.edgeSelection.size, 8);
+  const report = hem.validateTopology();
+  assert.equal(report.valid, true);
+  assert.equal(report.counts.nonManifoldEdges, 0);
+  assert.equal(report.counts.inconsistentWinding, 0);
+});
+
+test('Loop Cut deduplicates multiple selected seeds that trace the same path', () => {
+  const { hem, id } = makeGrid(1, 2);
+  hem.setSelectionMode('edge');
+  const edgeByKey = new Map(hem.edges.map(edge => [keyFor(...edge.vertices), edge.id]));
+  hem.edgeSelection = new Set([
+    edgeByKey.get(keyFor(id(0,0), id(1,0))),
+    edgeByKey.get(keyFor(id(0,1), id(1,1)))
+  ]);
+  const result = hem.cutEdgeLoop();
+  assert.equal(result.changed, true, result.reason);
+  assert.equal(result.loopCount, 1);
+  assert.equal(result.splitFaces, 2);
+  assert.equal(hem.validateTopology().valid, true);
+});
+
+test('Loop Cut rejects selected paths that intersect within one source face transactionally', () => {
+  const { hem, id } = makeGrid(1, 1);
+  hem.setSelectionMode('edge');
+  const edgeByKey = new Map(hem.edges.map(edge => [keyFor(...edge.vertices), edge.id]));
+  hem.edgeSelection = new Set([
+    edgeByKey.get(keyFor(id(0,0), id(1,0))),
+    edgeByKey.get(keyFor(id(1,0), id(1,1)))
+  ]);
+  const before = JSON.stringify({ positions: hem.positions, faces: hem.faces, selection: [...hem.edgeSelection] });
+  const result = hem.cutEdgeLoop();
+  assert.equal(result.changed, false);
+  assert.match(result.reason, /intersect|share a quad/i);
+  assert.equal(JSON.stringify({ positions: hem.positions, faces: hem.faces, selection: [...hem.edgeSelection] }), before);
+});
+
 function makeExtraordinaryFan(angles, triangleFaceIndex = -1) {
   const positions = [[0,0,0]], ring = [];
   for (const angle of angles) {

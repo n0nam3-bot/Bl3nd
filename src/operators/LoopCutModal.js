@@ -29,8 +29,8 @@ export class LoopCutModal {
     const mesh = this.document.activeObject;
     const source = mesh?.userData?.hem;
     if (!source) { this.lastError = 'Select a mesh before using Loop Cut.'; return false; }
-    if (this.document.selectionMode !== 'edge' || source.selectionMode !== 'edge' || source.edgeSelection.size !== 1) {
-      this.lastError = 'Switch to Edge Select and select exactly one seed edge.';
+    if (this.document.selectionMode !== 'edge' || source.selectionMode !== 'edge' || source.edgeSelection.size < 1 || source.edgeSelection.size > 8) {
+      this.lastError = 'Switch to Edge Select and select between one and eight seed edges.';
       return false;
     }
 
@@ -60,9 +60,14 @@ export class LoopCutModal {
     this.lastResult = preview.result;
     this.applyPreview(preview.hem);
     this.active = true;
-    this.status?.(`LOOP CUT · ${this.cuts} cut(s)${this.poleSummary()} · wheel or +/- changes count · drag horizontally to slide · Enter apply · Esc cancel`);
+    this.status?.(`LOOP CUT${this.loopSummary()} · ${this.cuts} cut(s)${this.poleSummary()} · wheel or +/- changes count · drag horizontally to slide · Enter apply · Esc cancel`);
     this.onChange?.();
     return true;
+  }
+
+  loopSummary(result = this.lastResult) {
+    const count = Math.max(1, Number(result?.loopCount) || 1);
+    return count > 1 ? ` · ${count} loops` : '';
   }
 
   poleSummary(result = this.lastResult) {
@@ -110,7 +115,7 @@ export class LoopCutModal {
     this.lastResult = preview.result;
     this.lastError = '';
     this.applyPreview(preview.hem);
-    this.status?.(`Loop Cut · ${this.cuts} cut(s)${this.poleSummary()} · slide ${this.offset.toFixed(2)} · Enter apply / Esc cancel`);
+    this.status?.(`Loop Cut${this.loopSummary()} · ${this.cuts} cut(s)${this.poleSummary()} · slide ${this.offset.toFixed(2)} · Enter apply / Esc cancel`);
     this.onChange?.();
     return true;
   }
@@ -133,7 +138,7 @@ export class LoopCutModal {
     this.lastResult = preview.result;
     this.lastError = '';
     this.applyPreview(preview.hem);
-    this.status?.(`Loop Cut · ${this.cuts} cut(s)${this.poleSummary()} · drag to slide · Enter apply / Esc cancel`);
+    this.status?.(`Loop Cut${this.loopSummary()} · ${this.cuts} cut(s)${this.poleSummary()} · drag to slide · Enter apply / Esc cancel`);
     this.onChange?.();
     return true;
   }
@@ -178,9 +183,10 @@ export class LoopCutModal {
     const after = await this.document.serialize();
     await this.undoManager?.record('Loop Cut', this.before, after);
     const result = this.lastResult ? { ...this.lastResult, offset: this.offset, cuts: this.cuts } : null;
+    const loopSummary = this.loopSummary(result);
     const poleSummary = this.poleSummary(result);
     this.clear();
-    this.status?.(`Loop Cut applied${poleSummary}`);
+    this.status?.(`Loop Cut applied${loopSummary}${poleSummary}`);
     this.onChange?.();
     return result;
   }
