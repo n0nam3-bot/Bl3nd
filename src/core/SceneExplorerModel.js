@@ -1,57 +1,165 @@
-/** Build a renderer-independent, searchable scene/object/face tree for the UI. */
+const ELEMENT_QUERY_ALIASES = [
+  ['vertex', 'vertices', 'vert', 'verts', 'v'],
+  ['edge', 'edges', 'e'],
+  ['face', 'faces', 'f']
+];
+const MAX_ELEMENT_ROWS = 250;
+
+function parseElementQuery(search) {
+  const clean = String(search || '').trim().toLocaleLowerCase();
+  const typed = clean.match(/^(vertex|vertices|vert|verts|v|edge|edges|e|face|faces|f)\s*#?\s*0*(\d+)$/);
+  if (typed) {
+    const type = ELEMENT_QUERY_ALIASES.find(aliases => aliases.includes(typed[1]))?.[0];
+    return type ? { type, id: Number(typed[2]) - 1 } : null;
+  }
+  // Preserve the original numeric-search behavior: a bare number finds a Face.
+  const numericFace = clean.match(/^#?0*(\d+)$/);
+  return numericFace ? { type: 'face', id: Number(numericFace[1]) - 1 } : null;
+}
+
+function elementMatches({ search, typedQuery, type, id, name, extra = '' }) {
+  if (!search) return true;
+  if (typedQuery) return typedQuery.type === type && typedQuery.id === id;
+  return `${name} ${extra}`.toLocaleLowerCase().includes(search);
+}
+
+function collectMatches(items, { type, search, objectMatches, typedQuery, shouldScan, describe }) {
+  if (!shouldScan) return { items: [], total: 0 };
+  if (!search || objectMatches) {
+    return { items: items.slice(0, MAX_ELEMENT_ROWS).map(describe), total: items.length };
+  }
+  if (typedQuery) {
+    if (typedQuery.type !== type || typedQuery.id < 0 || typedQuery.id >= items.length) return { items: [], total: 0 };
+    const item = describe(items[typedQuery.id], typedQuery.id);
+    return { items: item ? [item] : [], total: item ? 1 : 0 };
+  }
+
+  const matches = [];
+  let total = 0;
+  for (let id = 0; id < items.length; id++) {
+    const item = describe(items[id], id);
+    if (!elementMatches({ search, typedQuery, type, id, name: item.name, extra: item.searchText || item.detail || '' })) continue;
+    total++;
+    if (matches.length < MAX_ELEMENT_ROWS) matches.push(item);
+  }
+  return { items: matches, total };
+}
+
+/** Build a renderer-independent, searchable scene/object/vertex/edge/face tree. */
 export function buildSceneExplorerRows({
   objects = [],
   activeObject = null,
   selectedObjects = [],
   mode = 'object',
   expandedObjects = new Set(),
+  expandedVertices = new Set(),
+  expandedEdges = new Set(),
   expandedFaces = new Set(),
   query = ''
 } = {}) {
   const selected = selectedObjects instanceof Set ? selectedObjects : new Set(selectedObjects || []);
   const search = String(query || '').trim().toLocaleLowerCase();
+  const typedQuery = parseElementQuery(search);
   const rows = [];
 
   objects.forEach((object, objectIndex) => {
     const name = String(object?.name || `Mesh ${objectIndex + 1}`);
     const hem = object?.userData?.hem;
+    const positions = Array.isArray(hem?.positions) ? hem.positions : [];
+    const vertices = Array.isArray(hem?.vertices) ? hem.vertices : positions;
+    const edges = Array.isArray(hem?.edges) ? hem.edges : [];
     const faces = Array.isArray(hem?.faces) ? hem.faces : [];
     const objectMatches = !search || name.toLocaleLowerCase().includes(search);
-    const faceNumberMatch = search.match(/^(?:face\s*#?\s*)?0*(\d+)$/);
-    const exactFaceNumber = faceNumberMatch ? Number(faceNumberMatch[1]) : null;
-    const matchingFaces = faces.map((face, faceId) => ({ face, faceId }))
-      .filter(({ face, faceId }) => objectMatches || !search || (Number.isSafeInteger(exactFaceNumber) && exactFaceNumber > 0
-        ? faceId + 1 === exactFaceNumber
-        : `face ${faceId + 1}`.includes(search) ||
-          `face ${String(faceId + 1).padStart(3, '0')}`.includes(search) ||
-          `${face.length} vert`.includes(search)));
-    if (search && !objectMatches && !matchingFaces.length) return;
+    const isActiveEditObject = object === activeObject && mode === 'edit';
 
-    const faceSearch = search && !objectMatches && matchingFaces.length > 0;
-    const expanded = expandedObjects.has(object) || faceSearch;
+    const groups = [
+      {
+        kind: 'vertices', singular: 'vertex', count: vertices.length, set: expandedVertices,
+        selection: hem?.vertexSelection, items: vertices,
+        describe: (vertex, vertexId) => {
+          const position = positions[vertexId];
+          const coordinates = Array.isArray(position) ? position.slice(0, 3).map(value => Number(value).toFixed(2)).join(', ') : '';
+          return { kind: 'vertex', vertexId, name: `Vertex ${String(vertexId + 1).padStart(3, '0')}`, detail: coordinates };
+        }
+      },
+      {
+        kind: 'edges', singular: 'edge', count: edges.length, set: expandedEdges,
+        selection: hem?.edgeSelection, items: edges,
+        describe: (edge, edgeId) => {
+          const endpoints = Array.isArray(edge?.vertices) ? edge.vertices : [];
+          const endpointLabel = endpoints.length >= 2
+            ? `V${String(Number(endpoints[0]) + 1).padStart(3, '0')}–V${String(Number(endpoints[1]) + 1).padStart(3, '0')}`
+            : 'Endpoints unavailable';
+          return {
+            kind: 'edge', edgeId,
+            name: `Edge ${String(edgeId + 1).padStart(3, '0')}`,
+            detail: endpointLabel,
+            searchText: endpoints.map(id => `vertex ${Number(id) + 1}`).join(' ')
+          };
+        }
+      },
+      {
+        kind: 'faces', singular: 'face', count: faces.length, set: expandedFaces,
+        selection: hem?.faceSelection, items: faces,
+        describe: (face, faceId) => ({
+          kind: 'face', faceId,
+          name: `Face ${String(faceId + 1).padStart(3, '0')}`,
+          detail: `${face?.length || 0}V`,
+          vertexCount: face?.length || 0
+        })
+      }
+    ];
+
+    const results = groups.map(group => {
+      const typedSearchTargetsGroup = Boolean(typedQuery && typedQuery.type === group.singular);
+      const shouldScan = !search
+        ? group.set.has(object)
+        : objectMatches
+          ? group.set.has(object) || typedSearchTargetsGroup
+          : Boolean(typedSearchTargetsGroup || !typedQuery);
+      return {
+        ...group,
+        result: collectMatches(group.items, {
+          type: group.singular, search, objectMatches, typedQuery, shouldScan,
+          describe: group.describe
+        })
+      };
+    });
+    const hasElementMatches = results.some(group => group.result.total > 0);
+    if (search && !objectMatches && !hasElementMatches) return;
+
+    const elementSearch = Boolean(search && !objectMatches && hasElementMatches);
     rows.push({
-      kind: 'object', object, objectIndex, name, faceCount: faces.length,
-      active: object === activeObject, selected: selected.has(object), expanded
+      kind: 'object', object, objectIndex, name,
+      vertexCount: vertices.length, edgeCount: edges.length, faceCount: faces.length,
+      active: object === activeObject, selected: selected.has(object), expanded: expandedObjects.has(object) || elementSearch
     });
 
-    if (!expanded) return;
-    const facesExpanded = expandedFaces.has(object) || faceSearch;
-    rows.push({
-      kind: 'faces', object, objectIndex, count: faces.length,
-      selectedCount: object === activeObject ? (hem?.faceSelection?.size || 0) : 0,
-      expanded: Boolean(facesExpanded),
-      selectable: true
-    });
+    if (!expandedObjects.has(object) && !elementSearch) return;
 
-    if (!facesExpanded) return;
-    for (const { face, faceId } of matchingFaces) {
+    for (const group of results) {
+      const expanded = group.set.has(object) || (elementSearch && group.result.total > 0);
       rows.push({
-        kind: 'face', object, objectIndex, faceId,
-        name: `Face ${String(faceId + 1).padStart(3, '0')}`,
-        vertexCount: face.length,
-        selected: object === activeObject && Boolean(hem?.faceSelection?.has(faceId)),
-        active: object === activeObject && Boolean(hem?.faceSelection?.has(faceId))
+        kind: group.kind, object, objectIndex, count: group.count,
+        selectedCount: isActiveEditObject ? (group.selection?.size || 0) : 0,
+        expanded, icon: group.kind === 'vertices' ? '•' : group.kind === 'edges' ? '━' : '◫'
       });
+      if (!expanded) continue;
+
+      for (const item of group.result.items) {
+        rows.push({
+          ...item,
+          object, objectIndex,
+          selected: isActiveEditObject && Boolean(group.selection?.has(item.vertexId ?? item.edgeId ?? item.faceId)),
+          active: group.kind === 'faces' && isActiveEditObject && Boolean(group.selection?.has(item.faceId))
+        });
+      }
+      if (group.result.total > group.result.items.length) {
+        rows.push({
+          kind: 'limit', object, objectIndex, elementType: group.singular,
+          shown: group.result.items.length, total: group.result.total
+        });
+      }
     }
   });
 

@@ -28,6 +28,7 @@ import { TouchController } from './input/TouchController.js';
 import { SelectionGestureController } from './input/SelectionGestureController.js';
 import { RadialPieMenu } from './ui/RadialPieMenu.js';
 import { SceneExplorer } from './ui/SceneExplorer.js';
+import { selectSceneExplorerElement } from './core/SceneExplorerSelection.js';
 import { buildTopologyDiagnostics } from './core/TopologyDiagnostics.js';
 
 const $ = selector => document.querySelector(selector);
@@ -535,22 +536,19 @@ function registerCommands() {
     refresh();
     return true;
   }, { recordUndo: false });
-  commandBus.register('explorer.select_face', ({ object, faceId, additive = false }) => {
-    if (!sceneDocument.objects.includes(object) || !Number.isInteger(faceId) || !object.userData?.hem?.faces?.[faceId]) return false;
-    const wasEditingObject = sceneDocument.mode === 'edit' && sceneDocument.activeObject === object;
-    if (!wasEditingObject) {
-      if (sceneDocument.mode === 'edit') sceneDocument.setMode('object');
-      sceneDocument.setActive(object);
-      sceneDocument.setMode('edit');
-    }
-    const hem = object.userData.hem;
-    sceneDocument.selectionMode = 'face';
-    hem.setSelectionMode('face');
-    if (!wasEditingObject) hem.clearSelection();
-    hem.selectFace(faceId, wasEditingObject && additive);
-    refresh();
-    return true;
-  }, { recordUndo: false });
+  const registerExplorerElementSelection = (elementMode, idKey) => {
+    commandBus.register(`explorer.select_${elementMode}`, ({ object, elementId, additive = false, ...payload }) => {
+      const id = Number.isInteger(elementId) ? elementId : payload[idKey];
+      const selected = selectSceneExplorerElement(sceneDocument, {
+        object, elementMode, elementId: id, additive
+      });
+      if (selected) refresh();
+      return selected;
+    }, { recordUndo: false });
+  };
+  registerExplorerElementSelection('vertex', 'vertexId');
+  registerExplorerElementSelection('edge', 'edgeId');
+  registerExplorerElementSelection('face', 'faceId');
   commandBus.register('mesh.select_from_hit', ({ mesh, faceId, event = null }) => {
     if (!mesh?.userData?.hem || faceId < 0) return false;
     if (sceneDocument.activeObject !== mesh) sceneDocument.setActive(mesh);

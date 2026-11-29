@@ -3,67 +3,153 @@ import assert from 'node:assert/strict';
 import { buildSceneExplorerRows, summarizeSceneExplorer } from '../src/core/SceneExplorerModel.js';
 
 function mesh(name, faces) {
-  return { name, userData: { hem: { faces, faceSelection: new Set() } } };
+  const maxVertex = Math.max(-1, ...faces.flat());
+  const positions = Array.from({ length: maxVertex + 1 }, (_, id) => [id, id * 0.5, -id]);
+  const edgeIds = new Map();
+  const edges = [];
+  for (const face of faces) {
+    for (let index = 0; index < face.length; index++) {
+      const a = face[index], b = face[(index + 1) % face.length];
+      const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+      if (!edgeIds.has(key)) {
+        edgeIds.set(key, edges.length);
+        edges.push({ id: edges.length, vertices: [a, b] });
+      }
+    }
+  }
+  return {
+    name,
+    userData: { hem: {
+      positions,
+      vertices: positions.map((_, id) => ({ id })),
+      edges,
+      faces,
+      vertexSelection: new Set(),
+      edgeSelection: new Set(),
+      faceSelection: new Set()
+    } }
+  };
 }
 
-const cube = mesh('Cube', [[0,1,2,3],[4,5,6,7],[0,1,5,4],[2,3,7,6],[0,3,7,4],[1,2,6,5]]);
+function makeCube() {
+  return mesh('Cube', [
+    [0,3,2,1],[4,5,6,7],[0,1,5,4],
+    [1,2,6,5],[2,3,7,6],[3,0,4,7]
+  ]);
+}
+
+const cube = makeCube();
 const sphere = mesh('Sphere', Array.from({ length: 12 }, () => [0,1,2]));
 
 test('scene explorer lists object rows in scene order and reports selection counts', () => {
   const rows = buildSceneExplorerRows({ objects: [cube, sphere], selectedObjects: new Set([sphere]), activeObject: sphere });
   assert.deepEqual(rows.map(row => row.kind), ['object', 'object']);
   assert.equal(rows[0].name, 'Cube');
+  assert.equal(rows[0].vertexCount, 8);
+  assert.equal(rows[0].edgeCount, 12);
+  assert.equal(rows[0].faceCount, 6);
   assert.equal(rows[1].selected, true);
   assert.deepEqual(summarizeSceneExplorer({ objects: [cube, sphere], selectedObjects: new Set([sphere]) }), { objectCount: 2, selectedCount: 1 });
 });
 
-test('expanded object exposes a face group and expanded face list', () => {
+test('expanded object exposes separate Vertex, Edge and Face groups and rows', () => {
+  const object = makeCube();
   const rows = buildSceneExplorerRows({
-    objects: [cube], activeObject: cube, selectedObjects: new Set([cube]),
-    expandedObjects: new Set([cube]), expandedFaces: new Set([cube])
+    objects: [object], activeObject: object, selectedObjects: new Set([object]),
+    mode: 'edit', expandedObjects: new Set([object]),
+    expandedVertices: new Set([object]), expandedEdges: new Set([object]), expandedFaces: new Set([object])
   });
-  assert.deepEqual(rows.map(row => row.kind), ['object', 'faces', 'face', 'face', 'face', 'face', 'face', 'face']);
-  assert.equal(rows[1].count, 6);
-  assert.equal(rows[2].name, 'Face 001');
-  assert.equal(rows[2].vertexCount, 4);
+  assert.equal(rows[0].kind, 'object');
+  assert.deepEqual(rows.filter(row => ['vertices', 'edges', 'faces'].includes(row.kind)).map(row => row.kind), ['vertices', 'edges', 'faces']);
+  assert.equal(rows.filter(row => row.kind === 'vertex').length, 8);
+  assert.equal(rows.filter(row => row.kind === 'edge').length, 12);
+  assert.equal(rows.filter(row => row.kind === 'face').length, 6);
+  assert.equal(rows.find(row => row.kind === 'vertex').name, 'Vertex 001');
+  assert.equal(rows.find(row => row.kind === 'vertex').detail, '0.00, 0.00, 0.00');
+  assert.match(rows.find(row => row.kind === 'edge').detail, /^V\d{3}–V\d{3}$/);
+  assert.equal(rows.find(row => row.kind === 'face').detail, '4V');
 });
 
-test('search matches an object name without requiring expanded face groups', () => {
-  const rows = buildSceneExplorerRows({ objects: [cube, sphere], query: 'sph' });
-  assert.deepEqual(rows.map(row => row.name), ['Sphere']);
-  assert.equal(rows[0].kind, 'object');
+test('search matches an object name without requiring expanded element groups', () => {
+  const object = makeCube();
+  const rows = buildSceneExplorerRows({ objects: [object, sphere], query: 'cube', expandedObjects: new Set([object]) });
+  assert.deepEqual(rows.map(row => row.kind), ['object', 'vertices', 'edges', 'faces']);
+});
+
+test('typed vertex search opens only Vertices and finds an exact numbered row', () => {
+  const object = makeCube();
+  const rows = buildSceneExplorerRows({ objects: [object], query: 'Vertex 003' });
+  assert.deepEqual(rows.map(row => row.kind), ['object', 'vertices', 'vertex', 'edges', 'faces']);
+  const vertex = rows.find(row => row.kind === 'vertex');
+  assert.equal(vertex.vertexId, 2);
+  assert.equal(vertex.name, 'Vertex 003');
+  assert.equal(rows[1].expanded, true);
+  assert.equal(rows.find(row => row.kind === 'edges').expanded, false);
+  assert.equal(rows.find(row => row.kind === 'faces').expanded, false);
+});
+
+test('typed edge search opens only Edges and identifies its endpoint vertices', () => {
+  const object = makeCube();
+  const rows = buildSceneExplorerRows({ objects: [object], query: 'Edge 004' });
+  const edge = rows.find(row => row.kind === 'edge');
+  assert.ok(edge);
+  assert.equal(edge.edgeId, 3);
+  assert.equal(edge.name, 'Edge 004');
+  assert.match(edge.detail, /^V\d{3}–V\d{3}$/);
+  assert.equal(rows.find(row => row.kind === 'edges').expanded, true);
+  assert.equal(rows.find(row => row.kind === 'vertices').expanded, false);
 });
 
 test('search can find a face by its displayed index under each matching object', () => {
-  const rows = buildSceneExplorerRows({ objects: [cube, sphere], query: 'face 003' });
-  assert.deepEqual(rows.map(row => row.kind), ['object', 'faces', 'face', 'object', 'faces', 'face']);
+  const first = makeCube();
+  const second = mesh('Sphere', Array.from({ length: 12 }, () => [0,1,2]));
+  const rows = buildSceneExplorerRows({ objects: [first, second], query: 'face 003' });
   assert.deepEqual(rows.filter(row => row.kind === 'face').map(row => row.faceId), [2, 2]);
-  assert.equal(rows[2].name, 'Face 003');
+  assert.equal(rows.filter(row => row.kind === 'object').length, 2);
+  assert.equal(rows.filter(row => row.kind === 'faces').every(row => row.expanded), true);
 });
 
-test('selected face state is reflected only for the active object', () => {
-  cube.userData.hem.faceSelection = new Set([1]);
+test('selected element states and group counts are reflected only for the active Edit Mode object', () => {
+  const first = makeCube(), second = makeCube();
+  first.userData.hem.vertexSelection.add(2);
+  first.userData.hem.vertexSelection.add(4);
+  first.userData.hem.edgeSelection.add(1);
+  first.userData.hem.faceSelection.add(5);
+  second.userData.hem.vertexSelection.add(2);
   const rows = buildSceneExplorerRows({
-    objects: [cube, sphere], activeObject: cube, selectedObjects: new Set([cube]),
-    expandedObjects: new Set([cube, sphere]), expandedFaces: new Set([cube, sphere])
+    objects: [first, second], activeObject: first, selectedObjects: new Set([first]), mode: 'edit',
+    expandedObjects: new Set([first, second]),
+    expandedVertices: new Set([first, second]), expandedEdges: new Set([first]), expandedFaces: new Set([first])
   });
-  const selectedFace = rows.find(row => row.kind === 'face' && row.object === cube && row.faceId === 1);
-  const otherFace = rows.find(row => row.kind === 'face' && row.object === sphere && row.faceId === 1);
-  assert.equal(selectedFace.selected, true);
-  assert.equal(otherFace.selected, false);
+  const vertices = rows.find(row => row.kind === 'vertices' && row.object === first);
+  const edges = rows.find(row => row.kind === 'edges' && row.object === first);
+  const faces = rows.find(row => row.kind === 'faces' && row.object === first);
+  assert.equal(vertices.selectedCount, 2);
+  assert.equal(edges.selectedCount, 1);
+  assert.equal(faces.selectedCount, 1);
+  assert.equal(rows.find(row => row.kind === 'vertex' && row.object === first && row.vertexId === 2).selected, true);
+  assert.equal(rows.find(row => row.kind === 'edge' && row.edgeId === 1).selected, true);
+  assert.equal(rows.find(row => row.kind === 'face' && row.faceId === 5).selected, true);
+  assert.equal(rows.find(row => row.kind === 'vertex' && row.object === second && row.vertexId === 2).selected, false);
 });
 
-test('object-name search keeps all faces visible while face-index search narrows the list', () => {
-  const allFaces = buildSceneExplorerRows({ objects: [cube], expandedObjects: new Set([cube]), expandedFaces: new Set([cube]), query: 'cube' });
-  const oneFace = buildSceneExplorerRows({ objects: [cube], query: '2' });
-  assert.equal(allFaces.filter(row => row.kind === 'face').length, 6);
-  assert.equal(oneFace.at(-1).kind, 'face');
-  assert.equal(oneFace.at(-1).faceId, 1);
-});
-
-
-test('numeric face search matches an exact face index instead of partial IDs', () => {
-  const manyFaces = mesh('DenseMesh', Array.from({ length: 40 }, () => [0, 1, 2]));
-  const rows = buildSceneExplorerRows({ objects: [manyFaces], query: '3' });
+test('bare numeric search continues to resolve exact Face IDs', () => {
+  const object = mesh('DenseMesh', Array.from({ length: 40 }, () => [0, 1, 2]));
+  const rows = buildSceneExplorerRows({ objects: [object], query: '3' });
   assert.deepEqual(rows.filter(row => row.kind === 'face').map(row => row.faceId), [2]);
+  assert.equal(rows.some(row => row.kind === 'vertex' || row.kind === 'edge'), false);
+});
+
+test('large expanded element groups cap rows at 250 and expose searchable truncation counts', () => {
+  const object = mesh('DenseMesh', Array.from({ length: 400 }, (_, index) => [index, index + 1, index + 2]));
+  const rows = buildSceneExplorerRows({
+    objects: [object], expandedObjects: new Set([object]),
+    expandedVertices: new Set([object]), expandedEdges: new Set([object]), expandedFaces: new Set([object])
+  });
+  assert.equal(rows.filter(row => row.kind === 'vertex').length, 250);
+  assert.equal(rows.filter(row => row.kind === 'edge').length, 250);
+  assert.equal(rows.filter(row => row.kind === 'face').length, 250);
+  assert.equal(rows.filter(row => row.kind === 'limit').length, 3);
+  assert.ok(rows.find(row => row.kind === 'limit' && row.elementType === 'vertex').total > 250);
+  assert.ok(rows.find(row => row.kind === 'limit' && row.elementType === 'edge').total > 250);
 });

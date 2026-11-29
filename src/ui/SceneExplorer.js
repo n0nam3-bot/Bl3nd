@@ -8,6 +8,8 @@ export class SceneExplorer {
     this.dispatch = dispatch;
     this.isAdditive = isAdditive;
     this.expandedObjects = new Set();
+    this.expandedVertices = new Set();
+    this.expandedEdges = new Set();
     this.expandedFaces = new Set();
     this.query = '';
     this.lastActiveObject = null;
@@ -30,6 +32,8 @@ export class SceneExplorer {
     this.query = '';
     if (this.searchInput) this.searchInput.value = '';
     this.expandedObjects.clear();
+    this.expandedVertices.clear();
+    this.expandedEdges.clear();
     this.expandedFaces.clear();
     this.lastActiveObject = null;
     this.lastRenderKey = '';
@@ -41,13 +45,20 @@ export class SceneExplorer {
     if (!button || !this.tree?.contains(button)) return;
     const action = button.dataset.explorerAction;
     const index = Number(button.dataset.objectIndex);
-    const document = this.getDocument?.();
-    const object = Number.isInteger(index) ? document?.objects?.[index] : null;
-    if (!document || !object) return;
+    const scene = this.getDocument?.();
+    const object = Number.isInteger(index) ? scene?.objects?.[index] : null;
+    if (!scene || !object) return;
 
+    const groupSets = {
+      'toggle-vertices': this.expandedVertices,
+      'toggle-edges': this.expandedEdges,
+      'toggle-faces': this.expandedFaces
+    };
     if (action === 'toggle-object') {
       if (this.expandedObjects.has(object)) {
         this.expandedObjects.delete(object);
+        this.expandedVertices.delete(object);
+        this.expandedEdges.delete(object);
         this.expandedFaces.delete(object);
       } else {
         this.expandedObjects.add(object);
@@ -58,9 +69,10 @@ export class SceneExplorer {
       return;
     }
 
-    if (action === 'toggle-faces') {
-      if (this.expandedFaces.has(object)) this.expandedFaces.delete(object);
-      else this.expandedFaces.add(object);
+    if (groupSets[action]) {
+      const expanded = groupSets[action];
+      if (expanded.has(object)) expanded.delete(object);
+      else expanded.add(object);
       this.lastRenderKey = '';
       this.refresh();
       return;
@@ -72,12 +84,21 @@ export class SceneExplorer {
       return;
     }
 
-    if (action === 'select-face') {
-      const faceId = Number(button.dataset.faceId);
-      if (!Number.isInteger(faceId) || faceId < 0) return;
-      const additive = Boolean(event.shiftKey || this.isAdditive('face'));
-      this.dispatch?.('explorer.select_face', { object, faceId, additive });
-    }
+    const elementActions = {
+      'select-vertex': { elementMode: 'vertex', id: 'vertexId', command: 'explorer.select_vertex' },
+      'select-edge': { elementMode: 'edge', id: 'edgeId', command: 'explorer.select_edge' },
+      'select-face': { elementMode: 'face', id: 'faceId', command: 'explorer.select_face' }
+    };
+    const selected = elementActions[action];
+    if (!selected) return;
+    const elementId = Number(button.dataset[selected.id]);
+    if (!Number.isInteger(elementId) || elementId < 0) return;
+    const additive = Boolean(event.shiftKey || this.isAdditive(selected.elementMode));
+    this.dispatch?.(selected.command, { object, elementId, additive,
+      ...(selected.elementMode === 'vertex' ? { vertexId: elementId } : {}),
+      ...(selected.elementMode === 'edge' ? { edgeId: elementId } : {}),
+      ...(selected.elementMode === 'face' ? { faceId: elementId } : {})
+    });
   }
 
   refresh() {
@@ -94,8 +115,8 @@ export class SceneExplorer {
     const summary = summarizeSceneExplorer(scene);
     this.count.textContent = `${summary.selectedCount}/${summary.objectCount} SELECTED`;
     this.hint.textContent = scene.mode === 'edit'
-      ? 'Tap a face to select it · Shift/Add toggles more'
-      : 'Tap an object to select · expand it to pick a face';
+      ? `Tap a Vertex, Edge or Face row to select it · ${scene.selectionMode} mode · Shift/Add toggles more`
+      : 'Tap an object to select · expand it to pick a vertex, edge or face';
 
     const rows = buildSceneExplorerRows({
       objects: scene.objects,
@@ -103,6 +124,8 @@ export class SceneExplorer {
       selectedObjects: scene.selectedObjects,
       mode: scene.mode,
       expandedObjects: this.expandedObjects,
+      expandedVertices: this.expandedVertices,
+      expandedEdges: this.expandedEdges,
       expandedFaces: this.expandedFaces,
       query: this.query
     });
@@ -110,7 +133,9 @@ export class SceneExplorer {
       mode: scene.mode,
       selectionMode: scene.selectionMode,
       query: this.query,
-      rows: rows.map(row => [row.kind, row.objectIndex, row.faceId ?? -1, row.name || '', row.faceCount ?? row.count ?? -1, row.vertexCount ?? -1, row.active, row.selected, row.expanded, row.selectedCount ?? -1])
+      rows: rows.map(row => [row.kind, row.objectIndex, row.vertexId ?? row.edgeId ?? row.faceId ?? -1,
+        row.name || '', row.vertexCount ?? row.edgeCount ?? row.faceCount ?? row.count ?? -1,
+        row.detail || '', row.active, row.selected, row.expanded, row.selectedCount ?? -1])
     });
     if (renderKey === this.lastRenderKey) return;
     this.lastRenderKey = renderKey;
@@ -120,25 +145,15 @@ export class SceneExplorer {
     if (!rows.length) {
       const empty = document.createElement('div');
       empty.className = 'scene-explorer-empty';
-      empty.textContent = this.query ? 'No matching objects or faces.' : 'No objects yet. Use Add to create a mesh.';
+      empty.textContent = this.query ? 'No matching objects or mesh elements.' : 'No objects yet. Use Add to create a mesh.';
       fragment.append(empty);
     }
 
-    let renderedFaceRows = 0;
-    let totalFaceRows = 0;
     for (const row of rows) {
       if (row.kind === 'object') fragment.append(this.makeObjectRow(row));
-      else if (row.kind === 'faces') fragment.append(this.makeFacesRow(row));
-      else if (row.kind === 'face') {
-        totalFaceRows++;
-        if (renderedFaceRows < 250) { fragment.append(this.makeFaceRow(row)); renderedFaceRows++; }
-      }
-    }
-    if (totalFaceRows > renderedFaceRows) {
-      const limit = document.createElement('div');
-      limit.className = 'scene-explorer-limit';
-      limit.textContent = `Showing ${renderedFaceRows} of ${totalFaceRows} faces · search by face number to narrow the list.`;
-      fragment.append(limit);
+      else if (['vertices', 'edges', 'faces'].includes(row.kind)) fragment.append(this.makeGroupRow(row));
+      else if (['vertex', 'edge', 'face'].includes(row.kind)) fragment.append(this.makeElementRow(row));
+      else if (row.kind === 'limit') fragment.append(this.makeLimitRow(row));
     }
     this.tree.replaceChildren(fragment);
     this.tree.scrollTop = scrollTop;
@@ -164,47 +179,64 @@ export class SceneExplorer {
     select.setAttribute('aria-label', `${row.name}${row.active ? ', active' : ''}${row.selected ? ', selected' : ''}`);
     const icon = document.createElement('span'); icon.className = 'scene-explorer-icon'; icon.textContent = '▣';
     const name = document.createElement('span'); name.className = 'scene-explorer-name'; name.textContent = row.name;
-    const meta = document.createElement('span'); meta.className = 'scene-explorer-meta'; meta.textContent = `${row.faceCount}F`;
+    const meta = document.createElement('span'); meta.className = 'scene-explorer-meta';
+    meta.textContent = `${row.vertexCount}V · ${row.edgeCount}E · ${row.faceCount}F`;
     select.append(icon, name, meta);
     wrap.append(toggle, select);
     return wrap;
   }
 
-  makeFacesRow(row) {
-    const wrap = document.createElement('div'); wrap.className = 'scene-explorer-row scene-explorer-child-row';
+  makeGroupRow(row) {
+    const wrap = document.createElement('div');
+    wrap.className = `scene-explorer-row scene-explorer-child-row scene-explorer-group-row scene-explorer-${row.kind}-row`;
+    const action = `toggle-${row.kind}`;
     const toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.className = 'scene-explorer-expand';
-    toggle.dataset.explorerAction = 'toggle-faces';
+    toggle.dataset.explorerAction = action;
     toggle.dataset.objectIndex = String(row.objectIndex);
     toggle.textContent = row.expanded ? '⌄' : '›';
-    toggle.setAttribute('aria-label', `${row.expanded ? 'Collapse' : 'Expand'} faces`);
     const label = document.createElement('button');
     label.type = 'button';
     label.className = 'scene-explorer-group';
-    label.dataset.explorerAction = 'toggle-faces';
+    label.dataset.explorerAction = action;
     label.dataset.objectIndex = String(row.objectIndex);
     label.setAttribute('aria-expanded', String(row.expanded));
-    const icon = document.createElement('span'); icon.textContent = '◫';
-    const text = document.createElement('span'); text.textContent = 'Faces';
-    const meta = document.createElement('span'); meta.className = 'scene-explorer-meta'; meta.textContent = `${row.count}${row.selectedCount ? ` · ${row.selectedCount} selected` : ''}`;
-    label.append(icon, text, meta); wrap.append(toggle, label); return wrap;
+    const icon = document.createElement('span'); icon.textContent = row.icon;
+    const text = document.createElement('span');
+    text.textContent = row.kind[0].toUpperCase() + row.kind.slice(1);
+    const meta = document.createElement('span'); meta.className = 'scene-explorer-meta';
+    meta.textContent = `${row.count}${row.selectedCount ? ` · ${row.selectedCount} selected` : ''}`;
+    label.append(icon, text, meta);
+    wrap.append(toggle, label);
+    return wrap;
   }
 
-  makeFaceRow(row) {
+  makeLimitRow(row) {
+    const limit = document.createElement('div');
+    limit.className = 'scene-explorer-limit';
+    limit.textContent = `Showing ${row.shown} of ${row.total} ${row.elementType}s · search by ${row.elementType} number to narrow the list.`;
+    return limit;
+  }
+
+  makeElementRow(row) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = `scene-explorer-face${row.selected ? ' is-selected' : ''}`;
-    button.dataset.explorerAction = 'select-face';
+    button.className = `scene-explorer-element scene-explorer-${row.kind}${row.selected ? ' is-selected' : ''}`;
+    button.dataset.explorerAction = `select-${row.kind}`;
     button.dataset.objectIndex = String(row.objectIndex);
-    button.dataset.faceId = String(row.faceId);
+    if (row.vertexId !== undefined) button.dataset.vertexId = String(row.vertexId);
+    if (row.edgeId !== undefined) button.dataset.edgeId = String(row.edgeId);
+    if (row.faceId !== undefined) button.dataset.faceId = String(row.faceId);
     button.setAttribute('role', 'treeitem');
     button.setAttribute('aria-selected', String(row.selected));
-    button.setAttribute('aria-label', `${row.name}, ${row.vertexCount} vertices${row.selected ? ', selected' : ''}`);
-    const indent = document.createElement('span'); indent.className = 'scene-explorer-face-indent'; indent.textContent = '·';
+    button.setAttribute('aria-label', `${row.name}${row.detail ? `, ${row.detail}` : ''}${row.selected ? ', selected' : ''}`);
+    const marker = document.createElement('span');
+    marker.className = 'scene-explorer-element-marker';
+    marker.textContent = row.selected ? '●' : row.kind === 'vertex' ? '•' : row.kind === 'edge' ? '━' : '◆';
     const name = document.createElement('span'); name.className = 'scene-explorer-name'; name.textContent = row.name;
-    const meta = document.createElement('span'); meta.className = 'scene-explorer-meta'; meta.textContent = `${row.vertexCount}V`;
-    const marker = document.createElement('span'); marker.className = 'scene-explorer-face-marker'; marker.textContent = row.selected ? '●' : '○';
-    button.append(indent, marker, name, meta); return button;
+    const meta = document.createElement('span'); meta.className = 'scene-explorer-meta'; meta.textContent = row.detail || '';
+    button.append(marker, name, meta);
+    return button;
   }
 }

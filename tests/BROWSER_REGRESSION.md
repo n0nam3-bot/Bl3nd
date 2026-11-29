@@ -899,3 +899,18 @@ Repeat the same single/multiple-corner, numeric amount, cap selection, Apply/Und
 
 ### Desktop — Chrome / Edge (deferred)
 Repeat the same single/disjoint-corner, amount, 1–8 segment, profile 0/0.50/1, high-valence safety, Apply/Undo/Redo/Cancel and unsafe-rejection checks using Shift-click for additive selection. Desktop acceptance remains deferred until a desktop browser is available.
+
+
+## v0.1.103 — Vertex and Edge Scene Explorer selection
+
+### Android — Chrome / Samsung Internet (pending)
+1. Open the **List** tab and expand the active object. Confirm its V/E/F counts and the three **Vertices**, **Edges** and **Faces** groups appear.
+2. Expand **Vertices**. Confirm numbered vertex rows show XYZ coordinates. Tap a row from Object Mode; Bl3nd must activate the mesh, enter Edit Mode, switch to Vertex Select and highlight the exact vertex.
+3. Expand **Edges**. Confirm numbered edge rows show the two endpoint vertex IDs. Tap a row; Bl3nd must switch to Edge Select and highlight the exact edge.
+4. Expand **Faces** and confirm the existing face rows still show vertex counts and select the requested face in Face Select.
+5. From each element mode, enable **Add to Selection** and tap another row. Confirm both elements remain selected; tap an already-selected row again to remove it. Switching among Vertex/Edge/Face rows must change the selection mode without stale highlights or an incorrect object target.
+6. Search `Vertex 003`, `Edge 004` and `Face 006` and confirm the exact matching row is exposed, including when its group was collapsed. Search a bare number and confirm it continues to target a face. Search an object name and confirm its groups remain available.
+7. On a dense mesh, expand lists with more than 250 entries. Confirm the UI caps each element type at 250 visible rows and search can narrow to a specific element without freezing or rendering the full list.
+
+### Desktop — Chrome / Edge (deferred)
+Repeat the same object, vertex, edge and face selection and typed-search checks. Use Shift-click to add/remove elements, confirm mode changes and verify the correct source mesh remains active. Desktop acceptance remains deferred until a desktop browser is available.

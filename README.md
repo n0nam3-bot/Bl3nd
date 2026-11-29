@@ -46,10 +46,10 @@ The Scene and Mods tabs each have one **Help & controls** disclosure. Open it to
 
 ### Scene Explorer
 
-- Open the **List** tab in the right sidebar on desktop, or tap **List** on the mobile bottom bar. The Explorer shows every scene object with its name, active/selected state and face count; use the arrow to expand an object and its Faces list.
+- Open the **List** tab in the right sidebar on desktop, or tap **List** on the mobile bottom bar. The Explorer shows every scene object with vertex, edge and face counts; use the arrow to expand it and open the Vertices, Edges or Faces groups.
 - Tap an object name to select it. Desktop `Shift`+click and the mobile **Multi** toggle add/remove objects from the list selection.
-- Expand an object's **Faces** group to see numbered faces and their vertex counts. Selecting a face from Object Mode automatically activates that mesh and enters Edit Mode; selecting another face in Edit Mode updates the face selection. Desktop `Shift`+click or touch **Add to Selection** toggles additional faces.
-- Use the search field for object names or face numbers (for example, `Face 003`). The Explorer is a selection surface only; geometry and transforms continue through the existing commands and undo paths.
+- Open an object's **Vertices**, **Edges** or **Faces** group to see numbered elements. Vertex rows show coordinates; edge rows show their endpoint vertex IDs; face rows show their vertex counts. Selecting any element from Object Mode automatically activates that mesh and enters Edit Mode in the matching Vertex, Edge or Face selection mode. Selecting another element in Edit Mode switches to its matching mode. Desktop `Shift`+click or touch **Add to Selection** toggles additional elements; selecting an already-selected row in additive mode removes it.
+- Use the search field for object names or element numbers (for example, `Vertex 003`, `Edge 004` or `Face 006`). A bare number continues to search Faces. Large lists are capped at 250 visible rows per element type; search narrows the list. The Explorer is a selection surface only; geometry and transforms continue through the existing commands and undo paths.
 
 ### Object Mode multi-selection
 
