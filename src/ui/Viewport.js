@@ -67,6 +67,33 @@ export class Viewport {
     this.perspectiveFov = 48;
     this.editOverlay = null;
     this.selectionTool = 'tap';
+    this.sculptModeEnabled = false;
+    this.sculptPointerId = null;
+    this.onSculptPointerStart = null;
+    this.onSculptPointerMove = null;
+    this.onSculptPointerEnd = null;
+    this.onSculptPointerCancel = null;
+    this.sculptPointerMove = event => {
+      if (this.sculptPointerId === null || event.pointerId !== this.sculptPointerId) return;
+      event.preventDefault();
+      this.lastPointer = { x: event.clientX, y: event.clientY };
+      this.onSculptPointerMove?.(event);
+    };
+    this.sculptPointerEnd = event => {
+      if (this.sculptPointerId === null || event.pointerId !== this.sculptPointerId) return;
+      const pointerId = this.sculptPointerId;
+      this.sculptPointerId = null;
+      this.onSculptPointerEnd?.(event, pointerId);
+    };
+    this.sculptPointerCancel = event => {
+      if (this.sculptPointerId === null || event.pointerId !== this.sculptPointerId) return;
+      const pointerId = this.sculptPointerId;
+      this.sculptPointerId = null;
+      this.onSculptPointerCancel?.(event, pointerId);
+    };
+    window.addEventListener('pointermove', this.sculptPointerMove, { capture: true, passive: false });
+    window.addEventListener('pointerup', this.sculptPointerEnd, true);
+    window.addEventListener('pointercancel', this.sculptPointerCancel, true);
     this.onSelectionGestureStart = null;
     this.onBeforePick = null;
     this.scene = new THREE.Scene(); this.scene.background = new THREE.Color(0x252a33);
@@ -173,6 +200,18 @@ export class Viewport {
     this.clearEditOverlay();
     if (this.contentGroup) this.scene.remove(this.contentGroup);
     this.contentGroup = group; this.scene.add(group);
+  }
+
+  setSculptModeEnabled(enabled) {
+    const next = Boolean(enabled);
+    if (!next && this.sculptPointerId !== null) {
+      const pointerId = this.sculptPointerId;
+      this.sculptPointerId = null;
+      try { this.renderer.domElement.releasePointerCapture(pointerId); } catch { /* pointer capture may already be released */ }
+    }
+    this.sculptModeEnabled = next;
+    this.controls.enabled = !next && !this.modalOperationActive;
+    return this.sculptModeEnabled;
   }
 
   clearEditOverlay() {
@@ -411,6 +450,18 @@ export class Viewport {
       try { this.renderer.domElement.setPointerCapture(event.pointerId); } catch { /* capture is unavailable for some synthetic pointers */ }
       return;
     }
+    if (this.sculptModeEnabled && event.button === 0) {
+      // Sculpt mode reserves the primary pointer for a surface stroke. A
+      // second pointer is ignored; turn Sculpt off to resume camera gestures.
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (this.sculptPointerId !== null) return;
+      const accepted = this.onSculptPointerStart?.(event);
+      if (!accepted) return;
+      this.sculptPointerId = event.pointerId;
+      try { this.renderer.domElement.setPointerCapture(event.pointerId); } catch { /* pointer capture may be unavailable */ }
+      return;
+    }
     this.lastPointer = { x: event.clientX, y: event.clientY };
     if (event.button === 0 && this.selectionTool !== 'tap') {
       this.onBeforePick?.({ x: event.clientX, y: event.clientY, event });
@@ -459,6 +510,16 @@ export class Viewport {
   pointerToNdc(x,y) {
     const rect = this.renderer.domElement.getBoundingClientRect();
     return new THREE.Vector2(((x-rect.left)/rect.width)*2-1,-((y-rect.top)/rect.height)*2+1);
+  }
+
+  raycastMeshAt(x, y, mesh) {
+    if (!mesh?.isMesh || mesh.visible === false || !this.contentGroup) return null;
+    mesh.updateWorldMatrix?.(true, false);
+    this.pointer.copy(this.pointerToNdc(x, y));
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const visibleObjects = this.contentGroup.children.filter(object => object.visible !== false);
+    const firstSurface = this.raycaster.intersectObjects(visibleObjects, true).find(hit => hit.object?.isMesh) || null;
+    return firstSurface?.object === mesh ? firstSurface : null;
   }
 
   pick(x,y,event = null) {
@@ -710,5 +771,5 @@ export class Viewport {
     requestAnimationFrame(this.animate); this.controls.update(); this.renderer.render(this.scene,this.camera);
   };
 
-  dispose() { this.running=false; this.clearEditOverlay(); this.transformGuideSvg?.remove(); window.removeEventListener('pointermove', this.trackPointer); window.removeEventListener('pointermove', this.transformGuidePointerMove); window.removeEventListener('pointermove', this.modalTransformPointerMove, true); window.removeEventListener('pointerup', this.transformGuidePointerUp); window.removeEventListener('pointerup', this.modalTransformPointerEnd, true); window.removeEventListener('pointercancel', this.transformGuidePointerCancel); window.removeEventListener('pointercancel', this.modalTransformPointerEnd, true); this.resizeObserver?.disconnect(); this.controls.dispose(); this.renderer.dispose(); this.renderer.domElement.remove(); }
+  dispose() { this.running=false; this.clearEditOverlay(); this.transformGuideSvg?.remove(); window.removeEventListener('pointermove', this.trackPointer); window.removeEventListener('pointermove', this.transformGuidePointerMove); window.removeEventListener('pointermove', this.modalTransformPointerMove, true); window.removeEventListener('pointerup', this.transformGuidePointerUp); window.removeEventListener('pointerup', this.modalTransformPointerEnd, true); window.removeEventListener('pointercancel', this.transformGuidePointerCancel); window.removeEventListener('pointercancel', this.modalTransformPointerEnd, true); window.removeEventListener('pointermove', this.sculptPointerMove, true); window.removeEventListener('pointerup', this.sculptPointerEnd, true); window.removeEventListener('pointercancel', this.sculptPointerCancel, true); this.resizeObserver?.disconnect(); this.controls.dispose(); this.renderer.dispose(); this.renderer.domElement.remove(); }
 }

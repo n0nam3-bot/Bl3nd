@@ -34,6 +34,8 @@ import { makeUniqueObjectName } from './core/ObjectRename.js';
 import { resolveObjectSelectionAction } from './core/ObjectSelection.js';
 import { setSceneObjectSelectionLocked, unlockAllSceneObjects } from './core/ObjectSelectionLock.js';
 import { buildTopologyDiagnostics } from './core/TopologyDiagnostics.js';
+import { HalfEdgeMesh } from './core/HalfEdgeMesh.js';
+import { applySculptStroke, DEFAULT_SCULPT_SETTINGS, normalizeSculptSettings } from './sculpt/SculptBrushes.js';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -321,6 +323,9 @@ try {
 }
 const sceneDocument = new SceneDocument(viewport.scene);
 viewport.setContent(sceneDocument.content);
+let sculptModeEnabled = false;
+let sculptSession = null;
+let sculptSettings = normalizeSculptSettings(DEFAULT_SCULPT_SETTINGS);
 let sceneAutosaveEnabled = false;
 let autosaveFailureNotified = false;
 let sceneAutosave = null;
@@ -383,6 +388,10 @@ const commandBus = new CommandBus({
   undoManager,
   status,
   onBeforeCommand: ({ name }) => {
+    // Restore temporary sculpt geometry before any unrelated command, including
+    // keyboard/touch paths that dispatch directly instead of going through run().
+    if (!name.startsWith('sculpt.') && sculptSession) cancelSculptStroke();
+    if (!name.startsWith('sculpt.') && !name.startsWith('view.') && sculptModeEnabled) setSculptMode(false, { announce: false });
     // Keyboard/touch controllers can dispatch directly; restore transient stage
     // geometry before every scene command, not only commands routed through run().
     if (!name.startsWith('view.') && modifierStack?.isPreviewing) {
@@ -438,6 +447,217 @@ async function run(name, payload = {}) {
     return false;
   }
 }
+
+function sculptSurfaceSample(event, session) {
+  const mesh = session.mesh;
+  const preview = mesh.geometry;
+  // Always sample against the immutable source cage, never its last preview.
+  mesh.geometry = session.sourceGeometry;
+  let hit = null;
+  try { hit = viewport.raycastMeshAt(event.clientX, event.clientY, mesh); }
+  finally { mesh.geometry = preview || session.sourceGeometry; }
+  if (!hit?.face || !hit.point) return null;
+  const normal = hit.face.normal.clone().applyMatrix3(new THREE.Matrix3().getNormalMatrix(session.matrixWorld)).normalize();
+  if (!Number.isFinite(normal.lengthSq()) || normal.lengthSq() < 1e-10) return null;
+  return { point: hit.point.toArray(), normal: normal.toArray() };
+}
+
+function buildSculptCandidate(session) {
+  const source = session.sourceHem;
+  const worldPositions = source.positions.map(position => new THREE.Vector3(...position).applyMatrix4(session.matrixWorld).toArray());
+  const result = applySculptStroke({ positions: worldPositions, faces: source.faces, samples: session.samples, settings: session.settings });
+  if (!result.changed) return { result, previewGeometry: null };
+  const localPositions = result.positions.map(position => new THREE.Vector3(...position).applyMatrix4(session.inverseWorld).toArray());
+  const previewHem = new HalfEdgeMesh(localPositions, source.faces);
+  previewHem.selectionMode = source.selectionMode;
+  previewHem.vertexSelection = new Set(source.vertexSelection);
+  previewHem.edgeSelection = new Set(source.edgeSelection);
+  previewHem.faceSelection = new Set(source.faceSelection);
+  return { result, previewGeometry: sceneDocument.geometryFromHem(previewHem) };
+}
+
+function restoreSculptPreview(session) {
+  if (!session) return;
+  const mesh = session.mesh;
+  if (mesh) {
+    mesh.geometry = session.sourceGeometry;
+    session.previewGeometry?.dispose?.();
+    session.previewGeometry = null;
+  }
+}
+
+function updateSculptPreview() {
+  const session = sculptSession;
+  if (!session) return false;
+  try {
+    const { result, previewGeometry } = buildSculptCandidate(session);
+    const previousPreview = session.previewGeometry;
+    session.mesh.geometry = previewGeometry || session.sourceGeometry;
+    session.previewGeometry = previewGeometry;
+    if (previousPreview && previousPreview !== previewGeometry) previousPreview.dispose?.();
+    return result.changed;
+  } catch (error) {
+    cancelSculptStroke();
+    notify(`Sculpt preview stopped safely: ${error?.message || String(error)}`, 'error');
+    return false;
+  }
+}
+
+function beginSculptStroke(event) {
+  if (!sculptModeEnabled || sceneDocument.mode !== 'object') return false;
+  if (modifierStack.busy || modifierStack.isPreviewing || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+    notify('Finish the current modeling operation before sculpting.', 'error');
+    return false;
+  }
+  const mesh = sceneDocument.activeObject;
+  if (!mesh?.userData?.hem || mesh.visible === false || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) {
+    notify('Select an unlocked, visible mesh before sculpting.', 'error');
+    return false;
+  }
+  if ((mesh.userData.modifiers || []).some(modifier => modifier?.enabled !== false)) {
+    notify('Disable active modifiers before sculpting the editable base mesh.', 'error');
+    return false;
+  }
+  mesh.updateWorldMatrix(true, false);
+  const sample = sculptSurfaceSample(event, { mesh, sourceGeometry: mesh.geometry, matrixWorld: mesh.matrixWorld });
+  if (!sample) {
+    notify('Start the stroke directly on the active mesh.', 'error');
+    return false;
+  }
+  const matrixWorld = mesh.matrixWorld.clone();
+  sculptSession = {
+    mesh,
+    sourceHem: mesh.userData.hem,
+    sourceGeometry: mesh.geometry,
+    previewGeometry: null,
+    matrixWorld,
+    inverseWorld: matrixWorld.clone().invert(),
+    samples: [sample],
+    settings: { ...sculptSettings }
+  };
+  updateSculptPreview();
+  if (!sculptSession) return false;
+  status(`${sculptSettings.brush === 'smooth' ? 'Smooth' : 'Draw'} preview · release to apply · Esc to cancel`);
+  return true;
+}
+
+function moveSculptStroke(event) {
+  const session = sculptSession;
+  if (!session || event.pointerId !== viewport.sculptPointerId) return false;
+  const sample = sculptSurfaceSample(event, session);
+  if (!sample) return false;
+  const previous = session.samples.at(-1);
+  const spacing = Math.max(0.015, session.settings.radius * 0.06);
+  if (Math.hypot(sample.point[0] - previous.point[0], sample.point[1] - previous.point[1], sample.point[2] - previous.point[2]) < spacing) return false;
+  session.samples.push(sample);
+  if (session.samples.length > 96) session.samples = session.samples.filter((_, index) => index % 2 === 0).concat(session.samples.at(-1));
+  updateSculptPreview();
+  return true;
+}
+
+function cancelSculptStroke() {
+  const session = sculptSession;
+  if (!session) return false;
+  sculptSession = null;
+  restoreSculptPreview(session);
+  status('Sculpt stroke cancelled · source kept');
+  return true;
+}
+
+async function finishSculptStroke() {
+  const session = sculptSession;
+  if (!session) return false;
+  sculptSession = null;
+  restoreSculptPreview(session);
+  if (!session.samples.length) return false;
+  return run('sculpt.stroke', { mesh: session.mesh, samples: session.samples, settings: session.settings });
+}
+
+async function setSculptMode(enabled, { announce = true } = {}) {
+  const next = Boolean(enabled);
+  if (next === sculptModeEnabled) return true;
+  if (next) {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the current operation before entering Sculpt Mode.', 'error');
+      return false;
+    }
+    if (sceneDocument.mode !== 'object') {
+      const changed = await run('mode.set', { mode: 'object' });
+      if (changed === false) return false;
+    }
+    const mesh = sceneDocument.activeObject;
+    if (!mesh?.userData?.hem || mesh.visible === false || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) {
+      notify('Select an unlocked, visible mesh before entering Sculpt Mode.', 'error');
+      return false;
+    }
+    if ((mesh.userData.modifiers || []).some(modifier => modifier?.enabled !== false)) {
+      notify('Disable active modifiers before entering Sculpt Mode.', 'error');
+      return false;
+    }
+  } else {
+    cancelSculptStroke();
+  }
+  sculptModeEnabled = next;
+  viewport.setSculptModeEnabled(next);
+  syncSculptUI();
+  if (next && window.matchMedia('(max-width: 650px)').matches) minimizeMobilePropertiesPanel();
+  if (announce) notify(next ? 'Sculpt Mode on · drag the active mesh to draw or smooth.' : 'Sculpt Mode off · viewport navigation restored.', 'success');
+  status(next ? 'Sculpt Mode · drag on the active mesh · release applies one undoable stroke' : 'Object Mode · viewport navigation');
+  return true;
+}
+
+function syncSculptUI() {
+  const enabled = Boolean(sculptModeEnabled);
+  const modeButton = $('#sculpt-mode-btn');
+  const enableButton = $('#sculpt-enable-btn');
+  const mobileButton = $('#mobile-sculpt-mode');
+  if (modeButton) {
+    modeButton.classList.toggle('active', enabled);
+    modeButton.setAttribute('aria-pressed', String(enabled));
+    modeButton.textContent = enabled ? 'Sculpt ON' : 'Sculpt';
+    modeButton.title = enabled ? 'Sculpt Mode is active · tap to return to navigation' : 'Enter Sculpt Mode';
+  }
+  if (enableButton) {
+    enableButton.classList.toggle('active', enabled);
+    enableButton.setAttribute('aria-pressed', String(enabled));
+    enableButton.textContent = enabled ? 'Exit Sculpt Mode' : 'Enable Sculpting';
+  }
+  if (mobileButton) {
+    mobileButton.classList.toggle('active', enabled);
+    mobileButton.setAttribute('aria-pressed', String(enabled));
+    mobileButton.setAttribute('aria-label', enabled ? 'Exit Sculpt Mode' : 'Enter Sculpt Mode');
+    mobileButton.title = enabled ? 'Sculpt Mode is active · tap to return to navigation' : 'Sculpt Mode · drag the active mesh';
+  }
+  for (const button of $$('[data-sculpt-brush]')) {
+    const active = button.dataset.sculptBrush === sculptSettings.brush;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
+  const radius = $('#sculpt-radius'), strength = $('#sculpt-strength');
+  if (radius && document.activeElement !== radius) radius.value = String(sculptSettings.radius);
+  if (strength && document.activeElement !== strength) strength.value = String(sculptSettings.strength);
+  $('#sculpt-radius-value').textContent = sculptSettings.radius.toFixed(2);
+  $('#sculpt-strength-value').textContent = sculptSettings.strength.toFixed(2);
+  const desktopHint = $('.hint-desktop'), mobileHint = $('.hint-mobile');
+  if (desktopHint) desktopHint.textContent = enabled
+    ? 'Drag on the mesh to sculpt · Release applies one Undo step · Esc cancels · Sculpt OFF to orbit'
+    : 'Drag to orbit · Right-drag to pan · Scroll to zoom · Click to select · G/R/S then drag to transform';
+  if (mobileHint) mobileHint.textContent = enabled
+    ? 'Drag the mesh to sculpt · Release applies one Undo step · Sculpt OFF to navigate'
+    : 'One finger: orbit · Two fingers: pan/zoom · Long press: 3D Cursor · G/R/S: transform';
+}
+
+viewport.onSculptPointerStart = event => beginSculptStroke(event);
+viewport.onSculptPointerMove = event => moveSculptStroke(event);
+viewport.onSculptPointerEnd = () => { void finishSculptStroke(); };
+viewport.onSculptPointerCancel = () => cancelSculptStroke();
+const cancelSculptOnEscape = event => {
+  if (event.key !== 'Escape' || !sculptSession) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  cancelSculptStroke();
+};
+window.addEventListener('keydown', cancelSculptOnEscape, true);
 
 sceneExplorer = new SceneExplorer($('#panel-explorer'), {
   getDocument: () => sceneDocument,
@@ -538,6 +758,26 @@ function registerCommands() {
     }
     return true;
   }, { recordUndo: false });
+  commandBus.register('sculpt.stroke', ({ mesh, samples, settings } = {}) => {
+    if (sceneDocument.mode !== 'object' || !mesh || mesh !== sceneDocument.activeObject || !mesh.userData?.hem || mesh.visible === false || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) return false;
+    if ((mesh.userData.modifiers || []).some(modifier => modifier?.enabled !== false)) {
+      notify('Disable active modifiers before sculpting the editable base mesh.', 'error');
+      return false;
+    }
+    mesh.updateWorldMatrix(true, false);
+    const worldPositions = mesh.userData.hem.positions.map(position => new THREE.Vector3(...position).applyMatrix4(mesh.matrixWorld).toArray());
+    const result = applySculptStroke({ positions: worldPositions, faces: mesh.userData.hem.faces, samples, settings });
+    if (!result.changed) {
+      if (result.reason) notify(result.reason, 'error');
+      return false;
+    }
+    const inverseWorld = mesh.matrixWorld.clone().invert();
+    mesh.userData.hem.positions = result.positions.map(position => new THREE.Vector3(...position).applyMatrix4(inverseWorld).toArray());
+    sceneDocument.updateMesh(mesh);
+    refresh();
+    notify(`${result.settings.brush === 'smooth' ? 'Smooth' : 'Draw'} stroke · ${result.affectedVertices} vertices`, 'success');
+    return true;
+  });
   commandBus.register('object.add_primitive', ({ primitive = 'cube' }) => { const mesh = sceneDocument.addPrimitive(primitive); refresh(); viewport.frame(mesh); return mesh; });
   commandBus.register('object.duplicate', async ({ pointer = null } = {}) => {
     if (sceneDocument.mode !== 'object') return false;
@@ -1727,10 +1967,13 @@ function refresh() {
   syncProportionalFalloffControls();
   $('#object-mode-btn').classList.toggle('active',sceneDocument.mode==='object');
   $('#edit-mode-btn').classList.toggle('active',sceneDocument.mode==='edit');
+  syncSculptUI();
   $('#selection-vertex').classList.toggle('active',sceneDocument.selectionMode==='vertex');
   $('#selection-edge').classList.toggle('active',sceneDocument.selectionMode==='edge');
   $('#selection-face').classList.toggle('active',sceneDocument.selectionMode==='face');
   const editing = sceneDocument.mode === 'edit';
+  const mobileSculptButton = $('#mobile-sculpt-mode');
+  if (mobileSculptButton) mobileSculptButton.hidden = editing;
   const mobileProportionalButton = $('#mobile-proportional');
   const mobileProportionalPanel = $('#mobile-proportional-panel');
   const mobileProportionalRadius = $('#mobile-proportional-radius');
@@ -2159,6 +2402,22 @@ $('#reset-workspace-btn').addEventListener('click',async()=>{
 syncTransformToolButtons();
 $('#object-mode-btn').addEventListener('click',()=>run('mode.set',{mode:'object'}));
 $('#edit-mode-btn').addEventListener('click',()=>run('mode.set',{mode:'edit'}));
+$('#sculpt-mode-btn').addEventListener('click',()=>setSculptMode(!sculptModeEnabled));
+$('#mobile-sculpt-mode').addEventListener('click',()=>setSculptMode(!sculptModeEnabled));
+$('#sculpt-enable-btn').addEventListener('click',()=>setSculptMode(!sculptModeEnabled));
+$$('[data-sculpt-brush]').forEach(button=>button.addEventListener('click',()=>{
+  cancelSculptStroke();
+  sculptSettings=normalizeSculptSettings({brush:button.dataset.sculptBrush},sculptSettings);
+  syncSculptUI();
+}));
+$('#sculpt-radius').addEventListener('input',event=>{
+  sculptSettings=normalizeSculptSettings({radius:event.target.value},sculptSettings);
+  syncSculptUI();
+});
+$('#sculpt-strength').addEventListener('input',event=>{
+  sculptSettings=normalizeSculptSettings({strength:event.target.value},sculptSettings);
+  syncSculptUI();
+});
 $('#save-btn').addEventListener('click',async()=>{if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Export.');return;}if(modifierStack.isPreviewing){modifierStack.restoreStagePreview();refreshModifiers();}try{await modelIO.exportFile('glb');}catch(e){notify(e.message,'error');}});
 $('#open-btn').addEventListener('click',()=>{if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Import.');return;}if(modifierStack.isPreviewing){modifierStack.restoreStagePreview();refreshModifiers();}$('#file-input').click();});
 $('#file-input').addEventListener('change',async event=>{const file=event.target.files?.[0];if(!file)return;if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Import.');event.target.value='';return;}if(modifierStack.isPreviewing){modifierStack.restoreStagePreview();refreshModifiers();}try{const meshes=await modelIO.importFile(file);const issues=meshes.reduce((sum,mesh)=>sum+(mesh.userData.hem?.validateTopology().issueCount||0),0);if(issues)notify(`Imported mesh validation found ${issues} topology issue(s). Use Validate Mesh for details.`,'error');refresh();viewport.frame(meshes[0]);scheduleSceneAutosave();}catch(e){notify(e.message,'error');}finally{event.target.value='';}});

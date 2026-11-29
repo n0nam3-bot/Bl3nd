@@ -1057,3 +1057,21 @@ This release infers complete face polygons from Vertex/Edge selections. It does 
 
 ### Desktop — Chrome / Edge (deferred)
 Repeat the WebGPU path on a supported GPU and the WebGL2 fallback with WebGPU disabled/unavailable. Include multi-object selection, orthographic/perspective conversion, modifier previews, large-scene orbit/resize, import/export and renderer disposal/reload. Record actual backend labels and any console/GPU validation errors.
+
+
+## v0.1.117 Sculpt brush foundation
+
+### Android / touch acceptance
+1. Start with a mesh and add Edit Mesh → Subdivide cuts so the cage has enough vertices for a visible brush footprint. Return to Object Mode and select that mesh. Disable every enabled modifier; Sculpt intentionally edits only the base cage.
+2. Open the Sculpt panel, choose Draw, set a moderate radius/strength, enable Sculpt, and drag directly across the visible active mesh. The preview should follow the pointer; releasing should leave the deformed mesh and create exactly one Undo step. Turn Sculpt off and confirm one-finger orbit/two-finger pan/zoom return.
+3. Undo the stroke and confirm the exact source shape returns. Redo and confirm the sculpt returns. Perform a second stroke and verify it is a separate single Undo step.
+4. Choose Smooth, make a stroke over the same subdivided area, and confirm the surface relaxes without changing vertex/edge/face counts. Change radius and strength and confirm the displayed values track the controls.
+5. Start a stroke then press Escape or trigger pointer cancellation; confirm the preview disappears and no undo entry is added. A stroke must not continue when another pointer is used.
+6. Try sculpting with an enabled modifier and confirm Sculpt Mode is refused with a clear message. Disable it and confirm sculpting resumes on the editable base surface. Check that a nearer different object blocks painting through it.
+7. Confirm the System → Renderer row still says WebGPU on the owner’s WebGPU-capable mobile browser. Separately force WebGPU unavailable where possible and verify the WebGL2 fallback. Desktop Chrome/Edge remains deferred.
+
+### Desktop acceptance (deferred)
+Repeat the same Draw/Smooth, radius/strength, Escape, Undo/Redo, active-modifier guard and occlusion checks with mouse input. Confirm right/middle/scroll camera input is blocked while Sculpt is on and restored when it is off.
+
+### Known first-pass limits
+Sculpt changes existing vertices only. Dynamic topology, symmetry, voxel remeshing, texture/displacement brushes, multi-brush stamping and scalable/disk-backed sculpt history are not implemented. Large source meshes above the brush module’s vertex budget are rejected safely.

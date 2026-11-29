@@ -36,6 +36,14 @@ Recovery is stored in this browser/device only; it is not synced to GitHub or an
 
 Bl3nd now attempts the pinned Three.js WebGPU renderer when the browser exposes a WebGPU adapter. The viewport waits for WebGPU initialization to finish before starting the scene. When WebGPU is unavailable or fails to initialize, Bl3nd creates its existing WebGL2 renderer instead; the System panel's **Renderer** row and startup status report the backend that actually initialized. The WebGPU module is loaded only on devices where an adapter is detected, and no additional package, server, API or account is required. Browser compatibility and full modeling parity still need real-device acceptance; WebGL2 remains the required fallback path.
 
+
+
+## Sculpt brush foundation (v0.1.117)
+
+Open the **Sculpt** panel, use the desktop top-bar **Sculpt** toggle, or tap **Sculpt** in the mobile bottom actionbar. Select the active mesh in Object Mode, disable enabled modifiers, and use **Draw** to push the surface along its sampled normals or **Smooth** to relax its connected neighborhood. Radius is measured in world units; strength controls displacement/blending. Drag directly on the visible active mesh and release to commit one undoable stroke. Escape or pointer cancellation discards the preview. Turn Sculpt off to restore viewport navigation.
+
+This first pass edits the existing polygon cage only and preserves its face/edge connectivity. A low-density primitive has too few vertices for detailed sculpting; use Edit Mesh → Subdivide first. Brush propagation follows mesh-edge connectivity and does not jump between disconnected nearby surfaces. Dynamic topology, symmetry, voxel remeshing and scalable/disk-backed sculpt history are not yet implemented. The same brush code is renderer-independent and is shared by WebGPU and WebGL2.
+
 ## Controls
 
 ### Contextual help

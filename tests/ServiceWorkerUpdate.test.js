@@ -20,6 +20,7 @@ const modalTransformSource = await readFile(new URL('../src/operators/ModalTrans
 const keyboardSource = await readFile(new URL('../src/input/KeyboardController.js', import.meta.url), 'utf8');
 const separationSource = await readFile(new URL('../src/core/MeshSeparation.js', import.meta.url), 'utf8');
 const rendererSelectionSource = await readFile(new URL('../src/core/RendererSelection.js', import.meta.url), 'utf8');
+const sculptBrushSource = await readFile(new URL('../src/sculpt/SculptBrushes.js', import.meta.url), 'utf8');
 const viewportSource = await readFile(new URL('../src/ui/Viewport.js', import.meta.url), 'utf8');
 const deviceCapabilitiesSource = await readFile(new URL('../src/core/DeviceCapabilities.js', import.meta.url), 'utf8');
 
@@ -65,7 +66,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
     async match(key) { return cache.match(key); }
   };
   const self = {
-    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.116'),
+    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.117'),
     registration: { scope: 'https://example.test/Bl3nd/' },
     clients: { async claim() {} },
     addEventListener(type, listener) { listeners.set(type, listener); },
@@ -82,8 +83,8 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
 }
 
 test('app entry versions the worker URL and checks for updates on startup/foreground return', () => {
-  assert.match(entrySource, /<meta name="app-release" content="0\.1\.116">/);
-  assert.match(entrySource, /const APP_RELEASE = '0\.1\.116'/);
+  assert.match(entrySource, /<meta name="app-release" content="0\.1\.117">/);
+  assert.match(entrySource, /const APP_RELEASE = '0\.1\.117'/);
   assert.match(entrySource, /workerURL\.searchParams\.set\('v', APP_RELEASE\)/);
   assert.match(entrySource, /updateViaCache: 'none'/);
   assert.match(entrySource, /serviceWorkerRegistration\.update\(\)/);
@@ -107,6 +108,31 @@ test('v0.1.116 auto-initializes WebGPU and keeps WebGL2 as a tested fallback', (
   assert.match(deviceCapabilitiesSource, /WEBGL_lose_context/);
   assert.match(workerSource, /src\/core\/RendererSelection\.js/);
   assert.match(rendererSelectionSource, /WebGPU initialization failed/);
+});
+
+test('v0.1.117 exposes direct Sculpt controls and commits preview strokes through the undoable command path', () => {
+  assert.match(entrySource, /id="sculpt-mode-btn"/);
+  assert.match(entrySource, /id="mobile-sculpt-mode"/);
+  assert.match(entrySource, /data-panel="sculpt"/);
+  assert.match(entrySource, /id="panel-sculpt"/);
+  assert.match(entrySource, /data-sculpt-brush="draw"/);
+  assert.match(entrySource, /data-sculpt-brush="smooth"/);
+  assert.match(entrySource, /id="sculpt-radius"/);
+  assert.match(entrySource, /id="sculpt-strength"/);
+  assert.match(mainSource, /commandBus\.register\('sculpt\.stroke'/);
+  assert.match(mainSource, /viewport\.onSculptPointerStart/);
+  assert.match(mainSource, /viewport\.onSculptPointerMove/);
+  assert.match(mainSource, /viewport\.onSculptPointerEnd/);
+  assert.match(mainSource, /cancelSculptOnEscape/);
+  assert.match(mainSource, /sceneDocument\.updateMesh\(mesh\)/);
+  assert.match(mainSource, /mesh\.userData\.hem\.faces, samples, settings/);
+  assert.match(mainSource, /Disable active modifiers before sculpting/);
+  assert.match(viewportSource, /setSculptModeEnabled\(enabled\)/);
+  assert.match(viewportSource, /raycastMeshAt\(x, y, mesh\)/);
+  assert.match(sculptBrushSource, /MAX_DABS = 128/);
+  assert.match(sculptBrushSource, /MAX_VERTICES = 50000/);
+  assert.match(sculptBrushSource, /MAX_FACES = 100000/);
+  assert.match(sculptBrushSource, /distancesWithinRadius/);
 });
 
 test('latest repository release marker bypasses the app-shell cache', async () => {
@@ -204,7 +230,7 @@ test('new release derives fresh shell/runtime caches and bypasses HTTP cache for
   harness.listeners.get('install')({ waitUntil(promise) { installPromise = promise; } });
   await installPromise;
 
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.116'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.117'));
   assert.ok(harness.precacheRequests.length > 0);
   assert.ok(harness.precacheRequests.every(request => request.cache === 'reload'));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/index.html')));
@@ -215,6 +241,7 @@ test('new release derives fresh shell/runtime caches and bypasses HTTP cache for
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/core/ObjectSelectionLock.js')));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/core/MeshSeparation.js')));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/core/RendererSelection.js')));
+  assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/sculpt/SculptBrushes.js')));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/operators/VertexBevelSegments.js')));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/core/TopologyDiagnostics.js')));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/modifiers/ModifierBudget.js')));
@@ -238,7 +265,7 @@ test('page navigation bypasses HTTP cache, returns the network page and stores a
   assert.equal(harness.fetchCalls.length, 1);
   assert.equal(harness.fetchCalls[0].cache, 'no-store');
   assert.equal(response.body, 'fresh-page');
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.116'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.117'));
 });
 
 test('offline navigation keeps the last cached app page available', async () => {
@@ -397,7 +424,7 @@ test('Scene Explorer exposes object visibility toggles and a scene-wide reveal a
 test('hidden meshes are excluded from viewport picking, cursor placement and region selection', async () => {
   const viewportSource = await readFile(new URL('../src/ui/Viewport.js', import.meta.url), 'utf8');
   const selectionSource = await readFile(new URL('../src/operators/SelectionOperators.js', import.meta.url), 'utf8');
-  assert.equal((viewportSource.match(/visible !== false/g) || []).length, 2);
+  assert.equal((viewportSource.match(/visible !== false/g) || []).length, 3);
   assert.match(selectionSource, /mesh\.visible === false/);
 });
 
