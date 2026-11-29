@@ -143,8 +143,8 @@ test('Separate Selected Faces is discoverable only in Edit Mode', () => {
 test('Separate Selected Faces has direct desktop and mobile controls, with Command Search as backup', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   const main = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
-  assert.match(html, /id="separate-faces-panel-btn"[^>]*>Separate Faces <kbd>P<\/kbd>/);
-  assert.match(html, /id="mobile-separate-faces"[^>]*aria-label="Separate Selected Faces"[^>]*hidden/);
+  assert.match(html, /id="separate-faces-panel-btn"[^>]*>Separate Selection <kbd>P<\/kbd>/);
+  assert.match(html, /id="mobile-separate-faces"[^>]*aria-label="Separate Selected Geometry"[^>]*hidden/);
   assert.match(main, /\$\('#separate-faces-panel-btn'\)\.addEventListener\('click',\(\)=>run\('mesh\.separate_faces'\)\)/);
   assert.match(main, /\$\('#mobile-separate-faces'\)\.addEventListener\('click',\(\)=>run\('mesh\.separate_faces'\)\)/);
   assert.match(main, /const canSeparateFaces = editing && sceneDocument\.selectionMode === 'face'/);

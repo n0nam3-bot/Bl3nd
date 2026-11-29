@@ -1027,3 +1027,20 @@ Repeat the `P` shortcut, multiple disconnected faces, independent G/R/S movement
 
 ### Desktop — Chrome / Edge (deferred)
 Open the Scene panel → **EDIT MESH** and use **Separate Faces · P** with a face selection. Confirm the button is disabled in Object, Vertex and Edge modes, enabled in Edit/Face Select, and matches the `P` shortcut and optional Command Search route.
+
+## v0.1.115 — Separate Selection in Vertex and Edge Modes
+
+### Android — Chrome / Samsung Internet
+1. Create a cube, enter Edit Mode and choose Vertex Select. Confirm the Scene → EDIT MESH **Separate Selection · P** button and the mobile **Separate** action are both available without opening Command Search.
+2. Select all four vertices of one face. Separate from the mobile actionbar, then undo and repeat using the Scene panel button and `P`. Every route must create one new object with the face, keep the other five faces in the source, duplicate the shared cut-boundary vertices and finish in Object Mode with the new object selected.
+3. Move the new object away; the source must not deform. Undo restores the original edit state; Redo restores the two-object result; refresh restores the committed result.
+4. In Vertex Select, select two adjacent complete face vertex sets and separate them together. Try a partial face and a complete face plus an unrelated selected vertex; both must reject without changing geometry or selection.
+5. Switch to Edge Select. Select all four boundary edges of one face and separate. Repeat with two adjacent complete face boundaries. Try an incomplete boundary path and a complete boundary plus an unrelated extra edge; both must reject unchanged.
+6. Recheck Face Select separation. Direct panel/mobile controls remain available in all three Edit selection modes and hide/disable in Object Mode. `P` and Command Search remain the same optional routes.
+
+### Desktop — Chrome / Edge (deferred)
+Repeat the Vertex/Edge complete and rejection cases with click and Shift-click. Confirm direct Scene panel, `P`, Command Search, independent objects and one-step Undo/Redo.
+
+### Safety boundary
+This release infers complete face polygons from Vertex/Edge selections. It does not detach arbitrary loose vertices or edges. Partial faces, open paths, unrelated selected elements, malformed/non-manifold topology and full-mesh selections must reject without mutating the source.
+
