@@ -76,6 +76,41 @@ test('Scene Explorer visibility rows dispatch reversible show/hide state', () =>
   assert.equal(calls[1].payload.visible, true);
 });
 
+test('Scene Explorer object lock control dispatches per-object selection-lock changes', () => {
+  const { explorer, scene, calls } = makeExplorer();
+  clickAction(explorer, 'toggle-selection-lock');
+  assert.equal(calls[0].name, 'object.set_selection_lock');
+  assert.equal(calls[0].payload.object, scene.objects[0]);
+  assert.equal(calls[0].payload.locked, true);
+  scene.objects[0].userData = { selectionLocked:true };
+  clickAction(explorer, 'toggle-selection-lock');
+  assert.equal(calls[1].payload.locked, false);
+});
+
+test('Scene Explorer lock button is accessible and locked rows cannot be selected', () => {
+  const { explorer } = makeExplorer();
+  const row = withFakeDocument(() => explorer.makeObjectRow({
+    kind:'object', objectIndex:0, name:'Locked Cube', visible:true, locked:true,
+    active:false, selected:false, expanded:false, vertexCount:8, edgeCount:12, faceCount:6
+  }));
+  const select = row.children.find(child=>child.dataset.explorerAction==='select-object');
+  const lock = row.children.find(child=>child.dataset.explorerAction==='toggle-selection-lock');
+  assert.equal(select.disabled,true);
+  assert.match(select.attributes['aria-label'],/selection locked/);
+  assert.equal(lock.textContent,'🔒');
+  assert.equal(lock.attributes['aria-pressed'],'true');
+});
+
+test('Scene Explorer hides row lock controls outside Object Mode', () => {
+  const { explorer, scene } = makeExplorer();
+  scene.mode='edit';
+  const row=withFakeDocument(()=>explorer.makeObjectRow({
+    kind:'object',objectIndex:0,name:'Cube',visible:true,locked:false,active:true,selected:true,expanded:true,
+    vertexCount:8,edgeCount:12,faceCount:6
+  }));
+  assert.equal(row.children.some(child=>child.dataset.explorerAction==='toggle-selection-lock'),false);
+});
+
 test('Scene Explorer Show Hidden control dispatches the scene-wide reveal command', () => {
   const { revealButton, calls } = makeExplorer();
   assert.equal(typeof revealButton.clickHandler, 'function');

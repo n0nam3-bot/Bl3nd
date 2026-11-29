@@ -87,6 +87,12 @@ export class SceneExplorer {
       return;
     }
 
+    if (action === 'toggle-selection-lock') {
+      if (scene.mode !== 'object') return;
+      this.dispatch?.('object.set_selection_lock', { object, locked: object.userData?.selectionLocked !== true });
+      return;
+    }
+
     if (action === 'toggle-visibility') {
       this.dispatch?.('explorer.toggle_visibility', { object, visible: object.visible === false });
       return;
@@ -98,6 +104,7 @@ export class SceneExplorer {
     }
 
     if (action === 'select-object') {
+      if (object.visible === false || object.userData?.selectionLocked === true) return;
       const additive = Boolean(event.shiftKey || this.isAdditive('object'));
       this.dispatch?.('explorer.select_object', { object, additive });
       return;
@@ -121,9 +128,9 @@ export class SceneExplorer {
   }
 
   refreshObjectSelectionActions(scene) {
-    const visibleCount = scene.objects.filter(object => object && object.visible !== false).length;
+    const visibleCount = scene.objects.filter(object => object && object.visible !== false && object.userData?.selectionLocked !== true).length;
     const selectedVisibleCount = scene.objects.filter(object =>
-      object && object.visible !== false && scene.selectedObjects?.has?.(object)
+      object && object.visible !== false && object.userData?.selectionLocked !== true && scene.selectedObjects?.has?.(object)
     ).length;
     if (this.objectSelectionActions) {
       this.objectSelectionActions.hidden = scene.mode !== 'object' || visibleCount === 0;
@@ -176,7 +183,7 @@ export class SceneExplorer {
       query: this.query,
       rows: rows.map(row => [row.kind, row.objectIndex, row.vertexId ?? row.edgeId ?? row.faceId ?? -1,
         row.name || '', row.vertexCount ?? row.edgeCount ?? row.faceCount ?? row.count ?? -1,
-        row.detail || '', row.active, row.selected, row.visible, row.expanded, row.selectedCount ?? -1])
+        row.detail || '', row.active, row.selected, row.visible, row.locked, row.expanded, row.selectedCount ?? -1])
     });
     if (renderKey === this.lastRenderKey) return;
     this.lastRenderKey = renderKey;
@@ -202,7 +209,7 @@ export class SceneExplorer {
 
   makeObjectRow(row) {
     const wrap = document.createElement('div');
-    wrap.className = `scene-explorer-row scene-explorer-object-row${row.visible ? '' : ' is-hidden'}`;
+    wrap.className = `scene-explorer-row scene-explorer-object-row${row.visible ? '' : ' is-hidden'}${row.locked ? ' is-locked' : ''}`;
     const toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.className = 'scene-explorer-expand';
@@ -213,12 +220,12 @@ export class SceneExplorer {
     toggle.disabled = !row.visible;
     const select = document.createElement('button');
     select.type = 'button';
-    select.className = `scene-explorer-select scene-explorer-object${row.active ? ' is-active' : ''}${row.selected ? ' is-selected' : ''}${row.visible ? '' : ' is-hidden'}`;
+    select.className = `scene-explorer-select scene-explorer-object${row.active ? ' is-active' : ''}${row.selected ? ' is-selected' : ''}${row.visible ? '' : ' is-hidden'}${row.locked ? ' is-locked' : ''}`;
     select.dataset.explorerAction = 'select-object';
     select.dataset.objectIndex = String(row.objectIndex);
     select.setAttribute('role', 'treeitem');
     select.setAttribute('aria-selected', String(row.active || row.selected));
-    select.disabled = !row.visible;
+    select.disabled = !row.visible || row.locked;
     const icon = document.createElement('span'); icon.className = 'scene-explorer-icon'; icon.textContent = '▣';
     const details = document.createElement('span'); details.className = 'scene-explorer-object-details';
     const name = document.createElement('span'); name.className = 'scene-explorer-name'; name.textContent = row.name;
@@ -226,7 +233,7 @@ export class SceneExplorer {
     meta.textContent = `${row.vertexCount}V · ${row.edgeCount}E · ${row.faceCount}F`;
     details.append(name, meta);
     select.title = row.name;
-    select.setAttribute('aria-label', `${row.name}${row.active ? ', active' : ''}${row.selected ? ', selected' : ''}, ${row.vertexCount} vertices, ${row.edgeCount} edges, ${row.faceCount} faces${row.visible ? '' : ', hidden; show it to select'}`);
+    select.setAttribute('aria-label', `${row.name}${row.active ? ', active' : ''}${row.selected ? ', selected' : ''}, ${row.vertexCount} vertices, ${row.edgeCount} edges, ${row.faceCount} faces${row.locked ? ', selection locked; unlock it to select' : ''}${row.visible ? '' : ', hidden; show it to select'}`);
     select.append(icon, details);
     const rename = document.createElement('button');
     rename.type = 'button';
@@ -236,6 +243,16 @@ export class SceneExplorer {
     rename.textContent = '✎';
     rename.title = `Rename ${row.name}`;
     rename.setAttribute('aria-label', `Rename ${row.name}`);
+
+    const lock = document.createElement('button');
+    lock.type = 'button';
+    lock.className = `scene-explorer-lock${row.locked ? ' is-locked' : ''}`;
+    lock.dataset.explorerAction = 'toggle-selection-lock';
+    lock.dataset.objectIndex = String(row.objectIndex);
+    lock.textContent = row.locked ? '🔒' : '🔓';
+    lock.title = `${row.locked ? 'Unlock selection' : 'Lock selection'} for ${row.name}`;
+    lock.setAttribute('aria-label', lock.title);
+    lock.setAttribute('aria-pressed', String(row.locked));
 
     const visibility = document.createElement('button');
     visibility.type = 'button';
@@ -247,7 +264,7 @@ export class SceneExplorer {
     visibility.setAttribute('aria-label', visibility.title);
     visibility.setAttribute('aria-pressed', String(!row.visible));
     wrap.append(toggle, select);
-    if (this.getDocument?.()?.mode === 'object') wrap.append(rename);
+    if (this.getDocument?.()?.mode === 'object') wrap.append(rename, lock);
     wrap.append(visibility);
     return wrap;
   }
@@ -296,7 +313,8 @@ export class SceneExplorer {
     if (row.faceId !== undefined) button.dataset.faceId = String(row.faceId);
     button.setAttribute('role', 'treeitem');
     button.setAttribute('aria-selected', String(row.selected));
-    button.setAttribute('aria-label', `${row.name}${row.detail ? `, ${row.detail}` : ''}${row.selected ? ', selected' : ''}`);
+    button.disabled = row.locked === true;
+    button.setAttribute('aria-label', `${row.name}${row.detail ? `, ${row.detail}` : ''}${row.selected ? ', selected' : ''}${row.locked ? ', object selection locked; unlock object to edit' : ''}`);
     const marker = document.createElement('span');
     marker.className = 'scene-explorer-element-marker';
     marker.textContent = row.selected ? '●' : row.kind === 'vertex' ? '•' : row.kind === 'edge' ? '━' : '◆';

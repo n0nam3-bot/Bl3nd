@@ -32,6 +32,7 @@ import { selectSceneExplorerElement } from './core/SceneExplorerSelection.js';
 import { revealHiddenSceneObjects, setSceneObjectVisible } from './core/ObjectVisibility.js';
 import { makeUniqueObjectName } from './core/ObjectRename.js';
 import { resolveObjectSelectionAction } from './core/ObjectSelection.js';
+import { setSceneObjectSelectionLocked, unlockAllSceneObjects } from './core/ObjectSelectionLock.js';
 import { buildTopologyDiagnostics } from './core/TopologyDiagnostics.js';
 
 const $ = selector => document.querySelector(selector);
@@ -598,6 +599,39 @@ function registerCommands() {
     notify(`Renamed ${previousName} to ${nextName}.`, 'success');
     return true;
   });
+  const changeObjectSelectionLock = (object, locked) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before changing object selection locks.', 'error');
+      return false;
+    }
+    const changed = setSceneObjectSelectionLocked(sceneDocument, object, locked);
+    if (changed) {
+      touchController?.syncObjectSelectionButton();
+      refresh();
+      notify(locked ? `Locked selection for ${object.name}.` : `Unlocked ${object.name}.`, 'success');
+    }
+    return changed;
+  };
+  commandBus.register('object.set_selection_lock', ({ object = sceneDocument.activeObject, locked } = {}) => {
+    if (sceneDocument.mode !== 'object') return false;
+    return changeObjectSelectionLock(object, locked);
+  });
+  commandBus.register('object.lock_active', () => {
+    if (sceneDocument.mode !== 'object' || !sceneDocument.activeObject) return false;
+    return changeObjectSelectionLock(sceneDocument.activeObject, true);
+  });
+  commandBus.register('object.unlock_all', () => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before unlocking objects.', 'error');
+      return false;
+    }
+    const unlocked = unlockAllSceneObjects(sceneDocument);
+    if (unlocked) {
+      refresh();
+      notify(`Unlocked ${unlocked} object${unlocked === 1 ? '' : 's'}.`, 'success');
+    } else notify('No locked objects.', 'info');
+    return unlocked > 0;
+  });
   commandBus.register('object.delete', () => { const ok = sceneDocument.deleteActiveObject(); refresh(); return ok; });
   commandBus.register('object.select', ({ mesh = null, additive = false, toggle = false }) => {
     sceneDocument.setActive(mesh, { additive, toggle });
@@ -638,7 +672,7 @@ function registerCommands() {
   commandBus.register('object.deselect_all', () => runObjectSelectionAction('deselect_all'), { recordUndo: false });
 
   commandBus.register('explorer.select_object', ({ object, additive = false }) => {
-    if (!sceneDocument.objects.includes(object)) return false;
+    if (!sceneDocument.objects.includes(object) || object.visible === false || object.userData?.selectionLocked === true) return false;
     if (sceneDocument.mode === 'edit') sceneDocument.setMode('object');
     sceneDocument.setActive(object, { additive, toggle: additive });
     touchController?.syncObjectSelectionButton();

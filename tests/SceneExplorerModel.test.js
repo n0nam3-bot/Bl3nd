@@ -178,3 +178,14 @@ test('typed element search does not expose hidden object mesh rows', () => {
   assert.equal(rows[0].kind, 'object');
   assert.equal(rows[0].visible, false);
 });
+
+test('Scene Explorer exposes selection-lock state on object and element rows', () => {
+  const object = makeCube();
+  object.userData.selectionLocked = true;
+  const rows = buildSceneExplorerRows({
+    objects:[object], activeObject:object, selectedObjects:new Set(), mode:'object',
+    expandedObjects:new Set([object]), expandedVertices:new Set([object])
+  });
+  assert.equal(rows.find(row=>row.kind==='object').locked,true);
+  assert.equal(rows.find(row=>row.kind==='vertex').locked,true);
+});

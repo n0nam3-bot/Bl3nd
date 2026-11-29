@@ -9,7 +9,7 @@ export function selectSceneExplorerElement(scene, { object, elementMode, element
   const selector = ELEMENT_SELECTORS[elementMode];
   const hem = object?.userData?.hem;
   const collection = hem?.[selector?.collection];
-  if (!selector || !scene?.objects?.includes(object) || !Array.isArray(collection) ||
+  if (!selector || !scene?.objects?.includes(object) || object?.visible === false || object?.userData?.selectionLocked === true || !Array.isArray(collection) ||
       !Number.isInteger(elementId) || elementId < 0 || elementId >= collection.length) return false;
 
   const wasEditingObject = scene.mode === 'edit' && scene.activeObject === object;

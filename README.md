@@ -53,6 +53,9 @@ The Scene and Mods tabs each have one **Help & controls** disclosure. Open it to
 - Tap the eye on an object row to hide or show it. Hidden objects stay listed but cannot be selected or edited until shown; hiding the active object exits Edit Mode and safely moves the active selection to another visible selected object. Use **Show Hidden** to restore every hidden object at once, or search Command Search for **Show Hidden Objects**. Visibility changes are undoable and persist through local scene recovery. Object names occupy the first line of each List row, with vertex/edge/face counts directly underneath so long names have more room. Long names retain a full-name tooltip and accessible label.
 - In Object Mode, use the List panel's **All**, **Invert** and **None** controls to select every visible object, reverse the current visible selection or clear it. Hidden objects are excluded. The same actions are available through Command Search; the controls hide while editing a mesh.
 
+### Object selection lock
+- Tap the lock icon on any Scene Explorer row in Object Mode to prevent that object from being selected in the viewport or included in bulk selection. A locked object stays visible and listed; its name and visibility controls remain available. Unlock it from the same row or use Command Search → **Unlock All Objects**. Unlocking never selects it automatically. Lock changes support Undo/Redo and local recovery.
+
 ### Object Mode multi-selection
 
 - Desktop: click an object to replace the selection; `Shift`+click adds an object, and `Shift`+clicking a selected object removes it. The active object is the most recently added object and is shown with the existing active highlight; other selected objects use a secondary highlight. Clicking empty space clears the selection unless Shift is held.

@@ -107,9 +107,14 @@ test('Rename Active Object is searchable only in Object Mode', () => {
 
 
 test('Object Mode bulk selection actions are discoverable only in Object Mode', () => {
-  for (const query of ['select all objects', 'invert object selection', 'deselect all objects']) {
-    assert.ok(searchCommandItems(query, 'object').length > 0, `Object Mode should expose ${query}`);
-    assert.equal(searchCommandItems(query, 'edit').length, 0, `Edit Mode should hide ${query}`);
+  const actions = [
+    ['select all objects', 'select-all-objects'],
+    ['invert object selection', 'invert-object-selection'],
+    ['deselect all objects', 'deselect-objects']
+  ];
+  for (const [query, id] of actions) {
+    assert.ok(searchCommandItems(query, 'object').some(item => item.id === id), `Object Mode should expose ${query}`);
+    assert.equal(searchCommandItems(query, 'edit').some(item => item.id === id), false, `Edit Mode should hide ${query}`);
   }
 });
 
@@ -118,4 +123,11 @@ test('bulk object selection commands remain selection-only and do not record geo
   for (const command of ['object.select_all', 'object.invert_selection', 'object.deselect_all']) {
     assert.match(main, new RegExp(`commandBus\\.register\\('${command}'.*recordUndo: false`));
   }
+});
+
+test('Lock Active Object is Object Mode-only and Unlock All Objects is available in either mode', () => {
+  assert.ok(searchCommandItems('lock active object selection','object').some(item=>item.id==='lock-active-object'));
+  assert.equal(searchCommandItems('lock active object selection','edit').some(item=>item.id==='lock-active-object'),false);
+  assert.ok(searchCommandItems('unlock all objects','object').some(item=>item.id==='unlock-all-objects'));
+  assert.ok(searchCommandItems('unlock all objects','edit').some(item=>item.id==='unlock-all-objects'));
 });

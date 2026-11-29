@@ -133,6 +133,7 @@ export function buildSceneExplorerRows({
       kind: 'object', object, objectIndex, name,
       vertexCount: vertices.length, edgeCount: edges.length, faceCount: faces.length,
       active: object === activeObject, selected: selected.has(object), visible: object.visible !== false,
+      locked: object.userData?.selectionLocked === true,
       expanded: object.visible !== false && (expandedObjects.has(object) || elementSearch)
     });
 
@@ -152,6 +153,7 @@ export function buildSceneExplorerRows({
           ...item,
           object, objectIndex,
           selected: isActiveEditObject && Boolean(group.selection?.has(item.vertexId ?? item.edgeId ?? item.faceId)),
+          locked: object.userData?.selectionLocked === true,
           active: group.kind === 'faces' && isActiveEditObject && Boolean(group.selection?.has(item.faceId))
         });
       }

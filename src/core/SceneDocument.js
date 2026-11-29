@@ -73,7 +73,9 @@ export class SceneDocument {
 
   setActive(mesh, { additive = false, toggle = false, preserveSelection = false } = {}) {
     if (preserveSelection) {
-      this.activeObject = this.objects.includes(mesh) && this.selectedObjects.has(mesh)
+      const selectable = object => this.objects.includes(object) && object.visible !== false && object.userData?.selectionLocked !== true;
+      this.selectedObjects = new Set([...this.selectedObjects].filter(selectable));
+      this.activeObject = selectable(mesh) && this.selectedObjects.has(mesh)
         ? mesh
         : [...this.selectedObjects].at(-1) || null;
     } else {
@@ -187,7 +189,8 @@ export class SceneDocument {
           edges: [...mesh.userData.hem.edgeSelection],
           faces: [...mesh.userData.hem.faceSelection]
         },
-        visible: mesh.visible
+        visible: mesh.visible,
+        selectionLocked: mesh.userData.selectionLocked === true
       }))
     };
   }
@@ -207,6 +210,7 @@ export class SceneDocument {
       mesh.name = item.name || 'Mesh'; mesh.position.fromArray(item.position || [0,0,0]); mesh.rotation.fromArray(item.rotation || [0,0,0]); mesh.scale.fromArray(item.scale || [1,1,1]);
       mesh.visible = item.visible !== false; mesh.castShadow = true; mesh.receiveShadow = true;
       mesh.userData.hem = hem; mesh.userData.modifiers = item.modifiers || []; mesh.userData.baseMaterialColor = item.color ?? 0xc8cbd0;
+      mesh.userData.selectionLocked = item.selectionLocked === true;
       this.content.add(mesh); this.objects.push(mesh);
     }
     const restored = resolveRestoredObjectSelection({
@@ -216,6 +220,7 @@ export class SceneDocument {
     });
     this.selectedObjects = new Set(restored.selectedObjects);
     this.setActive(restored.activeObject, { preserveSelection: true });
+    if (this.mode === 'edit' && !this.activeObject) this.mode = 'object';
   }
 
   stats() {

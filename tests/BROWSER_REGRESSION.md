@@ -973,3 +973,18 @@ Repeat F2, the object-row pencil, renaming a non-active and hidden object, dupli
 
 ### Desktop — Chrome / Edge (deferred)
 Repeat visible/hidden, All/Invert/None, active-object, Multi count, G/R/S, Command Search, mode-scope and reload checks. Desktop acceptance remains deferred until a desktop browser is available.
+
+## v0.1.111 — Per-object selection lock
+
+### Android — Chrome / Samsung Internet (pending)
+1. In Object Mode, create three objects and select two with Multi enabled. Open List. Confirm each row has a separate lock control beside Rename/Visibility.
+2. Lock the active selected object. Confirm it immediately loses its active/selected highlight and the other selected object becomes active. The locked object remains visible in the viewport and remains listed.
+3. Try tapping the locked object in the viewport, its name row, or an expanded Vertex/Edge/Face row. It must not become selected or enter Edit Mode. The lock icon and accessible label should explain that selection is locked.
+4. Lock a secondary selected object. Confirm only it is removed from the group. Use All and Invert; both must skip locked objects. None clears the remaining unlocked selection normally.
+5. Hide a locked object, then unlock it from its row while hidden. Confirm unlocking does not reveal or automatically select it. Show it and select it normally.
+6. Use Command Search → Lock Active Object Selection and Unlock All Objects. Confirm the latter unlocks every object without changing the current selection; unlocking never auto-selects an object.
+7. Undo/Redo a lock and unlock operation. Refresh and confirm each object's lock state and the resulting selection are restored from local scene recovery. Confirm transforms and duplicate/delete actions affect only unlocked selected objects.
+8. Enter Edit Mode on an unlocked object. Confirm row lock controls are hidden. Return to Object Mode to lock/unlock objects.
+
+### Desktop — Chrome / Edge (deferred)
+Repeat viewport and Scene Explorer selection rejection, hidden-row unlock, bulk-selection filtering, Command Search, Undo/Redo and reload persistence with mouse/keyboard. Desktop acceptance remains deferred until a desktop browser is available.

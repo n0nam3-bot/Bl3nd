@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveObjectSelection, resolveRestoredObjectSelection } from '../src/core/ObjectSelection.js';
+import { resolveObjectSelection, resolveRestoredObjectSelection, resolveObjectSelectionAction } from '../src/core/ObjectSelection.js';
 
 const objects = ['A', 'B', 'C'];
 
@@ -103,4 +103,40 @@ test('unknown bulk Object Mode selection actions are rejected', async () => {
   assert.equal(resolveObjectSelectionAction({
     objects: [a], selectedObjects: [a], activeObject: a, action: 'unknown'
   }), null);
+});
+
+test('locked and hidden objects cannot be selected from Object Mode input', () => {
+  const locked = { name:'Locked', userData:{ selectionLocked:true } };
+  const visible = { name:'Visible' };
+  assert.deepEqual(resolveObjectSelection({
+    objects:[locked,visible], selectedObjects:[], activeObject:null, mesh:locked
+  }), { selectedObjects:[], activeObject:null });
+  assert.deepEqual(resolveObjectSelection({
+    objects:[locked,visible], selectedObjects:[visible], activeObject:visible, mesh:locked, additive:true, toggle:true
+  }), { selectedObjects:[visible], activeObject:visible });
+  const hidden = { name:'Hidden', visible:false };
+  assert.deepEqual(resolveObjectSelection({
+    objects:[hidden,visible], selectedObjects:[], activeObject:null, mesh:hidden
+  }), { selectedObjects:[], activeObject:null });
+});
+
+test('bulk Object Mode selection skips hidden and selection-locked objects', () => {
+  const locked = { name:'Locked', userData:{ selectionLocked:true } };
+  const hidden = { name:'Hidden', visible:false };
+  const visible = { name:'Visible' };
+  assert.deepEqual(resolveObjectSelectionAction({
+    objects:[locked,hidden,visible], selectedObjects:[], activeObject:null, action:'select_all'
+  }), { selectedObjects:[visible], activeObject:visible });
+  assert.deepEqual(resolveObjectSelectionAction({
+    objects:[locked,hidden,visible], selectedObjects:new Set([visible]), activeObject:visible, action:'invert_selection'
+  }), { selectedObjects:[], activeObject:null });
+});
+
+test('restored Object Mode selection discards locked and hidden objects and repairs the active object', () => {
+  const locked = { name:'Locked', userData:{ selectionLocked:true } };
+  const hidden = { name:'Hidden', visible:false };
+  const visible = { name:'Visible' };
+  assert.deepEqual(resolveRestoredObjectSelection({
+    objects:[locked,hidden,visible], selectedIndices:[0,1,2], activeIndex:0
+  }), { selectedObjects:[visible], activeObject:visible });
 });

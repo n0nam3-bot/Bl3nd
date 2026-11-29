@@ -13,13 +13,18 @@ export function resolveObjectSelection({
   toggle = false
 } = {}) {
   const validObjects = new Set(objects);
-  const current = [...new Set(selectedObjects)].filter(object => validObjects.has(object));
+  const canSelect = object => validObjects.has(object) && object?.visible !== false && object?.userData?.selectionLocked !== true;
+  const current = [...new Set(selectedObjects)].filter(canSelect);
   const activeIsValid = validObjects.has(activeObject) && current.includes(activeObject);
   const currentActive = activeIsValid ? activeObject : current.at(-1) || null;
 
+  if (!mesh) {
+    return { selectedObjects: additive ? current : [], activeObject: additive ? currentActive : null };
+  }
+  if (!canSelect(mesh)) return { selectedObjects: current, activeObject: currentActive };
+
   if (!additive) {
-    const selected = mesh && validObjects.has(mesh) ? [mesh] : [];
-    return { selectedObjects: selected, activeObject: selected[0] || null };
+    return { selectedObjects: [mesh], activeObject: mesh };
   }
 
   if (!mesh || !validObjects.has(mesh)) {
@@ -53,11 +58,18 @@ export function resolveRestoredObjectSelection({
   const selected = hasStoredSelection
     ? [...new Set(selectedIndices.filter(index => Number.isInteger(index) && index >= 0 && index < objects.length))]
         .map(index => objects[index])
+        .filter(object => object && object.visible !== false && object.userData?.selectionLocked !== true)
     : [];
-  const storedActive = Number.isInteger(activeIndex) && activeIndex >= 0 && activeIndex < objects.length
+  const candidateActive = Number.isInteger(activeIndex) && activeIndex >= 0 && activeIndex < objects.length
     ? objects[activeIndex]
     : null;
-  const activeObject = storedActive || selected.at(-1) || (!hasStoredSelection ? objects.at(-1) || null : null);
+  const storedActive = candidateActive && candidateActive.visible !== false && candidateActive.userData?.selectionLocked !== true
+    ? candidateActive
+    : null;
+  const legacyActive = !hasStoredSelection
+    ? objects.slice().reverse().find(object => object && object.visible !== false && object.userData?.selectionLocked !== true) || null
+    : null;
+  const activeObject = storedActive || selected.at(-1) || legacyActive;
   if (activeObject && !selected.includes(activeObject)) selected.push(activeObject);
   return { selectedObjects: selected, activeObject };
 }
@@ -70,7 +82,7 @@ export function resolveObjectSelectionAction({
   activeObject = null,
   action = ''
 } = {}) {
-  const visible = objects.filter(object => object && object.visible !== false);
+  const visible = objects.filter(object => object && object.visible !== false && object.userData?.selectionLocked !== true);
   const current = new Set(selectedObjects instanceof Set ? selectedObjects : (selectedObjects || []));
   let next;
 
