@@ -357,5 +357,5 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 @media(max-width:650px){.mobile-actionbar #mobile-sculpt-mode.active{color:#ffd0a7;background:#3b3027;border-radius:8px;outline:1px solid #a6744a;outline-offset:-1px}.mobile-actionbar #mobile-sculpt-mode small{font-size:8px}}
 
 
-/* Sculpt quick actions: keep brush choices out of the normal bar; reveal them only in Sculpt. */
-@media(max-width:650px){.mobile-actionbar:not(.sculpt-mode-active) [data-sculpt-brush]{display:none!important}.mobile-actionbar.sculpt-mode-active>button:not(#mobile-sculpt-mode):not([data-sculpt-brush]):not(#mobile-more){display:none!important}.mobile-actionbar #mobile-sculpt-brush-draw.active,.mobile-actionbar #mobile-sculpt-brush-smooth.active{color:#ffd0a7;background:#3b3027;border-radius:8px;outline:1px solid #a6744a;outline-offset:-1px}.mobile-actionbar #mobile-sculpt-brush-draw small,.mobile-actionbar #mobile-sculpt-brush-smooth small{font-size:9px}}
+/* Keep every brush/settings control in the Sculpt properties tab; the active mobile bar is mode + List only. */
+@media(max-width:650px){.mobile-actionbar.sculpt-mode-active>button:not(#mobile-sculpt-mode):not(#mobile-more){display:none!important}}

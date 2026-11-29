@@ -307,6 +307,16 @@ function minimizeMobilePropertiesPanel() {
   }
 }
 
+function openMobilePropertiesTab(name) {
+  if (!window.matchMedia('(max-width: 650px)').matches) return false;
+  const panel = $('.properties-panel');
+  const tab = $(`[data-panel="${name}"]`);
+  if (!panel || !tab) return false;
+  tab.click();
+  panel.classList.add('mobile-open');
+  return true;
+}
+
 $('#device-tier').textContent = `${capabilities.tier} Tier`;
 $('#renderer-profile').textContent = capabilities.rendererPreference;
 $('#memory-profile').textContent = capabilities.memory ? `${capabilities.memory} GB hint` : 'Not exposed';
@@ -620,7 +630,7 @@ async function setSculptMode(enabled, { announce = true } = {}) {
   sculptModeEnabled = next;
   viewport.setSculptModeEnabled(next);
   syncSculptUI();
-  if (next && window.matchMedia('(max-width: 650px)').matches) minimizeMobilePropertiesPanel();
+  if (next) openMobilePropertiesTab('sculpt');
   if (announce) notify(next ? `Sculpt Mode on · ${sculptBrushLabel()} brush ready.` : 'Sculpt Mode off · viewport navigation restored.', 'success');
   status(next ? 'Sculpt Mode · drag on the active mesh · release applies one undoable stroke' : 'Object Mode · viewport navigation');
   return true;
@@ -2467,7 +2477,11 @@ $('#mobile-proportional-radius').addEventListener('input',event=>{
   run('transform.proportional_settings',{settings:{radius}});
 });
 $('#mobile-edit').addEventListener('click',()=>run('mode.toggle_edit'));
-$('#mobile-more').addEventListener('click',()=>{ const panel=$('.properties-panel'); if(panel.classList.contains('mobile-open')){panel.classList.remove('mobile-open');return;} $('[data-panel=\"explorer\"]')?.click(); panel.classList.add('mobile-open'); });
+$('#mobile-more').addEventListener('click',()=>{
+  const panel=$('.properties-panel');
+  if(panel.classList.contains('mobile-open')){panel.classList.remove('mobile-open');return;}
+  openMobilePropertiesTab(sculptModeEnabled ? 'sculpt' : 'explorer');
+});
 $$('[data-transform-tool]').forEach(button=>button.addEventListener('click',async()=>{
   const tool=getTransformToolFromDataset(button.dataset);
   if(!tool || !await run('transform.tool.select',{tool}))return;
