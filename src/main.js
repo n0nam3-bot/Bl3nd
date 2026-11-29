@@ -869,7 +869,12 @@ function registerCommands() {
       if (String(result.operation || '').startsWith('face-')) {
         notify(`Face Bevel applied · ${result.selectedFaces} face(s) · ${result.reflexCorners || 0} reflex corner(s) · ${result.boundaryEdges} boundary edges · ${result.insertedVertices} vertices · width ${result.width.toFixed(3)} · height ${result.height.toFixed(3)}.`, 'success');
       } else {
-        const chainSummary = Number(result.chainCount) > 1 ? ` · ${result.chainCount} independent chains` : '';
+        const chainCount = Number(result.chainCount) || 0;
+        const singleEdgeCount = Number(result.singleEdgeCount) || 0;
+        const chainSummary = chainCount > 1 && singleEdgeCount > 0
+          ? ` · ${chainCount} chains + ${singleEdgeCount} single edge(s)`
+          : chainCount > 1 ? ` · ${chainCount} independent chains`
+            : chainCount === 1 && singleEdgeCount > 0 ? ` · 1 chain + ${singleEdgeCount} single edge(s)` : '';
         notify(`Bevel applied${chainSummary} · ${result.bevelCount || 1} edge(s) · ${result.insertedVertices} vertices · ${result.createdFaces} faces · avg width ${result.width.toFixed(3)}.`, 'success');
       }
     }

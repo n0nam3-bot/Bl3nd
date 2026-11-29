@@ -1933,10 +1933,10 @@ export class HalfEdgeMesh {
       if (sharedVertices.length) return this.bevelSelectedAdjacentPair({ amount, edgeIds: sharedSelections, sharedVertexId: sharedVertices[0] });
     }
     if (sharedSelections.length > 2) {
-      // Connected selections may be one simple path, up to two independent
-      // simple paths (within the existing eight-edge selection budget), or a
-      // collection of disjoint two-edge miter pairs. Mixed templates still
-      // reject rather than guessing how different junction types interact.
+      // Connected selections may be one simple path, multiple independent
+      // paths, a supported chain combined with disjoint single edges, or a
+      // collection of disjoint two-edge miter pairs. Branches and mixed miter
+      // pair combinations remain guarded rather than guessed.
       const remaining = new Set(sharedSelections);
       const components = [];
       while (remaining.size) {
@@ -1966,10 +1966,20 @@ export class HalfEdgeMesh {
         if (components.length >= 2 && components.every(component => component.length >= 3 && component.length <= 8)) {
           return this.bevelSelectedConnectedChains({ amount, edgeGroups: components });
         }
+        const chainComponents = components.filter(component => component.length >= 3 && component.length <= 8);
+        const singleComponents = components.filter(component => component.length === 1);
+        if (chainComponents.length >= 1 && singleComponents.length >= 1 &&
+            chainComponents.length + singleComponents.length === components.length) {
+          return this.bevelSelectedConnectedChains({
+            amount,
+            edgeGroups: chainComponents,
+            singleEdgeIds: singleComponents.map(component => component[0])
+          });
+        }
         if (components.every(component => component.length === 2)) {
           return this.bevelSelectedAdjacentPairs({ amount, edgePairs: components });
         }
-        return fail('Connected Bevel accepts one simple chain, multiple independent three-to-eight-edge chains, or separate two-edge miter pairs; branches, cycles and mixed templates are rejected.');
+        return fail('Connected Bevel accepts one chain, multiple independent three-to-eight-edge chains, chain-plus-disjoint-single batches, or separate two-edge miter pairs; branches, cycles and chain-plus-miter-pair batches are rejected.');
       }
     }
     const sourceReport = this.validateTopology({ allowSafeWarpedQuads: true });
@@ -2117,18 +2127,24 @@ export class HalfEdgeMesh {
   }
 
   /**
-   * Bevels multiple independent connected paths as one atomic operation.
-   * Every path is first checked against the immutable source for a disjoint
-   * affected-face neighborhood. Paths are then rebuilt on a private candidate;
-   * all perimeter edges and strip references are combined before commit.
+   * Bevels multiple independent connected paths, optionally mixed with
+   * disjoint single edges, as one atomic operation. Every component is first
+   * checked against the immutable source for a disjoint affected-face
+   * neighborhood; results are rebuilt on one private candidate and the full
+   * perimeter/strip set is validated before commit.
    */
-  bevelSelectedConnectedChains({ amount = 0.25, edgeGroups = [] } = {}) {
+  bevelSelectedConnectedChains({ amount = 0.25, edgeGroups = [], singleEdgeIds = [] } = {}) {
     const fail = reason => ({ changed: false, reason });
-    if (this.selectionMode !== 'edge' || !Array.isArray(edgeGroups) || edgeGroups.length < 2 ||
-        edgeGroups.some(group => !Array.isArray(group) || group.length < 3 || group.length > 8) ||
-        edgeGroups.reduce((sum, group) => sum + group.length, 0) > 8 ||
+    const selectedChainEdges = Array.isArray(edgeGroups) ? edgeGroups.reduce((sum, group) => sum + (Array.isArray(group) ? group.length : 0), 0) : 0;
+    const singles = Array.isArray(singleEdgeIds) ? singleEdgeIds : [];
+    const hasValidChainSet = Array.isArray(edgeGroups) && edgeGroups.length >= 1 &&
+      edgeGroups.every(group => Array.isArray(group) && group.length >= 3 && group.length <= 8) &&
+      (edgeGroups.length >= 2 || singles.length >= 1);
+    if (this.selectionMode !== 'edge' || !hasValidChainSet ||
+        singles.some(id => !Number.isInteger(id)) ||
+        selectedChainEdges + singles.length > 8 ||
         !Number.isFinite(amount) || amount <= 0 || amount > 0.95) {
-      return fail('Multi-chain Bevel requires at least two independent three-to-eight-edge paths within the eight-edge selection limit.');
+      return fail('Combined chain Bevel requires at least one three-to-eight-edge path and either another independent path or one or more disjoint single edges, within the eight-edge selection limit.');
     }
     const sourceReport = this.validateTopology({ allowSafeWarpedQuads: true });
     if (!sourceReport.valid) return fail('The mesh has existing topology warnings. Validate and repair safe issues before beveling.');
@@ -2186,6 +2202,33 @@ export class HalfEdgeMesh {
       groups.push({ edgeIds: [...edgeIds], edgePointRefs, length: edgeIds.length });
     }
 
+    const singleGroups = [];
+    const selectedIds = new Set(edgeGroups.flat());
+    for (const edgeId of singles) {
+      const edge = this.edges[edgeId];
+      if (!edge || selectedIds.has(edgeId)) return fail('A combined Bevel single edge is missing or duplicated.');
+      selectedIds.add(edgeId);
+      const [a, b] = edge.vertices;
+      if (occupiedVertices.has(a) || occupiedVertices.has(b)) {
+        return fail('A disjoint single-edge bevel cannot share a vertex with a connected chain or another single edge.');
+      }
+      const pointRefs = edge.vertices.map(pointKeyForVertex);
+      if (pointRefs.some(key => pointUseCount.get(key) !== 1)) {
+        return fail('Combined chain/single Bevel requires unique source vertex positions so each operation can be recovered safely.');
+      }
+      const affectedFaces = new Set();
+      this.faces.forEach((face, faceId) => {
+        if (face.includes(a) || face.includes(b)) affectedFaces.add(faceId);
+      });
+      if ([...affectedFaces].some(faceId => occupiedFaces.has(faceId))) {
+        return fail('A connected chain and single-edge bevel share an affected source face; choose disjoint neighborhoods.');
+      }
+      affectedFaces.forEach(faceId => occupiedFaces.add(faceId));
+      occupiedVertices.add(a);
+      occupiedVertices.add(b);
+      singleGroups.push({ edgeId, pointRefs });
+    }
+
     const candidate = new HalfEdgeMesh(this.positions, this.faces);
     const findVertex = pointKey => {
       const matches = [];
@@ -2204,6 +2247,16 @@ export class HalfEdgeMesh {
     const perimeterKeys = [];
     const bevelFaceRefs = [];
     const chainResults = [];
+    const singleResults = [];
+    const collectPerimeter = () => {
+      for (const edgeId of candidate.edgeSelection) {
+        const edge = candidate.edges[edgeId];
+        if (!edge) return false;
+        const points = edge.vertices.map(id => JSON.stringify(candidate.positions[id])).sort();
+        perimeterKeys.push(points.join('|'));
+      }
+      return true;
+    };
     for (const group of groups) {
       const edgeIds = group.edgePointRefs.map(findEdge);
       if (edgeIds.some(id => !Number.isInteger(id))) {
@@ -2216,12 +2269,24 @@ export class HalfEdgeMesh {
       }
       chainResults.push(result);
       bevelFaceRefs.push(...(result.bevelFaceRefs || []));
-      for (const edgeId of candidate.edgeSelection) {
-        const edge = candidate.edges[edgeId];
-        if (!edge) return fail('A connected bevel perimeter edge could not be recovered.');
-        const points = edge.vertices.map(id => JSON.stringify(candidate.positions[id])).sort();
-        perimeterKeys.push(points.join('|'));
+      if (!collectPerimeter()) return fail('A connected bevel perimeter edge could not be recovered.');
+    }
+
+    for (const group of singleGroups) {
+      const edgeId = findEdge(group.pointRefs);
+      if (!Number.isInteger(edgeId)) {
+        return fail('A disjoint single edge could not be resolved after rebuilding the connected bevel paths.');
       }
+      candidate.selectionMode = 'edge';
+      candidate.clearSelection();
+      candidate.edgeSelection.add(edgeId);
+      const result = candidate.bevelSelectedEdge({ amount });
+      if (!result.changed) {
+        return fail(`Combined single-edge Bevel was rejected: ${result.reason || 'unsupported geometry.'}`);
+      }
+      singleResults.push(result);
+      bevelFaceRefs.push(...(result.bevelFaceRefs || []));
+      if (!collectPerimeter()) return fail('A disjoint single-edge bevel perimeter could not be recovered.');
     }
 
     const report = candidate.validateTopology({ allowedSafeWarpedQuadSignatures: this.getSafeWarpedQuadSignatures() });
@@ -2252,16 +2317,19 @@ export class HalfEdgeMesh {
     this.rebuild();
     this.edgeSelection = new Set(candidate.edgeSelection);
 
-    const total = key => chainResults.reduce((sum, result) => sum + (Number(result[key]) || 0), 0);
+    const allResults = [...chainResults, ...singleResults];
+    const total = key => chainResults.reduce((sum, result) => sum + (Number(result[key]) || 0), 0) +
+      singleResults.reduce((sum, result) => sum + (Number(result[key]) || 0), 0);
     const max = key => Math.max(3, ...chainResults.map(result => Number(result[key]) || 3));
     return {
       changed: true,
       amount,
       chainCount: chainResults.length,
       chainLengths: groups.map(group => group.length),
-      bevelCount: total('bevelCount'),
-      width: chainResults.reduce((sum, result) => sum + (Number(result.width) || 0), 0) / chainResults.length,
-      maxWidth: Math.max(...chainResults.map(result => Number(result.maxWidth) || 0)),
+      singleEdgeCount: singleResults.length,
+      bevelCount: total('bevelCount') + singleResults.length,
+      width: allResults.reduce((sum, result) => sum + (Number(result.width) || 0), 0) / allResults.length,
+      maxWidth: Math.max(...allResults.map(result => Number(result.maxWidth) || 0)),
       miterCount: total('miterCount'),
       miterEdges: total('miterEdges'),
       capPatches: total('capPatches'),

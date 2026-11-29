@@ -1094,7 +1094,7 @@ test('Connected Bevel rejects branches and mixed connected components without mu
     const before = JSON.stringify({ positions: hem.positions, faces: hem.faces, selection: [...hem.edgeSelection] });
     const result = hem.bevelSelectedEdges({ amount: 0.25 });
     assert.equal(result.changed, false);
-    assert.match(result.reason, /simple path|cycle|branch|mixed components|separate two-edge/i);
+    assert.match(result.reason, /simple path|cycle|branch|mixed components|separate two-edge|share an affected source face/i);
     assert.equal(JSON.stringify({ positions: hem.positions, faces: hem.faces, selection: [...hem.edgeSelection] }), before);
   }
 });
@@ -1744,6 +1744,103 @@ test('Connected Bevel applies two independent chains in one transaction at every
     assert.equal(report.counts.nonManifoldEdges, 0);
     assert.equal(report.counts.inconsistentWinding, 0);
   }
+});
+
+
+function makeChainAndSingleEdgeBevelFixture({ sameCube = false } = {}) {
+  const source = makeCube();
+  const positions = [], faces = [];
+  for (let component = 0; component < 2; component++) {
+    const offset = positions.length;
+    positions.push(...source.positions.map(([x, y, z]) => [x + component * 6, y, z]));
+    faces.push(...source.faces.map(face => face.map(id => id + offset)));
+  }
+  const hem = new HalfEdgeMesh(positions, faces);
+  hem.setSelectionMode('edge');
+  const edgeByKey = new Map(hem.edges.map(edge => [keyFor(...edge.vertices), edge.id]));
+  for (const pair of [[4,5],[5,6],[6,7]]) {
+    const edgeId = edgeByKey.get(keyFor(...pair));
+    assert.notEqual(edgeId, undefined);
+    hem.selectEdge(edgeId, true);
+  }
+  const singlePair = sameCube ? [0, 1] : [12, 13];
+  const singleId = edgeByKey.get(keyFor(...singlePair));
+  assert.notEqual(singleId, undefined);
+  hem.selectEdge(singleId, true);
+  return hem;
+}
+
+test('Connected Bevel combines one chain and disjoint single edges through all 1–8 segment counts', () => {
+  for (let segments = 1; segments <= 8; segments++) {
+    const hem = makeChainAndSingleEdgeBevelFixture();
+    const result = hem.bevelSelectedEdges({ amount: 0.25, segments, profile: segments % 2 ? 0.2 : 0.8 });
+    const report = hem.validateTopology();
+    assert.equal(result.changed, true, `segments ${segments}: ${result.reason}`);
+    assert.equal(result.chainCount, 1);
+    assert.deepEqual(result.chainLengths, [3]);
+    assert.equal(result.singleEdgeCount, 1);
+    assert.equal(result.bevelCount, 4);
+    assert.equal(result.segments, segments);
+    assert.ok(result.selectedEdges >= 12);
+    assert.equal(hem.edgeSelection.size, result.selectedEdges);
+    assert.equal(report.valid, true, `segments ${segments} produced invalid topology`);
+    assert.equal(report.counts.boundaryEdges, 0);
+    assert.equal(report.counts.nonManifoldEdges, 0);
+    assert.equal(report.counts.inconsistentWinding, 0);
+  }
+});
+
+
+function makeTwoChainsPlusSingleBevelFixture() {
+  const source = makeCube();
+  const positions = [], faces = [];
+  for (let component = 0; component < 3; component++) {
+    const offset = positions.length;
+    positions.push(...source.positions.map(([x, y, z]) => [x + component * 6, y, z]));
+    faces.push(...source.faces.map(face => face.map(id => id + offset)));
+  }
+  const hem = new HalfEdgeMesh(positions, faces);
+  hem.setSelectionMode('edge');
+  const edgeByKey = new Map(hem.edges.map(edge => [keyFor(...edge.vertices), edge.id]));
+  for (const path of [[4,5,6,7],[12,13,14,15]]) {
+    for (let index = 0; index < path.length - 1; index++) {
+      const edgeId = edgeByKey.get(keyFor(path[index], path[index + 1]));
+      assert.notEqual(edgeId, undefined);
+      hem.selectEdge(edgeId, true);
+    }
+  }
+  const singleId = edgeByKey.get(keyFor(20,21));
+  assert.notEqual(singleId, undefined);
+  hem.selectEdge(singleId, true);
+  return hem;
+}
+
+test('Connected Bevel combines two chains and a disjoint single edge within the eight-edge limit', () => {
+  for (let segments = 1; segments <= 8; segments++) {
+    const hem = makeTwoChainsPlusSingleBevelFixture();
+    const result = hem.bevelSelectedEdges({ amount: 0.25, segments, profile: segments % 2 ? 0.2 : 0.8 });
+    const report = hem.validateTopology();
+    assert.equal(result.changed, true, `segments ${segments}: ${result.reason}`);
+    assert.equal(result.chainCount, 2);
+    assert.deepEqual(result.chainLengths, [3,3]);
+    assert.equal(result.singleEdgeCount, 1);
+    assert.equal(result.bevelCount, 7);
+    assert.equal(result.segments, segments);
+    assert.equal(hem.edgeSelection.size, result.selectedEdges);
+    assert.equal(report.valid, true, `segments ${segments} produced invalid topology`);
+    assert.equal(report.counts.boundaryEdges, 0);
+    assert.equal(report.counts.nonManifoldEdges, 0);
+    assert.equal(report.counts.inconsistentWinding, 0);
+  }
+});
+
+test('Connected Bevel rejects a chain and single edge with shared affected source faces transactionally', () => {
+  const hem = makeChainAndSingleEdgeBevelFixture({ sameCube: true });
+  const before = JSON.stringify({ positions: hem.positions, faces: hem.faces, selection: [...hem.edgeSelection] });
+  const result = hem.bevelSelectedEdges({ amount: 0.25, segments: 3, profile: 0.7 });
+  assert.equal(result.changed, false);
+  assert.match(result.reason, /share an affected source face/i);
+  assert.equal(JSON.stringify({ positions: hem.positions, faces: hem.faces, selection: [...hem.edgeSelection] }), before);
 });
 
 test('Connected Bevel rejects independent chains whose affected source faces overlap', () => {

@@ -135,6 +135,60 @@ test('Bevel modal previews two independent chains and commits one undo transacti
   assert.ok(statuses.at(-1).includes('2 independent chains'));
 });
 
+
+function makeChainAndSingleSession() {
+  const source = makeTwoChainSession();
+  const base = new HalfEdgeMesh(
+    [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]],
+    [[0,3,2,1],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]]
+  );
+  const positions = [], faces = [];
+  for (let component = 0; component < 2; component++) {
+    const offset = positions.length;
+    positions.push(...base.positions.map(([x,y,z]) => [x + component * 6,y,z]));
+    faces.push(...base.faces.map(face => face.map(id => id + offset)));
+  }
+  const hem = new HalfEdgeMesh(positions, faces);
+  hem.setSelectionMode('edge');
+  const edgeByKey = new Map(hem.edges.map(edge => [keyFor(...edge.vertices), edge.id]));
+  for (const pair of [[4,5],[5,6],[6,7]]) hem.selectEdge(edgeByKey.get(keyFor(...pair)), true);
+  hem.selectEdge(edgeByKey.get(keyFor(12,13)), true);
+  source.mesh.userData.hem = hem;
+  return source;
+}
+
+test('Bevel modal previews a chain with a disjoint single edge and commits one undo transaction', async () => {
+  const session = makeChainAndSingleSession();
+  const statuses = [];
+  const modal = new BevelModal({ ...session, status: message => statuses.push(message) });
+  assert.equal(await modal.begin(), true, modal.lastError);
+  assert.equal(modal.lastResult.chainCount, 1);
+  assert.equal(modal.lastResult.singleEdgeCount, 1);
+  assert.ok(statuses.some(message => /1 chain \+ 1 single edge/i.test(message)));
+  assert.equal(modal.setSegments(4), true, modal.lastError);
+  const result = await modal.confirm();
+  assert.equal(result.changed, true);
+  assert.equal(result.chainCount, 1);
+  assert.equal(result.singleEdgeCount, 1);
+  assert.equal(result.segments, 4);
+  assert.equal(session.commits.length, 1);
+  assert.ok(statuses.at(-1).includes('1 chain + 1 single edge'));
+});
+
+test('Bevel modal cancel restores combined chain and single-edge sources without an undo record', async () => {
+  const session = makeChainAndSingleSession();
+  const before = await session.document.serialize();
+  const modal = new BevelModal(session);
+  assert.equal(await modal.begin(), true, modal.lastError);
+  assert.equal(modal.lastResult.singleEdgeCount, 1);
+  assert.equal(modal.setSegments(5), true, modal.lastError);
+  assert.equal(modal.setAmount(0.35), true, modal.lastError);
+  assert.notDeepEqual(await session.document.serialize(), before);
+  assert.equal(await modal.cancel(), true);
+  assert.deepEqual(await session.document.serialize(), before);
+  assert.equal(session.commits.length, 0);
+});
+
 test('Bevel modal cancel restores both independent chain sources with no undo record', async () => {
   const session = makeTwoChainSession();
   const before = await session.document.serialize();

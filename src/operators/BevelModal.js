@@ -41,8 +41,14 @@ export class BevelModal {
   }
 
   chainSummary() {
-    const count = Number(this.lastResult?.chainCount) || 1;
-    return this.mode === 'edge' && count > 1 ? ` · ${count} independent chains` : '';
+    if (this.mode !== 'edge') return '';
+    const chains = Number(this.lastResult?.chainCount) || 0;
+    const singles = Number(this.lastResult?.singleEdgeCount) || 0;
+    if (chains > 1 && singles > 0) return ` · ${chains} chains + ${singles} single edge${singles === 1 ? '' : 's'}`;
+    if (chains > 1) return ` · ${chains} independent chains`;
+    if (chains === 1 && singles > 0) return ` · 1 chain + ${singles} single edge${singles === 1 ? '' : 's'}`;
+    if (chains === 1) return ' · 1 connected chain';
+    return '';
   }
 
   previewStatus() {

@@ -4,7 +4,7 @@ This is a manual acceptance run for the deployed Bl3nd app. It checks the real b
 
 ## Build under test
 
-Current deployed build under test: v0.1.96 connected-chain Bevel is owner-confirmed working on Android. v0.1.97 is the next candidate and adds two independent connected Edge Bevel chains in one transaction when their affected source-face neighborhoods are disjoint. v0.1.95 multiple independent Loop Cut paths are also owner-confirmed working on Android. The owner confirmed Android Subdivision Level 1/2/3 controls work; pressing X dismisses the progress panel, but actual mid-phase worker cancellation/restart is not independently confirmed. The owner reports v0.1.93 Validate Mesh and Safe Repair appear functional on a clean mesh, but no issue fixture was available to verify repair/preservation details. v0.1.94 adds Loop Cut status feedback and automated coverage for closed valence-seven/eight fans plus a four-pole traversal. v0.1.90 Mirror repair and v0.1.91 on-demand modifier-stage preview remain owner-confirmed on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes historical v0.1.78 update-delivery checks and Mirror checks below.
+Current deployed build under test: v0.1.96 high-valence connected-chain Edge Bevel is owner-confirmed working on Android. v0.1.97 adds two independent connected chains, and v0.1.98 adds connected-chain plus disjoint single-edge Bevel batches; both newer releases are awaiting Android acceptance. v0.1.95 multiple independent Loop Cut paths are also owner-confirmed working on Android. The owner confirmed Android Subdivision Level 1/2/3 controls work; pressing X dismisses the progress panel, but actual mid-phase worker cancellation/restart is not independently confirmed. The owner reports v0.1.93 Validate Mesh and Safe Repair appear functional on a clean mesh, but no issue fixture was available to verify repair/preservation details. v0.1.94 adds Loop Cut status feedback and automated coverage for closed valence-seven/eight fans plus a four-pole traversal. v0.1.90 Mirror repair and v0.1.91 on-demand modifier-stage preview remain owner-confirmed on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes historical v0.1.78 update-delivery checks and Mirror checks below.
 
 Open the deployed app only after the latest Pages workflow succeeds:
 
@@ -820,8 +820,23 @@ Repeat the same supported and rejected fan cases with a mouse. Desktop acceptanc
 3. Start Bevel. Confirm its preview/status reports **2 independent chains**. Test width adjustment and segment counts 1–8; profile shaping should remain available. Both bevels must preview together.
 4. Apply once. Confirm both chains are beveled and the mesh remains manifold/winding-valid. Undo once must remove both bevels; Redo must restore both. Repeat and Escape; the exact original source and selection must return with no undo entry.
 5. On one cube, select two disjoint three-edge paths on opposite sides whose surrounding source faces overlap. Bevel must reject the pair without changing positions, faces or selection.
-6. Confirm one connected chain, separate two-edge miter pairs and up to eight disjoint single edges still use their existing behavior. A chain mixed with a single edge or miter pair remains unsupported.
+6. Confirm one connected chain, separate two-edge miter pairs and up to eight disjoint single edges still use their existing behavior. Chain-plus-miter-pair remains unsupported.
 
 ### Desktop — Chrome / Edge
 Repeat with Shift-click for additive selection. Confirm the modal/completion summary reports two chains, both results commit together, one Undo/Redo owns the complete operation, and an overlapping-face pair rejects non-destructively. Desktop acceptance remains deferred until a desktop browser is available.
 
+
+
+## v0.1.98 — Connected-chain plus disjoint single-edge Bevel
+
+### Android — Chrome
+1. Create or import two separate closed cubes. Enter Edit Mode and Edge Select.
+2. Select a three-edge simple path on the first cube. Enable touch **Add to Selection** and select one closed interior edge on the second cube. Confirm four selected edges total.
+3. Start Bevel. Confirm the preview reports **1 chain + 1 single edge**. Adjust width, then test 1, 2, 4 and 8 segments and concave/convex profile values.
+4. Apply once. Confirm the chain and single edge both bevel, the complete mesh remains manifold and consistently wound, and the selected bevel perimeters remain available for subsequent editing. One Undo must restore both source neighborhoods; Redo must restore both results.
+5. Repeat and Escape. Confirm the complete original positions, faces and selection return, with no Undo entry.
+6. On one cube, select a chain and a separate edge whose bevel neighborhoods share source faces. Bevel must reject before mutation; confirm positions, faces and selection remain byte-for-byte equivalent.
+7. Confirm two independent chains still work, and the single-edge / two-edge-pair templates are unchanged. Chain-plus-miter-pair selections remain guarded and should reject.
+
+### Desktop — Chrome / Edge
+Repeat the same tests using Shift-click for the additional edge. Confirm component counts, Apply/Cancel, one-step Undo/Redo and non-destructive shared-face rejection. Desktop acceptance remains deferred until a desktop browser is available.
