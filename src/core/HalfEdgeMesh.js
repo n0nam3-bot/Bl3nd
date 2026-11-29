@@ -1889,7 +1889,11 @@ export class HalfEdgeMesh {
     candidate.edgeSelection = new Set(this.edgeSelection);
     const baseResult = candidate._bevelSelectedEdgesCore({ amount });
     if (!baseResult.changed) return baseResult;
-    const profileScale = (baseResult.maxChainValence || baseResult.maxInternalValence || 3) > 4 ? 0.25 : 1;
+    const highestValence = baseResult.maxChainValence || baseResult.maxInternalValence || 3;
+    // Two-edge paths use fan-aware terminal caps. Keep their segmented
+    // cross-section conservative from valence four upward; sharper profile
+    // bulges can fold the small cap triangles even when the base miter is valid.
+    const profileScale = (highestValence > 4 || (baseResult.miterPairCount > 0 && highestValence > 3)) ? 0.25 : 1;
     const refined = candidate._applyBevelSegments({
       bevelFaceRefs: baseResult.bevelFaceRefs,
       segments,
@@ -2261,9 +2265,12 @@ export class HalfEdgeMesh {
           return ids;
         }, []);
         const incidentEdges = this.edges.filter(edge => edge.vertices.includes(vertexId));
-        if (incidentFaces.length !== 3 || incidentEdges.length !== 3 ||
-            incidentEdges.some(edge => edge.halfEdges.length !== 2 || !edge.halfEdges.every(halfEdge => halfEdge.twin))) {
-          return fail('Combined miter pairs require closed valence-three fans at the junction and both outer endpoints.');
+        const fan = this.orderedVertexFan(vertexId);
+        if (incidentFaces.length < 3 || incidentFaces.length > 8 || incidentFaces.length !== incidentEdges.length ||
+            !fan || fan.length !== incidentEdges.length ||
+            incidentEdges.some(edge => edge.halfEdges.length !== 2 || !edge.halfEdges.every(halfEdge => halfEdge.twin)) ||
+            fan.some(halfEdge => !halfEdge?.face || !incidentEdges.includes(halfEdge.edge))) {
+          return fail('Combined miter pairs require closed manifold fans with valence three through eight at the junction and both outer endpoints.');
         }
         incidentFaces.forEach(faceId => affectedFaces.add(faceId));
         const pointKey = pointKeyForVertex(vertexId);
@@ -2391,7 +2398,7 @@ export class HalfEdgeMesh {
     const total = key => chainResults.reduce((sum, result) => sum + (Number(result[key]) || 0), 0) +
       singleResults.reduce((sum, result) => sum + (Number(result[key]) || 0), 0) +
       pairResults.reduce((sum, result) => sum + (Number(result[key]) || 0), 0);
-    const max = key => Math.max(3, ...chainResults.map(result => Number(result[key]) || 3));
+    const max = key => Math.max(3, ...chainResults.map(result => Number(result[key]) || 3), ...pairResults.map(result => Number(result[key]) || 3));
     return {
       changed: true,
       amount,
@@ -2460,9 +2467,12 @@ export class HalfEdgeMesh {
           return ids;
         }, []);
         const incidentEdges = this.edges.filter(edge => edge.vertices.includes(vertexId));
-        if (incidentFaces.length !== 3 || incidentEdges.length !== 3 ||
-            incidentEdges.some(edge => edge.halfEdges.length !== 2 || !edge.halfEdges.every(halfEdge => halfEdge.twin))) {
-          return fail('Every miter junction and outer endpoint must have a closed valence-three fan.');
+        const fan = this.orderedVertexFan(vertexId);
+        if (incidentFaces.length < 3 || incidentFaces.length > 8 || incidentFaces.length !== incidentEdges.length ||
+            !fan || fan.length !== incidentEdges.length ||
+            incidentEdges.some(edge => edge.halfEdges.length !== 2 || !edge.halfEdges.every(halfEdge => halfEdge.twin)) ||
+            fan.some(halfEdge => !halfEdge?.face || !incidentEdges.includes(halfEdge.edge))) {
+          return fail('Every miter junction and outer endpoint must have a closed manifold fan with valence three through eight.');
         }
         incidentFaces.forEach(id => localFaces.add(id));
       }
@@ -2479,7 +2489,8 @@ export class HalfEdgeMesh {
       localFaces.forEach(id => occupiedFaces.add(id));
       pairRefs.push({
         edgePoints: pair.map(id => this.edges[id].vertices.map(vertexId => JSON.stringify(this.positions[vertexId]))),
-        centerPoint: JSON.stringify(this.positions[center])
+        centerPoint: JSON.stringify(this.positions[center]),
+        maxValence: Math.max(...endpointIds.map(vertexId => this.edges.filter(edge => edge.vertices.includes(vertexId)).length))
       });
     }
 
@@ -2564,22 +2575,24 @@ export class HalfEdgeMesh {
       insertedVertices,
       createdFaces,
       miterEdges,
+      miterPairCount: pairRefs.length,
       selectedEdges: this.edgeSelection.size,
+      maxChainValence: Math.max(3, ...pairRefs.map(ref => ref.maxValence || 3)),
       bevelFaceRefs
     };
   }
 
   /**
-   * Bevels one simple three-to-eight-edge path as one transaction.
+   * Bevels one simple two-to-eight-edge path as one transaction.
    * Every internal degree-two vertex receives a shared-face miter; the two
    * terminal vertices retain trimmed corner faces as closed end caps.
    * Branches, cycles, overlapping path vertices and unsupported fans reject.
    */
   bevelSelectedConnectedChain({ amount = 0.25, edgeIds = [...this.edgeSelection] } = {}) {
     const fail = reason => ({ changed: false, reason });
-    if (this.selectionMode !== 'edge' || !Array.isArray(edgeIds) || edgeIds.length < 3 || edgeIds.length > 8 ||
+    if (this.selectionMode !== 'edge' || !Array.isArray(edgeIds) || edgeIds.length < 2 || edgeIds.length > 8 ||
         new Set(edgeIds).size !== edgeIds.length || !Number.isFinite(amount) || amount <= 0 || amount > 0.95) {
-      return fail('Connected chain Bevel requires three to eight selected edges and a width factor from 0–0.95.');
+      return fail('Connected chain Bevel requires two to eight selected edges and a width factor from 0–0.95.');
     }
     const selectedEdges = edgeIds.map(id => this.edges[id]);
     if (selectedEdges.some(edge => !edge)) return fail('A selected chain edge could not be resolved.');
@@ -3162,6 +3175,18 @@ export class HalfEdgeMesh {
     const outerVertices = [...edgeA.vertices, ...edgeB.vertices].filter(id => id !== center);
     if (outerVertices.length !== 2 || outerVertices[0] === outerVertices[1]) {
       return fail('The adjacent edge pair has ambiguous outer endpoints.');
+    }
+    // Preserve the original compact tri-valent miter template. When any of
+    // its three fans is higher-valence, use the same ordered-fan cap builder
+    // as connected chains (a two-edge chain) instead of rejecting or guessing.
+    const endpointValences = [center, ...outerVertices].map(vertexId =>
+      this.edges.filter(edge => edge.vertices.includes(vertexId)).length
+    );
+    if (endpointValences.some(valence => valence !== 3)) {
+      const result = this.bevelSelectedConnectedChain({ amount, edgeIds });
+      return result.changed
+        ? { ...result, miterPairCount: 1, chainCount: 0, singleEdgeCount: 0 }
+        : result;
     }
     const sourceReport = this.validateTopology({ allowSafeWarpedQuads: true });
     if (!sourceReport.valid) return fail('The mesh has existing topology warnings. Validate and repair safe issues before beveling.');

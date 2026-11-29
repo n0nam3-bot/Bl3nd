@@ -4,7 +4,7 @@ This is a manual acceptance run for the deployed Bl3nd app. It checks the real b
 
 ## Build under test
 
-Current deployed build under test: v0.1.96 high-valence connected-chain Edge Bevel is owner-confirmed working on Android. v0.1.97 adds two independent connected chains, v0.1.98 adds connected-chain plus disjoint single-edge batches, and v0.1.99 adds connected-chain plus independent miter-pair batches; v0.1.97–v0.1.99 are awaiting Android acceptance. v0.1.95 multiple independent Loop Cut paths are also owner-confirmed working on Android. The owner confirmed Android Subdivision Level 1/2/3 controls work; pressing X dismisses the progress panel, but actual mid-phase worker cancellation/restart is not independently confirmed. The owner reports v0.1.93 Validate Mesh and Safe Repair appear functional on a clean mesh, but no issue fixture was available to verify repair/preservation details. v0.1.94 adds Loop Cut status feedback and automated coverage for closed valence-seven/eight fans plus a four-pole traversal. v0.1.90 Mirror repair and v0.1.91 on-demand modifier-stage preview remain owner-confirmed on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes historical v0.1.78 update-delivery checks and Mirror checks below.
+Current deployed build under test: v0.1.96 high-valence connected-chain Edge Bevel is owner-confirmed working on Android. v0.1.97 adds two independent connected chains, v0.1.98 adds connected-chain plus disjoint single-edge batches, and v0.1.99 adds connected-chain plus independent miter-pair batches; the owner reports the v0.1.99 mixed-batch workflow appears to work on Android. v0.1.100 is the next candidate and extends two-edge miter paths to closed valence-four through valence-eight fans using the validated cap builder; high-valence pair-only and mixed batches keep one transactional preview/undo boundary. v0.1.95 multiple independent Loop Cut paths are also owner-confirmed working on Android. The owner confirmed Android Subdivision Level 1/2/3 controls work; pressing X dismisses the progress panel, but actual mid-phase worker cancellation/restart is not independently confirmed. The owner reports v0.1.93 Validate Mesh and Safe Repair appear functional on a clean mesh, but no issue fixture was available to verify repair/preservation details. v0.1.94 adds Loop Cut status feedback and automated coverage for closed valence-seven/eight fans plus a four-pole traversal. v0.1.90 Mirror repair and v0.1.91 on-demand modifier-stage preview remain owner-confirmed on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes historical v0.1.78 update-delivery checks and Mirror checks below.
 
 Open the deployed app only after the latest Pages workflow succeeds:
 
@@ -857,3 +857,16 @@ Repeat the same tests using Shift-click for the additional edge. Confirm compone
 
 ### Desktop — Chrome / Edge
 Repeat using Shift-click for additive selection. Verify component-count feedback, preview updates, Apply/Cancel, one-step Undo/Redo and non-destructive shared-face rejection. Desktop acceptance remains deferred until a desktop browser is available.
+
+
+## v0.1.100 — High-valence two-edge miter bevel
+
+### Android — Chrome
+1. Create or import a closed manifold mesh with a supported two-edge corner path whose shared vertex or one/both terminal endpoints have valence four through eight. Enter Edit Mode and Edge Select, then select exactly the two consecutive edges.
+2. Start Bevel. Confirm the status identifies one miter pair and the preview closes the fan without an exposed pole. Increase Segments to 2–8, try concave/rounded/convex Profile settings, and confirm the safety status indicates the 25% profile limit where applicable.
+3. Apply and verify the perimeter remains selected, the mesh has no boundary/non-manifold/inconsistent-winding edges, and one Undo/Redo covers the complete miter. Cancel another preview and verify exact source restoration with no undo entry.
+4. Repeat with a high-valence pair combined with a separate connected chain and single edge, then with two independent high-valence miter pairs. All component counts must appear in the preview/completion status and apply together.
+5. Try valence-nine, open, non-manifold, ambiguous or shared-face cases. They must reject without changing positions, faces or selection. The original closed tri-valent two-edge miter should retain its existing direct behavior.
+
+### Desktop — Chrome / Edge (deferred)
+Repeat the same two-edge, cap, mixed-batch, segment/profile, Apply/Undo/Redo/Cancel and unsafe-topology checks with Shift-click and a mouse. Desktop acceptance remains deferred until a desktop browser is available.

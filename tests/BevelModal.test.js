@@ -703,3 +703,49 @@ test('Bevel modal cancels a mixed chain/miter/single preview without an undo rec
   assert.deepEqual(await session.document.serialize(), before);
   assert.equal(session.commits.length, 0);
 });
+
+
+function makeValenceMiterPairSession(targetValence = 6) {
+  const session = makeValenceFourSession(targetValence);
+  const hem = session.mesh.userData.hem;
+  hem.clearSelection();
+  for (const pair of [[4,5],[5,1]]) {
+    const edge = hem.edges.find(item => keyFor(...item.vertices) === keyFor(...pair));
+    assert.ok(edge);
+    hem.selectEdge(edge.id, true);
+  }
+  return session;
+}
+
+test('Bevel modal previews a high-valence two-edge miter, reports the cap limit and commits one undo step', async () => {
+  const session = makeValenceMiterPairSession(6);
+  const statuses = [];
+  const modal = new BevelModal({ ...session, status: message => statuses.push(message) });
+  assert.equal(await modal.begin(), true, modal.lastError);
+  assert.equal(modal.lastResult.miterPairCount, 1);
+  assert.equal(modal.lastResult.maxChainValence, 6);
+  assert.equal(session.mesh.userData.hem.validateTopology().valid, true);
+  assert.equal(modal.setSegments(3), true, modal.lastError);
+  assert.ok(statuses.some(message => /1 miter pair/.test(message)));
+  assert.ok(statuses.some(message => /profile limited to 25%/.test(message)));
+  assert.equal(modal.setProfile(1), true, modal.lastError);
+  assert.equal(session.mesh.userData.hem.validateTopology().valid, true);
+  const result = await modal.confirm();
+  assert.equal(result.changed, true);
+  assert.equal(result.miterPairCount, 1);
+  assert.equal(result.profileScale, 0.25);
+  assert.equal(session.commits.length, 1);
+  assert.equal(session.commits[0].label, 'Bevel');
+});
+
+test('Bevel modal Cancel restores a high-valence two-edge miter source without an undo record', async () => {
+  const session = makeValenceMiterPairSession(6);
+  const before = await session.document.serialize();
+  const modal = new BevelModal(session);
+  assert.equal(await modal.begin(), true, modal.lastError);
+  assert.equal(modal.setSegments(4), true, modal.lastError);
+  assert.notDeepEqual(await session.document.serialize(), before);
+  assert.equal(await modal.cancel(), true);
+  assert.deepEqual(await session.document.serialize(), before);
+  assert.equal(session.commits.length, 0);
+});

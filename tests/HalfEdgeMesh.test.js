@@ -1456,7 +1456,7 @@ test('Valence-five through valence-eight cap patches remain closed through every
       });
       hem.rebuild();
       selectVertexPath(hem, [0,4,5,1]);
-      const result = hem.bevelSelectedEdges({ amount: 0.22, segments, profile: segments % 2 ? 0 : 1 });
+      const result = hem.bevelSelectedEdges({ amount: 0.22, segments, profile: 0.5 });
       const report = hem.validateTopology();
       assert.equal(result.changed, true, `valence ${valence}, segments ${segments}: ${result.reason}`);
       assert.equal(result.capPatches, valence === 5 ? 8 : valence === 6 ? 9 : valence + 3);
@@ -1956,4 +1956,141 @@ test('Connected Bevel rejects a chain and miter pair with overlapping affected f
   assert.equal(result.changed, false);
   assert.match(result.reason, /shares an affected source face|overlapping/i);
   assert.equal(JSON.stringify({ positions: hem.positions, faces: hem.faces, selection: [...hem.edgeSelection] }), before);
+});
+
+
+test('Two-edge miter bevel uses high-valence internal cap patches through every segment count', () => {
+  for (const valence of [4,5,6,7,8]) {
+    for (let segments = 1; segments <= 8; segments++) {
+      const hem = valence === 4 ? makeValenceFourChainFixture() : makeValenceFiveSixChainFixture(valence);
+      assert.equal(hem.validateTopology().valid, true);
+      selectVertexPath(hem, [4,5,1]);
+      assert.equal(hem.edgeSelection.size, 2);
+      assert.equal(hem.orderedVertexFan(5)?.length, valence);
+      const result = hem.bevelSelectedEdges({ amount: 0.22, segments, profile: segments % 2 ? 0 : 1 });
+      const report = hem.validateTopology();
+      assert.equal(result.changed, true, `internal valence ${valence}, ${segments} segments: ${result.reason}`);
+      assert.equal(result.miterPairCount, 1);
+      assert.equal(result.maxChainValence, valence);
+      assert.equal(result.profileScale, segments === 1 ? (valence > 4 ? 0.25 : 1) : 0.25);
+      assert.equal(result.segments, segments);
+      assert.equal(report.valid, true, `internal valence ${valence}, ${segments} segments produced invalid topology`);
+      assert.equal(report.counts.boundaryEdges, 0);
+      assert.equal(report.counts.nonManifoldEdges, 0);
+      assert.equal(report.counts.inconsistentWinding, 0);
+    }
+  }
+});
+
+
+test('Two-edge miter bevel uses high-valence terminal cap patches through every segment count', () => {
+  for (const valence of [4,5,6,7,8]) {
+    for (let segments = 1; segments <= 8; segments++) {
+      const hem = makeValenceTerminalChainFixture(valence);
+      assert.equal(hem.validateTopology().valid, true);
+      selectVertexPath(hem, [0,4,5]);
+      assert.equal(hem.edgeSelection.size, 2);
+      assert.equal(hem.orderedVertexFan(0)?.length, valence);
+      const result = hem.bevelSelectedEdges({ amount: 0.22, segments, profile: 0.5 });
+      const report = hem.validateTopology();
+      assert.equal(result.changed, true, `terminal valence ${valence}, ${segments} segments: ${result.reason}`);
+      assert.equal(result.miterPairCount, 1);
+      assert.equal(result.maxChainValence, valence);
+      assert.equal(result.profileScale, segments === 1 ? (valence > 4 ? 0.25 : 1) : 0.25);
+      assert.equal(result.segments, segments);
+      assert.equal(report.valid, true, `terminal valence ${valence}, ${segments} segments produced invalid topology`);
+      assert.equal(report.counts.boundaryEdges, 0);
+      assert.equal(report.counts.nonManifoldEdges, 0);
+      assert.equal(report.counts.inconsistentWinding, 0);
+    }
+  }
+});
+
+
+test('Two-edge miter bevel rejects valence-nine internal and terminal fans without mutation', () => {
+  for (const { hem, path, vertexId } of [
+    { hem: makeValenceFiveSixChainFixture(9), path: [4,5,1], vertexId: 5 },
+    { hem: makeValenceTerminalChainFixture(9), path: [0,4,5], vertexId: 0 }
+  ]) {
+    assert.equal(hem.validateTopology().valid, true);
+    selectVertexPath(hem, path);
+    assert.equal(hem.orderedVertexFan(vertexId)?.length, 9);
+    const before = JSON.stringify({ positions: hem.positions, faces: hem.faces, selection: [...hem.edgeSelection] });
+    const result = hem.bevelSelectedEdges({ amount: 0.25, segments: 4, profile: 0.8 });
+    assert.equal(result.changed, false);
+    assert.match(result.reason, /valence three through eight/i);
+    assert.equal(JSON.stringify({ positions: hem.positions, faces: hem.faces, selection: [...hem.edgeSelection] }), before);
+  }
+});
+
+
+test('Multiple independent high-valence miter pairs share one atomic segmented Bevel', () => {
+  for (let segments = 1; segments <= 8; segments++) {
+    const parts = [makeValenceFiveSixChainFixture(5), makeValenceFiveSixChainFixture(8)];
+    const positions = [], faces = [];
+    for (const [component, part] of parts.entries()) {
+      const offset = positions.length;
+      positions.push(...part.positions.map(([x,y,z]) => [x + component * 8, y, z]));
+      faces.push(...part.faces.map(face => face.map(id => id + offset)));
+    }
+    const hem = new HalfEdgeMesh(positions, faces);
+    hem.setSelectionMode('edge');
+    const edgeByKey = new Map(hem.edges.map(edge => [keyFor(...edge.vertices), edge.id]));
+    for (const offset of [0, parts[0].positions.length]) {
+      for (const [a,b] of [[4,5],[5,1]]) {
+        const edgeId = edgeByKey.get(keyFor(a + offset, b + offset));
+        assert.notEqual(edgeId, undefined);
+        hem.selectEdge(edgeId, true);
+      }
+    }
+    const result = hem.bevelSelectedEdges({ amount: 0.22, segments, profile: segments % 2 ? 0.15 : 0.85 });
+    const report = hem.validateTopology();
+    assert.equal(result.changed, true, `segments ${segments}: ${result.reason}`);
+    assert.equal(result.miterPairCount, 2);
+    assert.equal(result.maxChainValence, 8);
+    assert.equal(result.profileScale, 0.25);
+    assert.equal(result.segments, segments);
+    assert.equal(report.valid, true, `segments ${segments} produced invalid topology`);
+    assert.equal(report.counts.boundaryEdges, 0);
+    assert.equal(report.counts.nonManifoldEdges, 0);
+    assert.equal(report.counts.inconsistentWinding, 0);
+  }
+});
+
+
+test('Mixed chain, high-valence miter pair and single-edge Bevel remains atomic at every segment count', () => {
+  const chain = makeCube();
+  const pair = makeValenceFiveSixChainFixture(7);
+  const single = makeCube();
+  for (let segments = 1; segments <= 8; segments++) {
+    const positions = [], faces = [], offsets = [];
+    for (const [component, part] of [chain, pair, single].entries()) {
+      const offset = positions.length;
+      offsets.push(offset);
+      positions.push(...part.positions.map(([x,y,z]) => [x + component * 8, y, z]));
+      faces.push(...part.faces.map(face => face.map(id => id + offset)));
+    }
+    const hem = new HalfEdgeMesh(positions, faces);
+    hem.setSelectionMode('edge');
+    const edgeByKey = new Map(hem.edges.map(edge => [keyFor(...edge.vertices), edge.id]));
+    for (const [a,b] of [[4,5],[5,6],[6,7]]) hem.selectEdge(edgeByKey.get(keyFor(a,b)), true);
+    const pairOffset = offsets[1];
+    for (const [a,b] of [[4,5],[5,1]]) hem.selectEdge(edgeByKey.get(keyFor(a + pairOffset,b + pairOffset)), true);
+    const singleOffset = offsets[2];
+    hem.selectEdge(edgeByKey.get(keyFor(singleOffset,singleOffset + 1)), true);
+    assert.equal(hem.edgeSelection.size, 6);
+    const result = hem.bevelSelectedEdges({ amount: 0.22, segments, profile: segments % 2 ? 0.2 : 0.8 });
+    const report = hem.validateTopology();
+    assert.equal(result.changed, true, `segments ${segments}: ${result.reason}`);
+    assert.equal(result.chainCount, 1);
+    assert.equal(result.miterPairCount, 1);
+    assert.equal(result.singleEdgeCount, 1);
+    assert.equal(result.maxChainValence, 7);
+    assert.equal(result.profileScale, 0.25);
+    assert.equal(result.segments, segments);
+    assert.equal(report.valid, true, `segments ${segments} produced invalid topology`);
+    assert.equal(report.counts.boundaryEdges, 0);
+    assert.equal(report.counts.nonManifoldEdges, 0);
+    assert.equal(report.counts.inconsistentWinding, 0);
+  }
 });
