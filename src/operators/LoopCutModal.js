@@ -60,9 +60,16 @@ export class LoopCutModal {
     this.lastResult = preview.result;
     this.applyPreview(preview.hem);
     this.active = true;
-    this.status?.('LOOP CUT · wheel or +/- changes count · drag horizontally to slide · Enter apply · Esc cancel');
+    this.status?.(`LOOP CUT · ${this.cuts} cut(s)${this.poleSummary()} · wheel or +/- changes count · drag horizontally to slide · Enter apply · Esc cancel`);
     this.onChange?.();
     return true;
+  }
+
+  poleSummary(result = this.lastResult) {
+    const count = Number(result?.extraordinaryPoleContinuations) || 0;
+    return count > 0
+      ? ` · ${count} extraordinary pole continuation${count === 1 ? '' : 's'}`
+      : '';
   }
 
   offsetsFor(center = this.offset, cuts = this.cuts) {
@@ -103,7 +110,7 @@ export class LoopCutModal {
     this.lastResult = preview.result;
     this.lastError = '';
     this.applyPreview(preview.hem);
-    this.status?.(`Loop Cut · ${this.cuts} cut(s) · slide ${this.offset.toFixed(2)} · Enter apply / Esc cancel`);
+    this.status?.(`Loop Cut · ${this.cuts} cut(s)${this.poleSummary()} · slide ${this.offset.toFixed(2)} · Enter apply / Esc cancel`);
     this.onChange?.();
     return true;
   }
@@ -126,7 +133,7 @@ export class LoopCutModal {
     this.lastResult = preview.result;
     this.lastError = '';
     this.applyPreview(preview.hem);
-    this.status?.(`Loop Cut · ${this.cuts} cut(s) · drag to slide · Enter apply / Esc cancel`);
+    this.status?.(`Loop Cut · ${this.cuts} cut(s)${this.poleSummary()} · drag to slide · Enter apply / Esc cancel`);
     this.onChange?.();
     return true;
   }
@@ -171,8 +178,9 @@ export class LoopCutModal {
     const after = await this.document.serialize();
     await this.undoManager?.record('Loop Cut', this.before, after);
     const result = this.lastResult ? { ...this.lastResult, offset: this.offset, cuts: this.cuts } : null;
+    const poleSummary = this.poleSummary(result);
     this.clear();
-    this.status?.('Loop Cut applied');
+    this.status?.(`Loop Cut applied${poleSummary}`);
     this.onChange?.();
     return result;
   }

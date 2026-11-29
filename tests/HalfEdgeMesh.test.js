@@ -533,6 +533,135 @@ test('Loop Cut also crosses a closed extraordinary valence-five all-quad pole', 
   assert.equal(hem.validateTopology().valid, true);
 });
 
+
+
+function makeLoopCutHigherValencePole(valence) {
+  assert.ok(valence === 7 || valence === 8);
+  const positions = [
+    [0,0,0], [1,0,0], [0,1,0], [1,1,0], [0,-1,0],
+    [-1,-1,0], [-1,0.5,0], [1,2,0], [-1,-2,0], [-2,0,0], [-1,1.5,0]
+  ];
+  const faces = [
+    [0,1,3,2], [0,3,1,4], [0,2,7,3],
+    [0,4,8,5], [0,5,9,6], [0,6,10,1]
+  ];
+
+  // Split the existing 5→6 fan sector into two or three planar quad sectors.
+  // The original 1–3 seed and its reciprocal 0–2 / 0–4 continuation stay put.
+  const faceIndex = 4;
+  const [center, startId, firstOuterId, endId] = faces[faceIndex];
+  const angles = valence === 7 ? [190] : [210, 175];
+  const insertedSpokeIds = angles.map(angle => {
+    const radians = angle * Math.PI / 180;
+    const id = positions.length;
+    positions.push([Math.cos(radians), Math.sin(radians), 0]);
+    return id;
+  });
+  const spokes = [startId, ...insertedSpokeIds, endId];
+  const replacement = [];
+  for (let index = 0; index < spokes.length - 1; index++) {
+    const a = positions[spokes[index]];
+    const b = positions[spokes[index + 1]];
+    const outerId = index === 0 ? firstOuterId : positions.length;
+    if (index > 0) positions.push([0,0,0]);
+    positions[outerId] = [a[0] + b[0], a[1] + b[1], 0];
+    replacement.push([center, spokes[index], outerId, spokes[index + 1]]);
+  }
+  faces.splice(faceIndex, 1, ...replacement);
+
+  const hem = new HalfEdgeMesh(positions, faces);
+  hem.setSelectionMode('edge');
+  const seed = hem.edges.find(edge => keyFor(...edge.vertices) === keyFor(1,3));
+  assert.ok(seed);
+  hem.selectEdge(seed.id);
+  return hem;
+}
+
+test('Loop Cut crosses closed extraordinary valence-seven and valence-eight all-quad poles', () => {
+  for (const valence of [7, 8]) {
+    const hem = makeLoopCutHigherValencePole(valence);
+    assert.equal(hem.orderedVertexFan(0)?.length, valence);
+    assert.equal(hem.isClosedQuadFan(hem.orderedVertexFan(0)), true);
+    const result = hem.cutEdgeLoop({ cuts: 2 });
+    assert.equal(result.changed, true, `valence ${valence}: ${result.reason}`);
+    assert.equal(result.extraordinaryPoleContinuations, 1);
+    assert.equal(result.splitFaces, 4);
+    assert.equal(result.selectedCutEdges, 8);
+    const report = hem.validateTopology();
+    assert.equal(report.valid, true);
+    assert.equal(report.counts.nonManifoldEdges, 0);
+    assert.equal(report.counts.inconsistentWinding, 0);
+  }
+});
+
+function makeMultiPoleTraversalGraph({ ambiguousLastPole = false } = {}) {
+  // Opposite-edge pairs form a connected traversal that touches four distinct
+  // pole vertices. The fan matcher is stubbed so this isolates collector order
+  // and transactional rejection rather than geometric-angle calculation.
+  const faces = [
+    [0,1,2,3],
+    [1,0,4,2],
+    [2,3,5,0],
+    [2,4,6,1],
+    [0,5,7,3]
+  ];
+  const edgeByKey = new Map();
+  const edges = [];
+  for (let faceId = 0; faceId < faces.length; faceId++) {
+    const face = faces[faceId];
+    for (let index = 0; index < face.length; index++) {
+      const a = face[index], b = face[(index + 1) % face.length];
+      const key = keyFor(a, b);
+      let edge = edgeByKey.get(key);
+      if (!edge) {
+        edge = { id: edges.length, vertices: [a,b], halfEdges: [] };
+        edges.push(edge);
+        edgeByKey.set(key, edge);
+      }
+      edge.halfEdges.push({ face: { id: faceId } });
+    }
+  }
+  const edgeId = (a, b) => {
+    const edge = edgeByKey.get(keyFor(a,b));
+    assert.ok(edge, `fixture edge ${a}:${b}`);
+    return edge.id;
+  };
+  const pairings = new Map([
+    [2, new Map([[edgeId(2,3),edgeId(2,4)],[edgeId(2,4),edgeId(2,3)]])],
+    [0, new Map([[edgeId(0,1),edgeId(0,5)],[edgeId(0,5),edgeId(0,1)]])],
+    [1, new Map([[edgeId(0,1),edgeId(1,6)],[edgeId(1,6),edgeId(0,1)]])],
+    [3, new Map([[edgeId(2,3),ambiguousLastPole ? null : edgeId(3,7)],[edgeId(3,7),edgeId(2,3)]])]
+  ]);
+  const hem = Object.create(HalfEdgeMesh.prototype);
+  hem.faces = faces;
+  hem.edges = edges;
+  hem.positions = Array.from({ length: 8 }, (_, id) => [id,id % 2,0]);
+  const valences = new Map([[2,5],[0,6],[1,7],[3,8]]);
+  hem.orderedVertexFan = vertexId => {
+    const valence = valences.get(vertexId);
+    return valence ? Array.from({ length: valence }, (_, id) => ({ id })) : null;
+  };
+  hem.isClosedQuadFan = fan => Array.isArray(fan) && fan.length >= 5;
+  hem.oppositeEdgeAtExtraordinaryPole = (vertexId, edge) => pairings.get(vertexId)?.get(edge) ?? null;
+  return { hem, seedEdgeId: edgeId(0,1) };
+}
+
+test('Loop Cut traversal independently validates four extraordinary poles in one path', () => {
+  const { hem, seedEdgeId } = makeMultiPoleTraversalGraph();
+  const result = hem.collectEdgeLoopForCut([seedEdgeId]);
+  assert.equal(result.valid, true, result.reason);
+  assert.deepEqual(result.extraordinaryPoleIds, [2,0,1,3]);
+  assert.equal(result.edgeIds.length, 6);
+});
+
+test('Loop Cut rejects a later ambiguous pole instead of accepting a partial multi-pole path', () => {
+  const { hem, seedEdgeId } = makeMultiPoleTraversalGraph({ ambiguousLastPole: true });
+  const result = hem.collectEdgeLoopForCut([seedEdgeId]);
+  assert.equal(result.valid, false);
+  assert.match(result.reason, /ambiguous extraordinary pole/i);
+  assert.deepEqual(result.edgeIds, []);
+});
+
 test('Loop Cut rejects an extraordinary pole with no unique near-antiparallel continuation', () => {
   const { hem } = makeLoopCutExtraordinaryPole({ ambiguous: true });
   const before = JSON.stringify({ positions: hem.positions, faces: hem.faces, selection: [...hem.edgeSelection] });

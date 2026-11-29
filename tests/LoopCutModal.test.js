@@ -151,3 +151,22 @@ test('Loop Cut modal clamps group slide limits and enforces the 1–8 cut range'
   await modal.cancel();
   assert.equal(session.commits.length, 0);
 });
+
+
+test('Loop Cut modal reports extraordinary pole continuations during preview and after apply', async () => {
+  const session = makeSession();
+  const messages = [];
+  const modal = new LoopCutModal({ ...session, status: message => messages.push(message) });
+  const buildPreview = modal.buildPreview.bind(modal);
+  modal.buildPreview = (...args) => {
+    const preview = buildPreview(...args);
+    preview.result.extraordinaryPoleContinuations = 2;
+    return preview;
+  };
+
+  assert.equal(await modal.begin(), true);
+  assert.match(messages.at(-1), /2 extraordinary pole continuations/);
+  const result = await modal.confirm();
+  assert.equal(result.extraordinaryPoleContinuations, 2);
+  assert.match(messages.at(-1), /Loop Cut applied.*2 extraordinary pole continuations/);
+});

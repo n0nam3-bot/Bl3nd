@@ -4,7 +4,7 @@ This is a manual acceptance run for the deployed Bl3nd app. It checks the real b
 
 ## Build under test
 
-Current deployed build under test: v0.1.92. The owner confirmed v0.1.90 Mirror repair and v0.1.91 on-demand modifier-stage previews work on Android. v0.1.92 adds bounded Catmull–Clark worker chunks with phase/level progress and immediate worker termination on Cancel; Android acceptance of level 1/2/3 progress, cancellation and restart is pending. v0.1.93 adds the on-screen detailed topology report and is packaged but not yet deployed. The owner also confirmed Android acceptance for v0.1.80 level controls, v0.1.81 Mirror baseline, v0.1.82 Solidify, v0.1.83 selection overlay, v0.1.84 staged progress/cancel, v0.1.85 modifier reordering and v0.1.89 modifier drag-and-drop. The owner confirmed that v0.1.77 local scene recovery works after reload. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes historical v0.1.78 update-delivery checks and Mirror checks below.
+Current deployed build under test: v0.1.94 (candidate package; not yet deployed). The owner confirmed Android Subdivision Level 1/2/3 controls work; pressing X dismisses the progress panel, but actual mid-phase worker cancellation/restart is not independently confirmed. The owner reports v0.1.93 Validate Mesh and Safe Repair appear functional on a clean mesh, but no issue fixture was available to verify repair/preservation details. v0.1.94 adds Loop Cut status feedback for extraordinary-pole continuations and regression coverage for closed valence-seven/eight fans plus a four-pole traversal. v0.1.90 Mirror repair and v0.1.91 on-demand modifier-stage preview remain owner-confirmed on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes historical v0.1.78 update-delivery checks and Mirror checks below.
 
 Open the deployed app only after the latest Pages workflow succeeds:
 
@@ -770,3 +770,16 @@ Full Blender keymap parity is not claimed by this build. Android touch acceptanc
 2. Repeat Level 2/3 and confirm the level label changes at each pass. Do not judge performance from the starter cube alone; its small geometry may finish before the first progress checkpoint.
 3. Tap Cancel while a phase is visibly running. Confirm the previous result remains visible and the modifier controls become active again. Restart and confirm it can complete.
 4. Test a multi-modifier stack and a Subdivision stage preview. Confirm both report their subdivision phases, while other modifier stages still complete in order.
+
+
+## v0.1.94 — High-valence and repeated-pole Loop Cut
+
+### Android — Chrome
+1. Enter Edit Mode and Edge Select on a mesh containing a closed all-quad extraordinary pole of valence seven or eight. Select a seed edge whose two quad-opposite edges meet at that pole, then start Loop Cut.
+2. Confirm the Loop Cut status line reports the number of extraordinary-pole continuations. Change the cut count to 2, slide the cuts, Apply, then Undo/Redo. Confirm the result remains manifold and consistently wound.
+3. Repeat with a path crossing multiple extraordinary poles. Every pole must independently have a unique reciprocal near-antiparallel pair; the status count must equal the number crossed.
+4. Try an ambiguous/tied pole, an open fan, a fan containing a triangle, and a non-manifold spoke. Loop Cut must reject the full operation without changing positions, faces or selection.
+5. Confirm a normal cube/regular quad strip still works and reports no extraordinary-pole continuation. Confirm Escape restores the exact source mesh and creates no undo entry.
+
+### Desktop — Chrome / Edge
+Repeat the same valence-seven/eight, multi-pole, unsafe-fan, multi-cut, slide, Apply, Cancel and Undo/Redo checks with a mouse. Desktop acceptance remains deferred until a desktop browser is available.
