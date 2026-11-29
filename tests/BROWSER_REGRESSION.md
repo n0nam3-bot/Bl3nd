@@ -958,3 +958,18 @@ Repeat F2, the object-row pencil, renaming a non-active and hidden object, dupli
 3. Confirm selected/active/hidden row states remain visible and the pencil, eye and expand controls remain individually tappable. Renaming from the pencil must update the first line without changing selection.
 4. Confirm the same two-line hierarchy is legible in desktop Chrome/Edge and that expanded Vertex/Edge/Face rows retain their existing layout.
 
+
+
+## v0.1.110 — Object Mode bulk selection from Scene Explorer
+
+### Android — Chrome / Samsung Internet (pending)
+1. In Object Mode, create at least three visible objects and one hidden object. Open List. Confirm compact **All / Invert / None** controls appear below search.
+2. Tap **All**. Confirm every visible object becomes selected, the hidden object remains unselected, the active object remains valid, and the mobile Multi button/count update.
+3. Tap **Invert**. Confirm the previously unselected visible objects become selected and the previous selection is cleared. Repeat when all visible objects are selected; the result should be an empty selection with no invalid active object.
+4. Tap **None**. Confirm the selection count becomes zero and no object remains active. Select one object again and confirm G/R/S acts only on the new selection.
+5. Confirm All disables when every visible object is already selected, None disables when nothing is selected, and all three controls disappear in Edit Mode. With all objects hidden, the controls remain hidden until an object is shown.
+6. Use Command Search for Select All Objects, Invert Object Selection and Deselect All Objects. Confirm they are available only in Object Mode and match the List controls.
+7. Refresh and confirm the final committed object selection restores consistently. Selection-only actions must not create geometry Undo steps.
+
+### Desktop — Chrome / Edge (deferred)
+Repeat visible/hidden, All/Invert/None, active-object, Multi count, G/R/S, Command Search, mode-scope and reload checks. Desktop acceptance remains deferred until a desktop browser is available.

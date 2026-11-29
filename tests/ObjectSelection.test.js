@@ -68,3 +68,39 @@ test('legacy snapshots without selectedIndices retain their active/last object f
     selectedObjects:['C'], activeObject:'C'
   });
 });
+
+
+test('Select All Objects selects every visible object in scene order and retains the active object', async () => {
+  const { resolveObjectSelectionAction } = await import('../src/core/ObjectSelection.js');
+  const a = { name: 'A' }, hidden = { name: 'Hidden', visible: false }, c = { name: 'C' };
+  assert.deepEqual(resolveObjectSelectionAction({
+    objects: [a, hidden, c], selectedObjects: new Set([a]), activeObject: a, action: 'select_all'
+  }), { selectedObjects: [a, c], activeObject: a });
+});
+
+test('Invert Object Selection complements visible objects and repairs the active object', async () => {
+  const { resolveObjectSelectionAction } = await import('../src/core/ObjectSelection.js');
+  const a = { name: 'A' }, hidden = { name: 'Hidden', visible: false }, c = { name: 'C' };
+  assert.deepEqual(resolveObjectSelectionAction({
+    objects: [a, hidden, c], selectedObjects: new Set([a]), activeObject: a, action: 'invert_selection'
+  }), { selectedObjects: [c], activeObject: c });
+  assert.deepEqual(resolveObjectSelectionAction({
+    objects: [a, hidden, c], selectedObjects: new Set([a, c]), activeObject: a, action: 'invert_selection'
+  }), { selectedObjects: [], activeObject: null });
+});
+
+test('Deselect All Objects clears the selected set and active object', async () => {
+  const { resolveObjectSelectionAction } = await import('../src/core/ObjectSelection.js');
+  const a = { name: 'A' }, hidden = { name: 'Hidden', visible: false };
+  assert.deepEqual(resolveObjectSelectionAction({
+    objects: [a, hidden], selectedObjects: new Set([a, hidden]), activeObject: a, action: 'deselect_all'
+  }), { selectedObjects: [], activeObject: null });
+});
+
+test('unknown bulk Object Mode selection actions are rejected', async () => {
+  const { resolveObjectSelectionAction } = await import('../src/core/ObjectSelection.js');
+  const a = { name: 'A' };
+  assert.equal(resolveObjectSelectionAction({
+    objects: [a], selectedObjects: [a], activeObject: a, action: 'unknown'
+  }), null);
+});

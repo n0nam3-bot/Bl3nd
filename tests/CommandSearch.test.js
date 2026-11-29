@@ -104,3 +104,18 @@ test('Rename Active Object is searchable only in Object Mode', () => {
   assert.ok(searchCommandItems('rename active object', 'object').some(item => item.id === 'rename-active-object'));
   assert.equal(searchCommandItems('rename active object', 'edit').some(item => item.id === 'rename-active-object'), false);
 });
+
+
+test('Object Mode bulk selection actions are discoverable only in Object Mode', () => {
+  for (const query of ['select all objects', 'invert object selection', 'deselect all objects']) {
+    assert.ok(searchCommandItems(query, 'object').length > 0, `Object Mode should expose ${query}`);
+    assert.equal(searchCommandItems(query, 'edit').length, 0, `Edit Mode should hide ${query}`);
+  }
+});
+
+test('bulk object selection commands remain selection-only and do not record geometry Undo snapshots', async () => {
+  const main = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
+  for (const command of ['object.select_all', 'object.invert_selection', 'object.deselect_all']) {
+    assert.match(main, new RegExp(`commandBus\\.register\\('${command}'.*recordUndo: false`));
+  }
+});

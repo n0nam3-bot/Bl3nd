@@ -20,6 +20,10 @@ export class SceneExplorer {
     this.count = root?.querySelector('#scene-explorer-count');
     this.hint = root?.querySelector('#scene-explorer-hint');
     this.revealButton = root?.querySelector('#scene-explorer-reveal-all');
+    this.objectSelectionActions = root?.querySelector('#scene-explorer-object-actions');
+    this.selectAllObjectsButton = root?.querySelector('#scene-explorer-select-all-objects');
+    this.invertObjectSelectionButton = root?.querySelector('#scene-explorer-invert-object-selection');
+    this.deselectObjectsButton = root?.querySelector('#scene-explorer-deselect-objects');
 
     this.searchInput?.addEventListener('input', () => {
       this.query = this.searchInput.value;
@@ -28,6 +32,9 @@ export class SceneExplorer {
     });
     this.tree?.addEventListener('click', event => this.onTreeClick(event));
     this.revealButton?.addEventListener('click', () => this.dispatch?.('object.reveal_all', {}));
+    this.selectAllObjectsButton?.addEventListener('click', () => this.dispatch?.('object.select_all', {}));
+    this.invertObjectSelectionButton?.addEventListener('click', () => this.dispatch?.('object.invert_selection', {}));
+    this.deselectObjectsButton?.addEventListener('click', () => this.dispatch?.('object.deselect_all', {}));
   }
 
   resetView() {
@@ -113,10 +120,26 @@ export class SceneExplorer {
     });
   }
 
+  refreshObjectSelectionActions(scene) {
+    const visibleCount = scene.objects.filter(object => object && object.visible !== false).length;
+    const selectedVisibleCount = scene.objects.filter(object =>
+      object && object.visible !== false && scene.selectedObjects?.has?.(object)
+    ).length;
+    if (this.objectSelectionActions) {
+      this.objectSelectionActions.hidden = scene.mode !== 'object' || visibleCount === 0;
+    }
+    if (this.selectAllObjectsButton) {
+      this.selectAllObjectsButton.disabled = visibleCount === 0 || selectedVisibleCount === visibleCount;
+    }
+    if (this.invertObjectSelectionButton) this.invertObjectSelectionButton.disabled = visibleCount === 0;
+    if (this.deselectObjectsButton) this.deselectObjectsButton.disabled = selectedVisibleCount === 0;
+  }
+
   refresh() {
     const scene = this.getDocument?.();
     if (!this.tree || !scene) return;
 
+    this.refreshObjectSelectionActions(scene);
     const active = scene.activeObject;
     if (active && active !== this.lastActiveObject) {
       this.expandedObjects.add(active);

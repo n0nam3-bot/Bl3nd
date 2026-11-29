@@ -51,6 +51,9 @@ export const COMMAND_SEARCH_ITEMS = Object.freeze([
   { id:'validate-mesh', label:'Validate Mesh', category:'Edit Mesh', description:'Report topology and triangulation issues.', keywords:'diagnostic check inspect manifold', scope:'edit', command:'mesh.validate_topology' },
   { id:'repair-mesh', label:'Repair Safe Topology Issues', category:'Edit Mesh', description:'Repair malformed, duplicate and safely orientable mesh components.', keywords:'clean fix winding nonmanifold safe', scope:'edit', command:'mesh.repair_topology' },
 
+  { id:'select-all-objects', label:'Select All Objects', category:'Selection', description:'Select every visible object in the scene.', keywords:'multi group outliner everything', scope:'object', command:'object.select_all' },
+  { id:'invert-object-selection', label:'Invert Object Selection', category:'Selection', description:'Select visible objects that are not selected and deselect the rest.', keywords:'reverse swap multi group outliner', scope:'object', command:'object.invert_selection' },
+  { id:'deselect-objects', label:'Deselect All Objects', category:'Selection', description:'Clear the current Object Mode selection.', keywords:'none clear selection multi group', scope:'object', command:'object.deselect_all' },
   { id:'duplicate-object', label:'Duplicate Selected Objects', category:'Object', description:'Copy the selected objects and move the copies as one operation.', keywords:'copy clone shift d repeat mesh object', scope:'object', command:'object.duplicate' },
   { id:'rename-active-object', label:'Rename Active Object', category:'Object', description:'Give the active object a unique name.', keywords:'name label F2 title organize', scope:'object', command:'object.rename' },
   { id:'delete-object', label:'Delete Selected Objects', category:'Object', description:'Delete every selected scene object.', keywords:'remove erase active object x', scope:'object', command:'object.delete' },

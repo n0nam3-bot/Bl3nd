@@ -12,7 +12,15 @@ function makeExplorer({ isAdditive = () => false } = {}) {
     addEventListener(type, handler) { if (type === 'click') this.clickHandler = handler; },
     setAttribute(name, value) { this.attributes[name] = value; }
   };
-  const root = { querySelector: selector => selector === '#scene-explorer-tree' ? tree : selector === '#scene-explorer-reveal-all' ? revealButton : null };
+  const selectionButtons = Object.fromEntries([
+    '#scene-explorer-select-all-objects',
+    '#scene-explorer-invert-object-selection',
+    '#scene-explorer-deselect-objects'
+  ].map(selector => [selector, { addEventListener(type, handler) { if (type === 'click') this.clickHandler = handler; } }]));
+  const selectionActions = { hidden: false };
+  const root = { querySelector: selector => selector === '#scene-explorer-tree' ? tree :
+    selector === '#scene-explorer-reveal-all' ? revealButton :
+    selector === '#scene-explorer-object-actions' ? selectionActions : selectionButtons[selector] || null };
   const scene = { mode: 'object', objects: [{ name: 'Cube', visible: true }] };
   const calls = [];
   const explorer = new SceneExplorer(root, {
@@ -73,6 +81,30 @@ test('Scene Explorer Show Hidden control dispatches the scene-wide reveal comman
   assert.equal(typeof revealButton.clickHandler, 'function');
   revealButton.clickHandler();
   assert.deepEqual(calls, [{ name: 'object.reveal_all', payload: {} }]);
+});
+
+test('Scene Explorer provides All, Invert and None Object Mode selection actions', () => {
+  const { explorer, calls } = makeExplorer();
+  explorer.selectAllObjectsButton.clickHandler();
+  explorer.invertObjectSelectionButton.clickHandler();
+  explorer.deselectObjectsButton.clickHandler();
+  assert.deepEqual(calls.map(call => call.name), [
+    'object.select_all', 'object.invert_selection', 'object.deselect_all'
+  ]);
+});
+
+test('Scene Explorer bulk selection controls hide in Edit Mode and disable redundant actions', () => {
+  const { explorer, scene } = makeExplorer();
+  scene.selectedObjects = new Set([scene.objects[0]]);
+  explorer.refreshObjectSelectionActions(scene);
+  assert.equal(explorer.objectSelectionActions.hidden, false);
+  assert.equal(explorer.selectAllObjectsButton.disabled, true);
+  assert.equal(explorer.invertObjectSelectionButton.disabled, false);
+  assert.equal(explorer.deselectObjectsButton.disabled, false);
+
+  scene.mode = 'edit';
+  explorer.refreshObjectSelectionActions(scene);
+  assert.equal(explorer.objectSelectionActions.hidden, true);
 });
 
 

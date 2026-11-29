@@ -61,3 +61,26 @@ export function resolveRestoredObjectSelection({
   if (activeObject && !selected.includes(activeObject)) selected.push(activeObject);
   return { selectedObjects: selected, activeObject };
 }
+
+
+/** Resolve bulk Object Mode selection actions without mutating scene state. */
+export function resolveObjectSelectionAction({
+  objects = [],
+  selectedObjects = [],
+  activeObject = null,
+  action = ''
+} = {}) {
+  const visible = objects.filter(object => object && object.visible !== false);
+  const current = new Set(selectedObjects instanceof Set ? selectedObjects : (selectedObjects || []));
+  let next;
+
+  if (action === 'select_all') next = visible;
+  else if (action === 'invert_selection') next = visible.filter(object => !current.has(object));
+  else if (action === 'deselect_all') next = [];
+  else return null;
+
+  return {
+    selectedObjects: next,
+    activeObject: next.includes(activeObject) ? activeObject : next.at(-1) || null
+  };
+}

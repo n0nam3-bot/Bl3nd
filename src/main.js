@@ -31,6 +31,7 @@ import { SceneExplorer } from './ui/SceneExplorer.js';
 import { selectSceneExplorerElement } from './core/SceneExplorerSelection.js';
 import { revealHiddenSceneObjects, setSceneObjectVisible } from './core/ObjectVisibility.js';
 import { makeUniqueObjectName } from './core/ObjectRename.js';
+import { resolveObjectSelectionAction } from './core/ObjectSelection.js';
 import { buildTopologyDiagnostics } from './core/TopologyDiagnostics.js';
 
 const $ = selector => document.querySelector(selector);
@@ -608,6 +609,34 @@ function registerCommands() {
     }
     refresh();
   }, { recordUndo: false });
+  const runObjectSelectionAction = action => {
+    if (sceneDocument.mode !== 'object') return false;
+    const next = resolveObjectSelectionAction({
+      objects: sceneDocument.objects,
+      selectedObjects: sceneDocument.selectedObjects,
+      activeObject: sceneDocument.activeObject,
+      action
+    });
+    if (!next) return false;
+
+    const current = sceneDocument.selectedObjects;
+    const changed = current.size !== next.selectedObjects.length ||
+      next.selectedObjects.some(object => !current.has(object)) ||
+      sceneDocument.activeObject !== next.activeObject;
+    if (!changed) return false;
+
+    sceneDocument.selectedObjects = new Set(next.selectedObjects);
+    sceneDocument.setActive(next.activeObject, { preserveSelection: true });
+    touchController?.syncObjectSelectionButton();
+    const count = next.selectedObjects.length;
+    status(action === 'deselect_all' ? 'Object selection cleared.' : `${count} object${count === 1 ? '' : 's'} selected.`);
+    refresh();
+    return true;
+  };
+  commandBus.register('object.select_all', () => runObjectSelectionAction('select_all'), { recordUndo: false });
+  commandBus.register('object.invert_selection', () => runObjectSelectionAction('invert_selection'), { recordUndo: false });
+  commandBus.register('object.deselect_all', () => runObjectSelectionAction('deselect_all'), { recordUndo: false });
+
   commandBus.register('explorer.select_object', ({ object, additive = false }) => {
     if (!sceneDocument.objects.includes(object)) return false;
     if (sceneDocument.mode === 'edit') sceneDocument.setMode('object');
