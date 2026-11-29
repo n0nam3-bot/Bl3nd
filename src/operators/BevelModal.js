@@ -40,9 +40,14 @@ export class BevelModal {
       ? ' · high-valence profile limited to 25%' : '';
   }
 
+  chainSummary() {
+    const count = Number(this.lastResult?.chainCount) || 1;
+    return this.mode === 'edge' && count > 1 ? ` · ${count} independent chains` : '';
+  }
+
   previewStatus() {
     if (this.mode === 'face-region') return this.faceStatusText();
-    return `Bevel · ${this.segments} segment(s) · profile ${this.profile.toFixed(2)}${this.profileSafetyNote()} · amount ${this.amount.toFixed(2)} · width ${this.lastResult?.width?.toFixed(3) || '—'} · Enter apply / Esc cancel`;
+    return `Bevel${this.chainSummary()} · ${this.segments} segment(s) · profile ${this.profile.toFixed(2)}${this.profileSafetyNote()} · amount ${this.amount.toFixed(2)} · width ${this.lastResult?.width?.toFixed(3) || '—'} · Enter apply / Esc cancel`;
   }
 
   async begin() {
@@ -127,7 +132,7 @@ export class BevelModal {
     this.active = true;
     this.status?.(this.mode === 'face-region'
       ? this.faceStatusText()
-      : `BEVEL · ${this.segments} segment(s) · profile ${this.profile.toFixed(2)}${this.profileSafetyNote()} · drag width · +/- segments · [ ] profile · Enter apply · Esc cancel`);
+      : `BEVEL${this.chainSummary()} · ${this.segments} segment(s) · profile ${this.profile.toFixed(2)}${this.profileSafetyNote()} · drag width · +/- segments · [ ] profile · Enter apply · Esc cancel`);
     this.onChange?.();
     return true;
   }
@@ -511,8 +516,9 @@ export class BevelModal {
       segments: this.segments,
       profile: this.profile
     } : null;
+    const completionSummary = this.chainSummary();
     this.clear();
-    this.status?.(`${label} applied`);
+    this.status?.(`${label} applied${completionSummary}`);
     this.onChange?.();
     return result;
   }

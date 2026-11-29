@@ -4,7 +4,7 @@ This is a manual acceptance run for the deployed Bl3nd app. It checks the real b
 
 ## Build under test
 
-Current deployed build under test: v0.1.95 is owner-confirmed working on Android, including the multiple independent Loop Cut paths. v0.1.96 is the next candidate and extends connected-chain Edge Bevel cap construction to closed valence-seven/eight fans at internal and terminal vertices, while retaining valence-nine rejection. The owner confirmed Android Subdivision Level 1/2/3 controls work; pressing X dismisses the progress panel, but actual mid-phase worker cancellation/restart is not independently confirmed. The owner reports v0.1.93 Validate Mesh and Safe Repair appear functional on a clean mesh, but no issue fixture was available to verify repair/preservation details. v0.1.94 adds Loop Cut status feedback and automated coverage for closed valence-seven/eight fans plus a four-pole traversal. v0.1.90 Mirror repair and v0.1.91 on-demand modifier-stage preview remain owner-confirmed on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes historical v0.1.78 update-delivery checks and Mirror checks below.
+Current deployed build under test: v0.1.96 connected-chain Bevel is owner-confirmed working on Android. v0.1.97 is the next candidate and adds two independent connected Edge Bevel chains in one transaction when their affected source-face neighborhoods are disjoint. v0.1.95 multiple independent Loop Cut paths are also owner-confirmed working on Android. The owner confirmed Android Subdivision Level 1/2/3 controls work; pressing X dismisses the progress panel, but actual mid-phase worker cancellation/restart is not independently confirmed. The owner reports v0.1.93 Validate Mesh and Safe Repair appear functional on a clean mesh, but no issue fixture was available to verify repair/preservation details. v0.1.94 adds Loop Cut status feedback and automated coverage for closed valence-seven/eight fans plus a four-pole traversal. v0.1.90 Mirror repair and v0.1.91 on-demand modifier-stage preview remain owner-confirmed on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes historical v0.1.78 update-delivery checks and Mirror checks below.
 
 Open the deployed app only after the latest Pages workflow succeeds:
 
@@ -811,3 +811,17 @@ Repeat the same checks using Shift-click to add the second seed edge. Confirm on
 
 ### Desktop — Chrome / Edge
 Repeat the same supported and rejected fan cases with a mouse. Desktop acceptance remains deferred until a desktop browser is available.
+
+## v0.1.97 — Two independent connected Edge Bevel chains
+
+### Android — Chrome
+1. Add or import two separate closed cubes. Enter Edit Mode and Edge Select.
+2. On the first cube, select three consecutive edges forming one simple path. Turn on touch **Add to Selection**, then select three consecutive edges on the second cube. Confirm six selected edges total.
+3. Start Bevel. Confirm its preview/status reports **2 independent chains**. Test width adjustment and segment counts 1–8; profile shaping should remain available. Both bevels must preview together.
+4. Apply once. Confirm both chains are beveled and the mesh remains manifold/winding-valid. Undo once must remove both bevels; Redo must restore both. Repeat and Escape; the exact original source and selection must return with no undo entry.
+5. On one cube, select two disjoint three-edge paths on opposite sides whose surrounding source faces overlap. Bevel must reject the pair without changing positions, faces or selection.
+6. Confirm one connected chain, separate two-edge miter pairs and up to eight disjoint single edges still use their existing behavior. A chain mixed with a single edge or miter pair remains unsupported.
+
+### Desktop — Chrome / Edge
+Repeat with Shift-click for additive selection. Confirm the modal/completion summary reports two chains, both results commit together, one Undo/Redo owns the complete operation, and an overlapping-face pair rejects non-destructively. Desktop acceptance remains deferred until a desktop browser is available.
+

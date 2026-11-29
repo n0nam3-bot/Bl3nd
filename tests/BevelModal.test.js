@@ -45,6 +45,28 @@ function makeSession({ boundary = false } = {}) {
   return { hem, mesh, document, commits, viewport, undoManager };
 }
 
+function makeTwoChainSession() {
+  const source = makeSession();
+  const base = new HalfEdgeMesh(
+    [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]],
+    [[0,3,2,1],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]]
+  );
+  const positions = [], faces = [];
+  for (let component = 0; component < 2; component++) {
+    const offset = positions.length;
+    positions.push(...base.positions.map(([x,y,z]) => [x + component * 6,y,z]));
+    faces.push(...base.faces.map(face => face.map(id => id + offset)));
+  }
+  const hem = new HalfEdgeMesh(positions, faces);
+  hem.setSelectionMode('edge');
+  const edgeByKey = new Map(hem.edges.map(edge => [keyFor(...edge.vertices), edge.id]));
+  for (const path of [[4,5,6,7],[12,13,14,15]]) {
+    for (let index = 0; index < path.length - 1; index++) hem.selectEdge(edgeByKey.get(keyFor(path[index],path[index+1])), true);
+  }
+  source.mesh.userData.hem = hem;
+  return source;
+}
+
 test('Bevel modal previews supported edge and updates amount from numeric entry', async () => {
   const session = makeSession();
   const modal = new BevelModal(session);
@@ -93,6 +115,38 @@ test('Bevel modal confirm records exactly one undo transaction', async () => {
   assert.equal(session.commits.length, 1);
   assert.equal(session.commits[0].label, 'Bevel');
   assert.equal(session.commits[0].after.faces.length, 7);
+});
+
+
+test('Bevel modal previews two independent chains and commits one undo transaction', async () => {
+  const session = makeTwoChainSession();
+  const statuses = [];
+  const modal = new BevelModal({ ...session, status: message => statuses.push(message) });
+  assert.equal(await modal.begin(), true, modal.lastError);
+  assert.equal(modal.lastResult.chainCount, 2);
+  assert.ok(statuses.some(message => /2 independent chains/i.test(message)));
+  assert.equal(modal.setSegments(3), true, modal.lastError);
+  assert.equal(session.mesh.userData.hem.validateTopology().valid, true);
+  const result = await modal.confirm();
+  assert.equal(result.chainCount, 2);
+  assert.equal(result.segments, 3);
+  assert.equal(session.commits.length, 1);
+  assert.equal(session.commits[0].label, 'Bevel');
+  assert.ok(statuses.at(-1).includes('2 independent chains'));
+});
+
+test('Bevel modal cancel restores both independent chain sources with no undo record', async () => {
+  const session = makeTwoChainSession();
+  const before = await session.document.serialize();
+  const modal = new BevelModal(session);
+  assert.equal(await modal.begin(), true, modal.lastError);
+  assert.equal(modal.lastResult.chainCount, 2);
+  assert.equal(modal.setSegments(5), true, modal.lastError);
+  assert.equal(modal.setAmount(0.35), true, modal.lastError);
+  assert.notDeepEqual(await session.document.serialize(), before);
+  assert.equal(await modal.cancel(), true);
+  assert.deepEqual(await session.document.serialize(), before);
+  assert.equal(session.commits.length, 0);
 });
 
 function makeValenceFourSession(targetValence = 4) {
