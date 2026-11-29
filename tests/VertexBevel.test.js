@@ -239,17 +239,19 @@ test('Vertex Bevel rejects unsupported selection sizes and modes', () => {
   assert.deepEqual(tooMany.faces, before.faces);
 });
 
-test('Vertex Bevel modal previews amount changes and rejects segment/profile controls', async () => {
+test('Vertex Bevel modal retains the one-segment flat chamfer and accepts a round-trip to it', async () => {
   const session = makeModalSession();
   const modal = new BevelModal(session);
   assert.equal(await modal.begin(), true, modal.lastError);
   assert.equal(modal.mode, 'vertex');
   assert.equal(session.mesh.userData.hem.validateTopology().valid, true);
   assert.equal(modal.setAmount(0.5), true);
+  assert.equal(modal.setSegments(2), true, modal.lastError);
+  assert.equal(modal.setProfile(0.8), true, modal.lastError);
+  assert.equal(modal.setSegments(1), true, modal.lastError);
+  assert.equal(modal.segments, 1);
+  assert.equal(modal.profile, 0.8);
   assert.equal(session.mesh.userData.hem.validateTopology().valid, true);
-  assert.equal(modal.setSegments(2), false);
-  assert.match(modal.lastError, /single flat corner chamfer/i);
-  assert.equal(modal.setProfile(0.8), false);
   await modal.cancel();
   assert.equal(session.commits.length, 0);
 });

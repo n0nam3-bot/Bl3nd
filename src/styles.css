@@ -294,3 +294,8 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .topology-policy-disclosure section strong{font-size:9px;color:#ffd0a7}
 .topology-diagnostics-footnote{display:block;margin-top:8px;line-height:1.4}
 @media(max-width:650px){.topology-diagnostics-panel{padding:9px;font-size:11px}.topology-diagnostics-header strong{font-size:12px}.topology-diagnostics-header button{width:34px;height:34px}.topology-diagnostic-group>summary,.topology-policy-disclosure>summary{min-height:40px;display:flex;align-items:center}.topology-diagnostic-group ul,.topology-policy-disclosure ul{font-size:10px}}
+
+/* The modal refresh marks these shared rows hidden in Vertex mode; reveal them only
+   while the numeric pad is actively handling a Bevel operation. */
+.numeric-pad.bevel-mode #pad-bevel-segments-row[hidden],
+.numeric-pad.bevel-mode #pad-bevel-profile-row[hidden]{display:flex!important}

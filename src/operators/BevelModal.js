@@ -1,5 +1,6 @@
 import { HalfEdgeMesh } from '../core/HalfEdgeMesh.js';
 import { analyzeSelectedFaceRegions } from '../core/SelectedFaceRegions.js';
+import { bevelSelectedVerticesSegmented } from './VertexBevelSegments.js';
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
@@ -38,7 +39,7 @@ export class BevelModal {
   }
 
   profileSafetyNote() {
-    return this.mode === 'edge' && this.segments > 1 && this.lastResult?.profileScale < 1
+    return ['edge', 'vertex'].includes(this.mode) && this.segments > 1 && this.lastResult?.profileScale < 1
       ? ' · high-valence profile limited to 25%' : '';
   }
 
@@ -58,7 +59,7 @@ export class BevelModal {
   previewStatus() {
     if (this.mode === 'face-region') return this.faceStatusText();
     if (this.mode === 'vertex') {
-      return `Vertex Bevel · ${this.seedVertexIds.length} corner(s) · closed fan valence ${this.lastResult?.maxFanValence || '—'} · amount ${this.amount.toFixed(2)} · width ${this.lastResult?.width?.toFixed(3) || '—'} · Enter apply / Esc cancel`;
+      return `Vertex Bevel · ${this.seedVertexIds.length} corner(s) · fan valence ${this.lastResult?.maxFanValence || '—'} · ${this.segments} segment(s) · profile ${this.profile.toFixed(2)}${this.profileSafetyNote()} · amount ${this.amount.toFixed(2)} · width ${this.lastResult?.width?.toFixed(3) || '—'} · Enter apply / Esc cancel`;
     }
     return `Bevel${this.chainSummary()} · ${this.segments} segment(s) · profile ${this.profile.toFixed(2)}${this.profileSafetyNote()} · amount ${this.amount.toFixed(2)} · width ${this.lastResult?.width?.toFixed(3) || '—'} · Enter apply / Esc cancel`;
   }
@@ -153,7 +154,7 @@ export class BevelModal {
     this.status?.(this.mode === 'face-region'
       ? this.faceStatusText()
       : this.mode === 'vertex'
-        ? `VERTEX BEVEL · ${this.seedVertexIds.length} corner(s) · drag amount · type a value · Enter apply · Esc cancel`
+        ? `VERTEX BEVEL · ${this.seedVertexIds.length} corner(s) · drag amount · +/- segments · [ ] profile · type amount · Enter apply · Esc cancel`
         : `BEVEL${this.chainSummary()} · ${this.segments} segment(s) · profile ${this.profile.toFixed(2)}${this.profileSafetyNote()} · drag width · +/- segments · [ ] profile · Enter apply · Esc cancel`);
     this.onChange?.();
     return true;
@@ -199,7 +200,7 @@ export class BevelModal {
     if (this.mode === 'vertex') {
       hem.setSelectionMode('vertex');
       hem.vertexSelection = new Set(this.seedVertexIds);
-      const result = hem.bevelSelectedVertices({ amount });
+      const result = bevelSelectedVerticesSegmented(hem, { amount, segments, profile });
       return { hem, result };
     }
     if (this.mode === 'face-region') {
@@ -434,11 +435,6 @@ export class BevelModal {
 
   setSegments(value) {
     if (!this.active || !Number.isFinite(value)) return false;
-    if (this.mode === 'vertex') {
-      this.lastError = 'Vertex Bevel creates a single flat corner chamfer; segment and profile controls do not apply.';
-      this.status?.(this.lastError);
-      return false;
-    }
     const next = Math.round(clamp(value, 1, 8));
     const faceSettings = this.faceBevelMode === 'individual' ? this.cloneFaceSettings() : this.faceSettings;
     if (this.faceBevelMode === 'individual') faceSettings.get(this.seedFaceIds[this.activeFaceIndex]).segments = next;
@@ -465,11 +461,6 @@ export class BevelModal {
 
   setProfile(value) {
     if (!this.active || !Number.isFinite(value)) return false;
-    if (this.mode === 'vertex') {
-      this.lastError = 'Vertex Bevel creates a single flat corner chamfer; profile shaping does not apply.';
-      this.status?.(this.lastError);
-      return false;
-    }
     const next = Math.round(clamp(value, 0, 1) * 100) / 100;
     const faceSettings = this.faceBevelMode === 'individual' ? this.cloneFaceSettings() : this.faceSettings;
     if (this.faceBevelMode === 'individual') faceSettings.get(this.seedFaceIds[this.activeFaceIndex]).profile = next;

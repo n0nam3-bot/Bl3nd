@@ -43,7 +43,7 @@ export const COMMAND_SEARCH_ITEMS = Object.freeze([
 
   { id:'extrude', label:'Extrude Selected Faces', category:'Edit Mesh', description:'Preview Extrude from the selected planar face region.', keywords:'e extend pull push', scope:'edit', command:'mesh.extrude_region' },
   { id:'inset', label:'Inset Selected Faces', category:'Edit Mesh', description:'Preview Inset inside the selected planar face region.', keywords:'i border offset', scope:'edit', command:'mesh.inset' },
-  { id:'bevel', label:'Bevel Selection', category:'Edit Mesh', description:'Start the supported vertex corner chamfer, edge bevel, or face bevel for the active selection mode.', keywords:'ctrl b chamfer vertex corner edge width segments', scope:'edit', command:'mesh.bevel' },
+  { id:'bevel', label:'Bevel Selection', category:'Edit Mesh', description:'Start the supported segmented/profiled vertex corner bevel, edge bevel, or face bevel for the active selection mode.', keywords:'ctrl b chamfer vertex corner edge width segments rounded profile', scope:'edit', command:'mesh.bevel' },
   { id:'loop-cut', label:'Loop Cut', category:'Edit Mesh', description:'Preview a cut through a supported quad loop.', keywords:'ctrl r edge ring subdivision', scope:'edit', command:'mesh.loop_cut' },
   { id:'subdivide', label:'Subdivide Mesh', category:'Edit Mesh', description:'Subdivide the selected mesh topology.', keywords:'split midpoint edges faces', scope:'edit', command:'mesh.subdivide' },
   { id:'delete-geometry', label:'Delete Selected Geometry', category:'Edit Mesh', description:'Delete selected vertices, edges or faces.', keywords:'remove erase x', scope:'edit', command:'mesh.delete' },

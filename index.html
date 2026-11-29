@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17191e">
   <meta name="application-name" content="Bl3nd">
-  <meta name="app-release" content="0.1.101">
+  <meta name="app-release" content="0.1.102">
   <meta name="apple-mobile-web-app-title" content="Bl3nd">
   <meta name="description" content="Bl3nd is a mobile-first, browser-native 3D modeling workspace.">
   <title>Bl3nd — 3D Workspace</title>
@@ -25,7 +25,7 @@
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.101</small></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.102</small></div>
       <div class="top-actions">
         <button class="mode-pill active" id="object-mode-btn" title="Object Mode (Tab)">Object</button>
         <button class="mode-pill" id="edit-mode-btn" title="Edit Mode (Tab)">Edit</button>
@@ -189,7 +189,7 @@
               <details class="help-topic"><summary>Transform snapping</summary><p class="panel-note">Only pointer-driven X/Y/Z constraints snap. Move uses world units, Rotate uses degrees, and Scale snaps by factor steps around 1.0. Typed values stay exact; free and plane movement are unchanged.</p></details>
               <details class="help-topic"><summary>Extrude &amp; Inset</summary><p class="panel-note">Switch to Face Select, then press E or I. Both support one connected planar region or multiple disconnected planar islands; every island must have one simple boundary and must not share vertices with another island. Each Extrude island follows its own face-region normal; Inset uses the same normalized amount relative to each island's shortest boundary edge. Connected non-planar groups, holes and shared-vertex islands reject without changing the mesh. Drag vertically or enter a value; Enter applies one undoable operation and Esc cancels.</p></details>
               <details class="help-topic"><summary>Loop Cut</summary><p class="panel-note">Select one edge in Edge Select, then press Ctrl+R. Drag horizontally to slide the preview; use the mouse wheel or +/- to add/remove up to 8 evenly spaced cuts. Type an offset from 0–1, use ←/→ to slide, Enter to apply or Esc to cancel.</p></details>
-              <details class="help-topic"><summary>Bevel</summary><p class="panel-note">In Edge Select, supported single edges, adjacent pairs, one three-to-eight-edge path, or two independent connected paths (three or more edges each, eight selected edges maximum) use transactional edge Bevel. On mobile use Add to Selection to build both paths; desktop uses Shift-click. Two paths run together only when their affected source-face neighborhoods are disjoint, and the modal reports the chain count. Chain-plus-single/pair mixtures remain unsupported. In Face Select, Ctrl+B starts Face Bevel. One connected planar region uses Region mode; multiple separate planar islands use Multi-Region mode while retaining internal seams. A small smooth connected curved patch may use Continuous Surface; Individual Faces is the separate-panel fallback. Holes, shared-vertex islands, unsafe miters, invalid topology and unsupported non-planar input reject without mutation. Face Bevel supports 1–8 segments and a 0–1 concave/rounded/convex profile. Width and height are independently adjustable from 0.01–0.95; press H to switch the active drag/numeric value, or use the mobile Height controls. Use +/- for segments and [ ] for profile; press I to switch shared/individual mode when available. Enter applies and Esc cancels.</p></details>
+              <details class="help-topic"><summary>Bevel</summary><p class="panel-note">In Vertex Select, Ctrl+B starts transactional Vertex Bevel for one to eight disjoint closed corners (fan valence three through eight). The flat cap can be expanded to 1–8 transition segments; 0 / 0.50 / 1 profile values shape concave / rounded / convex cross-sections, with conservative profile reduction on high-valence fans. The original one-segment flat chamfer remains available. Overlapping, open, non-manifold, warped/concave or valence-above-eight corners reject unchanged. In Edge Select, supported single edges, adjacent pairs, one three-to-eight-edge path, or two independent connected paths (three or more edges each, eight selected edges maximum) use transactional edge Bevel. On mobile use Add to Selection to build both paths; desktop uses Shift-click. Two paths run together only when their affected source-face neighborhoods are disjoint, and the modal reports the chain count. Chain-plus-single/pair mixtures remain unsupported. In Face Select, Ctrl+B starts Face Bevel. One connected planar region uses Region mode; multiple separate planar islands use Multi-Region mode while retaining internal seams. A small smooth connected curved patch may use Continuous Surface; Individual Faces is the separate-panel fallback. Holes, shared-vertex islands, unsafe miters, invalid topology and unsupported non-planar input reject without mutation. Face Bevel supports 1–8 segments and a 0–1 concave/rounded/convex profile. Width and height are independently adjustable from 0.01–0.95; press H to switch the active drag/numeric value, or use the mobile Height controls. Use +/- for segments and [ ] for profile; press I to switch shared/individual mode when available. Enter applies and Esc cancels.</p></details>
               <details class="help-topic"><summary>Proportional Editing</summary><p class="panel-note">Selected vertices move fully; connected unselected vertices follow the chosen edge-distance curve. Smooth is the default. Linear, Sharp, Root and Sphere change how quickly influence fades. Disconnected mesh islands remain isolated.</p></details>
             </div>
           </details>
@@ -291,8 +291,8 @@
         </section>
         <section class="panel-content" id="panel-system" hidden>
           <div class="panel-heading">VERSION</div>
-          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.101</b></div>
-          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.101</b></div>
+          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.102</b></div>
+          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.102</b></div>
           <div class="panel-heading section-gap">RUNTIME PROFILE</div>
           <div class="system-row"><span>Renderer</span><b id="renderer-profile">Detecting…</b></div>
           <div class="system-row"><span>Memory hint</span><b id="memory-profile">Unknown</b></div>
@@ -386,7 +386,7 @@
       if ('serviceWorker' in navigator) {
         // Bump this once per app release. The query string changes the worker script URL,
         // while updateViaCache:'none' prevents HTTP cache reuse for the worker and imports.
-        const APP_RELEASE = '0.1.101';
+        const APP_RELEASE = '0.1.102';
         const hadController = Boolean(navigator.serviceWorker.controller);
         let controllerReloaded = false;
         if (hadController) {
