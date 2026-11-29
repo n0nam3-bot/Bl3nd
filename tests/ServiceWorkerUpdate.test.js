@@ -61,7 +61,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
     async match(key) { return cache.match(key); }
   };
   const self = {
-    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.106'),
+    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.107'),
     registration: { scope: 'https://example.test/Bl3nd/' },
     clients: { async claim() {} },
     addEventListener(type, listener) { listeners.set(type, listener); },
@@ -78,8 +78,8 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
 }
 
 test('app entry versions the worker URL and checks for updates on startup/foreground return', () => {
-  assert.match(entrySource, /<meta name="app-release" content="0\.1\.106">/);
-  assert.match(entrySource, /const APP_RELEASE = '0\.1\.106'/);
+  assert.match(entrySource, /<meta name="app-release" content="0\.1\.107">/);
+  assert.match(entrySource, /const APP_RELEASE = '0\.1\.107'/);
   assert.match(entrySource, /workerURL\.searchParams\.set\('v', APP_RELEASE\)/);
   assert.match(entrySource, /updateViaCache: 'none'/);
   assert.match(entrySource, /serviceWorkerRegistration\.update\(\)/);
@@ -181,7 +181,7 @@ test('new release derives fresh shell/runtime caches and bypasses HTTP cache for
   harness.listeners.get('install')({ waitUntil(promise) { installPromise = promise; } });
   await installPromise;
 
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.106'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.107'));
   assert.ok(harness.precacheRequests.length > 0);
   assert.ok(harness.precacheRequests.every(request => request.cache === 'reload'));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/index.html')));
@@ -212,7 +212,7 @@ test('page navigation bypasses HTTP cache, returns the network page and stores a
   assert.equal(harness.fetchCalls.length, 1);
   assert.equal(harness.fetchCalls[0].cache, 'no-store');
   assert.equal(response.body, 'fresh-page');
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.106'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.107'));
 });
 
 test('offline navigation keeps the last cached app page available', async () => {
@@ -396,12 +396,16 @@ test('Object duplication copies the selected Object Mode group into one transact
 });
 
 
-test('Object Mode rename uses a validated unique-name policy and is available through F2/search', () => {
+test('Object Mode rename uses a validated unique-name policy and is available through F2/search/list', async () => {
   assert.match(objectRenameSource, /normalizeObjectName/);
   assert.match(objectRenameSource, /makeUniqueObjectName/);
   assert.match(mainSource, /commandBus\.register\('object\.rename'/);
   assert.match(mainSource, /makeUniqueObjectName\(requestedName, sceneDocument\.objects, target\)/);
-  assert.match(mainSource, /globalThis\.prompt\('Rename Active Object'/);
+  assert.match(mainSource, /globalThis\.prompt\('Rename Object'/);
+  assert.doesNotMatch(mainSource, /target\.visible === false/);
+  const explorerSource = await readFile(new URL('../src/ui/SceneExplorer.js', import.meta.url), 'utf8');
+  assert.match(explorerSource, /rename-object/);
+  assert.match(explorerSource, /this\.dispatch\?\.\('object\.rename', \{ object \}\)/);
   assert.match(keyboardSource, /key==='f2'[\s\S]*?object\.rename/);
   assert.match(searchSource, /rename-active-object/);
   assert.match(workerSource, /'\.\/src\/core\/ObjectRename\.js'/);

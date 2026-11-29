@@ -945,7 +945,8 @@ Repeat the `Shift+D` path with one and multiple selected objects. Verify pointer
 2. Enter a new name and confirm. Verify the object row updates immediately in Scene Explorer and the active object remains selected. Refresh the page and confirm the committed name is recovered locally.
 3. Rename another object to an existing name. Confirm Bl3nd assigns the next available Blender-style numeric suffix (for example, `Cube.001`) without changing the other object's name.
 4. Confirm blank/whitespace-only input is rejected without changing the name, and Cancel leaves the scene and Undo history unchanged. Enter the current name and confirm it is a no-op.
-5. Undo a successful rename once and confirm the old name returns; Redo restores the new name. Confirm F2 is only handled in Object Mode and does not intercept browser-modified shortcuts.
+5. Rename a non-active object directly from its row's pencil button. Confirm the row updates without changing the active selection. Repeat on a hidden row; it remains hidden and can still be renamed without first showing it. In Edit Mode, confirm the row pencil is not offered.
+6. Undo a successful rename once and confirm the old name returns; Redo restores the new name. Confirm F2 is only handled in Object Mode and does not intercept browser-modified shortcuts.
 
 ### Desktop — Chrome / Edge
-Repeat F2, duplicate-name suffixing, cancel, blank input, Undo and Redo using a physical keyboard. Desktop acceptance remains deferred until a desktop browser is available.
+Repeat F2, the object-row pencil, renaming a non-active and hidden object, duplicate-name suffixing, cancel, blank input, Undo and Redo using a physical keyboard/mouse. Desktop acceptance remains deferred until a desktop browser is available.

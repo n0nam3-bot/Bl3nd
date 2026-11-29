@@ -574,14 +574,14 @@ function registerCommands() {
       return false;
     }
     const target = sceneDocument.objects.includes(object) ? object : sceneDocument.activeObject;
-    if (!target || target.visible === false) {
-      notify('Select a visible object before renaming.', 'error');
+    if (!target) {
+      notify('Choose an object before renaming.', 'error');
       return false;
     }
     let requestedName = name;
     if (requestedName === undefined) {
       if (typeof globalThis.prompt !== 'function') return false;
-      try { requestedName = globalThis.prompt('Rename Active Object', target.name); }
+      try { requestedName = globalThis.prompt('Rename Object', target.name); }
       catch { return false; }
     }
     if (requestedName === null || requestedName === undefined) return false;

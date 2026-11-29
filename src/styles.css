@@ -122,8 +122,10 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .scene-explorer-object.is-active{background:#3b3027;border-color:#88603d;color:#ffd0a7}
 .scene-explorer-object.is-hidden{opacity:.48}
 .scene-explorer-object:disabled{cursor:not-allowed}
-.scene-explorer-visibility{width:32px;min-width:32px;height:32px;padding:0;border:1px solid transparent;border-radius:6px;background:transparent;color:#d6b58f;font-size:15px;touch-action:manipulation}
-.scene-explorer-visibility:hover{background:#303945;border-color:#424d5b;color:#fff}
+.scene-explorer-rename,.scene-explorer-visibility{width:32px;min-width:32px;height:32px;padding:0;border:1px solid transparent;border-radius:6px;background:transparent;touch-action:manipulation}
+.scene-explorer-rename{color:#b7c7da;font-size:17px}
+.scene-explorer-rename:hover,.scene-explorer-visibility:hover{background:#303945;border-color:#424d5b;color:#fff}
+.scene-explorer-visibility{color:#d6b58f;font-size:15px}
 .scene-explorer-object-row.is-hidden .scene-explorer-visibility{color:#f0bd8f}
 .scene-explorer-icon{color:#e5ad79;font-size:12px;flex:none}
 .scene-explorer-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -149,7 +151,7 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
   .scene-explorer-tree{max-height:min(45vh,380px);min-height:120px}
   .scene-explorer-select,.scene-explorer-group,.scene-explorer-element{min-height:36px;font-size:11px}
   .scene-explorer-expand{height:34px;width:29px;min-width:29px;font-size:19px}
-  .scene-explorer-visibility{width:38px;min-width:38px;height:36px;font-size:17px}
+  .scene-explorer-rename,.scene-explorer-visibility{width:38px;min-width:38px;height:36px;font-size:17px}
   .scene-explorer-reveal{min-height:30px;font-size:9px}
   .scene-explorer-element{padding-left:47px}
   .panel-tab{font-size:10px}

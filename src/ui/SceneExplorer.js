@@ -85,6 +85,11 @@ export class SceneExplorer {
       return;
     }
 
+    if (action === 'rename-object') {
+      this.dispatch?.('object.rename', { object });
+      return;
+    }
+
     if (action === 'select-object') {
       const additive = Boolean(event.shiftKey || this.isAdditive('object'));
       this.dispatch?.('explorer.select_object', { object, additive });
@@ -129,7 +134,7 @@ export class SceneExplorer {
     }
     this.hint.textContent = scene.mode === 'edit'
       ? `Tap a Vertex, Edge or Face row to select it · ${scene.selectionMode} mode · Shift/Add toggles more`
-      : 'Tap an object to select · eye toggles visibility · expand for vertices, edges and faces';
+      : 'Tap an object to select · pencil renames · eye toggles visibility · expand for mesh elements';
 
     const rows = buildSceneExplorerRows({
       objects: scene.objects,
@@ -197,6 +202,15 @@ export class SceneExplorer {
     const meta = document.createElement('span'); meta.className = 'scene-explorer-meta';
     meta.textContent = `${row.vertexCount}V · ${row.edgeCount}E · ${row.faceCount}F`;
     select.append(icon, name, meta);
+    const rename = document.createElement('button');
+    rename.type = 'button';
+    rename.className = 'scene-explorer-rename';
+    rename.dataset.explorerAction = 'rename-object';
+    rename.dataset.objectIndex = String(row.objectIndex);
+    rename.textContent = '✎';
+    rename.title = `Rename ${row.name}`;
+    rename.setAttribute('aria-label', `Rename ${row.name}`);
+
     const visibility = document.createElement('button');
     visibility.type = 'button';
     visibility.className = 'scene-explorer-visibility';
@@ -206,7 +220,9 @@ export class SceneExplorer {
     visibility.title = `${row.visible ? 'Hide' : 'Show'} ${row.name}`;
     visibility.setAttribute('aria-label', visibility.title);
     visibility.setAttribute('aria-pressed', String(!row.visible));
-    wrap.append(toggle, select, visibility);
+    wrap.append(toggle, select);
+    if (this.getDocument?.()?.mode === 'object') wrap.append(rename);
+    wrap.append(visibility);
     return wrap;
   }
 

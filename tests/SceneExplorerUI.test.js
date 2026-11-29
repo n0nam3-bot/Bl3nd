@@ -13,7 +13,7 @@ function makeExplorer({ isAdditive = () => false } = {}) {
     setAttribute(name, value) { this.attributes[name] = value; }
   };
   const root = { querySelector: selector => selector === '#scene-explorer-tree' ? tree : selector === '#scene-explorer-reveal-all' ? revealButton : null };
-  const scene = { objects: [{ name: 'Cube', visible: true }] };
+  const scene = { mode: 'object', objects: [{ name: 'Cube', visible: true }] };
   const calls = [];
   const explorer = new SceneExplorer(root, {
     getDocument: () => scene,
@@ -73,4 +73,71 @@ test('Scene Explorer Show Hidden control dispatches the scene-wide reveal comman
   assert.equal(typeof revealButton.clickHandler, 'function');
   revealButton.clickHandler();
   assert.deepEqual(calls, [{ name: 'object.reveal_all', payload: {} }]);
+});
+
+
+function withFakeDocument(run) {
+  const previous = globalThis.document;
+  globalThis.document = {
+    createElement(tagName) {
+      return {
+        tagName,
+        dataset: {},
+        attributes: {},
+        children: [],
+        append(...children) { this.children.push(...children); },
+        setAttribute(name, value) { this.attributes[name] = value; }
+      };
+    }
+  };
+  try { return run(); }
+  finally {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  }
+}
+
+test('Scene Explorer object rows expose an accessible pencil action that renames that exact row', () => {
+  const { explorer, scene, calls } = makeExplorer();
+  const row = withFakeDocument(() => explorer.makeObjectRow({
+    kind: 'object', objectIndex: 0, name: 'Cube', visible: true,
+    active: false, selected: false, expanded: false,
+    vertexCount: 8, edgeCount: 12, faceCount: 6
+  }));
+  const pencil = row.children.find(child => child.dataset.explorerAction === 'rename-object');
+  assert.ok(pencil, 'object row should include a rename button');
+  assert.equal(pencil.dataset.objectIndex, '0');
+  assert.equal(pencil.attributes['aria-label'], 'Rename Cube');
+  clickAction(explorer, 'rename-object');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, 'object.rename');
+  assert.equal(calls[0].payload.object, scene.objects[0]);
+  assert.equal(scene.objects[0].name, 'Cube', 'opening rename must not mutate the scene before the command prompt confirms');
+});
+
+test('Scene Explorer allows a hidden object row to be renamed without selecting it', () => {
+  const { explorer, scene, calls } = makeExplorer();
+  scene.objects[0].visible = false;
+  const row = withFakeDocument(() => explorer.makeObjectRow({
+    kind: 'object', objectIndex: 0, name: 'Hidden Cube', visible: false,
+    active: false, selected: false, expanded: false,
+    vertexCount: 8, edgeCount: 12, faceCount: 6
+  }));
+  const pencil = row.children.find(child => child.dataset.explorerAction === 'rename-object');
+  assert.ok(pencil);
+  assert.equal(pencil.disabled, undefined);
+  clickAction(explorer, 'rename-object');
+  assert.equal(calls[0].name, 'object.rename');
+  assert.equal(calls[0].payload.object, scene.objects[0]);
+});
+
+test('Scene Explorer hides the row rename action while in Edit Mode', () => {
+  const { explorer, scene } = makeExplorer();
+  scene.mode = 'edit';
+  const row = withFakeDocument(() => explorer.makeObjectRow({
+    kind: 'object', objectIndex: 0, name: 'Cube', visible: true,
+    active: true, selected: true, expanded: true,
+    vertexCount: 8, edgeCount: 12, faceCount: 6
+  }));
+  assert.equal(row.children.some(child => child.dataset.explorerAction === 'rename-object'), false);
 });
