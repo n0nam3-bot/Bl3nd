@@ -313,7 +313,8 @@ $('#storage-profile').textContent = capabilities.storage ? 'OPFS available' : 'M
 
 let viewport;
 try {
-  viewport = new Viewport($('#viewport'), { pixelRatio: capabilities.pixelRatioCap, onStatus: status, onSelect: handleViewportSelection, onCursor: point => run('cursor.set', { point: point.toArray() }) });
+  viewport = await Viewport.create($('#viewport'), { pixelRatio: capabilities.pixelRatioCap, webgpuAvailable: capabilities.webgpu, webgl2Available: capabilities.webgl2, onStatus: status, onSelect: handleViewportSelection, onCursor: point => run('cursor.set', { point: point.toArray() }) });
+  $('#renderer-profile').textContent = viewport.rendererLabel;
 } catch (error) {
   loading?.fail(error);
   throw error;
@@ -2418,7 +2419,7 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', flushSceneRecovery);
 loadingProgress(98, 'Finalizing the workspace and browser storage…');
-status(`Ready · ${capabilities.tier} tier · ${capabilities.webgpu?'WebGPU detected':'WebGL path'}`);
+status(`Ready · ${capabilities.tier} tier · ${viewport.rendererLabel}`);
 if(capabilities.storage){
   try{await navigator.storage.persist?.();}catch{/* persistence is browser-managed */}
 }

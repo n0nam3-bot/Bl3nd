@@ -32,6 +32,10 @@ Bl3nd automatically saves the last committed scene in this browser after a short
 
 Recovery is stored in this browser/device only; it is not synced to GitHub or another device. Active Move/Rotate/Scale, Bevel, Loop Cut and Extrude/Inset previews are not saved until Apply, and the last committed scene is checkpointed before those operations begin. Camera position and undo/redo history are not restored. Export a GLB regularly for a portable copy. The explicit Clear Saved Work action removes only the local recovery entry plus the active in-app scene/history; it does not delete files already exported to your device.
 
+## Rendering backend selection (v0.1.116)
+
+Bl3nd now attempts the pinned Three.js WebGPU renderer when the browser exposes a WebGPU adapter. The viewport waits for WebGPU initialization to finish before starting the scene. When WebGPU is unavailable or fails to initialize, Bl3nd creates its existing WebGL2 renderer instead; the System panel's **Renderer** row and startup status report the backend that actually initialized. The WebGPU module is loaded only on devices where an adapter is detected, and no additional package, server, API or account is required. Browser compatibility and full modeling parity still need real-device acceptance; WebGL2 remains the required fallback path.
+
 ## Controls
 
 ### Contextual help

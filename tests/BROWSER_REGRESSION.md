@@ -1044,3 +1044,16 @@ Repeat the Vertex/Edge complete and rejection cases with click and Shift-click. 
 ### Safety boundary
 This release infers complete face polygons from Vertex/Edge selections. It does not detach arbitrary loose vertices or edges. Partial faces, open paths, unrelated selected elements, malformed/non-manifold topology and full-mesh selections must reject without mutating the source.
 
+
+
+## Automatic WebGPU renderer with WebGL2 fallback — v0.1.116 (browser acceptance pending)
+
+### Android — Chrome / Samsung Internet
+1. On a device/browser that exposes WebGPU, open Bl3nd and wait for startup. The System panel's **Renderer** row and the ready status must report **WebGPU** only after renderer initialization succeeds. The loading overlay must not disappear before the renderer is initialized.
+2. Add a cube and a plane. Orbit, pan and zoom with touch; switch Perspective/Orthographic; resize or rotate the device. Grid, axes, lights, shadows, object outlines, face/edge/vertex overlays and the transform guide must remain visible and correctly aligned.
+3. Test Object/Edit Mode selection, Scene Explorer selection, Move/Rotate/Scale, snapping, proportional editing, Bevel, Extrude, Inset, Loop Cut, Separate Selection, modifier evaluation, stage preview, Undo/Redo and local scene recovery. No feature may assume a WebGLRenderer-only property that is absent on WebGPURenderer.
+4. Import a GLB and export it again. Confirm materials, object transforms and evaluated modifiers remain visible and the exported file is non-empty.
+5. Repeat in a browser/profile where WebGPU is unavailable or disabled. Startup must fall back to **WebGL2**, identify that actual backend in System, and preserve the existing modeling, import/export and touch workflows. A WebGPU initialization failure must not leave a half-created canvas, duplicate renderer, stuck loading overlay or unusable viewport.
+
+### Desktop — Chrome / Edge (deferred)
+Repeat the WebGPU path on a supported GPU and the WebGL2 fallback with WebGPU disabled/unavailable. Include multi-object selection, orthographic/perspective conversion, modifier previews, large-scene orbit/resize, import/export and renderer disposal/reload. Record actual backend labels and any console/GPU validation errors.

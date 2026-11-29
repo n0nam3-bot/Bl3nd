@@ -7,9 +7,62 @@ import { buildTransformGuideGeometry } from '../core/TransformGuideGeometry.js';
 import { canStartModalTransformPointer, isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGizmoHandle, resolveTransformGuidePointerEvents } from '../core/TransformGizmoInput.js';
 import { orbitOffsetBySteps, rotateViewUpByHorizontalSteps } from '../core/ViewportNavigation.js';
 import { orthographicFrustum, orthographicViewHeight, perspectiveDistanceForViewHeight, perspectiveViewHeight } from '../core/CameraProjection.js';
+import { createRendererWithFallback } from '../core/RendererSelection.js';
+
+function configureRenderer(renderer, pixelRatio, { webgpu = false } = {}) {
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatio));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.15;
+  if (renderer.shadowMap) {
+    renderer.shadowMap.enabled = true;
+    // PCFSoftShadowMap is the existing WebGL2 choice; WebGPU supplies its own
+    // shadow filtering path and should retain that backend's default type.
+    if (!webgpu) renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  }
+  return renderer;
+}
 
 export class Viewport {
-  constructor(container, { pixelRatio = 1.5, onSelect, onCursor, onStatus, onProjectionChange } = {}) {
+  static async create(container, options = {}) {
+    const { pixelRatio = 1.5, webgpuAvailable = false, webgl2Available = true } = options;
+    if (!webgpuAvailable && !webgl2Available) {
+      throw new Error('This browser does not expose a supported WebGPU or WebGL2 renderer.');
+    }
+
+    const selection = await createRendererWithFallback({
+      webgpuAvailable,
+      createWebGPU: async () => {
+        const webgpuModule = await import('three/webgpu');
+        const WebGPURenderer = webgpuModule.WebGPURenderer || webgpuModule.default?.WebGPURenderer || webgpuModule.default;
+        if (typeof WebGPURenderer !== 'function') throw new Error('The pinned Three.js WebGPU entry does not export WebGPURenderer.');
+        const renderer = configureRenderer(new WebGPURenderer({
+          antialias: pixelRatio > 1.1,
+          alpha: false,
+          powerPreference: 'high-performance'
+        }), pixelRatio, { webgpu: true });
+        try {
+          await renderer.init();
+          return renderer;
+        } catch (error) {
+          renderer.dispose?.();
+          throw error;
+        }
+      },
+      createWebGL: () => {
+        if (!webgl2Available) throw new Error('WebGPU initialization failed and WebGL2 is unavailable.');
+        return configureRenderer(new THREE.WebGLRenderer({
+          antialias: pixelRatio > 1.1,
+          alpha: false,
+          powerPreference: 'high-performance'
+        }), pixelRatio);
+      }
+    });
+
+    return new Viewport(container, { ...options, ...selection });
+  }
+
+  constructor(container, { pixelRatio = 1.5, onSelect, onCursor, onStatus, onProjectionChange, renderer, backend = 'WebGL2', fallbackReason = null } = {}) {
     this.container = container; this.onSelect = onSelect; this.onCursor = onCursor; this.onStatus = onStatus; this.onProjectionChange = onProjectionChange;
     this.perspectiveFov = 48;
     this.editOverlay = null;
@@ -18,12 +71,11 @@ export class Viewport {
     this.onBeforePick = null;
     this.scene = new THREE.Scene(); this.scene.background = new THREE.Color(0x252a33);
     this.camera = new THREE.PerspectiveCamera(this.perspectiveFov, 1, 0.05, 2000); this.camera.up.set(0,0,1); this.camera.position.set(7, -9, 7);
-    this.renderer = new THREE.WebGLRenderer({ antialias: pixelRatio > 1.1, alpha: false, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatio));
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
-    this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    if (!renderer) throw new Error('Viewport must be created through Viewport.create() so renderer initialization completes before startup.');
+    this.renderer = renderer;
+    this.rendererBackend = backend;
+    this.rendererFallbackReason = fallbackReason;
+    this.rendererLabel = backend === 'WebGPU' ? 'WebGPU' : fallbackReason ? 'WebGL2 · WebGPU fallback' : 'WebGL2';
     this.container.appendChild(this.renderer.domElement);
     this.transformGuideSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     this.transformGuideSvg.classList.add('transform-guide');
