@@ -343,6 +343,11 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .sculpt-brush-grid{margin:8px 0 14px}
 .sculpt-brush-grid button{min-height:38px;text-align:center;font-weight:750}
 .sculpt-brush-grid button.active{background:#3b3027;border-color:#a6744a;color:#ffd0a7;box-shadow:inset 0 0 0 1px #ed9b5233}
+
+.sculpt-symmetry-grid{grid-template-columns:repeat(3,minmax(0,1fr));margin:8px 0 5px}
+.sculpt-symmetry-grid button{min-height:42px;text-align:center;font-weight:850;letter-spacing:.5px}
+.sculpt-symmetry-grid button.active{background:#23392f;border-color:#4d966e;color:#a6e6bd;box-shadow:inset 0 0 0 1px #75c99a33}
+.sculpt-symmetry-note{margin:4px 0 12px}
 .sculpt-range-control{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:13px 0 3px;color:#aeb7c3;font-size:10px}
 .sculpt-range-control b{font:11px ui-monospace,SFMono-Regular,Consolas,monospace;color:#ffd0a7}
 .sculpt-range{display:block;width:100%;margin:5px 0 12px;accent-color:var(--accent);touch-action:pan-y}

@@ -462,10 +462,25 @@ function sculptSurfaceSample(event, session) {
   return { point: hit.point.toArray(), normal: normal.toArray() };
 }
 
+function sculptSymmetryPlanes(matrixWorld) {
+  const point = new THREE.Vector3().setFromMatrixPosition(matrixWorld).toArray();
+  const normalMatrix = new THREE.Matrix3().getNormalMatrix(matrixWorld);
+  const axisNormal = axis => new THREE.Vector3(axis === 'x' ? 1 : 0, axis === 'y' ? 1 : 0, axis === 'z' ? 1 : 0)
+    .applyMatrix3(normalMatrix).normalize().toArray();
+  return {
+    x: { point, normal: axisNormal('x') },
+    y: { point, normal: axisNormal('y') },
+    z: { point, normal: axisNormal('z') }
+  };
+}
+
 function buildSculptCandidate(session) {
   const source = session.sourceHem;
   const worldPositions = source.positions.map(position => new THREE.Vector3(...position).applyMatrix4(session.matrixWorld).toArray());
-  const result = applySculptStroke({ positions: worldPositions, faces: source.faces, samples: session.samples, settings: session.settings });
+  const result = applySculptStroke({
+    positions: worldPositions, faces: source.faces, samples: session.samples,
+    settings: session.settings, symmetryPlanes: session.symmetryPlanes
+  });
   if (!result.changed) return { result, previewGeometry: null };
   const localPositions = result.positions.map(position => new THREE.Vector3(...position).applyMatrix4(session.inverseWorld).toArray());
   const previewHem = new HalfEdgeMesh(localPositions, source.faces);
@@ -532,8 +547,9 @@ function beginSculptStroke(event) {
     previewGeometry: null,
     matrixWorld,
     inverseWorld: matrixWorld.clone().invert(),
+    symmetryPlanes: sculptSymmetryPlanes(matrixWorld),
     samples: [sample],
-    settings: { ...sculptSettings }
+    settings: { ...sculptSettings, symmetry: { ...sculptSettings.symmetry } }
   };
   updateSculptPreview();
   if (!sculptSession) return false;
@@ -570,7 +586,7 @@ async function finishSculptStroke() {
   sculptSession = null;
   restoreSculptPreview(session);
   if (!session.samples.length) return false;
-  return run('sculpt.stroke', { mesh: session.mesh, samples: session.samples, settings: session.settings });
+  return run('sculpt.stroke', { mesh: session.mesh, samples: session.samples, settings: session.settings, symmetryPlanes: session.symmetryPlanes });
 }
 
 async function setSculptMode(enabled, { announce = true } = {}) {
@@ -632,6 +648,11 @@ function syncSculptUI() {
   }
   for (const button of $$('[data-sculpt-brush]')) {
     const active = button.dataset.sculptBrush === sculptSettings.brush;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
+  for (const button of $$('[data-sculpt-symmetry]')) {
+    const active = Boolean(sculptSettings.symmetry[button.dataset.sculptSymmetry]);
     button.classList.toggle('active', active);
     button.setAttribute('aria-pressed', String(active));
   }
@@ -760,7 +781,7 @@ function registerCommands() {
     }
     return true;
   }, { recordUndo: false });
-  commandBus.register('sculpt.stroke', ({ mesh, samples, settings } = {}) => {
+  commandBus.register('sculpt.stroke', ({ mesh, samples, settings, symmetryPlanes } = {}) => {
     if (sceneDocument.mode !== 'object' || !mesh || mesh !== sceneDocument.activeObject || !mesh.userData?.hem || mesh.visible === false || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) return false;
     if ((mesh.userData.modifiers || []).some(modifier => modifier?.enabled !== false)) {
       notify('Disable active modifiers before sculpting the editable base mesh.', 'error');
@@ -768,7 +789,7 @@ function registerCommands() {
     }
     mesh.updateWorldMatrix(true, false);
     const worldPositions = mesh.userData.hem.positions.map(position => new THREE.Vector3(...position).applyMatrix4(mesh.matrixWorld).toArray());
-    const result = applySculptStroke({ positions: worldPositions, faces: mesh.userData.hem.faces, samples, settings });
+    const result = applySculptStroke({ positions: worldPositions, faces: mesh.userData.hem.faces, samples, settings, symmetryPlanes });
     if (!result.changed) {
       if (result.reason) notify(result.reason, 'error');
       return false;
@@ -2411,6 +2432,15 @@ $$('[data-sculpt-brush]').forEach(button=>button.addEventListener('click',()=>{
   cancelSculptStroke();
   sculptSettings=normalizeSculptSettings({brush:button.dataset.sculptBrush},sculptSettings);
   syncSculptUI();
+}));
+$$('[data-sculpt-symmetry]').forEach(button=>button.addEventListener('click',()=>{
+  cancelSculptStroke();
+  const axis=button.dataset.sculptSymmetry;
+  if(!['x','y','z'].includes(axis))return;
+  sculptSettings=normalizeSculptSettings({symmetry:{...sculptSettings.symmetry,[axis]:!sculptSettings.symmetry[axis]}},sculptSettings);
+  syncSculptUI();
+  const enabledAxes=['x','y','z'].filter(key=>sculptSettings.symmetry[key]).map(key=>key.toUpperCase());
+  status(enabledAxes.length?`Sculpt symmetry · ${enabledAxes.join(' + ')}`:'Sculpt symmetry off');
 }));
 $('#sculpt-radius').addEventListener('input',event=>{
   sculptSettings=normalizeSculptSettings({radius:event.target.value},sculptSettings);

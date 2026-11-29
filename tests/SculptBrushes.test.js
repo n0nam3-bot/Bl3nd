@@ -13,10 +13,10 @@ function stroke(point = [0,0,0], normal = [0,0,1]) {
 
 test('sculpt settings normalize brush type, radius and strength safely', () => {
   assert.deepEqual(normalizeSculptSettings({ brush: 'smooth', radius: -5, strength: 3 }), {
-    brush: 'smooth', radius: 0.05, strength: 1
+    brush: 'smooth', radius: 0.05, strength: 1, symmetry: { x: false, y: false, z: false }
   });
   assert.deepEqual(normalizeSculptSettings({ brush: 'unknown', radius: 'bad', strength: NaN }), {
-    brush: 'draw', radius: 1.5, strength: 0.35
+    brush: 'draw', radius: 1.5, strength: 0.35, symmetry: { x: false, y: false, z: false }
   });
 });
 
@@ -111,4 +111,113 @@ test('source face budget rejects an oversized cage before building adjacency', (
   const result = applySculptStroke({ positions: [[0,0,0],[1,0,0],[0,1,0]], faces, samples: stroke() });
   assert.equal(result.changed, false);
   assert.match(result.reason, /up to 100,000 faces/);
+});
+
+
+test('sculpt settings preserve independent X/Y/Z mirror toggles', () => {
+  const defaults = normalizeSculptSettings();
+  assert.deepEqual(defaults.symmetry, { x: false, y: false, z: false });
+  const partial = normalizeSculptSettings({ symmetry: { x: true, z: true } }, defaults);
+  assert.deepEqual(partial.symmetry, { x: true, y: false, z: true });
+  const changed = normalizeSculptSettings({ strength: 0.6 }, partial);
+  assert.deepEqual(changed.symmetry, { x: true, y: false, z: true });
+});
+
+test('X mirror symmetry applies the same Draw stroke to the reflected surface and reflects its normal', () => {
+  const positions = [
+    [-1, 0, 0], [-1.2, 0, 0], [-1, 0.2, 0],
+    [1, 0, 0], [1.2, 0, 0], [1, 0.2, 0]
+  ];
+  const faces = [[0, 1, 2], [3, 4, 5]];
+  const result = applySculptStroke({
+    positions,
+    faces,
+    samples: stroke([-1, 0, 0], [0.35, 0, 1]),
+    settings: { brush: 'draw', radius: 0.45, strength: 0.5, symmetry: { x: true } },
+    symmetryPlanes: { x: { point: [0, 0, 0], normal: [1, 0, 0] } }
+  });
+  assert.equal(result.changed, true);
+  assert.ok(result.positions[0][0] > positions[0][0]);
+  assert.ok(result.positions[3][0] < positions[3][0]);
+  assert.ok(result.positions[0][2] > positions[0][2]);
+  assert.ok(Math.abs((result.positions[0][0] - positions[0][0]) + (result.positions[3][0] - positions[3][0])) < 1e-9);
+  assert.ok(Math.abs((result.positions[0][2] - positions[0][2]) - (result.positions[3][2] - positions[3][2])) < 1e-9);
+  assert.equal(result.settings.symmetry.x, true);
+  assert.ok(result.dabCount <= 128);
+});
+
+test('multiple mirror axes create bounded combined strokes on all reflected quadrants', () => {
+  const positions = [
+    [-1, -1, 0], [-1.2, -1, 0], [-1, -1.2, 0],
+    [1, -1, 0], [1.2, -1, 0], [1, -1.2, 0],
+    [-1, 1, 0], [-1.2, 1, 0], [-1, 1.2, 0],
+    [1, 1, 0], [1.2, 1, 0], [1, 1.2, 0]
+  ];
+  const faces = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [9, 10, 11]];
+  const result = applySculptStroke({
+    positions,
+    faces,
+    samples: stroke([-1, -1, 0]),
+    settings: { radius: 0.5, strength: 0.5, symmetry: { x: true, y: true } },
+    symmetryPlanes: {
+      x: { point: [0, 0, 0], normal: [1, 0, 0] },
+      y: { point: [0, 0, 0], normal: [0, 1, 0] }
+    }
+  });
+  assert.equal(result.changed, true);
+  for (const id of [0, 3, 6, 9]) assert.ok(result.positions[id][2] > positions[id][2]);
+  assert.ok(result.dabCount <= 128);
+});
+
+test('a selected symmetry axis with an invalid plane rejects without mutating positions', () => {
+  const result = applySculptStroke({
+    ...square,
+    samples: stroke(),
+    settings: { symmetry: { z: true } },
+    symmetryPlanes: { z: { point: [0, 0, 0], normal: [0, 0, 0] } }
+  });
+  assert.equal(result.changed, false);
+  assert.match(result.reason, /symmetry plane is invalid/);
+  assert.deepEqual(result.positions, square.positions);
+});
+
+
+test('a Draw stroke centered on a mirror plane keeps symmetry-normal displacement pinned at the seam', () => {
+  const positions = [[0, 0, 0], [0, 0.3, 0], [0, 0, 0.3]];
+  const result = applySculptStroke({
+    positions,
+    faces: [[0, 1, 2]],
+    samples: stroke([0, 0, 0], [1, 0, 0]),
+    settings: { brush: 'draw', radius: 0.5, strength: 1, symmetry: { x: true } },
+    symmetryPlanes: { x: { point: [0, 0, 0], normal: [1, 0, 0] } }
+  });
+  assert.equal(result.changed, false);
+  assert.deepEqual(result.positions, positions);
+});
+
+
+test('X/Y/Z symmetry expands one stroke to all eight reflected octants', () => {
+  const positions = [];
+  const faces = [];
+  for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) {
+    const start = positions.length;
+    positions.push([x, y, z], [x * 1.2, y, z], [x, y * 1.2, z]);
+    faces.push([start, start + 1, start + 2]);
+  }
+  const result = applySculptStroke({
+    positions,
+    faces,
+    samples: stroke([-1, -1, -1], [0, 0, 1]),
+    settings: { radius: 0.5, strength: 0.5, symmetry: { x: true, y: true, z: true } },
+    symmetryPlanes: {
+      x: { point: [0, 0, 0], normal: [1, 0, 0] },
+      y: { point: [0, 0, 0], normal: [0, 1, 0] },
+      z: { point: [0, 0, 0], normal: [0, 0, 1] }
+    }
+  });
+  assert.equal(result.changed, true);
+  for (let id = 0; id < positions.length; id += 3) {
+    assert.ok(Math.abs(result.positions[id][2] - positions[id][2]) > 0);
+  }
+  assert.ok(result.dabCount <= 128);
 });

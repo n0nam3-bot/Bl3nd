@@ -6,17 +6,25 @@ const MAX_FACES = 100000;
 export const DEFAULT_SCULPT_SETTINGS = Object.freeze({
   brush: 'draw',
   radius: 1.5,
-  strength: 0.35
+  strength: 0.35,
+  symmetry: Object.freeze({ x: false, y: false, z: false })
 });
 
 export function normalizeSculptSettings(input = {}, base = DEFAULT_SCULPT_SETTINGS) {
   const source = { ...base, ...input };
   const radius = Number(source.radius);
   const strength = Number(source.strength);
+  const symmetryInput = source.symmetry && typeof source.symmetry === 'object' ? source.symmetry : {};
+  const baseSymmetry = base.symmetry || DEFAULT_SCULPT_SETTINGS.symmetry;
   return {
     brush: source.brush === 'smooth' ? 'smooth' : 'draw',
     radius: Number.isFinite(radius) ? Math.max(0.05, Math.min(1000, radius)) : DEFAULT_SCULPT_SETTINGS.radius,
-    strength: Number.isFinite(strength) ? Math.max(0.01, Math.min(1, strength)) : DEFAULT_SCULPT_SETTINGS.strength
+    strength: Number.isFinite(strength) ? Math.max(0.01, Math.min(1, strength)) : DEFAULT_SCULPT_SETTINGS.strength,
+    symmetry: {
+      x: Boolean(symmetryInput.x ?? baseSymmetry.x),
+      y: Boolean(symmetryInput.y ?? baseSymmetry.y),
+      z: Boolean(symmetryInput.z ?? baseSymmetry.z)
+    }
   };
 }
 
@@ -142,7 +150,7 @@ function sculptFalloff(distanceValue, radius) {
   return remaining * remaining * (3 - 2 * remaining);
 }
 
-function makeDabs(samples, radius) {
+function makeDabs(samples, radius, dabLimit = MAX_DABS) {
   const validSamples = samples.filter(sample => validVector(sample?.point) && validVector(sample?.normal))
     .map(sample => ({ point: sample.point.slice(0, 3), normal: normalizeVector(sample.normal.slice(0, 3)) }))
     .filter(sample => sample.normal);
@@ -164,15 +172,80 @@ function makeDabs(samples, radius) {
       });
     }
   }
-  if (dabs.length <= MAX_DABS) return dabs;
-  const stride = (dabs.length - 1) / (MAX_DABS - 1);
-  const reduced = Array.from({ length: MAX_DABS }, (_, index) => dabs[Math.round(index * stride)]);
+  const limit = Math.max(2, Math.min(MAX_DABS, Math.floor(dabLimit) || MAX_DABS));
+  if (dabs.length <= limit) return dabs;
+  const stride = (dabs.length - 1) / (limit - 1);
+  const reduced = Array.from({ length: limit }, (_, index) => dabs[Math.round(index * stride)]);
   // Preserve stroke travel for Draw after bounded resampling instead of
   // under-displacing long paths by retaining each tiny pre-resample step.
   for (let index = 1; index < reduced.length; index++) {
     reduced[index].stepDistance = distance(reduced[index - 1].point, reduced[index].point);
   }
   return reduced;
+}
+
+
+function normalizeSymmetryPlane(plane) {
+  if (!plane || !validVector(plane.point) || !validVector(plane.normal)) return null;
+  const normal = normalizeVector(plane.normal.slice(0, 3));
+  if (!normal) return null;
+  return { point: plane.point.slice(0, 3), normal };
+}
+
+function reflectPointAcrossPlane(point, plane) {
+  const offset = point.map((value, axis) => value - plane.point[axis]);
+  const signedDistance = offset[0] * plane.normal[0] + offset[1] * plane.normal[1] + offset[2] * plane.normal[2];
+  return point.map((value, axis) => value - 2 * signedDistance * plane.normal[axis]);
+}
+
+function reflectVectorAcrossPlane(vector, plane) {
+  const amount = vector[0] * plane.normal[0] + vector[1] * plane.normal[1] + vector[2] * plane.normal[2];
+  return vector.map((value, axis) => value - 2 * amount * plane.normal[axis]);
+}
+
+function expandSymmetricSamplePaths(samples, settings, symmetryPlanes) {
+  let paths = [samples];
+  for (const axis of ['x', 'y', 'z']) {
+    if (!settings.symmetry[axis]) continue;
+    const plane = normalizeSymmetryPlane(symmetryPlanes?.[axis]);
+    if (!plane) return null;
+    const reflectedPaths = paths.map(path => path.map(sample => ({
+      point: reflectPointAcrossPlane(sample.point, plane),
+      normal: reflectVectorAcrossPlane(sample.normal, plane)
+    })));
+    paths = paths.concat(reflectedPaths);
+  }
+  return paths;
+}
+
+function mergeMirroredDabs(paths, radius) {
+  const perPathLimit = Math.max(2, Math.floor(MAX_DABS / Math.max(1, paths.length)));
+  const result = [];
+  const byPoint = new Map();
+  for (let pathIndex = 0; pathIndex < paths.length; pathIndex++) {
+    const dabs = makeDabs(paths[pathIndex], radius, perPathLimit);
+    for (const dab of dabs) {
+      // Quantization collapses floating-point noise where a stroke lies exactly
+      // on one or more symmetry planes, without merging nearby distinct dabs.
+      const key = dab.point.map(value => Math.round(value * 1e8)).join(':');
+      const matches = byPoint.get(key) || [];
+      const duplicate = matches.find(item => !item.paths.has(pathIndex));
+      if (duplicate) {
+        duplicate.paths.add(pathIndex);
+        for (let axis = 0; axis < 3; axis++) duplicate.normalSum[axis] += dab.normal[axis];
+        duplicate.stepDistance = Math.max(duplicate.stepDistance, dab.stepDistance);
+      } else {
+        const item = { ...dab, normalSum: dab.normal.slice(), paths: new Set([pathIndex]) };
+        matches.push(item);
+        byPoint.set(key, matches);
+        result.push(item);
+      }
+    }
+  }
+  return result.map(({ normalSum, paths: _paths, ...dab }) => ({
+    ...dab,
+    normal: normalizeVector(normalSum) || [0, 0, 0]
+  }));
 }
 
 /**
@@ -182,7 +255,7 @@ function makeDabs(samples, radius) {
  * The input arrays are never mutated; callers can use the result for preview
  * and apply the same stroke again at commit time.
  */
-export function applySculptStroke({ positions, faces, samples, settings = {} } = {}) {
+export function applySculptStroke({ positions, faces, samples, settings = {}, symmetryPlanes = {} } = {}) {
   const normalized = normalizeSculptSettings(settings);
   const adjacency = buildAdjacency(positions, faces);
   if (!adjacency || !Array.isArray(samples) || !samples.length) {
@@ -195,7 +268,11 @@ export function applySculptStroke({ positions, faces, samples, settings = {} } =
         : 'The sculpt source mesh or stroke is invalid.';
     return { changed: false, reason, positions: Array.isArray(positions) ? positions.map(point => [...point]) : [], affectedVertices: 0, dabCount: 0 };
   }
-  const dabs = makeDabs(samples, normalized.radius);
+  const samplePaths = expandSymmetricSamplePaths(samples, normalized, symmetryPlanes);
+  if (!samplePaths) {
+    return { changed: false, reason: 'A selected sculpt symmetry plane is invalid for this object transform.', positions: positions.map(point => [...point]), affectedVertices: 0, dabCount: 0 };
+  }
+  const dabs = mergeMirroredDabs(samplePaths, normalized.radius);
   if (!dabs.length) {
     return { changed: false, reason: 'The stroke does not contain a valid surface point and normal.', positions: positions.map(point => [...point]), affectedVertices: 0, dabCount: 0 };
   }

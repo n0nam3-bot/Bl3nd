@@ -66,7 +66,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
     async match(key) { return cache.match(key); }
   };
   const self = {
-    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.118'),
+    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.119'),
     registration: { scope: 'https://example.test/Bl3nd/' },
     clients: { async claim() {} },
     addEventListener(type, listener) { listeners.set(type, listener); },
@@ -83,8 +83,8 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
 }
 
 test('app entry versions the worker URL and checks for updates on startup/foreground return', () => {
-  assert.match(entrySource, /<meta name="app-release" content="0\.1\.118">/);
-  assert.match(entrySource, /const APP_RELEASE = '0\.1\.118'/);
+  assert.match(entrySource, /<meta name="app-release" content="0\.1\.119">/);
+  assert.match(entrySource, /const APP_RELEASE = '0\.1\.119'/);
   assert.match(entrySource, /workerURL\.searchParams\.set\('v', APP_RELEASE\)/);
   assert.match(entrySource, /updateViaCache: 'none'/);
   assert.match(entrySource, /serviceWorkerRegistration\.update\(\)/);
@@ -144,6 +144,27 @@ test('v0.1.118 exposes quick Draw/Smooth controls and a compact mobile Sculpt ac
   assert.match(styleSource, /mobile-sculpt-brush-smooth\.active/);
   assert.match(mainSource, /classList\.toggle\('sculpt-mode-active', enabled\)/);
   assert.match(mainSource, /\$\$\('\[data-sculpt-brush\]'\)/);
+});
+
+
+
+test('v0.1.119 exposes object-local X/Y/Z Sculpt mirror symmetry controls and bounded reflection logic', () => {
+  for (const axis of ['x', 'y', 'z']) {
+    assert.match(entrySource, new RegExp(`data-sculpt-symmetry="${axis}"`));
+    assert.match(mainSource, new RegExp(`dataset\\.sculptSymmetry`));
+  }
+  assert.match(entrySource, /Sculpt mirror symmetry axes/);
+  assert.match(entrySource, /object's local orientation/);
+  assert.match(styleSource, /\.sculpt-symmetry-grid button\.active/);
+  assert.match(mainSource, /function sculptSymmetryPlanes\(matrixWorld\)/);
+  assert.match(mainSource, /getNormalMatrix\(matrixWorld\)/);
+  assert.match(mainSource, /symmetryPlanes: session\.symmetryPlanes/);
+  assert.match(mainSource, /commandBus\.register\('sculpt\.stroke', \(\{ mesh, samples, settings, symmetryPlanes \}/);
+  assert.match(sculptBrushSource, /expandSymmetricSamplePaths/);
+  assert.match(sculptBrushSource, /mergeMirroredDabs/);
+  assert.match(sculptBrushSource, /MAX_DABS \/ Math\.max\(1, paths\.length\)/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.119'/);
+  assert.match(workerSource, /0\.1\.119/);
 });
 
 test('latest repository release marker bypasses the app-shell cache', async () => {
@@ -241,7 +262,7 @@ test('new release derives fresh shell/runtime caches and bypasses HTTP cache for
   harness.listeners.get('install')({ waitUntil(promise) { installPromise = promise; } });
   await installPromise;
 
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.118'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.119'));
   assert.ok(harness.precacheRequests.length > 0);
   assert.ok(harness.precacheRequests.every(request => request.cache === 'reload'));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/index.html')));
@@ -276,7 +297,7 @@ test('page navigation bypasses HTTP cache, returns the network page and stores a
   assert.equal(harness.fetchCalls.length, 1);
   assert.equal(harness.fetchCalls[0].cache, 'no-store');
   assert.equal(response.body, 'fresh-page');
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.118'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.119'));
 });
 
 test('offline navigation keeps the last cached app page available', async () => {
