@@ -206,3 +206,31 @@ test('Shift+D is not intercepted in Edit Mode or when browser modifiers are held
     controller.dispose();
   }
 });
+
+
+test('F2 renames the active object only in Object Mode', async () => {
+  const { controller, calls } = makeController('object');
+  const event = keyEvent({ key: 'F2', code: 'F2' });
+  await controller.onKeyDown(event);
+  assert.equal(event.prevented, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, 'object.rename');
+  controller.dispose();
+});
+
+test('F2 is not intercepted in Edit Mode or with browser modifiers', async () => {
+  for (const options of [
+    { mode: 'edit', event: { key: 'F2' } },
+    { mode: 'object', event: { key: 'F2', ctrlKey: true } },
+    { mode: 'object', event: { key: 'F2', altKey: true } },
+    { mode: 'object', event: { key: 'F2', shiftKey: true } },
+    { mode: 'object', event: { key: 'F2', metaKey: true } }
+  ]) {
+    const { controller, calls } = makeController(options.mode);
+    const event = keyEvent({ ...options.event, code: 'F2' });
+    await controller.onKeyDown(event);
+    assert.equal(event.prevented, false);
+    assert.equal(calls.length, 0);
+    controller.dispose();
+  }
+});

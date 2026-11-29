@@ -98,3 +98,9 @@ test('Duplicate Selected Objects is available only in Object Mode', () => {
   assert.ok(searchCommandItems('duplicate selected objects', 'object').some(item => item.id === 'duplicate-object'));
   assert.equal(searchCommandItems('duplicate selected objects', 'edit').some(item => item.id === 'duplicate-object'), false);
 });
+
+
+test('Rename Active Object is searchable only in Object Mode', () => {
+  assert.ok(searchCommandItems('rename active object', 'object').some(item => item.id === 'rename-active-object'));
+  assert.equal(searchCommandItems('rename active object', 'edit').some(item => item.id === 'rename-active-object'), false);
+});

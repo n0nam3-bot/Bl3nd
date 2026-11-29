@@ -30,6 +30,7 @@ import { RadialPieMenu } from './ui/RadialPieMenu.js';
 import { SceneExplorer } from './ui/SceneExplorer.js';
 import { selectSceneExplorerElement } from './core/SceneExplorerSelection.js';
 import { revealHiddenSceneObjects, setSceneObjectVisible } from './core/ObjectVisibility.js';
+import { makeUniqueObjectName } from './core/ObjectRename.js';
 import { buildTopologyDiagnostics } from './core/TopologyDiagnostics.js';
 
 const $ = selector => document.querySelector(selector);
@@ -566,6 +567,36 @@ function registerCommands() {
     status(`Duplicating ${duplicates.length} object${duplicates.length === 1 ? '' : 's'} · drag to place · X/Y/Z constrain · Enter apply · Esc cancel`);
     return true;
   }, { recordUndo: false });
+  commandBus.register('object.rename', ({ object = sceneDocument.activeObject, name } = {}) => {
+    if (sceneDocument.mode !== 'object') return false;
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before renaming an object.', 'error');
+      return false;
+    }
+    const target = sceneDocument.objects.includes(object) ? object : sceneDocument.activeObject;
+    if (!target || target.visible === false) {
+      notify('Select a visible object before renaming.', 'error');
+      return false;
+    }
+    let requestedName = name;
+    if (requestedName === undefined) {
+      if (typeof globalThis.prompt !== 'function') return false;
+      try { requestedName = globalThis.prompt('Rename Active Object', target.name); }
+      catch { return false; }
+    }
+    if (requestedName === null || requestedName === undefined) return false;
+    const nextName = makeUniqueObjectName(requestedName, sceneDocument.objects, target);
+    if (!nextName) {
+      notify('Object names cannot be empty.', 'error');
+      return false;
+    }
+    if (nextName === target.name) return false;
+    const previousName = target.name;
+    target.name = nextName;
+    refresh();
+    notify(`Renamed ${previousName} to ${nextName}.`, 'success');
+    return true;
+  });
   commandBus.register('object.delete', () => { const ok = sceneDocument.deleteActiveObject(); refresh(); return ok; });
   commandBus.register('object.select', ({ mesh = null, additive = false, toggle = false }) => {
     sceneDocument.setActive(mesh, { additive, toggle });

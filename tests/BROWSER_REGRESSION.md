@@ -937,3 +937,15 @@ Repeat the same object, vertex, edge and face selection and typed-search checks.
 
 ### Desktop — Chrome / Edge (deferred)
 Repeat the `Shift+D` path with one and multiple selected objects. Verify pointer drag, axis constraints, numeric input, Escape, one-step Undo/Redo and independent mesh/modifier data. Desktop acceptance remains deferred until a desktop browser is available.
+
+
+## Object Mode rename
+
+1. In Object Mode, select an object and press `F2` on desktop. Confirm a name prompt starts with the current name. On mobile, open Command Search and choose **Rename Active Object**.
+2. Enter a new name and confirm. Verify the object row updates immediately in Scene Explorer and the active object remains selected. Refresh the page and confirm the committed name is recovered locally.
+3. Rename another object to an existing name. Confirm Bl3nd assigns the next available Blender-style numeric suffix (for example, `Cube.001`) without changing the other object's name.
+4. Confirm blank/whitespace-only input is rejected without changing the name, and Cancel leaves the scene and Undo history unchanged. Enter the current name and confirm it is a no-op.
+5. Undo a successful rename once and confirm the old name returns; Redo restores the new name. Confirm F2 is only handled in Object Mode and does not intercept browser-modified shortcuts.
+
+### Desktop — Chrome / Edge
+Repeat F2, duplicate-name suffixing, cancel, blank input, Undo and Redo using a physical keyboard. Desktop acceptance remains deferred until a desktop browser is available.

@@ -109,6 +109,11 @@ export class KeyboardController {
     }
     if (key==='escape' && this.viewport.selectionTool && this.viewport.selectionTool !== 'tap') { event.preventDefault(); await this.dispatch('selection.tool.set',{tool:'tap'}); return; }
     if (event.key==='Tab') { event.preventDefault(); await this.dispatch('mode.toggle_edit'); return; }
+    if (doc.mode === 'object' && key==='f2' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      await this.dispatch('object.rename');
+      return;
+    }
     if (doc.mode === 'object' && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && key==='d') {
       event.preventDefault();
       await this.dispatch('object.duplicate', { pointer: this.viewport.getPointerOrigin?.() || this.ui.pointerCenter?.() || { x: 0, y: 0 } });
