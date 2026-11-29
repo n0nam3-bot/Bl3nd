@@ -36,7 +36,7 @@ Recovery is stored in this browser/device only; it is not synced to GitHub or an
 
 ### Contextual help
 
-The Scene and Mods tabs each have one **Help & controls** disclosure. Open it to branch into individual topics such as snapping, Extrude/Inset, Loop Cut, Bevel, Mirror and Solidify. The topic details stay hidden until selected, so the property tabs remain compact while modeling.
+The Scene and Mods tabs each have one **Help & controls** disclosure. Open it to branch into individual topics such as snapping, Separate Faces, Extrude/Inset, Loop Cut, Bevel, Mirror and Solidify. The topic details stay hidden until selected, so the property tabs remain compact while modeling.
 
 ### Command search
 
@@ -114,6 +114,10 @@ See [`HANDOFF.md`](./HANDOFF.md) for architecture, exact implementation status, 
 ### Safe topology repair
 
 In Edit Mode, **Validate Mesh** opens an on-screen report rather than requiring the developer console. Issue groups can be expanded to see exact vertex/face IDs, non-manifold edge endpoint pairs, every incident face ID and its directed edge use, plus both face directions on inconsistent-winding edges. The report keeps large meshes readable by showing at most 24 entries per category while preserving the full issue count. In Edit Mode, **Repair Safe Issues** removes malformed faces and duplicate faces, reorients independently orientable manifold components, and compacts unused vertices. The report then shows what changed and the remaining issues. Components that touch a non-manifold fan are not reoriented across that ambiguity; contradictory/non-orientable components are also preserved and reported by their face IDs. Non-planar faces and self-intersections are never altered by this repair. This avoids deleting faces or inventing a sheet split when the intended surface is ambiguous. Boundary edges are counted separately and are not automatically classified as errors.
+
+### Separate selected faces
+
+In Edit Mode, switch to **Face Select**, choose one or more faces (they may be disconnected), then press `P` on desktop or use Command Search → **Separate Selected Faces** on a phone. Bl3nd moves those faces into a new, independently editable object and keeps the remaining faces in the original. Both sides receive their own compact vertex data, including duplicated vertices along the cut boundary, so moving the new object no longer pulls the original surface with it. The new object keeps the source object's transform, material and modifier settings, becomes selected, and Bl3nd returns to Object Mode. The operation is one Undo/Redo step and is saved by local scene recovery. Vertex/Edge selection modes are not supported by this first pass, and selecting every face is rejected because the whole object can already be transformed directly.
 
 ### Extrude and Inset
 

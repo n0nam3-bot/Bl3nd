@@ -999,3 +999,18 @@ Repeat the outline/filled state toggle and spacing check with mouse input. Confi
 
 ### Desktop — Chrome / Edge (deferred)
 Repeat viewport and Scene Explorer selection rejection, hidden-row unlock, bulk-selection filtering, Command Search, Undo/Redo and reload persistence with mouse/keyboard. Desktop acceptance remains deferred until a desktop browser is available.
+
+
+## v0.1.113 — Separate Selected Faces
+
+### Android — Chrome / Samsung Internet (pending)
+1. Open Scene → **Help & controls** → **Separate Faces** and confirm the Face Select, `P` shortcut and mobile Command Search instructions are readable. Create a cube, enter Edit Mode and confirm Face Select is active. Deselect the default full selection, then select one face. Open Command Search and choose **Separate Selected Faces**.
+2. Confirm Bl3nd returns to Object Mode, creates a second object named with the next available `.001` suffix, keeps the unselected faces in the original, and selects the new object. Scene Explorer must show both objects with their own V/E/F counts.
+3. Move the new object away. Confirm the original cube remains intact and the separated face moves as an independent object. Rotate and scale it too; the original must not deform. Enter Edit Mode on the separated object and confirm its face remains selected and editable.
+4. Undo once. Confirm the separated object disappears and the original mesh, selection and Edit Mode state return exactly. Redo restores the two-object result. Refresh and confirm the committed separated objects recover locally.
+5. Repeat with two non-adjacent selected faces. Both must transfer together into one new object and remain independently editable. Repeat with a mesh that has modifiers; the source and separated object must each retain an editable, independently evaluated modifier stack.
+6. Try separation with Vertex Select and Edge Select; each must explain that Face Select is required and leave the scene unchanged. Try with no selected faces and with every face selected; each must reject safely without creating an empty mesh or changing Undo history.
+7. Confirm `P` is reserved for this command only in Edit Mode and does not intercept Object Mode or browser-modified Ctrl/Meta/Alt+P shortcuts. Command Search must expose the action only in Edit Mode.
+
+### Desktop — Chrome / Edge (deferred)
+Repeat the `P` shortcut, multiple disconnected faces, independent G/R/S movement, modifier retention, Undo/Redo, reload recovery and safe-rejection cases. Desktop acceptance remains deferred until a desktop browser is available.

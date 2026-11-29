@@ -18,6 +18,7 @@ const objectRenameSource = await readFile(new URL('../src/core/ObjectRename.js',
 const sceneDocumentSource = await readFile(new URL('../src/core/SceneDocument.js', import.meta.url), 'utf8');
 const modalTransformSource = await readFile(new URL('../src/operators/ModalTransform.js', import.meta.url), 'utf8');
 const keyboardSource = await readFile(new URL('../src/input/KeyboardController.js', import.meta.url), 'utf8');
+const separationSource = await readFile(new URL('../src/core/MeshSeparation.js', import.meta.url), 'utf8');
 
 class FakeRequest {
   constructor(input, init = {}) {
@@ -61,7 +62,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
     async match(key) { return cache.match(key); }
   };
   const self = {
-    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.112'),
+    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.113'),
     registration: { scope: 'https://example.test/Bl3nd/' },
     clients: { async claim() {} },
     addEventListener(type, listener) { listeners.set(type, listener); },
@@ -78,8 +79,8 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
 }
 
 test('app entry versions the worker URL and checks for updates on startup/foreground return', () => {
-  assert.match(entrySource, /<meta name="app-release" content="0\.1\.112">/);
-  assert.match(entrySource, /const APP_RELEASE = '0\.1\.112'/);
+  assert.match(entrySource, /<meta name="app-release" content="0\.1\.113">/);
+  assert.match(entrySource, /const APP_RELEASE = '0\.1\.113'/);
   assert.match(entrySource, /workerURL\.searchParams\.set\('v', APP_RELEASE\)/);
   assert.match(entrySource, /updateViaCache: 'none'/);
   assert.match(entrySource, /serviceWorkerRegistration\.update\(\)/);
@@ -121,6 +122,7 @@ test('workspace exposes current values, feature help, separate versions and a sc
   assert.match(mainSource, /refreshRepositoryVersion/);
   assert.match(mainSource, /Reset Bl3nd to its default workspace/);
   assert.match(mainSource, /reset-workspace-panel-btn/);
+  assert.match(mainSource, /P separates selected faces.*P\/O View button switches projection/);
   assert.match(entrySource, /id=\"reset-workspace-panel-btn\"/);
   assert.match(mainSource, /Your current scene and model are kept/);
   assert.match(mainSource, /sceneAutosave\.clear\(\)/);
@@ -137,6 +139,7 @@ test('workspace exposes current values, feature help, separate versions and a sc
   assert.match(entrySource, /id="repository-version"/);
   assert.match(entrySource, /class="panel-help panel-help-hub"/);
   assert.match(entrySource, /id="scene-help-hub"[\s\S]*?Help\s*&amp; controls/);
+  assert.match(entrySource, /<summary>Separate Faces<\/summary>[\s\S]*?press P or search for Separate Selected Faces/);
   assert.match(entrySource, /id="modifier-help-hub"/);
   assert.doesNotMatch(entrySource, /<summary>Help · (?:Bevel|Loop Cut|Extrude and Inset)/);
 });
@@ -181,7 +184,7 @@ test('new release derives fresh shell/runtime caches and bypasses HTTP cache for
   harness.listeners.get('install')({ waitUntil(promise) { installPromise = promise; } });
   await installPromise;
 
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.112'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.113'));
   assert.ok(harness.precacheRequests.length > 0);
   assert.ok(harness.precacheRequests.every(request => request.cache === 'reload'));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/index.html')));
@@ -190,6 +193,7 @@ test('new release derives fresh shell/runtime caches and bypasses HTTP cache for
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/core/EditOverlayStyle.js')));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/core/SceneExplorerSelection.js')));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/core/ObjectSelectionLock.js')));
+  assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/core/MeshSeparation.js')));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/operators/VertexBevelSegments.js')));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/core/TopologyDiagnostics.js')));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/modifiers/ModifierBudget.js')));
@@ -213,7 +217,7 @@ test('page navigation bypasses HTTP cache, returns the network page and stores a
   assert.equal(harness.fetchCalls.length, 1);
   assert.equal(harness.fetchCalls[0].cache, 'no-store');
   assert.equal(response.body, 'fresh-page');
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.112'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.113'));
 });
 
 test('offline navigation keeps the last cached app page available', async () => {
@@ -410,4 +414,20 @@ test('Object Mode rename uses a validated unique-name policy and is available th
   assert.match(keyboardSource, /key==='f2'[\s\S]*?object\.rename/);
   assert.match(searchSource, /rename-active-object/);
   assert.match(workerSource, /'\.\/src\/core\/ObjectRename\.js'/);
+});
+
+
+test('Separate Selected Faces is transactional, searchable, shortcut-accessible and copies object state', () => {
+  assert.match(separationSource, /new HalfEdgeMesh\(compactPositions, compactFaces\)/);
+  assert.match(separationSource, /hem\.selectionMode !== 'face'/);
+  assert.match(sceneDocumentSource, /separateSelectedFaces\(\)/);
+  assert.match(sceneDocumentSource, /makeUniqueObjectName\(`\$\{baseObjectName\}\.001`/);
+  assert.match(sceneDocumentSource, /separated\.position\.copy\(source\.position\)/);
+  assert.match(sceneDocumentSource, /separated\.quaternion\.copy\(source\.quaternion\)/);
+  assert.match(sceneDocumentSource, /separated\.scale\.copy\(source\.scale\)/);
+  assert.match(sceneDocumentSource, /JSON\.parse\(JSON\.stringify\(source\.userData\.modifiers/);
+  assert.match(mainSource, /commandBus\.register\('mesh\.separate_faces'/);
+  assert.match(mainSource, /Finish or cancel the active modeling operation before separating faces/);
+  assert.match(keyboardSource, /key==='p'.*mesh\.separate_faces/);
+  assert.match(searchSource, /separate-faces.*mesh\.separate_faces/);
 });

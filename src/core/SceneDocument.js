@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { HalfEdgeMesh } from './HalfEdgeMesh.js';
 import { resolveObjectSelection, resolveRestoredObjectSelection } from './ObjectSelection.js';
 import { getDuplicableObjects, makeDuplicateObjectName } from './ObjectDuplicate.js';
+import { separateSelectedFaces as buildSeparatedMeshes } from './MeshSeparation.js';
+import { makeUniqueObjectName } from './ObjectRename.js';
 
 const DEFAULT_MATERIAL = () => new THREE.MeshStandardMaterial({ color: 0xc8cbd0, roughness: 0.64, metalness: 0.08, flatShading: true, side: THREE.DoubleSide });
 
@@ -143,6 +145,61 @@ export class SceneDocument {
     this.activeObject = duplicates.at(-1) || null;
     this.syncObjectSelectionAppearance();
     return duplicates;
+  }
+
+
+  separateSelectedFaces() {
+    if (this.mode !== 'edit' || !this.activeObject?.userData?.hem) {
+      return { changed: false, reason: 'Enter Edit Mode on a mesh before separating faces.' };
+    }
+    const source = this.activeObject;
+    const sourceHem = source.userData.hem;
+    const split = buildSeparatedMeshes(sourceHem);
+    if (!split.changed) return split;
+
+    const sourceIndex = this.objects.indexOf(source);
+    if (sourceIndex < 0) return { changed: false, reason: 'The source object is no longer in the scene.' };
+
+    const sourceMaterial = source.material;
+    const material = Array.isArray(sourceMaterial)
+      ? sourceMaterial.map(item => item?.clone?.() || item)
+      : sourceMaterial?.clone?.() || DEFAULT_MATERIAL();
+    for (const item of Array.isArray(material) ? material : [material]) {
+      if (item) { item.side = THREE.DoubleSide; item.needsUpdate = true; }
+    }
+
+    const separated = new THREE.Mesh(this.geometryFromHem(split.separated), material);
+    const baseObjectName = source.name.replace(/\.\d{3,}$/, '');
+    separated.name = makeUniqueObjectName(`${baseObjectName}.001`, this.objects);
+    separated.position.copy(source.position);
+    separated.quaternion.copy(source.quaternion);
+    separated.scale.copy(source.scale);
+    separated.visible = true;
+    separated.castShadow = source.castShadow;
+    separated.receiveShadow = source.receiveShadow;
+    separated.frustumCulled = source.frustumCulled;
+    separated.renderOrder = source.renderOrder;
+    separated.userData.hem = split.separated;
+    separated.userData.modifiers = JSON.parse(JSON.stringify(source.userData.modifiers || []));
+    separated.userData.baseMaterialColor = source.userData.baseMaterialColor ??
+      (Array.isArray(material) ? material[0]?.color?.getHex?.() : material?.color?.getHex?.()) ?? 0xc8cbd0;
+    separated.userData.selectionLocked = false;
+
+    source.userData.hem = split.remaining;
+    this.updateMesh(source);
+    this.content.add(separated);
+    this.objects.splice(sourceIndex + 1, 0, separated);
+    this.mode = 'object';
+    this.selectionMode = 'face';
+    this.selectedObjects = new Set([separated]);
+    this.activeObject = separated;
+    this.syncObjectSelectionAppearance();
+
+    return {
+      ...split,
+      sourceObject: source,
+      object: separated
+    };
   }
 
   deleteActiveObject() {

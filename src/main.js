@@ -866,6 +866,28 @@ function registerCommands() {
     refresh(); ui.refreshModal();
     return result;
   }, { recordUndo: false });
+  commandBus.register('mesh.separate_faces', async () => {
+    if (sceneDocument.mode !== 'edit') return false;
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active modeling operation before separating faces.', 'error');
+      return false;
+    }
+    const result = MeshOperators.separateSelectedFaces(sceneDocument);
+    if (!result?.changed) {
+      notify(result?.reason || 'Select faces to separate.', 'error');
+      return false;
+    }
+    for (const mesh of [result.sourceObject, result.object]) {
+      if (!mesh?.userData?.modifiers?.length) continue;
+      try { await modifierStack.evaluate(mesh); }
+      catch (error) { notify(error?.message || 'Modifier evaluation failed after separating faces.', 'error'); }
+    }
+    touchController?.syncObjectSelectionButton();
+    refresh();
+    viewport.frame(result.object);
+    notify(`Separated ${result.selectedFaceCount} face(s) into ${result.object.name}. The new object is selected.`, 'success');
+    return result;
+  });
   commandBus.register('mesh.delete', async () => {
     if (sceneDocument.mode !== 'edit') return false;
     const result = MeshOperators.deleteSelected(sceneDocument);
@@ -1738,7 +1760,7 @@ function refresh() {
   const hintDesktop = $('.hint-desktop'), hintMobile = $('.hint-mobile');
   if (editing) {
     hintDesktop.textContent = 'Edit: Click topology · O proportional · Alt+L loop · Ctrl+Alt+L ring · Ctrl+B bevel · Ctrl+R loop cut · X delete · Numpad: views/orbit/frame/projection';
-    hintMobile.textContent = 'Edit: Tap topology · Prop toggles proportional G/R/S · P/O switches projection · Select ▾ for selection tools';
+    hintMobile.textContent = 'Edit: Tap topology · P separates selected faces · Prop toggles proportional G/R/S · P/O View button switches projection · Select ▾ for selection tools';
   } else {
     hintDesktop.textContent = 'Drag to orbit · Right-drag to pan · Scroll to zoom · Numpad 2/4/6/8 orbit · Numpad 5 / P-O projection · G/R/S: drag colored handles or center';
     hintMobile.textContent = 'One finger: orbit · Two fingers: pan/zoom · Multi adds/toggles objects · G/R/S: drag axis handles or center; release applies · P/O View: projection';

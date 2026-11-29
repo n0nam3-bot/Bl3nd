@@ -11,6 +11,9 @@ export const MeshOperators = {
     if (!result.changed) return false;
     document.updateMesh(); return true;
   },
+  separateSelectedFaces(document) {
+    return document?.separateSelectedFaces?.() || { changed: false, reason: 'Select a mesh before separating faces.' };
+  },
   deleteSelected(document) {
     const hem = document.activeObject?.userData?.hem;
     if (!hem || !hem.deleteSelectedElements()) return false;

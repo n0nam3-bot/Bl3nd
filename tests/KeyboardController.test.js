@@ -234,3 +234,30 @@ test('F2 is not intercepted in Edit Mode or with browser modifiers', async () =>
     controller.dispose();
   }
 });
+
+
+test('P separates selected faces only in Edit Mode and prevents the browser key action', async () => {
+  const { controller, calls } = makeController('edit');
+  const event = keyEvent({ key: 'P', code: 'KeyP' });
+  await controller.onKeyDown(event);
+  assert.equal(event.prevented, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, 'mesh.separate_faces');
+  controller.dispose();
+});
+
+test('P separation shortcut ignores Object Mode and browser-modified shortcuts', async () => {
+  for (const options of [
+    { mode: 'object', event: { key: 'p' } },
+    { mode: 'edit', event: { key: 'p', ctrlKey: true } },
+    { mode: 'edit', event: { key: 'p', metaKey: true } },
+    { mode: 'edit', event: { key: 'p', altKey: true } }
+  ]) {
+    const { controller, calls } = makeController(options.mode);
+    const event = keyEvent({ ...options.event, code: 'KeyP' });
+    await controller.onKeyDown(event);
+    assert.equal(event.prevented, false);
+    assert.equal(calls.length, 0);
+    controller.dispose();
+  }
+});

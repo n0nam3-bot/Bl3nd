@@ -131,3 +131,10 @@ test('Lock Active Object is Object Mode-only and Unlock All Objects is available
   assert.ok(searchCommandItems('unlock all objects','object').some(item=>item.id==='unlock-all-objects'));
   assert.ok(searchCommandItems('unlock all objects','edit').some(item=>item.id==='unlock-all-objects'));
 });
+
+
+test('Separate Selected Faces is discoverable only in Edit Mode', () => {
+  assert.ok(searchCommandItems('separate selected faces', 'edit').some(item => item.id === 'separate-faces'));
+  assert.ok(searchCommandItems('detach faces', 'edit').some(item => item.id === 'separate-faces'));
+  assert.equal(searchCommandItems('separate selected faces', 'object').some(item => item.id === 'separate-faces'), false);
+});
