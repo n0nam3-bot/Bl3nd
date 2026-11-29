@@ -404,14 +404,16 @@ export class Viewport {
     if (!this.contentGroup) return;
     this.onBeforePick?.({ x, y, event });
     this.pointer.copy(this.pointerToNdc(x,y)); this.raycaster.setFromCamera(this.pointer,this.camera);
-    const hits = this.raycaster.intersectObjects(this.contentGroup.children,true).filter(hit => hit.object.isMesh && hit.object.userData.hem);
+    const pickableObjects = this.contentGroup.children.filter(object => object.visible !== false);
+    const hits = this.raycaster.intersectObjects(pickableObjects,true).filter(hit => hit.object.isMesh && hit.object.userData.hem);
     this.onSelect?.(hits[0] || null, this.pointer, event);
   }
 
   placeCursorFromPointer(x,y) {
     this.onBeforePick?.({ x, y, event: null });
     this.pointer.copy(this.pointerToNdc(x,y)); this.raycaster.setFromCamera(this.pointer,this.camera);
-    const hits = this.contentGroup ? this.raycaster.intersectObjects(this.contentGroup.children,true) : [];
+    const pickableObjects = this.contentGroup?.children?.filter(object => object.visible !== false) || [];
+    const hits = this.contentGroup ? this.raycaster.intersectObjects(pickableObjects,true) : [];
     let point;
     if (hits.length) point = hits[0].point.clone();
     else {

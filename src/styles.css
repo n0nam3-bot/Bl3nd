@@ -106,6 +106,8 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .scene-explorer-panel{display:flex;flex-direction:column;gap:9px;min-height:0}
 .scene-explorer-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#d5dce5;font-size:9px;font-weight:850;letter-spacing:1px}
 .scene-explorer-heading b{font:8px ui-monospace,SFMono-Regular,Consolas,monospace;color:#9eabb9;letter-spacing:.3px;white-space:nowrap}
+.scene-explorer-reveal{min-height:25px;padding:0 7px;border:1px solid #70533b;border-radius:5px;background:#2c241e;color:#f0bd8f;font-size:8px;font-weight:750;white-space:nowrap}
+.scene-explorer-reveal[hidden]{display:none}
 .scene-explorer-search-label{margin:2px 0 -5px;color:#929eac;font-size:8px;font-weight:750;letter-spacing:.8px}
 .scene-explorer-search{width:100%;height:34px;padding:0 10px;background:#171b21;border:1px solid #444e5c;border-radius:7px;color:#eef2f7;font-size:11px;outline:none}
 .scene-explorer-search::placeholder{color:#707c8b}
@@ -118,6 +120,11 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .scene-explorer-select:hover,.scene-explorer-group:hover,.scene-explorer-element:hover{background:#2b323d;border-color:#424d5b}
 .scene-explorer-object.is-selected{background:#263443;border-color:#415b72}
 .scene-explorer-object.is-active{background:#3b3027;border-color:#88603d;color:#ffd0a7}
+.scene-explorer-object.is-hidden{opacity:.48}
+.scene-explorer-object:disabled{cursor:not-allowed}
+.scene-explorer-visibility{width:32px;min-width:32px;height:32px;padding:0;border:1px solid transparent;border-radius:6px;background:transparent;color:#d6b58f;font-size:15px;touch-action:manipulation}
+.scene-explorer-visibility:hover{background:#303945;border-color:#424d5b;color:#fff}
+.scene-explorer-object-row.is-hidden .scene-explorer-visibility{color:#f0bd8f}
 .scene-explorer-icon{color:#e5ad79;font-size:12px;flex:none}
 .scene-explorer-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .scene-explorer-meta{flex:none;color:#8f9baa;font:8px ui-monospace,SFMono-Regular,Consolas,monospace;white-space:nowrap}
@@ -142,6 +149,8 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
   .scene-explorer-tree{max-height:min(45vh,380px);min-height:120px}
   .scene-explorer-select,.scene-explorer-group,.scene-explorer-element{min-height:36px;font-size:11px}
   .scene-explorer-expand{height:34px;width:29px;min-width:29px;font-size:19px}
+  .scene-explorer-visibility{width:38px;min-width:38px;height:36px;font-size:17px}
+  .scene-explorer-reveal{min-height:30px;font-size:9px}
   .scene-explorer-element{padding-left:47px}
   .panel-tab{font-size:10px}
 }

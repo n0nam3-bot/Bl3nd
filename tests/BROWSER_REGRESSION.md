@@ -914,3 +914,13 @@ Repeat the same single/disjoint-corner, amount, 1–8 segment, profile 0/0.50/1,
 
 ### Desktop — Chrome / Edge (deferred)
 Repeat the same object, vertex, edge and face selection and typed-search checks. Use Shift-click to add/remove elements, confirm mode changes and verify the correct source mesh remains active. Desktop acceptance remains deferred until a desktop browser is available.
+
+
+## Scene Explorer object visibility
+
+1. In Object Mode, create at least two objects and open the List tab. Confirm every object row has an eye control and the visible objects show the filled eye state.
+2. Tap the eye on one object. Confirm only that object disappears from the viewport, its row remains visible but dimmed, and it is no longer selectable until shown. Its vertex/edge/face groups must not be exposed while hidden.
+3. Tap the hidden object's eye again or use **Show Hidden**. Confirm the object returns without changing the current visible-object selection. Hide multiple objects and confirm the button reports the hidden count and restores all of them.
+4. Select multiple objects, then hide a selected non-active object. Confirm the active object and remaining selection stay unchanged. Hide the active object while in Edit Mode; confirm Bl3nd returns to Object Mode and activates another still-visible selected object, or clears the active selection if none remain.
+5. Use Undo and Redo after a hide, an individual show and Show Hidden. Confirm visibility, active object and selection restore consistently. Reload the page and confirm visibility survives local scene recovery.
+6. Search Command Search for **Show Hidden Objects** and confirm it restores all hidden objects. In Edit Mode, confirm the command is not offered as an Object Mode action. Repeat the touch visibility control at narrow phone width and verify the row remains easy to tap.

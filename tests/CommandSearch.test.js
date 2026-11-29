@@ -86,3 +86,9 @@ test('Object Mode delete command is described as deleting the selected object gr
   assert.equal(item.label, 'Delete Selected Objects');
   assert.match(item.description, /every selected scene object/i);
 });
+
+
+test('Show Hidden Objects is discoverable in either editing mode', () => {
+  assert.ok(searchCommandItems('show hidden objects', 'object').some(item => item.id === 'reveal-hidden-objects'));
+  assert.ok(searchCommandItems('show hidden objects', 'edit').some(item => item.id === 'reveal-hidden-objects'));
+});

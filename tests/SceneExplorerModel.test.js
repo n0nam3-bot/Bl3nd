@@ -49,6 +49,7 @@ test('scene explorer lists object rows in scene order and reports selection coun
   assert.equal(rows[0].edgeCount, 12);
   assert.equal(rows[0].faceCount, 6);
   assert.equal(rows[1].selected, true);
+  assert.equal(rows[1].visible, true);
   assert.deepEqual(summarizeSceneExplorer({ objects: [cube, sphere], selectedObjects: new Set([sphere]) }), { objectCount: 2, selectedCount: 1 });
 });
 
@@ -152,4 +153,28 @@ test('large expanded element groups cap rows at 250 and expose searchable trunca
   assert.equal(rows.filter(row => row.kind === 'limit').length, 3);
   assert.ok(rows.find(row => row.kind === 'limit' && row.elementType === 'vertex').total > 250);
   assert.ok(rows.find(row => row.kind === 'limit' && row.elementType === 'edge').total > 250);
+});
+
+
+test('hidden objects remain in the Explorer but do not expose selectable mesh descendants', () => {
+  const object = makeCube();
+  object.visible = false;
+  const rows = buildSceneExplorerRows({
+    objects: [object], activeObject: object, selectedObjects: new Set([object]), mode: 'edit',
+    expandedObjects: new Set([object]), expandedVertices: new Set([object]),
+    expandedEdges: new Set([object]), expandedFaces: new Set([object])
+  });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].kind, 'object');
+  assert.equal(rows[0].visible, false);
+  assert.equal(rows[0].expanded, false);
+});
+
+test('typed element search does not expose hidden object mesh rows', () => {
+  const object = makeCube();
+  object.visible = false;
+  const rows = buildSceneExplorerRows({ objects: [object], query: 'Vertex 003' });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].kind, 'object');
+  assert.equal(rows[0].visible, false);
 });

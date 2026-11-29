@@ -7,15 +7,20 @@ function makeExplorer({ isAdditive = () => false } = {}) {
     addEventListener(type, handler) { if (type === 'click') this.clickHandler = handler; },
     contains() { return true; }
   };
-  const root = { querySelector: selector => selector === '#scene-explorer-tree' ? tree : null };
-  const scene = { objects: [{ name: 'Cube' }] };
+  const revealButton = {
+    hidden: false, attributes: {},
+    addEventListener(type, handler) { if (type === 'click') this.clickHandler = handler; },
+    setAttribute(name, value) { this.attributes[name] = value; }
+  };
+  const root = { querySelector: selector => selector === '#scene-explorer-tree' ? tree : selector === '#scene-explorer-reveal-all' ? revealButton : null };
+  const scene = { objects: [{ name: 'Cube', visible: true }] };
   const calls = [];
   const explorer = new SceneExplorer(root, {
     getDocument: () => scene,
     dispatch: (name, payload) => calls.push({ name, payload }),
     isAdditive
   });
-  return { explorer, scene, calls, tree };
+  return { explorer, scene, calls, tree, revealButton };
 }
 
 function clickAction(explorer, action, data = {}, shiftKey = false) {
@@ -48,4 +53,24 @@ test('Scene Explorer ignores malformed element row IDs', () => {
   clickAction(explorer, 'select-edge', { edgeId: 'not-a-number' });
   clickAction(explorer, 'select-vertex', { vertexId: '-1' });
   assert.equal(calls.length, 0);
+});
+
+
+test('Scene Explorer visibility rows dispatch reversible show/hide state', () => {
+  const { explorer, scene, calls } = makeExplorer();
+  clickAction(explorer, 'toggle-visibility');
+  assert.equal(calls[0].name, 'explorer.toggle_visibility');
+  assert.equal(calls[0].payload.object, scene.objects[0]);
+  assert.equal(calls[0].payload.visible, false);
+
+  scene.objects[0].visible = false;
+  clickAction(explorer, 'toggle-visibility');
+  assert.equal(calls[1].payload.visible, true);
+});
+
+test('Scene Explorer Show Hidden control dispatches the scene-wide reveal command', () => {
+  const { revealButton, calls } = makeExplorer();
+  assert.equal(typeof revealButton.clickHandler, 'function');
+  revealButton.clickHandler();
+  assert.deepEqual(calls, [{ name: 'object.reveal_all', payload: {} }]);
 });

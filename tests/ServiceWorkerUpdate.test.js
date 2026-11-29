@@ -11,6 +11,7 @@ const orderSource = await readFile(new URL('../src/modifiers/ModifierStackOrder.
 const catmullSource = await readFile(new URL('../src/modifiers/CatmullClark.js', import.meta.url), 'utf8');
 const modifierWorkerSource = await readFile(new URL('../src/workers/modifier.worker.js', import.meta.url), 'utf8');
 const modifierStackSource = await readFile(new URL('../src/modifiers/ModifierStack.js', import.meta.url), 'utf8');
+const visibilitySource = await readFile(new URL('../src/core/ObjectVisibility.js', import.meta.url), 'utf8');
 
 class FakeRequest {
   constructor(input, init = {}) {
@@ -54,7 +55,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
     async match(key) { return cache.match(key); }
   };
   const self = {
-    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.103'),
+    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.104'),
     registration: { scope: 'https://example.test/Bl3nd/' },
     clients: { async claim() {} },
     addEventListener(type, listener) { listeners.set(type, listener); },
@@ -71,7 +72,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
 }
 
 test('app entry versions the worker URL and checks for updates on startup/foreground return', () => {
-  assert.match(entrySource, /const APP_RELEASE = '0\.1\.103'/);
+  assert.match(entrySource, /const APP_RELEASE = '0\.1\.104'/);
   assert.match(entrySource, /workerURL\.searchParams\.set\('v', APP_RELEASE\)/);
   assert.match(entrySource, /updateViaCache: 'none'/);
   assert.match(entrySource, /serviceWorkerRegistration\.update\(\)/);
@@ -173,7 +174,7 @@ test('new release derives fresh shell/runtime caches and bypasses HTTP cache for
   harness.listeners.get('install')({ waitUntil(promise) { installPromise = promise; } });
   await installPromise;
 
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.103'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.104'));
   assert.ok(harness.precacheRequests.length > 0);
   assert.ok(harness.precacheRequests.every(request => request.cache === 'reload'));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/index.html')));
@@ -204,7 +205,7 @@ test('page navigation bypasses HTTP cache, returns the network page and stores a
   assert.equal(harness.fetchCalls.length, 1);
   assert.equal(harness.fetchCalls[0].cache, 'no-store');
   assert.equal(response.body, 'fresh-page');
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.103'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.104'));
 });
 
 test('offline navigation keeps the last cached app page available', async () => {
@@ -341,4 +342,28 @@ test('modifier cards expose expandable per-stage input/output and timing inspect
   assert.match(styleSource, /modifier-stage-preview-banner/);
   assert.match(styleSource, /\.modifier-stage-inspector/);
   assert.match(styleSource, /@media\(max-width:650px\).*modifier-stage-inspector>summary/s);
+});
+
+
+test('Scene Explorer exposes object visibility toggles and a scene-wide reveal action', () => {
+  assert.match(entrySource, /id="scene-explorer-reveal-all"/);
+  assert.match(mainSource, /commandBus\.register\('explorer\.toggle_visibility'/);
+  assert.match(mainSource, /commandBus\.register\('object\.reveal_all'/);
+  assert.match(mainSource, /Finish or cancel the active modeling operation before changing object visibility/);
+  assert.match(mainSource, /Finish or cancel the active modeling operation before revealing hidden objects/);
+  assert.match(mainSource, /setSceneObjectVisible/);
+  assert.match(mainSource, /revealHiddenSceneObjects/);
+  assert.match(visibilitySource, /scene\.selectedObjects/);
+  assert.match(visibilitySource, /scene\.mode = 'object'/);
+  assert.match(visibilitySource, /object\.visible = true/);
+  assert.match(styleSource, /scene-explorer-visibility/);
+  assert.match(styleSource, /scene-explorer-reveal/);
+});
+
+
+test('hidden meshes are excluded from viewport picking, cursor placement and region selection', async () => {
+  const viewportSource = await readFile(new URL('../src/ui/Viewport.js', import.meta.url), 'utf8');
+  const selectionSource = await readFile(new URL('../src/operators/SelectionOperators.js', import.meta.url), 'utf8');
+  assert.equal((viewportSource.match(/visible !== false/g) || []).length, 2);
+  assert.match(selectionSource, /mesh\.visible === false/);
 });

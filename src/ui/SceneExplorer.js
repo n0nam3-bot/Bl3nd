@@ -19,6 +19,7 @@ export class SceneExplorer {
     this.tree = root?.querySelector('#scene-explorer-tree');
     this.count = root?.querySelector('#scene-explorer-count');
     this.hint = root?.querySelector('#scene-explorer-hint');
+    this.revealButton = root?.querySelector('#scene-explorer-reveal-all');
 
     this.searchInput?.addEventListener('input', () => {
       this.query = this.searchInput.value;
@@ -26,6 +27,7 @@ export class SceneExplorer {
       this.refresh();
     });
     this.tree?.addEventListener('click', event => this.onTreeClick(event));
+    this.revealButton?.addEventListener('click', () => this.dispatch?.('object.reveal_all', {}));
   }
 
   resetView() {
@@ -78,6 +80,11 @@ export class SceneExplorer {
       return;
     }
 
+    if (action === 'toggle-visibility') {
+      this.dispatch?.('explorer.toggle_visibility', { object, visible: object.visible === false });
+      return;
+    }
+
     if (action === 'select-object') {
       const additive = Boolean(event.shiftKey || this.isAdditive('object'));
       this.dispatch?.('explorer.select_object', { object, additive });
@@ -114,9 +121,15 @@ export class SceneExplorer {
 
     const summary = summarizeSceneExplorer(scene);
     this.count.textContent = `${summary.selectedCount}/${summary.objectCount} SELECTED`;
+    const hiddenCount = scene.objects.filter(object => object?.visible === false).length;
+    if (this.revealButton) {
+      this.revealButton.hidden = hiddenCount === 0;
+      this.revealButton.textContent = `Show Hidden (${hiddenCount})`;
+      this.revealButton.setAttribute('aria-label', `Show ${hiddenCount} hidden object${hiddenCount === 1 ? '' : 's'}`);
+    }
     this.hint.textContent = scene.mode === 'edit'
       ? `Tap a Vertex, Edge or Face row to select it · ${scene.selectionMode} mode · Shift/Add toggles more`
-      : 'Tap an object to select · expand it to pick a vertex, edge or face';
+      : 'Tap an object to select · eye toggles visibility · expand for vertices, edges and faces';
 
     const rows = buildSceneExplorerRows({
       objects: scene.objects,
@@ -135,7 +148,7 @@ export class SceneExplorer {
       query: this.query,
       rows: rows.map(row => [row.kind, row.objectIndex, row.vertexId ?? row.edgeId ?? row.faceId ?? -1,
         row.name || '', row.vertexCount ?? row.edgeCount ?? row.faceCount ?? row.count ?? -1,
-        row.detail || '', row.active, row.selected, row.expanded, row.selectedCount ?? -1])
+        row.detail || '', row.active, row.selected, row.visible, row.expanded, row.selectedCount ?? -1])
     });
     if (renderKey === this.lastRenderKey) return;
     this.lastRenderKey = renderKey;
@@ -161,7 +174,7 @@ export class SceneExplorer {
 
   makeObjectRow(row) {
     const wrap = document.createElement('div');
-    wrap.className = 'scene-explorer-row scene-explorer-object-row';
+    wrap.className = `scene-explorer-row scene-explorer-object-row${row.visible ? '' : ' is-hidden'}`;
     const toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.className = 'scene-explorer-expand';
@@ -169,20 +182,31 @@ export class SceneExplorer {
     toggle.dataset.objectIndex = String(row.objectIndex);
     toggle.textContent = row.expanded ? '⌄' : '›';
     toggle.setAttribute('aria-label', `${row.expanded ? 'Collapse' : 'Expand'} ${row.name}`);
+    toggle.disabled = !row.visible;
     const select = document.createElement('button');
     select.type = 'button';
-    select.className = `scene-explorer-select scene-explorer-object${row.active ? ' is-active' : ''}${row.selected ? ' is-selected' : ''}`;
+    select.className = `scene-explorer-select scene-explorer-object${row.active ? ' is-active' : ''}${row.selected ? ' is-selected' : ''}${row.visible ? '' : ' is-hidden'}`;
     select.dataset.explorerAction = 'select-object';
     select.dataset.objectIndex = String(row.objectIndex);
     select.setAttribute('role', 'treeitem');
     select.setAttribute('aria-selected', String(row.active || row.selected));
-    select.setAttribute('aria-label', `${row.name}${row.active ? ', active' : ''}${row.selected ? ', selected' : ''}`);
+    select.setAttribute('aria-label', `${row.name}${row.active ? ', active' : ''}${row.selected ? ', selected' : ''}${row.visible ? '' : ', hidden; show it to select'}`);
+    select.disabled = !row.visible;
     const icon = document.createElement('span'); icon.className = 'scene-explorer-icon'; icon.textContent = '▣';
     const name = document.createElement('span'); name.className = 'scene-explorer-name'; name.textContent = row.name;
     const meta = document.createElement('span'); meta.className = 'scene-explorer-meta';
     meta.textContent = `${row.vertexCount}V · ${row.edgeCount}E · ${row.faceCount}F`;
     select.append(icon, name, meta);
-    wrap.append(toggle, select);
+    const visibility = document.createElement('button');
+    visibility.type = 'button';
+    visibility.className = 'scene-explorer-visibility';
+    visibility.dataset.explorerAction = 'toggle-visibility';
+    visibility.dataset.objectIndex = String(row.objectIndex);
+    visibility.textContent = row.visible ? '◉' : '○';
+    visibility.title = `${row.visible ? 'Hide' : 'Show'} ${row.name}`;
+    visibility.setAttribute('aria-label', visibility.title);
+    visibility.setAttribute('aria-pressed', String(!row.visible));
+    wrap.append(toggle, select, visibility);
     return wrap;
   }
 

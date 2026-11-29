@@ -26,7 +26,7 @@ function inRegion(point, tool, points, radius) {
 export const SelectionOperators = {
   selectRegion(mesh, camera, canvas, { tool, points, radius = 25, additive = false } = {}) {
     const hem = mesh?.userData?.hem;
-    if (!hem || !camera || !canvas || !Array.isArray(points) || !points.length ||
+    if (!hem || mesh.visible === false || !camera || !canvas || !Array.isArray(points) || !points.length ||
         !['box', 'circle', 'lasso'].includes(tool)) return { selected: 0, mode: hem?.selectionMode };
 
     const rect = canvas.getBoundingClientRect();

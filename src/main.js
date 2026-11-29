@@ -29,6 +29,7 @@ import { SelectionGestureController } from './input/SelectionGestureController.j
 import { RadialPieMenu } from './ui/RadialPieMenu.js';
 import { SceneExplorer } from './ui/SceneExplorer.js';
 import { selectSceneExplorerElement } from './core/SceneExplorerSelection.js';
+import { revealHiddenSceneObjects, setSceneObjectVisible } from './core/ObjectVisibility.js';
 import { buildTopologyDiagnostics } from './core/TopologyDiagnostics.js';
 
 const $ = selector => document.querySelector(selector);
@@ -536,6 +537,28 @@ function registerCommands() {
     refresh();
     return true;
   }, { recordUndo: false });
+  commandBus.register('explorer.toggle_visibility', ({ object, visible }) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active modeling operation before changing object visibility.', 'error');
+      return false;
+    }
+    const changed = setSceneObjectVisible(sceneDocument, object, visible);
+    if (changed) {
+      touchController?.syncObjectSelectionButton();
+      refresh();
+    }
+    return changed;
+  });
+  commandBus.register('object.reveal_all', () => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active modeling operation before revealing hidden objects.', 'error');
+      return false;
+    }
+    const revealed = revealHiddenSceneObjects(sceneDocument);
+    if (revealed) refresh();
+    status(revealed ? `Revealed ${revealed} hidden object${revealed === 1 ? '' : 's'}` : 'No hidden objects');
+    return revealed > 0;
+  });
   const registerExplorerElementSelection = (elementMode, idKey) => {
     commandBus.register(`explorer.select_${elementMode}`, ({ object, elementId, additive = false, ...payload }) => {
       const id = Number.isInteger(elementId) ? elementId : payload[idKey];

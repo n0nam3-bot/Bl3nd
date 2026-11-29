@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17191e">
   <meta name="application-name" content="Bl3nd">
-  <meta name="app-release" content="0.1.103">
+  <meta name="app-release" content="0.1.104">
   <meta name="apple-mobile-web-app-title" content="Bl3nd">
   <meta name="description" content="Bl3nd is a mobile-first, browser-native 3D modeling workspace.">
   <title>Bl3nd — 3D Workspace</title>
@@ -25,7 +25,7 @@
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.103</small></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.104</small></div>
       <div class="top-actions">
         <button class="mode-pill active" id="object-mode-btn" title="Object Mode (Tab)">Object</button>
         <button class="mode-pill" id="edit-mode-btn" title="Edit Mode (Tab)">Edit</button>
@@ -176,7 +176,7 @@
       <aside class="properties-panel">
         <div class="panel-tabs"><button class="panel-tab active" data-panel="explorer">List</button><button class="panel-tab" data-panel="scene">Scene</button><button class="panel-tab" data-panel="modifiers">Mods</button><button class="panel-tab" data-panel="system">System</button></div>
         <section class="panel-content scene-explorer-panel" id="panel-explorer">
-          <div class="scene-explorer-heading"><span>SCENE EXPLORER</span><b id="scene-explorer-count">0/0 SELECTED</b></div>
+          <div class="scene-explorer-heading"><span>SCENE EXPLORER</span><button id="scene-explorer-reveal-all" class="scene-explorer-reveal" type="button" hidden>Show Hidden</button><b id="scene-explorer-count">0/0 SELECTED</b></div>
           <label class="scene-explorer-search-label" for="scene-explorer-search">SEARCH OBJECTS / VERTICES / EDGES / FACES</label>
           <input id="scene-explorer-search" class="scene-explorer-search" type="search" placeholder="Name, Vertex 003, Edge 004…" autocomplete="off" spellcheck="false">
           <div id="scene-explorer-tree" class="scene-explorer-tree" role="tree" aria-label="Scene objects, vertices, edges and faces"></div>
@@ -386,7 +386,7 @@
       if ('serviceWorker' in navigator) {
         // Bump this once per app release. The query string changes the worker script URL,
         // while updateViaCache:'none' prevents HTTP cache reuse for the worker and imports.
-        const APP_RELEASE = '0.1.103';
+        const APP_RELEASE = '0.1.104';
         const hadController = Boolean(navigator.serviceWorker.controller);
         let controllerReloaded = false;
         if (hadController) {

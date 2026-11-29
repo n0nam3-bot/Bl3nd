@@ -132,10 +132,11 @@ export function buildSceneExplorerRows({
     rows.push({
       kind: 'object', object, objectIndex, name,
       vertexCount: vertices.length, edgeCount: edges.length, faceCount: faces.length,
-      active: object === activeObject, selected: selected.has(object), expanded: expandedObjects.has(object) || elementSearch
+      active: object === activeObject, selected: selected.has(object), visible: object.visible !== false,
+      expanded: object.visible !== false && (expandedObjects.has(object) || elementSearch)
     });
 
-    if (!expandedObjects.has(object) && !elementSearch) return;
+    if (object.visible === false || (!expandedObjects.has(object) && !elementSearch)) return;
 
     for (const group of results) {
       const expanded = group.set.has(object) || (elementSearch && group.result.total > 0);
