@@ -2342,11 +2342,11 @@ export class HalfEdgeMesh {
       }, []);
       const incidentEdges = this.edges.filter(edge => edge.vertices.includes(vertexId));
       const fan = this.orderedVertexFan(vertexId);
-      const supportedValence = incidentEdges.length >= 3 && incidentEdges.length <= 6;
+      const supportedValence = incidentEdges.length >= 3 && incidentEdges.length <= 8;
       if (!supportedValence || incidentFaces.length !== incidentEdges.length || !fan || fan.length !== incidentEdges.length ||
           incidentEdges.some(edge => edge.halfEdges.length !== 2 || !edge.halfEdges.every(halfEdge => halfEdge.twin)) ||
           fan.some(halfEdge => !halfEdge?.face || !incidentEdges.includes(halfEdge.edge))) {
-        return fail('Connected chain Bevel requires closed manifold fans with valence three through six at every path vertex.');
+        return fail('Connected chain Bevel requires closed manifold fans with valence three through eight at every path vertex.');
       }
       fanValenceByVertex.set(vertexId, incidentEdges.length);
       fanByVertex.set(vertexId, fan);
@@ -2385,9 +2385,9 @@ export class HalfEdgeMesh {
     const endpointRefs = plans.map(plan => [[...this.positions[plan.start]], [...this.positions[plan.end]]]);
 
     // Resolve the complete opposite fan arc at each internal junction. Every
-    // non-selected radial edge receives a shared cut point, so valence-five
-    // and valence-six fans close with a triangulated cap patch rather than
-    // leaving the original pole vertex exposed inside the bevel.
+    // non-selected radial edge receives a shared cut point, so higher-valence
+    // fans close with a triangulated cap patch rather than leaving the pole
+    // vertex exposed inside the bevel.
     const fanCapEdgeIdsByVertex = new Map();
     for (let index = 1; index < pathVertices.length - 1; index++) {
       const center = pathVertices[index];
@@ -2419,8 +2419,8 @@ export class HalfEdgeMesh {
       fanCapEdgeIdsByVertex.set(center, capEdgeIds);
     }
 
-    // Terminal fans of valence four through six need an explicit cap patch
-    // too. The two edges flanking the selected terminal edge already receive
+    // Terminal fans above valence three need an explicit cap patch too. The
+    // two edges flanking the selected terminal edge already receive
     // cut points from the selected-edge plan; every edge along the remaining
     // ordered fan arc receives one additional shared cut point.
     const terminalCapByVertex = new Map();
@@ -2699,8 +2699,8 @@ export class HalfEdgeMesh {
     // A high-valence terminal end is bounded by the bevel strip end edge and
     // every cut point along the remaining ordered fan arc. At valence three,
     // the existing opposite source face already provides the cap and no patch
-    // is needed. At valence four through six, close the truncated fan with an
-    // oriented triangular or center-triangulated cap patch.
+    // is needed. At higher valences, close the truncated fan with an oriented
+    // triangular or center-triangulated cap patch.
     for (const [vertexId, terminal] of terminalCapByVertex) {
       if (!terminal.capEdgeIds.length) continue;
       const startCut = cutId(vertexId, terminal.startEdgeId);

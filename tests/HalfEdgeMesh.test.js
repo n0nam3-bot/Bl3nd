@@ -795,6 +795,25 @@ function makeValenceFiveSixChainFixture(targetValence = 5) {
     const centerId = positions.push(center) - 1;
     faces.splice(faceIndex, 1, [a,b,centerId], [b,c,centerId], [c,a,centerId]);
   }
+  if (targetValence >= 8) {
+    // Split the next remaining triangle sector around the same internal
+    // junction. This increases its closed fan by one without touching the
+    // selected chain edges or changing the source surface.
+    const faceIndex = faces.findIndex(face => face.length === 3 && face.includes(5) && face.includes(8));
+    assert.notEqual(faceIndex, -1, 'a second fan sector remains to split');
+    const [a,b,c] = faces[faceIndex];
+    const center = [0,1,2].map(axis => (positions[a][axis] + positions[b][axis] + positions[c][axis]) / 3);
+    const centerId = positions.push(center) - 1;
+    faces.splice(faceIndex, 1, [a,b,centerId], [b,c,centerId], [c,a,centerId]);
+  }
+  if (targetValence >= 9) {
+    const faceIndex = faces.findIndex(face => face.length === 3 && face.includes(5) && face.includes(8));
+    assert.notEqual(faceIndex, -1, 'a third fan sector remains to split');
+    const [a,b,c] = faces[faceIndex];
+    const center = [0,1,2].map(axis => (positions[a][axis] + positions[b][axis] + positions[c][axis]) / 3);
+    const centerId = positions.push(center) - 1;
+    faces.splice(faceIndex, 1, [a,b,centerId], [b,c,centerId], [c,a,centerId]);
+  }
   return new HalfEdgeMesh(positions, faces);
 }
 
@@ -825,9 +844,24 @@ function makeValenceTerminalChainFixture(targetValence = 4) {
     splitTriangle(faces.findIndex(face => face.length === 3 && face.includes(1) && face.includes(2)));
   }
   if (targetValence >= 7) {
-    const faceIndex = faces.findIndex(face => face.join(',') === '0,1,5,4');
-    assert.notEqual(faceIndex, -1);
-    faces.splice(faceIndex, 1, [0,1,5], [0,5,4]);
+    // Increase the terminal fan using a separate bottom-cap triangle. Do not
+    // split the shared quad [0,1,5,4], because both internal chain miters rely
+    // on that face remaining intact.
+    splitTriangle(faces.findIndex(face => face.length === 3 && face.includes(0)));
+  }
+  if (targetValence >= 8) {
+    // Add one more planar fan sector at terminal vertex 0 by splitting a
+    // different bottom-cap triangle; the selected chain faces remain intact.
+    const faceIndex = faces.findIndex(face => face.length === 3 && face.includes(0) && face.includes(1));
+    assert.notEqual(faceIndex, -1, 'a terminal fan triangle remains to split');
+    const [a,b,c] = faces[faceIndex];
+    const centerId = positions.push([0,1,2].map(axis =>
+      (positions[a][axis] + positions[b][axis] + positions[c][axis]) / 3
+    )) - 1;
+    faces.splice(faceIndex, 1, [a,b,centerId], [b,c,centerId], [c,a,centerId]);
+  }
+  if (targetValence >= 9) {
+    splitTriangle(faces.findIndex(face => face.length === 3 && face.includes(0)));
   }
   return new HalfEdgeMesh(positions, faces);
 }
@@ -1371,12 +1405,12 @@ test('Valence-four cap patches stay manifold through all segment counts in a rot
   }
 });
 
-test('Connected Bevel closes valence-five and valence-six internal fans with triangulated cap patches', () => {
-  for (const valence of [5, 6]) {
+test('Connected Bevel closes valence-five through valence-eight internal fans with triangulated cap patches', () => {
+  for (const valence of [5, 6, 7, 8]) {
     const hem = makeValenceFiveSixChainFixture(valence);
     assert.equal(hem.validateTopology().valid, true);
     assert.deepEqual([0,4,5,1].map(vertexId => hem.orderedVertexFan(vertexId)?.length),
-      valence === 5 ? [3,5,5,3] : [3,5,6,3]);
+      valence === 5 ? [3,5,5,3] : valence === 6 ? [3,5,6,3] : [3,5,valence,3]);
     const path = valence === 5 ? [0,4,5,1] : [1,5,4,0];
     selectVertexPath(hem, path);
     const result = hem.bevelSelectedEdges({ amount: 0.22 });
@@ -1385,7 +1419,7 @@ test('Connected Bevel closes valence-five and valence-six internal fans with tri
     assert.equal(result.chainLength, 3);
     assert.equal(result.miterCount, 2);
     assert.equal(result.miterEdges, 4);
-    assert.equal(result.capPatches, valence === 5 ? 8 : 9);
+    assert.equal(result.capPatches, valence === 5 ? 8 : valence === 6 ? 9 : valence + 3);
     assert.equal(result.endCaps, 2);
     assert.equal(report.valid, true);
     assert.equal(report.counts.boundaryEdges, 0);
@@ -1394,9 +1428,25 @@ test('Connected Bevel closes valence-five and valence-six internal fans with tri
   }
 });
 
-test('Valence-five and valence-six cap patches remain closed through every segment count in rotated geometry', () => {
+test('Connected Bevel rejects valence-nine internal and terminal fans without mutating the source', () => {
+  for (const { hem, path, vertexId } of [
+    { hem: makeValenceFiveSixChainFixture(9), path: [0,4,5,1], vertexId: 5 },
+    { hem: makeValenceTerminalChainFixture(9), path: [0,4,5,1], vertexId: 0 }
+  ]) {
+    assert.equal(hem.validateTopology().valid, true);
+    assert.equal(hem.orderedVertexFan(vertexId)?.length, 9);
+    selectVertexPath(hem, path);
+    const before = JSON.stringify({ positions: hem.positions, faces: hem.faces, selection: [...hem.edgeSelection] });
+    const result = hem.bevelSelectedEdges({ amount: 0.25 });
+    assert.equal(result.changed, false);
+    assert.match(result.reason, /valence three through eight/i);
+    assert.equal(JSON.stringify({ positions: hem.positions, faces: hem.faces, selection: [...hem.edgeSelection] }), before);
+  }
+});
+
+test('Valence-five through valence-eight cap patches remain closed through every segment count in rotated geometry', () => {
   const c = Math.cos(0.31), s = Math.sin(0.31), cx = Math.cos(0.27), sx = Math.sin(0.27);
-  for (const valence of [5, 6]) {
+  for (const valence of [5, 6, 7, 8]) {
     for (let segments = 1; segments <= 8; segments++) {
       const hem = makeValenceFiveSixChainFixture(valence);
       hem.positions = hem.positions.map(([x,y,z]) => {
@@ -1409,7 +1459,7 @@ test('Valence-five and valence-six cap patches remain closed through every segme
       const result = hem.bevelSelectedEdges({ amount: 0.22, segments, profile: segments % 2 ? 0 : 1 });
       const report = hem.validateTopology();
       assert.equal(result.changed, true, `valence ${valence}, segments ${segments}: ${result.reason}`);
-      assert.equal(result.capPatches, valence === 5 ? 8 : 9);
+      assert.equal(result.capPatches, valence === 5 ? 8 : valence === 6 ? 9 : valence + 3);
       assert.equal(result.miterEdges, 4);
       assert.equal(result.profileScale, 0.25);
       assert.equal(report.valid, true, `valence ${valence}, segments ${segments} topology`);
@@ -1418,18 +1468,6 @@ test('Valence-five and valence-six cap patches remain closed through every segme
       assert.equal(report.counts.inconsistentWinding, 0);
     }
   }
-});
-
-test('Connected Bevel rejects an internal valence-seven fan without mutating the source', () => {
-  const hem = makeValenceFiveSixChainFixture(7);
-  assert.equal(hem.validateTopology().valid, true);
-  assert.equal(hem.orderedVertexFan(5)?.length, 7);
-  selectVertexPath(hem, [0,4,5,1]);
-  const before = JSON.stringify({ positions: hem.positions, faces: hem.faces, selection: [...hem.edgeSelection] });
-  const result = hem.bevelSelectedEdges({ amount: 0.25 });
-  assert.equal(result.changed, false);
-  assert.match(result.reason, /valence three through six/i);
-  assert.equal(JSON.stringify({ positions: hem.positions, faces: hem.faces, selection: [...hem.edgeSelection] }), before);
 });
 
 test('Connected Bevel supports a valence-four terminal fan', () => {
@@ -1447,8 +1485,8 @@ test('Connected Bevel supports a valence-four terminal fan', () => {
   assert.equal(report.counts.nonManifoldEdges, 0);
 });
 
-test('Connected Bevel supports valence-four through valence-six terminal cap patches', () => {
-  for (const valence of [4,5,6]) {
+test('Connected Bevel supports valence-four through valence-eight terminal cap patches', () => {
+  for (const valence of [4,5,6,7,8]) {
     for (let segments = 1; segments <= 8; segments++) {
       const hem = makeValenceTerminalChainFixture(valence);
       assert.equal(hem.validateTopology().valid, true);
@@ -1483,18 +1521,6 @@ test('Connected Bevel supports valence-four through valence-six terminal cap pat
       assert.equal(report.counts.inconsistentWinding, 0);
     }
   }
-});
-
-test('Connected Bevel rejects a valence-seven terminal fan without mutating the source', () => {
-  const hem = makeValenceTerminalChainFixture(7);
-  assert.equal(hem.validateTopology().valid, true);
-  assert.equal(hem.orderedVertexFan(0)?.length, 7);
-  selectVertexPath(hem, [0,4,5,1]);
-  const before = JSON.stringify({ positions: hem.positions, faces: hem.faces, selection: [...hem.edgeSelection] });
-  const result = hem.bevelSelectedEdges({ amount: 0.25 });
-  assert.equal(result.changed, false);
-  assert.match(result.reason, /valence three through six/i);
-  assert.equal(JSON.stringify({ positions: hem.positions, faces: hem.faces, selection: [...hem.edgeSelection] }), before);
 });
 
 test('Connected Bevel supports a skewed three-edge chain without axis-aligned assumptions', () => {

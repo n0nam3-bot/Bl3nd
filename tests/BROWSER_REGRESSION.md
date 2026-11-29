@@ -4,7 +4,7 @@ This is a manual acceptance run for the deployed Bl3nd app. It checks the real b
 
 ## Build under test
 
-Current deployed build under test: v0.1.94 is owner-confirmed working on Android. v0.1.95 is the next candidate and adds multiple independent Loop Cut paths in one preview/undo transaction. The owner confirmed Android Subdivision Level 1/2/3 controls work; pressing X dismisses the progress panel, but actual mid-phase worker cancellation/restart is not independently confirmed. The owner reports v0.1.93 Validate Mesh and Safe Repair appear functional on a clean mesh, but no issue fixture was available to verify repair/preservation details. v0.1.94 adds Loop Cut status feedback and automated coverage for closed valence-seven/eight fans plus a four-pole traversal. v0.1.90 Mirror repair and v0.1.91 on-demand modifier-stage preview remain owner-confirmed on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes historical v0.1.78 update-delivery checks and Mirror checks below.
+Current deployed build under test: v0.1.95 is owner-confirmed working on Android, including the multiple independent Loop Cut paths. v0.1.96 is the next candidate and extends connected-chain Edge Bevel cap construction to closed valence-seven/eight fans at internal and terminal vertices, while retaining valence-nine rejection. The owner confirmed Android Subdivision Level 1/2/3 controls work; pressing X dismisses the progress panel, but actual mid-phase worker cancellation/restart is not independently confirmed. The owner reports v0.1.93 Validate Mesh and Safe Repair appear functional on a clean mesh, but no issue fixture was available to verify repair/preservation details. v0.1.94 adds Loop Cut status feedback and automated coverage for closed valence-seven/eight fans plus a four-pole traversal. v0.1.90 Mirror repair and v0.1.91 on-demand modifier-stage preview remain owner-confirmed on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes historical v0.1.78 update-delivery checks and Mirror checks below.
 
 Open the deployed app only after the latest Pages workflow succeeds:
 
@@ -798,3 +798,16 @@ Repeat the same valence-seven/eight, multi-pole, unsafe-fan, multi-cut, slide, A
 
 ### Desktop — Chrome / Edge
 Repeat the same checks using Shift-click to add the second seed edge. Confirm one operation applies/undoes every independent loop together, and intersecting selections reject non-destructively.
+
+
+## v0.1.96 — Connected-chain Bevel valence seven/eight
+
+### Android — Chrome
+1. Confirm an ordinary closed cube edge chain still Bevels with the same width, segment and profile behavior, then verify Apply, Undo/Redo and Escape.
+2. On a closed, consistently wound manifold mesh with a suitable valence-seven or valence-eight vertex fan, select a three-to-eight-edge simple chain that reaches that fan. Test it once as an internal junction and once as a terminal endpoint.
+3. Confirm the preview completes without exposing a hole or splitting the surrounding fan. Try 1, 2, 4 and 8 segments with concave and convex profile extremes. High-valence chains intentionally use the reduced 25% profile amplitude.
+4. Apply once and verify the result remains closed and manifold; Undo/Redo must restore/reapply the whole chain. Escape must restore the exact source mesh and add no undo step.
+5. A valence-nine chain fan remains unsupported and must reject without changing positions, faces or selection. Open fans, non-manifold spokes, non-planar/concave affected faces and ambiguous cap boundaries must also reject.
+
+### Desktop — Chrome / Edge
+Repeat the same supported and rejected fan cases with a mouse. Desktop acceptance remains deferred until a desktop browser is available.
