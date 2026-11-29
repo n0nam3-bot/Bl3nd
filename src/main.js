@@ -611,6 +611,8 @@ function syncSculptUI() {
   const modeButton = $('#sculpt-mode-btn');
   const enableButton = $('#sculpt-enable-btn');
   const mobileButton = $('#mobile-sculpt-mode');
+  const mobileActionbar = $('.mobile-actionbar');
+  if (mobileActionbar) mobileActionbar.classList.toggle('sculpt-mode-active', enabled);
   if (modeButton) {
     modeButton.classList.toggle('active', enabled);
     modeButton.setAttribute('aria-pressed', String(enabled));

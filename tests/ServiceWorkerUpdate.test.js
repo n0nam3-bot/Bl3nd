@@ -66,7 +66,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
     async match(key) { return cache.match(key); }
   };
   const self = {
-    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.117'),
+    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.118'),
     registration: { scope: 'https://example.test/Bl3nd/' },
     clients: { async claim() {} },
     addEventListener(type, listener) { listeners.set(type, listener); },
@@ -83,8 +83,8 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
 }
 
 test('app entry versions the worker URL and checks for updates on startup/foreground return', () => {
-  assert.match(entrySource, /<meta name="app-release" content="0\.1\.117">/);
-  assert.match(entrySource, /const APP_RELEASE = '0\.1\.117'/);
+  assert.match(entrySource, /<meta name="app-release" content="0\.1\.118">/);
+  assert.match(entrySource, /const APP_RELEASE = '0\.1\.118'/);
   assert.match(entrySource, /workerURL\.searchParams\.set\('v', APP_RELEASE\)/);
   assert.match(entrySource, /updateViaCache: 'none'/);
   assert.match(entrySource, /serviceWorkerRegistration\.update\(\)/);
@@ -133,6 +133,16 @@ test('v0.1.117 exposes direct Sculpt controls and commits preview strokes throug
   assert.match(sculptBrushSource, /MAX_VERTICES = 50000/);
   assert.match(sculptBrushSource, /MAX_FACES = 100000/);
   assert.match(sculptBrushSource, /distancesWithinRadius/);
+});
+
+test('v0.1.118 exposes quick Draw/Smooth controls and a compact mobile Sculpt actionbar', () => {
+  assert.match(entrySource, /id="mobile-sculpt-brush-draw"[^>]*data-sculpt-brush="draw"/);
+  assert.match(entrySource, /id="mobile-sculpt-brush-smooth"[^>]*data-sculpt-brush="smooth"/);
+  assert.match(styleSource, /\.mobile-actionbar\.sculpt-mode-active/);
+  assert.match(styleSource, /mobile-sculpt-brush-draw\.active/);
+  assert.match(styleSource, /mobile-sculpt-brush-smooth\.active/);
+  assert.match(mainSource, /classList\.toggle\('sculpt-mode-active', enabled\)/);
+  assert.match(mainSource, /\$\$\('\[data-sculpt-brush\]'\)/);
 });
 
 test('latest repository release marker bypasses the app-shell cache', async () => {
@@ -230,7 +240,7 @@ test('new release derives fresh shell/runtime caches and bypasses HTTP cache for
   harness.listeners.get('install')({ waitUntil(promise) { installPromise = promise; } });
   await installPromise;
 
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.117'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.118'));
   assert.ok(harness.precacheRequests.length > 0);
   assert.ok(harness.precacheRequests.every(request => request.cache === 'reload'));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/index.html')));
@@ -265,7 +275,7 @@ test('page navigation bypasses HTTP cache, returns the network page and stores a
   assert.equal(harness.fetchCalls.length, 1);
   assert.equal(harness.fetchCalls[0].cache, 'no-store');
   assert.equal(response.body, 'fresh-page');
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.117'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.118'));
 });
 
 test('offline navigation keeps the last cached app page available', async () => {
