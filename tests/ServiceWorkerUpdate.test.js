@@ -62,7 +62,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
     async match(key) { return cache.match(key); }
   };
   const self = {
-    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.113'),
+    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.114'),
     registration: { scope: 'https://example.test/Bl3nd/' },
     clients: { async claim() {} },
     addEventListener(type, listener) { listeners.set(type, listener); },
@@ -79,8 +79,8 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
 }
 
 test('app entry versions the worker URL and checks for updates on startup/foreground return', () => {
-  assert.match(entrySource, /<meta name="app-release" content="0\.1\.113">/);
-  assert.match(entrySource, /const APP_RELEASE = '0\.1\.113'/);
+  assert.match(entrySource, /<meta name="app-release" content="0\.1\.114">/);
+  assert.match(entrySource, /const APP_RELEASE = '0\.1\.114'/);
   assert.match(entrySource, /workerURL\.searchParams\.set\('v', APP_RELEASE\)/);
   assert.match(entrySource, /updateViaCache: 'none'/);
   assert.match(entrySource, /serviceWorkerRegistration\.update\(\)/);
@@ -122,7 +122,7 @@ test('workspace exposes current values, feature help, separate versions and a sc
   assert.match(mainSource, /refreshRepositoryVersion/);
   assert.match(mainSource, /Reset Bl3nd to its default workspace/);
   assert.match(mainSource, /reset-workspace-panel-btn/);
-  assert.match(mainSource, /P separates selected faces.*P\/O View button switches projection/);
+  assert.match(mainSource, /Separate action or P.*P\/O View button switches projection/);
   assert.match(entrySource, /id=\"reset-workspace-panel-btn\"/);
   assert.match(mainSource, /Your current scene and model are kept/);
   assert.match(mainSource, /sceneAutosave\.clear\(\)/);
@@ -139,7 +139,7 @@ test('workspace exposes current values, feature help, separate versions and a sc
   assert.match(entrySource, /id="repository-version"/);
   assert.match(entrySource, /class="panel-help panel-help-hub"/);
   assert.match(entrySource, /id="scene-help-hub"[\s\S]*?Help\s*&amp; controls/);
-  assert.match(entrySource, /<summary>Separate Faces<\/summary>[\s\S]*?press P or search for Separate Selected Faces/);
+  assert.match(entrySource, /<summary>Separate Faces<\/summary>[\s\S]*?use Edit Mesh → Separate Faces[\s\S]*?Command Search → Separate Selected Faces is an optional alternative/);
   assert.match(entrySource, /id="modifier-help-hub"/);
   assert.doesNotMatch(entrySource, /<summary>Help · (?:Bevel|Loop Cut|Extrude and Inset)/);
 });
@@ -184,7 +184,7 @@ test('new release derives fresh shell/runtime caches and bypasses HTTP cache for
   harness.listeners.get('install')({ waitUntil(promise) { installPromise = promise; } });
   await installPromise;
 
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.113'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.114'));
   assert.ok(harness.precacheRequests.length > 0);
   assert.ok(harness.precacheRequests.every(request => request.cache === 'reload'));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/index.html')));
@@ -217,7 +217,7 @@ test('page navigation bypasses HTTP cache, returns the network page and stores a
   assert.equal(harness.fetchCalls.length, 1);
   assert.equal(harness.fetchCalls[0].cache, 'no-store');
   assert.equal(response.body, 'fresh-page');
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.113'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.114'));
 });
 
 test('offline navigation keeps the last cached app page available', async () => {

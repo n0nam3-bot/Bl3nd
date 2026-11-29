@@ -138,3 +138,17 @@ test('Separate Selected Faces is discoverable only in Edit Mode', () => {
   assert.ok(searchCommandItems('detach faces', 'edit').some(item => item.id === 'separate-faces'));
   assert.equal(searchCommandItems('separate selected faces', 'object').some(item => item.id === 'separate-faces'), false);
 });
+
+
+test('Separate Selected Faces has direct desktop and mobile controls, with Command Search as backup', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const main = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(html, /id="separate-faces-panel-btn"[^>]*>Separate Faces <kbd>P<\/kbd>/);
+  assert.match(html, /id="mobile-separate-faces"[^>]*aria-label="Separate Selected Faces"[^>]*hidden/);
+  assert.match(main, /\$\('#separate-faces-panel-btn'\)\.addEventListener\('click',\(\)=>run\('mesh\.separate_faces'\)\)/);
+  assert.match(main, /\$\('#mobile-separate-faces'\)\.addEventListener\('click',\(\)=>run\('mesh\.separate_faces'\)\)/);
+  assert.match(main, /const canSeparateFaces = editing && sceneDocument\.selectionMode === 'face'/);
+  assert.match(main, /separateFacesPanelButton\.disabled = !canSeparateFaces/);
+  assert.match(main, /mobileSeparateFacesButton\.hidden = !canSeparateFaces/);
+  assert.ok(searchCommandItems('separate selected faces', 'edit').some(item => item.id === 'separate-faces'), 'Command Search remains available as a backup');
+});

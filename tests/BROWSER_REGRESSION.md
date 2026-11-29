@@ -1003,7 +1003,7 @@ Repeat viewport and Scene Explorer selection rejection, hidden-row unlock, bulk-
 
 ## v0.1.113 — Separate Selected Faces
 
-### Android — Chrome / Samsung Internet (pending)
+### Android — Chrome / Samsung Internet (core operation confirmed by owner)
 1. Open Scene → **Help & controls** → **Separate Faces** and confirm the Face Select, `P` shortcut and mobile Command Search instructions are readable. Create a cube, enter Edit Mode and confirm Face Select is active. Deselect the default full selection, then select one face. Open Command Search and choose **Separate Selected Faces**.
 2. Confirm Bl3nd returns to Object Mode, creates a second object named with the next available `.001` suffix, keeps the unselected faces in the original, and selects the new object. Scene Explorer must show both objects with their own V/E/F counts.
 3. Move the new object away. Confirm the original cube remains intact and the separated face moves as an independent object. Rotate and scale it too; the original must not deform. Enter Edit Mode on the separated object and confirm its face remains selected and editable.
@@ -1014,3 +1014,16 @@ Repeat viewport and Scene Explorer selection rejection, hidden-row unlock, bulk-
 
 ### Desktop — Chrome / Edge (deferred)
 Repeat the `P` shortcut, multiple disconnected faces, independent G/R/S movement, modifier retention, Undo/Redo, reload recovery and safe-rejection cases. Desktop acceptance remains deferred until a desktop browser is available.
+
+
+## v0.1.114 — Direct Separate Faces controls
+
+### Android — Chrome / Samsung Internet (pending)
+1. Enter Edit Mode and switch to Face Select. Confirm a **Separate** action appears directly in the mobile bottom actionbar without opening Command Search.
+2. Select one face and tap **Separate**. Confirm the same split result as the `P` shortcut: the selected patch becomes a new object, the source retains the other faces, and the new object is selected in Object Mode.
+3. Return to Edit Mode and open the Scene/Properties panel. In **EDIT MESH**, confirm **Separate Faces · P** is a visible direct button. Use it to separate another face selection.
+4. Switch to Vertex Select and Edge Select. Confirm the mobile quick action hides and the panel button disables; return to Face Select and confirm the button becomes available again.
+5. Confirm Command Search → Separate Selected Faces still works as an optional alternative and all three routes call the same undoable operation.
+
+### Desktop — Chrome / Edge (deferred)
+Open the Scene panel → **EDIT MESH** and use **Separate Faces · P** with a face selection. Confirm the button is disabled in Object, Vertex and Edge modes, enabled in Edit/Face Select, and matches the `P` shortcut and optional Command Search route.

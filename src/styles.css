@@ -77,6 +77,8 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 /* Direct proportional-edit access on phones; no More/Scene drawer or keyboard required. */
 .mobile-actionbar button[hidden]{display:none!important}
 .mobile-actionbar #mobile-proportional.active{color:#a6e6bd;background:#23392f;border-radius:8px}
+.mobile-actionbar #mobile-separate-faces{min-width:0;padding-left:0;padding-right:0;font-size:18px}
+.mobile-actionbar #mobile-separate-faces small{font-size:7px;letter-spacing:-.15px}
 .mobile-actionbar #mobile-multi-select.active{color:#b6f0ca;background:#234030;border-radius:8px;outline:1px solid #62b886;outline-offset:-1px}
 .mobile-proportional-panel{display:none}
 @media(max-width:650px){

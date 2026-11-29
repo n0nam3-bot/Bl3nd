@@ -1753,14 +1753,24 @@ function refresh() {
   if (mobileProportionalRadiusValue) mobileProportionalRadiusValue.textContent = modalTransform.proportionalSettings.radius.toFixed(2);
   if (!editing && viewport.selectionTool !== 'tap') viewport.selectionTool = 'tap';
   ['selection-vertex','selection-edge','selection-face','select-all-btn','deselect-btn','selection-menu-btn','dissolve-panel-btn','validate-topology-btn','repair-topology-btn','loop-cut-btn'].forEach(id => { const control = document.getElementById(id); if (control) control.disabled = !editing; });
+  const canSeparateFaces = editing && sceneDocument.selectionMode === 'face';
+  const separateFacesPanelButton = $('#separate-faces-panel-btn');
+  if (separateFacesPanelButton) {
+    separateFacesPanelButton.disabled = !canSeparateFaces;
+    separateFacesPanelButton.title = canSeparateFaces
+      ? 'Separate selected faces into a new object (P)'
+      : 'Enter Edit Mode and switch to Face Select to separate faces';
+  }
+  const mobileSeparateFacesButton = $('#mobile-separate-faces');
+  if (mobileSeparateFacesButton) mobileSeparateFacesButton.hidden = !canSeparateFaces;
   $('#selection-vertex').setAttribute('aria-pressed', String(sceneDocument.selectionMode==='vertex'));
   $('#selection-edge').setAttribute('aria-pressed', String(sceneDocument.selectionMode==='edge'));
   $('#selection-face').setAttribute('aria-pressed', String(sceneDocument.selectionMode==='face'));
   viewport.updateEditOverlay(editing ? sceneDocument.activeObject : null, sceneDocument.selectionMode);
   const hintDesktop = $('.hint-desktop'), hintMobile = $('.hint-mobile');
   if (editing) {
-    hintDesktop.textContent = 'Edit: Click topology · O proportional · Alt+L loop · Ctrl+Alt+L ring · Ctrl+B bevel · Ctrl+R loop cut · X delete · Numpad: views/orbit/frame/projection';
-    hintMobile.textContent = 'Edit: Tap topology · P separates selected faces · Prop toggles proportional G/R/S · P/O View button switches projection · Select ▾ for selection tools';
+    hintDesktop.textContent = 'Edit: Click topology · Separate Faces button or P · O proportional · Alt+L loop · Ctrl+Alt+L ring · Ctrl+B bevel · Ctrl+R loop cut · X delete · Numpad: views/orbit/frame/projection';
+    hintMobile.textContent = 'Edit: Tap topology · Separate action or P · Prop toggles proportional G/R/S · P/O View button switches projection · Select ▾ for selection tools';
   } else {
     hintDesktop.textContent = 'Drag to orbit · Right-drag to pan · Scroll to zoom · Numpad 2/4/6/8 orbit · Numpad 5 / P-O projection · G/R/S: drag colored handles or center';
     hintMobile.textContent = 'One finger: orbit · Two fingers: pan/zoom · Multi adds/toggles objects · G/R/S: drag axis handles or center; release applies · P/O View: projection';
@@ -2168,6 +2178,8 @@ $$('[data-transform-tool]').forEach(button=>button.addEventListener('click',asyn
 }));
 $('#extrude-btn').addEventListener('click',()=>run('mesh.extrude_region')); $('#extrude-panel-btn').addEventListener('click',()=>run('mesh.extrude_region')); $('#mobile-extrude').addEventListener('click',()=>run('mesh.extrude_region'));
 $('#inset-btn').addEventListener('click',()=>run('mesh.inset')); $('#inset-panel-btn').addEventListener('click',()=>run('mesh.inset'));
+$('#separate-faces-panel-btn').addEventListener('click',()=>run('mesh.separate_faces'));
+$('#mobile-separate-faces').addEventListener('click',()=>run('mesh.separate_faces'));
 $('#delete-btn').addEventListener('click',()=>sceneDocument.mode==='edit'?run('mesh.delete'):run('object.delete'));
 $('#delete-panel-btn').addEventListener('click',()=>run('mesh.delete')); $('#subdivide-btn').addEventListener('click',()=>run('mesh.subdivide'));
 $('#selection-vertex').addEventListener('click',()=>run('mesh.selection_mode',{mode:'vertex'}));
