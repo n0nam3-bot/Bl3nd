@@ -1752,6 +1752,7 @@ ui = {
     if(bevelModal.active){
       negativeKey.hidden=true;
       const faceRegion = bevelModal.mode === 'face-region';
+      const vertexBevel = bevelModal.mode === 'vertex';
       readout.hidden=false;
       const individualFace = faceRegion && bevelModal.faceBevelMode === 'individual';
       const curvedSurface = faceRegion && bevelModal.faceBevelMode === 'curved-region';
@@ -1762,16 +1763,18 @@ ui = {
         : bevelModal.lastResult;
       readout.textContent=faceRegion
         ? `FACE BEVEL · ${individualFace ? `INDIVIDUAL ${bevelModal.activeFaceIndex + 1}/${bevelModal.seedFaceIds.length}` : curvedSurface ? 'CONTINUOUS SURFACE' : multiRegion ? `MULTI-REGION ${bevelModal.lastResult?.regionCount || 0}` : 'CONNECTED REGION'} · ${bevelModal.lastResult?.selectedFaces || bevelModal.seedFaceIds.length} face(s) · ${bevelModal.segments} segment(s) · Profile ${bevelModal.profile.toFixed(2)} · Width ${activeFaceResult?.width?.toFixed(3) || '—'} · Height ${activeFaceResult?.height?.toFixed(3) || '—'} · Drag / arrows / type: ${bevelModal.activeDimension} · H switches · I changes mode${individualFace ? ' · PageUp/PageDown changes face' : ''} · Enter apply / Esc cancel`
+        : vertexBevel
+          ? `VERTEX BEVEL · ${bevelModal.seedVertexIds.length} corner(s) · Closed fan valence ${bevelModal.lastResult?.maxFanValence || '—'} · Amount ${bevelModal.amount.toFixed(2)} · Width ${bevelModal.lastResult?.width?.toFixed(3) || '—'} · Drag / arrows / type amount · Enter apply / Esc cancel`
         : `BEVEL${bevelModal.chainSummary()} · ${bevelModal.seedEdgeIds.length} edge(s) · ${bevelModal.segments} segment(s) · Profile ${bevelModal.profile.toFixed(2)} · Amount ${bevelModal.amount.toFixed(2)} · Drag / arrows: width · +/-: segments · [ ]: profile · Enter apply / Esc cancel`;
       pad.hidden=!capabilities.tier.includes('Mobile');
       pad.classList.remove('loop-cut-mode','bevel-mode');
       pad.classList.add('bevel-mode');
-      padTitle.textContent=faceRegion?`FACE BEVEL ${bevelModal.activeDimension.toUpperCase()} · 0.01–0.95`:'BEVEL WIDTH · 0.01–0.95';
+      padTitle.textContent=faceRegion?`FACE BEVEL ${bevelModal.activeDimension.toUpperCase()} · 0.01–0.95`:vertexBevel?'VERTEX BEVEL AMOUNT · 0.01–0.95':'BEVEL WIDTH · 0.01–0.95';
       axisButtons.forEach(button=>button.hidden=true);
       $('#pad-value').textContent=bevelModal.numeric || (faceRegion && bevelModal.activeDimension==='height' ? bevelModal.heightAmount : bevelModal.amount).toFixed(2);
       $('#pad-count-row').hidden=true;
-      $('#pad-bevel-segments-row').hidden=false;
-      $('#pad-bevel-profile-row').hidden=false;
+      $('#pad-bevel-segments-row').hidden=vertexBevel;
+      $('#pad-bevel-profile-row').hidden=vertexBevel;
       $('#pad-bevel-height-row').hidden=!faceRegion;
       $('#pad-bevel-dimension-toggle').hidden=!faceRegion;
       $('#pad-bevel-height').textContent=bevelModal.heightAmount.toFixed(2);

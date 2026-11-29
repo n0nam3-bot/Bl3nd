@@ -4,8 +4,9 @@ import { analyzeSelectedFaceRegions } from '../core/SelectedFaceRegions.js';
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 /**
- * Interactive, transactional preview for supported edge Bevel, connected and
- * multi-region planar Face Bevel, Continuous Surface and per-face Face Bevel.
+ * Interactive, transactional preview for supported vertex/edge Bevel,
+ * connected and multi-region planar Face Bevel, Continuous Surface and
+ * per-face Face Bevel.
  * Every update is rebuilt from immutable
  * source topology; cancel restores the full snapshot and confirm records one
  * undo transaction.
@@ -28,6 +29,7 @@ export class BevelModal {
     this.multiRegionCandidate = false;
     this.faceSettings = new Map();
     this.activeFaceIndex = 0;
+    this.seedVertexIds = [];
     this.segments = 1;
     this.profile = 0.5;
     this.numeric = '';
@@ -55,6 +57,9 @@ export class BevelModal {
 
   previewStatus() {
     if (this.mode === 'face-region') return this.faceStatusText();
+    if (this.mode === 'vertex') {
+      return `Vertex Bevel · ${this.seedVertexIds.length} corner(s) · closed fan valence ${this.lastResult?.maxFanValence || '—'} · amount ${this.amount.toFixed(2)} · width ${this.lastResult?.width?.toFixed(3) || '—'} · Enter apply / Esc cancel`;
+    }
     return `Bevel${this.chainSummary()} · ${this.segments} segment(s) · profile ${this.profile.toFixed(2)}${this.profileSafetyNote()} · amount ${this.amount.toFixed(2)} · width ${this.lastResult?.width?.toFixed(3) || '—'} · Enter apply / Esc cancel`;
   }
 
@@ -72,6 +77,7 @@ export class BevelModal {
       this.mode = 'face-region';
       this.seedFaceIds = [...source.faceSelection].sort((a, b) => a - b);
       this.seedEdgeIds = [];
+      this.seedVertexIds = [];
       this.faceBevelMode = 'region';
       this.activeFaceIndex = 0;
       if (this.seedFaceIds.length > 1) {
@@ -94,9 +100,15 @@ export class BevelModal {
     } else if (selectionMode === 'edge' && source.selectionMode === 'edge' && source.edgeSelection.size >= 1 && source.edgeSelection.size <= 8) {
       this.mode = 'edge';
       this.seedEdgeIds = [...source.edgeSelection];
+      this.seedVertexIds = [];
+      this.seedFaceIds = [];
+    } else if (selectionMode === 'vertex' && source.selectionMode === 'vertex' && source.vertexSelection.size >= 1 && source.vertexSelection.size <= 8) {
+      this.mode = 'vertex';
+      this.seedVertexIds = [...source.vertexSelection].sort((a, b) => a - b);
+      this.seedEdgeIds = [];
       this.seedFaceIds = [];
     } else {
-      this.lastError = 'Switch to Face Select and select a supported face region, or Edge Select and select between one and eight edges.';
+      this.lastError = 'Select a supported face region, one to eight edges, or one to eight closed-fan vertices.';
       return false;
     }
 
@@ -140,7 +152,9 @@ export class BevelModal {
     this.active = true;
     this.status?.(this.mode === 'face-region'
       ? this.faceStatusText()
-      : `BEVEL${this.chainSummary()} · ${this.segments} segment(s) · profile ${this.profile.toFixed(2)}${this.profileSafetyNote()} · drag width · +/- segments · [ ] profile · Enter apply · Esc cancel`);
+      : this.mode === 'vertex'
+        ? `VERTEX BEVEL · ${this.seedVertexIds.length} corner(s) · drag amount · type a value · Enter apply · Esc cancel`
+        : `BEVEL${this.chainSummary()} · ${this.segments} segment(s) · profile ${this.profile.toFixed(2)}${this.profileSafetyNote()} · drag width · +/- segments · [ ] profile · Enter apply · Esc cancel`);
     this.onChange?.();
     return true;
   }
@@ -182,6 +196,12 @@ export class BevelModal {
   buildPreview(amount = this.amount, segments = this.segments, profile = this.profile, heightAmount = this.heightAmount,
     faceSettings = this.faceSettings, faceBevelMode = this.faceBevelMode) {
     const hem = new HalfEdgeMesh(this.basePositions, this.baseFaces);
+    if (this.mode === 'vertex') {
+      hem.setSelectionMode('vertex');
+      hem.vertexSelection = new Set(this.seedVertexIds);
+      const result = hem.bevelSelectedVertices({ amount });
+      return { hem, result };
+    }
     if (this.mode === 'face-region') {
       hem.setSelectionMode('face');
       hem.faceSelection = new Set(this.seedFaceIds);
@@ -414,6 +434,11 @@ export class BevelModal {
 
   setSegments(value) {
     if (!this.active || !Number.isFinite(value)) return false;
+    if (this.mode === 'vertex') {
+      this.lastError = 'Vertex Bevel creates a single flat corner chamfer; segment and profile controls do not apply.';
+      this.status?.(this.lastError);
+      return false;
+    }
     const next = Math.round(clamp(value, 1, 8));
     const faceSettings = this.faceBevelMode === 'individual' ? this.cloneFaceSettings() : this.faceSettings;
     if (this.faceBevelMode === 'individual') faceSettings.get(this.seedFaceIds[this.activeFaceIndex]).segments = next;
@@ -440,6 +465,11 @@ export class BevelModal {
 
   setProfile(value) {
     if (!this.active || !Number.isFinite(value)) return false;
+    if (this.mode === 'vertex') {
+      this.lastError = 'Vertex Bevel creates a single flat corner chamfer; profile shaping does not apply.';
+      this.status?.(this.lastError);
+      return false;
+    }
     const next = Math.round(clamp(value, 0, 1) * 100) / 100;
     const faceSettings = this.faceBevelMode === 'individual' ? this.cloneFaceSettings() : this.faceSettings;
     if (this.faceBevelMode === 'individual') faceSettings.get(this.seedFaceIds[this.activeFaceIndex]).profile = next;
@@ -515,7 +545,7 @@ export class BevelModal {
   async confirm() {
     if (!this.active) return false;
     const after = await this.document.serialize();
-    const label = this.mode === 'face-region' ? 'Face Bevel' : 'Bevel';
+    const label = this.mode === 'face-region' ? 'Face Bevel' : this.mode === 'vertex' ? 'Vertex Bevel' : 'Bevel';
     await this.undoManager?.record(label, this.before, after);
     const result = this.lastResult ? {
       ...this.lastResult,
@@ -524,7 +554,7 @@ export class BevelModal {
       segments: this.segments,
       profile: this.profile
     } : null;
-    const completionSummary = this.chainSummary();
+    const completionSummary = this.mode === 'vertex' ? ` · ${result?.bevelCount || this.seedVertexIds.length} corner(s)` : this.chainSummary();
     this.clear();
     this.status?.(`${label} applied${completionSummary}`);
     this.onChange?.();
@@ -534,7 +564,7 @@ export class BevelModal {
   async cancel() {
     if (!this.active) return false;
     await this.document.restore(this.before);
-    const label = this.mode === 'face-region' ? 'Face Bevel' : 'Bevel';
+    const label = this.mode === 'face-region' ? 'Face Bevel' : this.mode === 'vertex' ? 'Vertex Bevel' : 'Bevel';
     this.clear();
     this.status?.(`${label} cancelled`);
     this.onChange?.();
@@ -564,6 +594,7 @@ export class BevelModal {
     this.baseFaces = [];
     this.baseSafeWarpedQuadSignatures = new Set();
     this.seedEdgeIds = [];
+    this.seedVertexIds = [];
     this.seedFaceIds = [];
     this.startPointer = null;
   }

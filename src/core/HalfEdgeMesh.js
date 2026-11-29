@@ -1830,6 +1830,244 @@ export class HalfEdgeMesh {
   }
 
 
+  /**
+   * Replaces one or more selected closed manifold vertices with small
+   * chamfer caps. Every source face around a selected vertex must be a simple,
+   * planar, convex polygon; the complete cap boundary must project to a simple
+   * convex loop. Higher-valence caps are center-triangulated so each new face
+   * remains planar even when the local fan is slightly warped in 3D.
+   *
+   * The operation is deliberately one segment: this is a corner truncation,
+   * not the rounded multi-segment edge/face Bevel profile. All selected
+   * neighborhoods are preflighted against the immutable source and committed
+   * together only after one final topology validation.
+   */
+  bevelSelectedVertices({ amount = 0.25 } = {}) {
+    const fail = reason => ({ changed: false, reason });
+    if (this.selectionMode !== 'vertex' || this.vertexSelection.size < 1 || this.vertexSelection.size > 8) {
+      return fail('Vertex Bevel requires one to eight selected vertices in Vertex Select mode.');
+    }
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 0.95) {
+      return fail('Vertex Bevel amount must be greater than 0 and no more than 0.95.');
+    }
+    const sourceReport = this.validateTopology({ allowSafeWarpedQuads: true });
+    if (!sourceReport.valid) {
+      return fail('The mesh has existing topology warnings. Validate and repair safe issues before Vertex Bevel.');
+    }
+
+    const isPlanarConvex = (face, positions = this.positions) => {
+      const projection = projectedPolygon(positions, face);
+      if (!projection || projection.deviation > projection.scale * 1e-5 ||
+          polygonSelfIntersects(projection.points, projection.scale * projection.scale * 1e-10)) return false;
+      const area = signedArea2D(projection.points), winding = Math.sign(area);
+      if (!winding || Math.abs(area) <= projection.scale * projection.scale * 1e-10) return false;
+      const epsilon = projection.scale * projection.scale * 1e-9;
+      return projection.points.every((point, index) =>
+        cross2(projection.points[(index - 1 + projection.points.length) % projection.points.length],
+          point, projection.points[(index + 1) % projection.points.length]) * winding > epsilon);
+    };
+
+    const plans = [];
+    const occupiedFaces = new Set();
+    const occupiedEdges = new Set();
+    const occupiedVertices = new Set();
+    for (const vertexId of this.vertexSelection) {
+      const vertex = this.vertices[vertexId];
+      if (!vertex) return fail('A selected vertex could not be resolved.');
+      const incidentEdges = this.edges.filter(edge => edge.vertices.includes(vertexId));
+      const incidentFaces = this.faces.reduce((ids, face, faceId) => {
+        if (face.includes(vertexId)) ids.push(faceId);
+        return ids;
+      }, []);
+      const fan = this.orderedVertexFan(vertexId);
+      if (incidentEdges.length < 3 || incidentEdges.length > 8 ||
+          incidentFaces.length !== incidentEdges.length || !fan || fan.length !== incidentEdges.length ||
+          new Set(fan.map(item => item.edge?.id)).size !== incidentEdges.length ||
+          new Set(fan.map(item => item.face?.id)).size !== incidentFaces.length ||
+          incidentEdges.some(edge => edge.halfEdges.length !== 2 || !edge.halfEdges.every(item => item.twin)) ||
+          fan.some(item => item.origin !== vertexId || !item.face || !incidentEdges.includes(item.edge))) {
+        return fail('Vertex Bevel requires a closed manifold fan with valence three through eight. Boundary, non-manifold and higher-valence corners are unsupported.');
+      }
+      if (incidentFaces.some(faceId => !isPlanarConvex(this.faces[faceId]))) {
+        return fail('Every face around a Vertex Bevel corner must be simple, planar and convex.');
+      }
+      if (incidentFaces.some(faceId => occupiedFaces.has(faceId)) ||
+          incidentEdges.some(edge => occupiedEdges.has(edge.id)) ||
+          incidentEdges.some(edge => edge.vertices.some(id => occupiedVertices.has(id)))) {
+        return fail('Selected Vertex Bevel neighborhoods overlap or share a face/edge. Select separate corners.');
+      }
+      const center = this.positions[vertexId];
+      const edgePlans = [];
+      for (const edge of incidentEdges) {
+        const otherId = edge.vertices.find(id => id !== vertexId);
+        const other = this.positions[otherId];
+        if (!other || !center) return fail('A Vertex Bevel edge endpoint could not be resolved.');
+        const length = Math.hypot(other[0] - center[0], other[1] - center[1], other[2] - center[2]);
+        if (!Number.isFinite(length) || length <= 1e-10) return fail('A Vertex Bevel corner contains a zero-length edge.');
+        edgePlans.push({ edgeId: edge.id, otherId, length });
+      }
+      const shortestEdge = Math.min(...edgePlans.map(item => item.length));
+      const width = shortestEdge * amount;
+      if (!Number.isFinite(width) || width <= 1e-9) return fail('The selected corner is too small for a stable Vertex Bevel.');
+      const faceCorners = new Map();
+      for (const faceId of incidentFaces) {
+        const face = this.faces[faceId];
+        const index = face.indexOf(vertexId);
+        if (index < 0 || face.lastIndexOf(vertexId) !== index) return fail('A selected vertex occurs more than once in one source face.');
+        const previousId = face[(index - 1 + face.length) % face.length];
+        const nextId = face[(index + 1) % face.length];
+        const previousEdge = incidentEdges.find(edge => edge.vertices.includes(previousId));
+        const nextEdge = incidentEdges.find(edge => edge.vertices.includes(nextId));
+        if (!previousEdge || !nextEdge || previousEdge.id === nextEdge.id) {
+          return fail('A Vertex Bevel face corner has ambiguous incident edges.');
+        }
+        faceCorners.set(faceId, { index, previousEdgeId: previousEdge.id, nextEdgeId: nextEdge.id });
+      }
+      incidentFaces.forEach(id => occupiedFaces.add(id));
+      incidentEdges.forEach(edge => occupiedEdges.add(edge.id));
+      incidentEdges.forEach(edge => edge.vertices.forEach(id => occupiedVertices.add(id)));
+      plans.push({ vertexId, fan, incidentEdges, incidentFaces, edgePlans, faceCorners, width });
+    }
+
+    const nextPositions = this.positions.map(point => [...point]);
+    const nextFaces = this.faces.map(face => [...face]);
+    const replacements = new Map();
+    const capBoundaryVertexIds = [];
+    const capFaceIds = [];
+    let insertedVertices = 0;
+    let createdFaces = 0;
+    const widths = [];
+
+    for (const plan of plans) {
+      const cutPointByEdge = new Map();
+      for (const info of plan.edgePlans) {
+        const source = this.positions[plan.vertexId];
+        const target = this.positions[info.otherId];
+        const t = plan.width / info.length;
+        if (!Number.isFinite(t) || t <= 0 || t >= 1) {
+          return fail('Vertex Bevel would reach or cross a neighboring vertex. Reduce the amount.');
+        }
+        const point = source.map((value, axis) => value + (target[axis] - value) * t);
+        if (!point.every(Number.isFinite)) return fail('Vertex Bevel produced a non-finite cut point.');
+        const id = nextPositions.push(point) - 1;
+        cutPointByEdge.set(info.edgeId, id);
+        capBoundaryVertexIds.push(id);
+        insertedVertices++;
+      }
+
+      for (const faceId of plan.incidentFaces) {
+        const face = nextFaces[faceId];
+        const corner = plan.faceCorners.get(faceId);
+        const previousCut = cutPointByEdge.get(corner.previousEdgeId);
+        const nextCut = cutPointByEdge.get(corner.nextEdgeId);
+        if (!Number.isInteger(previousCut) || !Number.isInteger(nextCut)) {
+          return fail('Vertex Bevel could not resolve both sides of an affected face corner.');
+        }
+        const updated = [...face.slice(0, corner.index), previousCut, nextCut, ...face.slice(corner.index + 1)];
+        if (new Set(updated).size !== updated.length) return fail('Vertex Bevel would collapse an affected source face.');
+        replacements.set(faceId, updated);
+        nextFaces[faceId] = updated;
+      }
+
+      // The ordered half-edge fan supplies a closed loop of cut points. Find
+      // the one orientation that opposes all clipped source-face boundaries.
+      const boundary = plan.fan.map(item => cutPointByEdge.get(item.edge.id));
+      if (boundary.some(id => !Number.isInteger(id)) || new Set(boundary).size !== boundary.length) {
+        return fail('Vertex Bevel could not recover a unique ordered cap boundary.');
+      }
+      const provisional = new HalfEdgeMesh(nextPositions, nextFaces);
+      const orientationOptions = [boundary, [...boundary].reverse()];
+      const validOrientations = orientationOptions.filter(loop => loop.every((start, index) => {
+        const end = loop[(index + 1) % loop.length];
+        const edge = provisional.edges.find(item => keyFor(...item.vertices) === keyFor(start, end));
+        if (!edge || edge.halfEdges.length !== 1) return false;
+        const existing = edge.halfEdges[0];
+        return existing.origin === end && existing.next?.origin === start;
+      }));
+      if (validOrientations.length !== 1) {
+        return fail('Vertex Bevel cap boundary is incomplete or has ambiguous winding.');
+      }
+      const orientedBoundary = validOrientations[0];
+      const projection = projectedPolygon(nextPositions, orientedBoundary);
+      if (!projection) return fail('Vertex Bevel cap has no stable projection.');
+      const polygonEpsilon = projection.scale * projection.scale * 1e-9;
+      if (polygonSelfIntersects(projection.points, polygonEpsilon)) {
+        return fail('Vertex Bevel cap boundary self-intersects. Reduce the amount or choose a simpler corner.');
+      }
+      const area = signedArea2D(projection.points);
+      const winding = Math.sign(area);
+      if (!winding || Math.abs(area) <= polygonEpsilon || projection.points.some((point, index) =>
+        cross2(projection.points[(index - 1 + projection.points.length) % projection.points.length], point,
+          projection.points[(index + 1) % projection.points.length]) * winding < -polygonEpsilon)) {
+        return fail('Vertex Bevel cap must be a simple convex loop. Reduce the amount or select a regular corner.');
+      }
+      if (orientedBoundary.length === 3) {
+        capFaceIds.push(nextFaces.length);
+        nextFaces.push(orientedBoundary);
+        createdFaces++;
+      } else {
+        const center = [0, 1, 2].map(axis =>
+          orientedBoundary.reduce((sum, id) => sum + nextPositions[id][axis], 0) / orientedBoundary.length);
+        if (!center.every(Number.isFinite)) return fail('Vertex Bevel cap center is not finite.');
+        const centerId = nextPositions.push(center) - 1;
+        insertedVertices++;
+        for (let index = 0; index < orientedBoundary.length; index++) {
+          const a = orientedBoundary[index], b = orientedBoundary[(index + 1) % orientedBoundary.length];
+          const pa = nextPositions[a], pb = nextPositions[b];
+          const u = pa.map((value, axis) => value - center[axis]);
+          const v = pb.map((value, axis) => value - center[axis]);
+          const normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+          if (Math.hypot(...normal) <= projection.scale * projection.scale * 1e-10) {
+            return fail('Vertex Bevel cap would contain a degenerate triangle.');
+          }
+          capFaceIds.push(nextFaces.length);
+          nextFaces.push([centerId, a, b]);
+          createdFaces++;
+        }
+      }
+      widths.push(plan.width);
+    }
+
+    const candidate = new HalfEdgeMesh(nextPositions, nextFaces);
+    const compactMap = candidate.compact();
+    const report = candidate.validateTopology({ allowedSafeWarpedQuadSignatures: this.getSafeWarpedQuadSignatures() });
+    if (!report.valid) {
+      return fail(`Vertex Bevel candidate failed topology validation (${report.issueCount} issue(s)); the source mesh was not changed.`);
+    }
+    if (!candidate.faces.every((face, faceId) =>
+      !replacements.has(faceId) || isPlanarConvex(face, candidate.positions))) {
+      return fail('Vertex Bevel would make an affected source face non-planar or non-convex.');
+    }
+    const mappedCapFaceIds = capFaceIds;
+    if (!mappedCapFaceIds.every(faceId => candidate.faces[faceId] && isPlanarConvex(candidate.faces[faceId], candidate.positions))) {
+      return fail('Vertex Bevel produced an invalid cap triangle.');
+    }
+    const mappedBoundary = capBoundaryVertexIds.map(id => compactMap.get(id));
+    if (mappedBoundary.some(id => !Number.isInteger(id))) return fail('Vertex Bevel cap selection could not be restored.');
+
+    this.positions = candidate.positions.map(point => [...point]);
+    this.faces = candidate.faces.map(face => [...face]);
+    this.selectionMode = 'vertex';
+    this.clearSelection();
+    this.rebuild();
+    this.vertexSelection = new Set(mappedBoundary);
+    return {
+      changed: true,
+      operation: 'vertex-bevel',
+      bevelCount: plans.length,
+      selectedVertices: plans.length,
+      capBoundaryVertices: mappedBoundary.length,
+      maxFanValence: Math.max(...plans.map(plan => plan.fan.length)),
+      width: widths.reduce((sum, value) => sum + value, 0) / widths.length,
+      widths,
+      insertedVertices,
+      createdFaces,
+      selectedCapVertices: this.vertexSelection.size,
+      topology: report
+    };
+  }
+
+
   collectEdgeLoop(seedEdgeIds) {
     const edgeByKey = new Map(this.edges.map(edge => [keyFor(...edge.vertices), edge.id]));
     const visited = new Set(seedEdgeIds), queue = [...seedEdgeIds];
