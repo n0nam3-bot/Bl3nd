@@ -352,7 +352,8 @@ Status meanings: **Working** = implemented end-to-end in the current foundation;
 ### 2026-11-29 — `bl3nd-v0.1.118-mobile-sculpt-brush-switches-delta.zip` — v0.1.118
 
 - Added direct **Draw** and **Smooth** brush buttons to the mobile bottom actionbar. They use the existing `data-sculpt-brush` event and state synchronization, so selecting either button updates the active brush indicator in both the actionbar and Sculpt panel without creating an undo entry or duplicating brush logic.
-- The mobile actionbar now condenses while Sculpt Mode is active to four relevant controls: Sculpt mode, Draw, Smooth and List. Turning Sculpt off restores the normal actionbar. The brush buttons are shown only on mobile and only while Sculpt is active.
+- Kept the default mobile bar compact: Draw and Smooth stay hidden until Sculpt is activated, then appear as quick switches alongside Sculpt and List. They disappear again on exit.
+- The normal mobile actionbar keeps only the Sculpt entry; Draw and Smooth are hidden to save space. Activating Sculpt reveals the quick brush switches beside Sculpt and List, and turning Sculpt off hides them again and restores the normal actionbar.
 - Updated the v0.1.118 release marker and regression coverage for the new controls. README and this handoff now describe the quick-switch workflow. No API, AI service, external endpoint, package dependency, secret, backend, workflow or external configuration changes.
 - The owner reports Draw/Smooth partially work on Android; this release improves access only and does not claim full Sculpt acceptance. Draw/Smooth preview, commit, cancellation, Undo/Redo, occlusion and navigation acceptance remain pending; desktop Chrome/Edge remains deferred.
 

@@ -139,6 +139,7 @@ test('v0.1.118 exposes quick Draw/Smooth controls and a compact mobile Sculpt ac
   assert.match(entrySource, /id="mobile-sculpt-brush-draw"[^>]*data-sculpt-brush="draw"/);
   assert.match(entrySource, /id="mobile-sculpt-brush-smooth"[^>]*data-sculpt-brush="smooth"/);
   assert.match(styleSource, /\.mobile-actionbar\.sculpt-mode-active/);
+  assert.match(styleSource, /\.mobile-actionbar:not\(\.sculpt-mode-active\) \[data-sculpt-brush\]\{display:none!important\}/);
   assert.match(styleSource, /mobile-sculpt-brush-draw\.active/);
   assert.match(styleSource, /mobile-sculpt-brush-smooth\.active/);
   assert.match(mainSource, /classList\.toggle\('sculpt-mode-active', enabled\)/);
