@@ -974,6 +974,17 @@ Repeat F2, the object-row pencil, renaming a non-active and hidden object, dupli
 ### Desktop — Chrome / Edge (deferred)
 Repeat visible/hidden, All/Invert/None, active-object, Multi count, G/R/S, Command Search, mode-scope and reload checks. Desktop acceptance remains deferred until a desktop browser is available.
 
+## v0.1.112 — Scene Explorer lock icon refinement
+
+### Android — Chrome / Samsung Internet (pending)
+1. In Object Mode, open List and inspect any unlocked object: its lock control must be a hollow outline, not an emoji or filled glyph.
+2. Tap the lock. Confirm the icon changes to a solid filled lock; tap again and confirm it returns to the hollow outline.
+3. Confirm Rename, Lock and Visibility controls sit closer together while each retains a reliable tap target.
+4. Repeat with a hidden object and confirm the icon state and rename/visibility behavior remain clear. Locking behavior, selection filtering, Undo/Redo and persistence must remain unchanged.
+
+### Desktop — Chrome / Edge (deferred)
+Repeat the outline/filled state toggle and spacing check with mouse input. Confirm lock/unlock still works with keyboard focus and accessible labels.
+
 ## v0.1.111 — Per-object selection lock
 
 ### Android — Chrome / Samsung Internet (pending)

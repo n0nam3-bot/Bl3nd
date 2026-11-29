@@ -54,7 +54,7 @@ The Scene and Mods tabs each have one **Help & controls** disclosure. Open it to
 - In Object Mode, use the List panel's **All**, **Invert** and **None** controls to select every visible object, reverse the current visible selection or clear it. Hidden objects are excluded. The same actions are available through Command Search; the controls hide while editing a mesh.
 
 ### Object selection lock
-- Tap the lock icon on any Scene Explorer row in Object Mode to prevent that object from being selected in the viewport or included in bulk selection. A locked object stays visible and listed; its name and visibility controls remain available. Unlock it from the same row or use Command Search → **Unlock All Objects**. Unlocking never selects it automatically. Lock changes support Undo/Redo and local recovery.
+- Tap the lock icon on any Scene Explorer row in Object Mode to prevent that object from being selected in the viewport or included in bulk selection. An unlocked object uses a hollow outline lock; a locked object uses a solid filled lock. A locked object stays visible and listed; its name and visibility controls remain available. Unlock it from the same row or use Command Search → **Unlock All Objects**. Unlocking never selects it automatically. Lock changes support Undo/Redo and local recovery.
 
 ### Object Mode multi-selection
 

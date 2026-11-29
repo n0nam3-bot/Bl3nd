@@ -249,7 +249,9 @@ export class SceneExplorer {
     lock.className = `scene-explorer-lock${row.locked ? ' is-locked' : ''}`;
     lock.dataset.explorerAction = 'toggle-selection-lock';
     lock.dataset.objectIndex = String(row.objectIndex);
-    lock.textContent = row.locked ? '🔒' : '🔓';
+    lock.innerHTML = row.locked
+      ? '<svg class="scene-explorer-lock-icon" viewBox="0 0 18 18" aria-hidden="true" focusable="false"><path d="M5.25 7.7V5.45a3.75 3.75 0 0 1 7.5 0V7.7h-1.7V5.45a2.05 2.05 0 0 0-4.1 0V7.7Z" fill="currentColor"/><rect x="3.25" y="7.1" width="11.5" height="9.6" rx="1.9" fill="currentColor"/><circle cx="9" cy="11.25" r="1.05" fill="#1b2027"/><path d="M9 12.2v1.9" stroke="#1b2027" stroke-width="1.3" stroke-linecap="round"/></svg>'
+      : '<svg class="scene-explorer-lock-icon" viewBox="0 0 18 18" aria-hidden="true" focusable="false"><rect x="3.35" y="7.4" width="11.3" height="9" rx="1.9" fill="none" stroke="currentColor" stroke-width="1.55"/><path d="M5.4 7.6V5.35a3.2 3.2 0 0 1 6.4 0v.95" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/></svg>';
     lock.title = `${row.locked ? 'Unlock selection' : 'Lock selection'} for ${row.name}`;
     lock.setAttribute('aria-label', lock.title);
     lock.setAttribute('aria-pressed', String(row.locked));

@@ -97,8 +97,23 @@ test('Scene Explorer lock button is accessible and locked rows cannot be selecte
   const lock = row.children.find(child=>child.dataset.explorerAction==='toggle-selection-lock');
   assert.equal(select.disabled,true);
   assert.match(select.attributes['aria-label'],/selection locked/);
-  assert.equal(lock.textContent,'🔒');
+  assert.match(lock.innerHTML, /<svg class="scene-explorer-lock-icon"/);
+  assert.match(lock.innerHTML, /fill="currentColor"/);
+  assert.match(lock.innerHTML, /<rect[^>]+fill="currentColor"/);
   assert.equal(lock.attributes['aria-pressed'],'true');
+});
+
+test('Scene Explorer draws the unlocked lock as an outline only', () => {
+  const { explorer } = makeExplorer();
+  const row = withFakeDocument(() => explorer.makeObjectRow({
+    kind:'object', objectIndex:0, name:'Cube', visible:true, locked:false,
+    active:true, selected:true, expanded:false, vertexCount:8, edgeCount:12, faceCount:6
+  }));
+  const lock = row.children.find(child=>child.dataset.explorerAction==='toggle-selection-lock');
+  assert.match(lock.innerHTML, /fill="none"/);
+  assert.match(lock.innerHTML, /stroke="currentColor"/);
+  assert.doesNotMatch(lock.innerHTML, /fill="currentColor"/);
+  assert.equal(lock.attributes['aria-pressed'],'false');
 });
 
 test('Scene Explorer hides row lock controls outside Object Mode', () => {
