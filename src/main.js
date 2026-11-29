@@ -508,6 +508,23 @@ function assertStableModelForModifiers() {
   }
 }
 
+async function beginTransformModal(type, pointer, { beforeSnapshot = null, checkpoint = true } = {}) {
+  transformSnapSettingsOpen = false;
+  if (loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+    notify('Apply or cancel the current modeling operation before starting a transform.');
+    return false;
+  }
+  if (checkpoint) await checkpointCommittedSceneBeforeModal();
+  const started = await modalTransform.begin(type, pointer || ui.pointerOrigin(), { beforeSnapshot });
+  viewport.modalOperationActive = Boolean(started);
+  document.body.classList.toggle('transform-modal-active', Boolean(started));
+  if (!started) notify('Select an object or mesh elements before transforming.');
+  else minimizeMobilePropertiesPanel();
+  viewport.controls.enabled = !started;
+  ui.refreshModal();
+  return started;
+}
+
 function registerCommands() {
   commandBus.register('transform.tool.select', ({ tool }) => {
     if (!setActiveTransformTool(tool)) return false;
@@ -518,6 +535,37 @@ function registerCommands() {
     return true;
   }, { recordUndo: false });
   commandBus.register('object.add_primitive', ({ primitive = 'cube' }) => { const mesh = sceneDocument.addPrimitive(primitive); refresh(); viewport.frame(mesh); return mesh; });
+  commandBus.register('object.duplicate', async ({ pointer = null } = {}) => {
+    if (sceneDocument.mode !== 'object') return false;
+    if (modifierStack.busy) {
+      notify('Cancel or finish modifier evaluation before duplicating objects.', 'error');
+      return false;
+    }
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active modeling operation before duplicating objects.', 'error');
+      return false;
+    }
+    await checkpointCommittedSceneBeforeModal();
+    const beforeSnapshot = await sceneDocument.serialize();
+    const duplicates = sceneDocument.duplicateSelectedObjects();
+    if (!duplicates.length) {
+      notify('Select at least one visible object to duplicate.', 'error');
+      return false;
+    }
+    setActiveTransformTool('move');
+    const started = await beginTransformModal('move', pointer || viewport.getPointerOrigin?.() || ui.pointerCenter(), {
+      beforeSnapshot, checkpoint: false
+    });
+    if (!started) {
+      await sceneDocument.restore(beforeSnapshot);
+      refresh();
+      return false;
+    }
+    ui?.closePie();
+    refresh();
+    status(`Duplicating ${duplicates.length} object${duplicates.length === 1 ? '' : 's'} · drag to place · X/Y/Z constrain · Enter apply · Esc cancel`);
+    return true;
+  }, { recordUndo: false });
   commandBus.register('object.delete', () => { const ok = sceneDocument.deleteActiveObject(); refresh(); return ok; });
   commandBus.register('object.select', ({ mesh = null, additive = false, toggle = false }) => {
     sceneDocument.setActive(mesh, { additive, toggle });
@@ -985,17 +1033,8 @@ function registerCommands() {
     refresh(); ui.refreshModal();
     return result;
   }, { recordUndo: false });
-  commandBus.register('transform.modal_start', async ({ type, pointer }) => {
-    transformSnapSettingsOpen = false;
-    if (loopCutModal.active || bevelModal.active || faceOperationModal.active) { notify('Apply or cancel the current mesh operation before starting a transform.'); return false; }
-    await checkpointCommittedSceneBeforeModal();
-    const started = await modalTransform.begin(type, pointer || ui.pointerOrigin());
-    viewport.modalOperationActive = Boolean(started);
-    document.body.classList.toggle('transform-modal-active', Boolean(started));
-    if (!started) notify('Select an object or mesh elements before transforming.');
-    else minimizeMobilePropertiesPanel();
-    viewport.controls.enabled = !started; ui.refreshModal(); return started;
-  }, { recordUndo: false });
+  commandBus.register('transform.modal_start', async ({ type, pointer }) =>
+    beginTransformModal(type, pointer), { recordUndo: false });
   commandBus.register('transform.modal_confirm', async () => {
     const result = await modalTransform.commit();
     viewport.modalOperationActive = false;

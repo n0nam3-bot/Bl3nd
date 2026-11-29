@@ -179,3 +179,30 @@ test('Q restores the Select tool and Click Select without starting a transform',
   ]);
   controller.dispose();
 });
+
+
+test('Shift+D duplicates selected objects only in Object Mode and anchors the Move preview', async () => {
+  const { controller, calls, viewport } = makeController('object');
+  const event = keyEvent({ key: 'D', code: 'KeyD', shiftKey: true });
+  await controller.onKeyDown(event);
+  assert.equal(event.prevented, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, 'object.duplicate');
+  assert.deepEqual(calls[0].payload.pointer, { x: 12, y: 34 });
+  controller.dispose();
+});
+
+test('Shift+D is not intercepted in Edit Mode or when browser modifiers are held', async () => {
+  for (const options of [
+    { mode: 'edit', event: { key: 'd', shiftKey: true } },
+    { mode: 'object', event: { key: 'd', shiftKey: true, ctrlKey: true } },
+    { mode: 'object', event: { key: 'd', shiftKey: true, altKey: true } }
+  ]) {
+    const { controller, calls } = makeController(options.mode);
+    const event = keyEvent({ ...options.event, code: 'KeyD' });
+    await controller.onKeyDown(event);
+    assert.equal(event.prevented, false);
+    assert.equal(calls.length, 0);
+    controller.dispose();
+  }
+});

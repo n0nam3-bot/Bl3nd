@@ -55,11 +55,11 @@ export class ModalTransform {
     this.proportionalSettings = normalizeProportionalSettings(proportionalSettings);
   }
 
-  async begin(type, pointer = null) {
+  async begin(type, pointer = null, { beforeSnapshot = null } = {}) {
     if (!['move', 'rotate', 'scale'].includes(type) || !this.document.activeObject) return false;
     if (this.active) await this.cancel();
 
-    this.before = await this.document.serialize();
+    this.before = beforeSnapshot || await this.document.serialize();
     this.type = type;
     this.axis = null;
     this.planeNormal = null;

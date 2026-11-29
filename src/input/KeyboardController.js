@@ -109,6 +109,11 @@ export class KeyboardController {
     }
     if (key==='escape' && this.viewport.selectionTool && this.viewport.selectionTool !== 'tap') { event.preventDefault(); await this.dispatch('selection.tool.set',{tool:'tap'}); return; }
     if (event.key==='Tab') { event.preventDefault(); await this.dispatch('mode.toggle_edit'); return; }
+    if (doc.mode === 'object' && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && key==='d') {
+      event.preventDefault();
+      await this.dispatch('object.duplicate', { pointer: this.viewport.getPointerOrigin?.() || this.ui.pointerCenter?.() || { x: 0, y: 0 } });
+      return;
+    }
     if (event.shiftKey && key==='a') { event.preventDefault(); this.ui.togglePie('add',{gestureKey:'a'}); return; }
     if (doc.mode==='edit' && key==='o' && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); await this.dispatch('transform.proportional_toggle'); return; }
     if (doc.mode==='edit' && key==='a' && !event.ctrlKey && !event.metaKey) { event.preventDefault(); await this.dispatch(event.altKey?'mesh.clear_selection':'mesh.select_all'); return; }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { HalfEdgeMesh } from './HalfEdgeMesh.js';
 import { resolveObjectSelection, resolveRestoredObjectSelection } from './ObjectSelection.js';
+import { getDuplicableObjects, makeDuplicateObjectName } from './ObjectDuplicate.js';
 
 const DEFAULT_MATERIAL = () => new THREE.MeshStandardMaterial({ color: 0xc8cbd0, roughness: 0.64, metalness: 0.08, flatShading: true, side: THREE.DoubleSide });
 
@@ -93,6 +94,53 @@ export class SceneDocument {
 
   getSelectedObjects() {
     return this.objects.filter(item => this.selectedObjects.has(item));
+  }
+
+  duplicateSelectedObjects() {
+    if (this.mode !== 'object') return [];
+    const sources = getDuplicableObjects({ objects: this.objects, selectedObjects: this.selectedObjects });
+    if (!sources.length) return [];
+
+    const names = new Set(this.objects.map(object => object.name));
+    const duplicates = sources.map(source => {
+      const sourceHem = source.userData.hem;
+      const hem = new HalfEdgeMesh(sourceHem.positions, sourceHem.faces);
+      hem.setSelectionMode(this.selectionMode);
+      const sourceEvaluated = source.userData.evaluatedGeometry;
+      const geometry = sourceEvaluated?.clone?.() || this.geometryFromHem(hem);
+      const sourceMaterial = source.material;
+      const material = Array.isArray(sourceMaterial)
+        ? sourceMaterial.map(item => item?.clone?.() || item)
+        : sourceMaterial?.clone?.() || DEFAULT_MATERIAL();
+      for (const item of Array.isArray(material) ? material : [material]) {
+        if (item) { item.side = THREE.DoubleSide; item.needsUpdate = true; }
+      }
+      const duplicate = new THREE.Mesh(geometry, material);
+      duplicate.name = makeDuplicateObjectName(source.name, names);
+      names.add(duplicate.name);
+      duplicate.position.copy(source.position);
+      duplicate.quaternion.copy(source.quaternion);
+      duplicate.scale.copy(source.scale);
+      duplicate.visible = true;
+      duplicate.castShadow = source.castShadow;
+      duplicate.receiveShadow = source.receiveShadow;
+      duplicate.frustumCulled = source.frustumCulled;
+      duplicate.renderOrder = source.renderOrder;
+      const modifiers = source.userData.modifiers || [];
+      duplicate.userData.hem = hem;
+      duplicate.userData.modifiers = JSON.parse(JSON.stringify(modifiers));
+      duplicate.userData.baseMaterialColor = source.userData.baseMaterialColor ?? material?.color?.getHex?.() ?? 0xc8cbd0;
+      if (sourceEvaluated) duplicate.userData.evaluatedGeometry = geometry;
+      this.content.add(duplicate);
+      this.objects.push(duplicate);
+      return duplicate;
+    });
+
+    this.mode = 'object';
+    this.selectedObjects = new Set(duplicates);
+    this.activeObject = duplicates.at(-1) || null;
+    this.syncObjectSelectionAppearance();
+    return duplicates;
   }
 
   deleteActiveObject() {

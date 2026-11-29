@@ -924,3 +924,16 @@ Repeat the same object, vertex, edge and face selection and typed-search checks.
 4. Select multiple objects, then hide a selected non-active object. Confirm the active object and remaining selection stay unchanged. Hide the active object while in Edit Mode; confirm Bl3nd returns to Object Mode and activates another still-visible selected object, or clears the active selection if none remain.
 5. Use Undo and Redo after a hide, an individual show and Show Hidden. Confirm visibility, active object and selection restore consistently. Reload the page and confirm visibility survives local scene recovery.
 6. Search Command Search for **Show Hidden Objects** and confirm it restores all hidden objects. In Edit Mode, confirm the command is not offered as an Object Mode action. Repeat the touch visibility control at narrow phone width and verify the row remains easy to tap.
+
+
+## Object Mode duplicate and move
+
+1. In Object Mode, create two different meshes and select both (desktop Shift-click; on mobile use Multi). Trigger **Duplicate Selected Objects** from Command Search, or press `Shift+D` on desktop. Confirm both copies become the selected group and the Move modal starts immediately.
+2. Drag the copies away from the originals. Test free movement, `X`/`Y`/`Z` constraints and numeric distance input. Confirm the existing modal readout and gizmo remain available. Press `Enter`; exactly one Undo must remove both copies and restore the original selection, while Redo restores the moved copies.
+3. Repeat and press `Esc`. Confirm all duplicate objects disappear and the original scene, selection and transforms are restored with no new Undo step.
+4. Duplicate one mesh that has Mirror/Subdivision/Solidify modifiers. Confirm the duplicate shows the same evaluated shape. Edit the duplicate in Edit Mode after applying the Move; verify the original mesh topology remains independent. Confirm modifier cards/settings are independently editable.
+5. Duplicate an already duplicated object and confirm names remain unique and readable. Confirm hidden objects are not included, and Shift+D is not intercepted while in Edit Mode or when Ctrl/Alt/Meta browser modifiers are held.
+6. Repeat the mobile route using Command Search. Confirm the Move preview controls remain reachable after the properties drawer minimizes, and Undo/Redo and local reload recovery retain the final committed scene.
+
+### Desktop — Chrome / Edge (deferred)
+Repeat the `Shift+D` path with one and multiple selected objects. Verify pointer drag, axis constraints, numeric input, Escape, one-step Undo/Redo and independent mesh/modifier data. Desktop acceptance remains deferred until a desktop browser is available.

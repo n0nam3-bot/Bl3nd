@@ -92,3 +92,9 @@ test('Show Hidden Objects is discoverable in either editing mode', () => {
   assert.ok(searchCommandItems('show hidden objects', 'object').some(item => item.id === 'reveal-hidden-objects'));
   assert.ok(searchCommandItems('show hidden objects', 'edit').some(item => item.id === 'reveal-hidden-objects'));
 });
+
+
+test('Duplicate Selected Objects is available only in Object Mode', () => {
+  assert.ok(searchCommandItems('duplicate selected objects', 'object').some(item => item.id === 'duplicate-object'));
+  assert.equal(searchCommandItems('duplicate selected objects', 'edit').some(item => item.id === 'duplicate-object'), false);
+});
