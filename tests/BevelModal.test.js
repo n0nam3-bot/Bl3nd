@@ -648,3 +648,58 @@ test('Bevel modal cancel restores the source after changing segments and profile
   assert.deepEqual(await session.document.serialize(), before);
   assert.equal(session.commits.length, 0);
 });
+
+function makeChainMiterPairSingleSession() {
+  const session = makeSession();
+  const source = session.mesh.userData.hem;
+  const positions = [], faces = [];
+  for (let component = 0; component < 3; component++) {
+    const offset = positions.length;
+    positions.push(...source.positions.map(([x, y, z]) => [x + component * 6, y, z]));
+    faces.push(...source.faces.map(face => face.map(id => id + offset)));
+  }
+  const hem = new HalfEdgeMesh(positions, faces);
+  hem.setSelectionMode('edge');
+  const edgeByKey = new Map(hem.edges.map(edge => [keyFor(...edge.vertices), edge.id]));
+  for (const pair of [[4,5],[5,6],[6,7],[12,13],[13,14],[16,17]]) {
+    const edgeId = edgeByKey.get(keyFor(...pair));
+    assert.notEqual(edgeId, undefined);
+    hem.selectEdge(edgeId, true);
+  }
+  session.mesh.userData.hem = hem;
+  return session;
+}
+
+test('Bevel modal previews and commits a chain, miter pair and single edge as one transaction', async () => {
+  const session = makeChainMiterPairSingleSession();
+  const messages = [];
+  const modal = new BevelModal({ ...session, status: message => messages.push(message) });
+  assert.equal(await modal.begin(), true, modal.lastError);
+  assert.equal(modal.lastResult.chainCount, 1);
+  assert.equal(modal.lastResult.miterPairCount, 1);
+  assert.equal(modal.lastResult.singleEdgeCount, 1);
+  assert.equal(modal.chainSummary(), ' · 1 chain + 1 miter pair + 1 single edge');
+  assert.match(messages.at(-1), /1 chain \+ 1 miter pair \+ 1 single edge/);
+  assert.equal(modal.setSegments(3), true, modal.lastError);
+  assert.equal(modal.setProfile(0.8), true, modal.lastError);
+  const result = await modal.confirm();
+  assert.equal(result.changed, true);
+  assert.equal(result.chainCount, 1);
+  assert.equal(result.miterPairCount, 1);
+  assert.equal(result.singleEdgeCount, 1);
+  assert.equal(session.commits.length, 1);
+  assert.equal(session.commits[0].label, 'Bevel');
+  assert.equal(session.mesh.userData.hem.validateTopology().valid, true);
+});
+
+test('Bevel modal cancels a mixed chain/miter/single preview without an undo record', async () => {
+  const session = makeChainMiterPairSingleSession();
+  const before = await session.document.serialize();
+  const modal = new BevelModal(session);
+  assert.equal(await modal.begin(), true, modal.lastError);
+  assert.equal(modal.setSegments(4), true, modal.lastError);
+  assert.equal(modal.setProfile(0.2), true, modal.lastError);
+  assert.equal(await modal.cancel(), true);
+  assert.deepEqual(await session.document.serialize(), before);
+  assert.equal(session.commits.length, 0);
+});

@@ -870,12 +870,14 @@ function registerCommands() {
         notify(`Face Bevel applied · ${result.selectedFaces} face(s) · ${result.reflexCorners || 0} reflex corner(s) · ${result.boundaryEdges} boundary edges · ${result.insertedVertices} vertices · width ${result.width.toFixed(3)} · height ${result.height.toFixed(3)}.`, 'success');
       } else {
         const chainCount = Number(result.chainCount) || 0;
+        const miterPairCount = Number(result.miterPairCount) || 0;
         const singleEdgeCount = Number(result.singleEdgeCount) || 0;
-        const chainSummary = chainCount > 1 && singleEdgeCount > 0
-          ? ` · ${chainCount} chains + ${singleEdgeCount} single edge(s)`
-          : chainCount > 1 ? ` · ${chainCount} independent chains`
-            : chainCount === 1 && singleEdgeCount > 0 ? ` · 1 chain + ${singleEdgeCount} single edge(s)` : '';
-        notify(`Bevel applied${chainSummary} · ${result.bevelCount || 1} edge(s) · ${result.insertedVertices} vertices · ${result.createdFaces} faces · avg width ${result.width.toFixed(3)}.`, 'success');
+        const batchParts = [];
+        if (chainCount > 0) batchParts.push(chainCount === 1 ? '1 chain' : `${chainCount} chains`);
+        if (miterPairCount > 0) batchParts.push(miterPairCount === 1 ? '1 miter pair' : `${miterPairCount} miter pairs`);
+        if (singleEdgeCount > 0) batchParts.push(`${singleEdgeCount} single edge(s)`);
+        const batchSummary = batchParts.length ? ` · ${batchParts.join(' + ')}` : '';
+        notify(`Bevel applied${batchSummary} · ${result.bevelCount || 1} edge(s) · ${result.insertedVertices} vertices · ${result.createdFaces} faces · avg width ${result.width.toFixed(3)}.`, 'success');
       }
     }
     refresh(); ui.refreshModal();

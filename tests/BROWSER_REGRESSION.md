@@ -4,7 +4,7 @@ This is a manual acceptance run for the deployed Bl3nd app. It checks the real b
 
 ## Build under test
 
-Current deployed build under test: v0.1.96 high-valence connected-chain Edge Bevel is owner-confirmed working on Android. v0.1.97 adds two independent connected chains, and v0.1.98 adds connected-chain plus disjoint single-edge Bevel batches; both newer releases are awaiting Android acceptance. v0.1.95 multiple independent Loop Cut paths are also owner-confirmed working on Android. The owner confirmed Android Subdivision Level 1/2/3 controls work; pressing X dismisses the progress panel, but actual mid-phase worker cancellation/restart is not independently confirmed. The owner reports v0.1.93 Validate Mesh and Safe Repair appear functional on a clean mesh, but no issue fixture was available to verify repair/preservation details. v0.1.94 adds Loop Cut status feedback and automated coverage for closed valence-seven/eight fans plus a four-pole traversal. v0.1.90 Mirror repair and v0.1.91 on-demand modifier-stage preview remain owner-confirmed on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes historical v0.1.78 update-delivery checks and Mirror checks below.
+Current deployed build under test: v0.1.96 high-valence connected-chain Edge Bevel is owner-confirmed working on Android. v0.1.97 adds two independent connected chains, v0.1.98 adds connected-chain plus disjoint single-edge batches, and v0.1.99 adds connected-chain plus independent miter-pair batches; v0.1.97–v0.1.99 are awaiting Android acceptance. v0.1.95 multiple independent Loop Cut paths are also owner-confirmed working on Android. The owner confirmed Android Subdivision Level 1/2/3 controls work; pressing X dismisses the progress panel, but actual mid-phase worker cancellation/restart is not independently confirmed. The owner reports v0.1.93 Validate Mesh and Safe Repair appear functional on a clean mesh, but no issue fixture was available to verify repair/preservation details. v0.1.94 adds Loop Cut status feedback and automated coverage for closed valence-seven/eight fans plus a four-pole traversal. v0.1.90 Mirror repair and v0.1.91 on-demand modifier-stage preview remain owner-confirmed on Android. Desktop Chrome/Edge and the v0.1.73 blank-area free-drag retest remain deferred. This document includes historical v0.1.78 update-delivery checks and Mirror checks below.
 
 Open the deployed app only after the latest Pages workflow succeeds:
 
@@ -840,3 +840,20 @@ Repeat with Shift-click for additive selection. Confirm the modal/completion sum
 
 ### Desktop — Chrome / Edge
 Repeat the same tests using Shift-click for the additional edge. Confirm component counts, Apply/Cancel, one-step Undo/Redo and non-destructive shared-face rejection. Desktop acceptance remains deferred until a desktop browser is available.
+
+
+## v0.1.99 — Connected-chain plus miter-pair mixed Bevel
+
+### Android — Chrome
+1. Create three separate closed cubes. Enter Edit Mode and Edge Select.
+2. On cube 1, select three consecutive edges forming one simple connected chain. Enable touch **Add to Selection**.
+3. On cube 2, select two adjacent edges sharing one closed tri-valent corner. On cube 3, select one closed interior edge. Confirm six total selected edges.
+4. Start Bevel. Confirm the preview reports **1 chain + 1 miter pair + 1 single edge**. Adjust width, segments 1–8 and profile; all three components must update together.
+5. Apply once. Confirm all neighborhoods are beveled, the result is manifold/winding-valid, and the selected perimeters remain selectable. One Undo restores all three components; Redo restores them.
+6. Repeat and Escape. Confirm original positions, faces and selection are restored and no undo entry is recorded.
+7. Repeat with one chain, two separate miter pairs and one single edge (eight selected edges total). Test 1–8 segments and verify both miter seams remain connected.
+8. On one cube, select a chain and a miter pair whose affected source faces overlap. Bevel must reject before mutation; positions, faces and selection must remain unchanged. Branches, open/non-manifold pair endpoints and over-eight-edge mixed batches must also reject.
+9. Confirm a pair-only batch, chain-only batch, chain-plus-single batch and single-edge bevel still retain their existing behavior.
+
+### Desktop — Chrome / Edge
+Repeat using Shift-click for additive selection. Verify component-count feedback, preview updates, Apply/Cancel, one-step Undo/Redo and non-destructive shared-face rejection. Desktop acceptance remains deferred until a desktop browser is available.

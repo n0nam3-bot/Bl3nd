@@ -43,12 +43,14 @@ export class BevelModal {
   chainSummary() {
     if (this.mode !== 'edge') return '';
     const chains = Number(this.lastResult?.chainCount) || 0;
+    const pairs = Number(this.lastResult?.miterPairCount) || 0;
     const singles = Number(this.lastResult?.singleEdgeCount) || 0;
-    if (chains > 1 && singles > 0) return ` · ${chains} chains + ${singles} single edge${singles === 1 ? '' : 's'}`;
-    if (chains > 1) return ` · ${chains} independent chains`;
-    if (chains === 1 && singles > 0) return ` · 1 chain + ${singles} single edge${singles === 1 ? '' : 's'}`;
-    if (chains === 1) return ' · 1 connected chain';
-    return '';
+    const parts = [];
+    if (chains > 1 && pairs === 0 && singles === 0) parts.push(`${chains} independent chains`);
+    else if (chains > 0) parts.push(chains === 1 ? '1 chain' : `${chains} chains`);
+    if (pairs > 0) parts.push(pairs === 1 ? '1 miter pair' : `${pairs} miter pairs`);
+    if (singles > 0) parts.push(`${singles} single edge${singles === 1 ? '' : 's'}`);
+    return parts.length ? ` · ${parts.join(' + ')}` : '';
   }
 
   previewStatus() {
