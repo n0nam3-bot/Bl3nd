@@ -359,3 +359,11 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 
 /* Keep every brush/settings control in the Sculpt properties tab; the active mobile bar is mode + List only. */
 @media(max-width:650px){.mobile-actionbar.sculpt-mode-active>button:not(#mobile-sculpt-mode):not(#mobile-more){display:none!important}}
+
+.sculpt-remesh-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:8px 0 4px}
+.sculpt-remesh-action{min-height:42px;background:#273c36;border-color:#4d896f;color:#b9f0ce;font-weight:800;letter-spacing:.25px}
+.sculpt-remesh-action:disabled{opacity:.55;cursor:wait}
+.sculpt-remesh-cancel{min-height:42px;padding:0 16px;background:#3a2b2b;border-color:#905b5b;color:#ffd0d0;font-weight:750}
+.sculpt-remesh-cancel[hidden]{display:none!important}
+.sculpt-remesh-note{margin:5px 0 12px;line-height:1.45}
+@media(max-width:650px){.sculpt-remesh-action,.sculpt-remesh-cancel{min-height:46px}}

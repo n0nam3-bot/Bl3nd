@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17191e">
   <meta name="application-name" content="Bl3nd">
-  <meta name="app-release" content="0.1.121">
+  <meta name="app-release" content="0.1.122">
   <meta name="apple-mobile-web-app-title" content="Bl3nd">
   <meta name="description" content="Bl3nd is a mobile-first, browser-native 3D modeling workspace.">
   <title>Bl3nd — 3D Workspace</title>
@@ -26,7 +26,7 @@
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.121</small></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.122</small></div>
       <div class="top-actions">
         <button class="mode-pill active" id="object-mode-btn" title="Object Mode (Tab)">Object</button>
         <button class="mode-pill" id="edit-mode-btn" title="Edit Mode (Tab)">Edit</button>
@@ -302,8 +302,17 @@
           <input id="sculpt-radius" class="sculpt-range" type="range" min="0.1" max="8" step="0.05" value="1.5">
           <label class="sculpt-range-control" for="sculpt-strength">Strength <b id="sculpt-strength-value">0.35</b></label>
           <input id="sculpt-strength" class="sculpt-range" type="range" min="0.01" max="1" step="0.01" value="0.35">
-          <div class="panel-heading section-gap">FIRST-PASS LIMITS</div>
-          <p class="panel-note">Brushes move existing vertices and preserve faces/edges. They are not voxel remeshing or dynamic topology. A low-density cube may move only a few corners; use Edit Mesh → Subdivide before sculpting details. Enabled modifiers are blocked so the visible surface and editable cage cannot become misaligned.</p>
+          <div class="panel-heading section-gap">VOXEL REMESH</div>
+          <p class="panel-note">Rebuilds the selected closed mesh into a more even triangle surface so you can keep sculpting after large shape changes. The source topology is replaced in one Undo step. Open, non-manifold or inconsistently wound meshes are rejected unchanged.</p>
+          <label class="sculpt-range-control" for="sculpt-voxel-resolution">Voxel resolution <b id="sculpt-voxel-resolution-value">32</b></label>
+          <input id="sculpt-voxel-resolution" class="sculpt-range" type="range" min="16" max="64" step="4" value="32">
+          <div class="sculpt-remesh-actions">
+            <button id="sculpt-voxel-remesh" type="button" class="sculpt-remesh-action">Voxel Remesh</button>
+            <button id="sculpt-voxel-remesh-cancel" type="button" class="sculpt-remesh-cancel" hidden>Cancel</button>
+          </div>
+          <p class="panel-note sculpt-remesh-note">Higher resolution keeps finer detail but uses more time and memory. Remeshing runs in a background worker; Cancel keeps the original mesh.</p>
+          <div class="panel-heading section-gap">CURRENT LIMITS</div>
+          <p class="panel-note">Brush strokes still move existing vertices and preserve topology. Voxel Remesh is the first topology rebuild step; dynamic topology during a stroke and scalable/disk-backed sculpt history are not implemented yet. Enabled modifiers are blocked so the visible surface and editable cage cannot become misaligned.</p>
         </section>
         <section class="panel-content" id="panel-modifiers" hidden>
           <div class="panel-heading">NON-DESTRUCTIVE STACK</div>
@@ -329,8 +338,8 @@
         </section>
         <section class="panel-content" id="panel-system" hidden>
           <div class="panel-heading">VERSION</div>
-          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.121</b></div>
-          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.121</b></div>
+          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.122</b></div>
+          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.122</b></div>
           <div class="panel-heading section-gap">RUNTIME PROFILE</div>
           <div class="system-row"><span>Renderer</span><b id="renderer-profile">Detecting…</b></div>
           <div class="system-row"><span>Memory hint</span><b id="memory-profile">Unknown</b></div>
@@ -426,7 +435,7 @@
       if ('serviceWorker' in navigator) {
         // Bump this once per app release. The query string changes the worker script URL,
         // while updateViaCache:'none' prevents HTTP cache reuse for the worker and imports.
-        const APP_RELEASE = '0.1.121';
+        const APP_RELEASE = '0.1.122';
         const hadController = Boolean(navigator.serviceWorker.controller);
         let controllerReloaded = false;
         if (hadController) {

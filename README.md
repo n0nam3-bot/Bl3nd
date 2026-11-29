@@ -38,7 +38,7 @@ Bl3nd now attempts the pinned Three.js WebGPU renderer when the browser exposes 
 
 
 
-## Sculpt brush toolkit and mirror symmetry (v0.1.121)
+## Sculpt brush toolkit and mirror symmetry (v0.1.122)
 
 Open the **Sculpt** panel, use the desktop top-bar **Sculpt** toggle, or tap **Sculpt** in the mobile bottom actionbar. Select the active mesh in Object Mode and disable enabled modifiers. **Draw** pushes along sampled surface normals; **Smooth** relaxes connected neighbors; **Inflate** expands along topology-derived vertex normals; **Flatten** presses toward the sampled tangent plane; **Pinch** contracts toward the stroke centerline; and **Grab** moves the starting brush region by the complete pointer displacement. All six brushes share the same world-space radius/strength and topology-connected falloff. Drag directly on the visible active mesh and release to commit one undoable stroke. Escape or pointer cancellation discards the preview. Turn Sculpt off to restore viewport navigation. On a phone, tapping **Sculpt** enters Sculpt Mode and automatically opens **List → Sculpt**, where all brushes and settings are available. The bottom actionbar stays compact with just **Sculpt** and **List** while sculpting; List closes the drawer and reopens directly to Sculpt while Sculpt Mode remains active.
 

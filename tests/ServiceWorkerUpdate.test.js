@@ -21,6 +21,8 @@ const keyboardSource = await readFile(new URL('../src/input/KeyboardController.j
 const separationSource = await readFile(new URL('../src/core/MeshSeparation.js', import.meta.url), 'utf8');
 const rendererSelectionSource = await readFile(new URL('../src/core/RendererSelection.js', import.meta.url), 'utf8');
 const sculptBrushSource = await readFile(new URL('../src/sculpt/SculptBrushes.js', import.meta.url), 'utf8');
+const voxelRemeshSource = await readFile(new URL('../src/sculpt/VoxelRemesh.js', import.meta.url), 'utf8');
+const sculptRemeshWorkerSource = await readFile(new URL('../src/workers/sculpt-remesh.worker.js', import.meta.url), 'utf8');
 const viewportSource = await readFile(new URL('../src/ui/Viewport.js', import.meta.url), 'utf8');
 const deviceCapabilitiesSource = await readFile(new URL('../src/core/DeviceCapabilities.js', import.meta.url), 'utf8');
 
@@ -66,7 +68,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
     async match(key) { return cache.match(key); }
   };
   const self = {
-    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.121'),
+    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.122'),
     registration: { scope: 'https://example.test/Bl3nd/' },
     clients: { async claim() {} },
     addEventListener(type, listener) { listeners.set(type, listener); },
@@ -83,8 +85,8 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
 }
 
 test('app entry versions the worker URL and checks for updates on startup/foreground return', () => {
-  assert.match(entrySource, /<meta name="app-release" content="0\.1\.121">/);
-  assert.match(entrySource, /const APP_RELEASE = '0\.1\.121'/);
+  assert.match(entrySource, /<meta name="app-release" content="0\.1\.122">/);
+  assert.match(entrySource, /const APP_RELEASE = '0\.1\.122'/);
   assert.match(entrySource, /workerURL\.searchParams\.set\('v', APP_RELEASE\)/);
   assert.match(entrySource, /updateViaCache: 'none'/);
   assert.match(entrySource, /serviceWorkerRegistration\.update\(\)/);
@@ -135,7 +137,7 @@ test('v0.1.117 exposes direct Sculpt controls and commits preview strokes throug
   assert.match(sculptBrushSource, /distancesWithinRadius/);
 });
 
-test('v0.1.121 routes mobile Sculpt settings through the List drawer instead of duplicate actionbar brushes', () => {
+test('v0.1.122 routes mobile Sculpt settings through the List drawer instead of duplicate actionbar brushes', () => {
   const actionbar = entrySource.match(/<nav class="mobile-actionbar"[\s\S]*?<\/nav>/)?.[0] || '';
   assert.match(entrySource, /id="mobile-sculpt-mode"/);
   assert.doesNotMatch(actionbar, /data-sculpt-brush=/);
@@ -168,11 +170,11 @@ test('v0.1.119 exposes object-local X/Y/Z Sculpt mirror symmetry controls and bo
   assert.match(sculptBrushSource, /expandSymmetricSamplePaths/);
   assert.match(sculptBrushSource, /mergeMirroredDabs/);
   assert.match(sculptBrushSource, /MAX_DABS \/ Math\.max\(1, paths\.length\)/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.121'/);
-  assert.match(workerSource, /0\.1\.121/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.122'/);
+  assert.match(workerSource, /0\.1\.122/);
 });
 
-test('v0.1.121 exposes six direct Sculpt brushes and routes them through the shared stroke pipeline', () => {
+test('v0.1.122 exposes six direct Sculpt brushes and routes them through the shared stroke pipeline', () => {
   for (const brush of ['draw', 'smooth', 'inflate', 'flatten', 'pinch', 'grab']) {
     assert.match(entrySource, new RegExp(`data-sculpt-brush="${brush}"`));
     assert.match(sculptBrushSource, new RegExp(`'${brush}'`));
@@ -182,8 +184,27 @@ test('v0.1.121 exposes six direct Sculpt brushes and routes them through the sha
   assert.match(sculptBrushSource, /const signedDistance/);
   assert.match(mainSource, /function sculptBrushLabel/);
   assert.match(styleSource, /\.sculpt-brush-grid\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.121'/);
-  assert.match(workerSource, /0\.1\.121/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.122'/);
+  assert.match(workerSource, /0\.1\.122/);
+});
+
+test('v0.1.122 exposes safe background Voxel Remesh controls and preserves the undoable scene path', () => {
+  assert.match(entrySource, /id="sculpt-voxel-remesh"/);
+  assert.match(entrySource, /id="sculpt-voxel-remesh-cancel"/);
+  assert.match(entrySource, /id="sculpt-voxel-resolution"[^>]*min="16" max="64" step="4"/);
+  assert.match(mainSource, /commandBus\.register\('sculpt\.voxel_remesh'/);
+  assert.match(mainSource, /new Worker\(new URL\('\.\/workers\/sculpt-remesh\.worker\.js', import\.meta\.url\)/);
+  assert.match(mainSource, /candidate\.validateTopology\(\{ allowSafeWarpedQuads: true \}\)/);
+  assert.match(mainSource, /sceneDocument\.updateMesh\(mesh\)/);
+  assert.match(mainSource, /cancelSculptRemesh/);
+  assert.match(mainSource, /Voxel Remesh is running · cancel it before starting another stroke/);
+  assert.match(voxelRemeshSource, /validateClosedTriangleMesh/);
+  assert.match(voxelRemeshSource, /fillExterior/);
+  assert.match(voxelRemeshSource, /extractSurface/);
+  assert.match(voxelRemeshSource, /MAX_GRID_NODES = 600000/);
+  assert.match(sculptRemeshWorkerSource, /voxelRemesh\(payload/);
+  assert.match(workerSource, /src\/sculpt\/VoxelRemesh\.js/);
+  assert.match(workerSource, /src\/workers\/sculpt-remesh\.worker\.js/);
 });
 
 test('latest repository release marker bypasses the app-shell cache', async () => {
@@ -281,7 +302,7 @@ test('new release derives fresh shell/runtime caches and bypasses HTTP cache for
   harness.listeners.get('install')({ waitUntil(promise) { installPromise = promise; } });
   await installPromise;
 
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.121'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.122'));
   assert.ok(harness.precacheRequests.length > 0);
   assert.ok(harness.precacheRequests.every(request => request.cache === 'reload'));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/index.html')));
@@ -293,6 +314,8 @@ test('new release derives fresh shell/runtime caches and bypasses HTTP cache for
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/core/MeshSeparation.js')));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/core/RendererSelection.js')));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/sculpt/SculptBrushes.js')));
+  assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/sculpt/VoxelRemesh.js')));
+  assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/workers/sculpt-remesh.worker.js')));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/operators/VertexBevelSegments.js')));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/core/TopologyDiagnostics.js')));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/src/modifiers/ModifierBudget.js')));
@@ -316,7 +339,7 @@ test('page navigation bypasses HTTP cache, returns the network page and stores a
   assert.equal(harness.fetchCalls.length, 1);
   assert.equal(harness.fetchCalls[0].cache, 'no-store');
   assert.equal(response.body, 'fresh-page');
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.121'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.122'));
 });
 
 test('offline navigation keeps the last cached app page available', async () => {

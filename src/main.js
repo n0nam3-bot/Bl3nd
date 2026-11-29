@@ -336,6 +336,7 @@ viewport.setContent(sceneDocument.content);
 let sculptModeEnabled = false;
 let sculptSession = null;
 let sculptSettings = normalizeSculptSettings(DEFAULT_SCULPT_SETTINGS);
+let activeSculptRemeshJob = null;
 let sceneAutosaveEnabled = false;
 let autosaveFailureNotified = false;
 let sceneAutosave = null;
@@ -488,6 +489,55 @@ function sculptBrushLabel(brush = sculptSettings.brush) {
   return ({ draw: 'Draw', smooth: 'Smooth', inflate: 'Inflate', flatten: 'Flatten', pinch: 'Pinch', grab: 'Grab' })[brush] || 'Draw';
 }
 
+function syncSculptRemeshUI() {
+  const running = Boolean(activeSculptRemeshJob);
+  const button = $('#sculpt-voxel-remesh');
+  const cancel = $('#sculpt-voxel-remesh-cancel');
+  if (button) button.disabled = running;
+  if (cancel) cancel.hidden = !running;
+  const resolution = $('#sculpt-voxel-resolution');
+  if (resolution) resolution.disabled = running;
+  const readout = $('#sculpt-voxel-resolution-value');
+  if (resolution && readout && document.activeElement !== resolution) readout.textContent = resolution.value;
+}
+
+function cancelSculptRemesh() {
+  const job = activeSculptRemeshJob;
+  if (!job) return false;
+  activeSculptRemeshJob = null;
+  job.cancel();
+  syncSculptRemeshUI();
+  return true;
+}
+
+function runSculptRemeshWorker(payload) {
+  if (typeof Worker !== 'function') return import('./sculpt/VoxelRemesh.js').then(module => module.voxelRemesh(payload));
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./workers/sculpt-remesh.worker.js', import.meta.url), { type: 'module' });
+    let settled = false;
+    const finish = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      worker.terminate();
+      if (activeSculptRemeshJob?.worker === worker) activeSculptRemeshJob = null;
+      syncSculptRemeshUI();
+      callback(value);
+    };
+    activeSculptRemeshJob = {
+      worker,
+      cancel: () => finish(reject, new DOMException('Voxel Remesh cancelled. The source mesh was kept.', 'AbortError'))
+    };
+    syncSculptRemeshUI();
+    worker.onmessage = event => {
+      const message = event.data || {};
+      if (message.error) finish(reject, new Error(message.error));
+      else finish(resolve, message.result);
+    };
+    worker.onerror = event => finish(reject, new Error(event.message || 'Voxel Remesh worker failed. The source mesh was kept.'));
+    worker.postMessage({ id: 1, payload });
+  });
+}
+
 function buildSculptCandidate(session) {
   const source = session.sourceHem;
   const worldPositions = source.positions.map(position => new THREE.Vector3(...position).applyMatrix4(session.matrixWorld).toArray());
@@ -534,6 +584,7 @@ function updateSculptPreview() {
 
 function beginSculptStroke(event) {
   if (!sculptModeEnabled || sceneDocument.mode !== 'object') return false;
+  if (activeSculptRemeshJob) { status('Voxel Remesh is running · cancel it before starting another stroke'); return false; }
   if (modifierStack.busy || modifierStack.isPreviewing || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
     notify('Finish the current modeling operation before sculpting.', 'error');
     return false;
@@ -626,6 +677,7 @@ async function setSculptMode(enabled, { announce = true } = {}) {
     }
   } else {
     cancelSculptStroke();
+    cancelSculptRemesh();
   }
   sculptModeEnabled = next;
   viewport.setSculptModeEnabled(next);
@@ -814,6 +866,59 @@ function registerCommands() {
     refresh();
     notify(`${result.settings.brush === 'smooth' ? 'Smooth' : 'Draw'} stroke · ${result.affectedVertices} vertices`, 'success');
     return true;
+  });
+  commandBus.register('sculpt.voxel_remesh', async ({ mesh, resolution = 32 } = {}) => {
+    if (sceneDocument.mode !== 'object' || !mesh || mesh !== sceneDocument.activeObject || !mesh.userData?.hem || mesh.visible === false || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) {
+      notify('Select one visible, unlocked mesh in Object Mode before voxel remeshing.', 'error');
+      return false;
+    }
+    if ((mesh.userData.modifiers || []).some(modifier => modifier?.enabled !== false)) {
+      notify('Disable active modifiers before voxel remeshing the editable base mesh.', 'error');
+      return false;
+    }
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the current operation before voxel remeshing.', 'error');
+      return false;
+    }
+    if (activeSculptRemeshJob) return false;
+    if (sculptSession) cancelSculptStroke();
+    const source = mesh.userData.hem;
+    const triangles = source.faces.flatMap((_, faceId) => source.triangulateFace(faceId));
+    if (triangles.length < 4) {
+      notify('Voxel Remesh needs a closed mesh with valid triangulated faces.', 'error');
+      return false;
+    }
+    status('Voxel Remesh · building a watertight voxel surface in the background…');
+    try {
+      const result = await runSculptRemeshWorker({ positions: source.positions, triangles, settings: { resolution } });
+      if (!result?.changed) {
+        notify(result?.reason || 'Voxel Remesh could not rebuild this mesh.', 'error');
+        status('Voxel Remesh rejected · source mesh kept');
+        return false;
+      }
+      const candidate = new HalfEdgeMesh(result.positions, result.faces);
+      const report = candidate.validateTopology({ allowSafeWarpedQuads: true });
+      if (!report.valid) {
+        notify('Voxel Remesh output failed topology validation. The original mesh was kept.', 'error');
+        return false;
+      }
+      candidate.selectionMode = 'face';
+      candidate.vertexSelection.clear();
+      candidate.edgeSelection.clear();
+      candidate.faceSelection.clear();
+      mesh.userData.hem = candidate;
+      sceneDocument.updateMesh(mesh);
+      refresh();
+      notify(`Voxel Remesh · ${result.outputVertices.toLocaleString()} vertices · ${result.outputFaces.toLocaleString()} triangles · one Undo step`, 'success');
+      status(`Voxel Remesh complete · ${result.settings.resolution} resolution · ${result.voxelSize.toFixed(4)} voxel size`);
+      return true;
+    } catch (error) {
+      if (error?.name === 'AbortError') {
+        status('Voxel Remesh cancelled · original mesh kept');
+        return false;
+      }
+      throw error;
+    }
   });
   commandBus.register('object.add_primitive', ({ primitive = 'cube' }) => { const mesh = sceneDocument.addPrimitive(primitive); refresh(); viewport.frame(mesh); return mesh; });
   commandBus.register('object.duplicate', async ({ pointer = null } = {}) => {
@@ -2437,6 +2542,7 @@ $('#reset-workspace-btn').addEventListener('click',async()=>{
   notify('Default workspace restored. Your scene and model were kept.');
 });
 syncTransformToolButtons();
+syncSculptRemeshUI();
 $('#object-mode-btn').addEventListener('click',()=>run('mode.set',{mode:'object'}));
 $('#edit-mode-btn').addEventListener('click',()=>run('mode.set',{mode:'edit'}));
 $('#sculpt-mode-btn').addEventListener('click',()=>setSculptMode(!sculptModeEnabled));
@@ -2465,6 +2571,14 @@ $('#sculpt-strength').addEventListener('input',event=>{
   sculptSettings=normalizeSculptSettings({strength:event.target.value},sculptSettings);
   syncSculptUI();
 });
+$('#sculpt-voxel-resolution').addEventListener('input', event => {
+  $('#sculpt-voxel-resolution-value').textContent = event.target.value;
+});
+$('#sculpt-voxel-remesh').addEventListener('click', () => {
+  const mesh = sceneDocument.activeObject;
+  void run('sculpt.voxel_remesh', { mesh, resolution: Number($('#sculpt-voxel-resolution').value) });
+});
+$('#sculpt-voxel-remesh-cancel').addEventListener('click', () => cancelSculptRemesh());
 $('#save-btn').addEventListener('click',async()=>{if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Export.');return;}if(modifierStack.isPreviewing){modifierStack.restoreStagePreview();refreshModifiers();}try{await modelIO.exportFile('glb');}catch(e){notify(e.message,'error');}});
 $('#open-btn').addEventListener('click',()=>{if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Import.');return;}if(modifierStack.isPreviewing){modifierStack.restoreStagePreview();refreshModifiers();}$('#file-input').click();});
 $('#file-input').addEventListener('change',async event=>{const file=event.target.files?.[0];if(!file)return;if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Import.');event.target.value='';return;}if(modifierStack.isPreviewing){modifierStack.restoreStagePreview();refreshModifiers();}try{const meshes=await modelIO.importFile(file);const issues=meshes.reduce((sum,mesh)=>sum+(mesh.userData.hem?.validateTopology().issueCount||0),0);if(issues)notify(`Imported mesh validation found ${issues} topology issue(s). Use Validate Mesh for details.`,'error');refresh();viewport.frame(meshes[0]);scheduleSceneAutosave();}catch(e){notify(e.message,'error');}finally{event.target.value='';}});
