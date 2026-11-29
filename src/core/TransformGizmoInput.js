@@ -28,6 +28,15 @@ export function resolveTransformGuidePointerEvents(target) {
 
 /** Ignore pointer jitter; only a real drag should auto-apply a gizmo transform. */
 /** Match a viewport-originated modal drag even if the browser retargets moves. */
+/** Claim a fresh primary pointer for a blank-area modal transform drag. */
+export function canStartModalTransformPointer(event, activePointerId = null) {
+  const pointerId = event?.pointerId;
+  if (activePointerId !== null) return false;
+  if (!Number.isInteger(pointerId) || pointerId < 0) return false;
+  if (event?.button !== 0 || event?.isPrimary === false) return false;
+  return true;
+}
+
 export function isTransformPointerOwner(pointerId, event) {
   return Number.isInteger(pointerId) && pointerId >= 0 && Number.isInteger(event?.pointerId) && event.pointerId === pointerId;
 }

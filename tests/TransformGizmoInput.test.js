@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGizmoHandle, resolveTransformGuidePointerEvents } from '../src/core/TransformGizmoInput.js';
+import { canStartModalTransformPointer, isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGizmoHandle, resolveTransformGuidePointerEvents } from '../src/core/TransformGizmoInput.js';
 
 test('axis handles accept only the three canonical axes', () => {
   for (const axis of ['x', 'y', 'z']) {
@@ -72,4 +72,23 @@ test('plane handles resolve only XY, YZ and XZ to their perpendicular constraint
 
 test('plane squares remain interactive pointer targets above the transparent SVG guide', () => {
   assert.equal(resolveTransformGuidePointerEvents({ dataset: { gizmoHandle: 'plane', plane: 'xy' } }), 'all');
+});
+
+
+test('blank-area modal transforms claim only a fresh primary pointer', () => {
+  assert.equal(canStartModalTransformPointer({ pointerId: 0, button: 0, isPrimary: true, pointerType: 'mouse' }), true);
+  assert.equal(canStartModalTransformPointer({ pointerId: 4, button: 0, isPrimary: true, pointerType: 'touch' }), true);
+  assert.equal(canStartModalTransformPointer({ pointerId: 9, button: 0, pointerType: 'pen' }), true);
+  assert.equal(canStartModalTransformPointer({ pointerId: 4, button: 0, isPrimary: false, pointerType: 'touch' }), false);
+  assert.equal(canStartModalTransformPointer({ pointerId: 4, button: 0, isPrimary: true }, 3), false);
+  assert.equal(canStartModalTransformPointer({ pointerId: 3, button: 0, isPrimary: true }, 3), false);
+});
+
+test('secondary buttons and invalid pointer identities cannot start a modal drag', () => {
+  for (const button of [1, 2, -1, undefined]) {
+    assert.equal(canStartModalTransformPointer({ pointerId: 2, button, isPrimary: true }), false);
+  }
+  for (const pointerId of [undefined, null, -1, 1.5, NaN]) {
+    assert.equal(canStartModalTransformPointer({ pointerId, button: 0, isPrimary: true }), false);
+  }
 });

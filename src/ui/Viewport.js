@@ -4,7 +4,7 @@ import { EditModeOverlay } from './EditModeOverlay.js';
 import { hasActiveEvaluatedModifiers } from '../core/EditOverlayStyle.js';
 import { chooseSelectionViewDirection } from '../core/SelectionView.js';
 import { buildTransformGuideGeometry } from '../core/TransformGuideGeometry.js';
-import { isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGizmoHandle, resolveTransformGuidePointerEvents } from '../core/TransformGizmoInput.js';
+import { canStartModalTransformPointer, isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGizmoHandle, resolveTransformGuidePointerEvents } from '../core/TransformGizmoInput.js';
 import { orbitOffsetBySteps, rotateViewUpByHorizontalSteps } from '../core/ViewportNavigation.js';
 import { orthographicFrustum, orthographicViewHeight, perspectiveDistanceForViewHeight, perspectiveViewHeight } from '../core/CameraProjection.js';
 
@@ -78,7 +78,12 @@ export class Viewport {
     this.raycaster = new THREE.Raycaster(); this.pointer = new THREE.Vector2();
     this.clock = new THREE.Clock(); this.running = true;
     this.setupStage(); this.resizeObserver = new ResizeObserver(() => this.resize()); this.resizeObserver.observe(container); this.resize();
-    this.trackPointer = event => { this.lastPointer = { x: event.clientX, y: event.clientY }; };
+    this.trackPointer = event => {
+      // During a transform modal, only its initiating pointer may update
+      // the remembered position; extra touches cannot overwrite its origin.
+      if (this.modalOperationActive && !isTransformPointerOwner(this.modalTransformPointerId, event)) return;
+      this.lastPointer = { x: event.clientX, y: event.clientY };
+    };
     window.addEventListener('pointermove', this.trackPointer, { passive: true });
     this.renderer.domElement.addEventListener('pointerdown', e => this.onPointerDown(e), { capture: true });
     this.renderer.domElement.addEventListener('pointerup', e => this.onPointerUp(e));
@@ -337,20 +342,24 @@ export class Viewport {
   }
 
   onPointerDown(event) {
-    this.lastPointer = { x: event.clientX, y: event.clientY };
     if (this.modalOperationActive) {
+      // A transform drag belongs to one fresh primary pointer. A second
+      // touch or non-primary mouse button must not steal or re-anchor it.
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!canStartModalTransformPointer(event, this.modalTransformPointerId)) return;
+      this.lastPointer = { x: event.clientX, y: event.clientY };
       // Own the pointer by ID, not by its current DOM target. Some mobile
       // browsers retarget captured moves while a full-screen SVG guide is open.
       this.modalTransformPointerId = event.pointerId;
-      // Start the free/constrained drag at the actual viewport touch, not at
+      // Start the free/constrained drag at the actual viewport press, not at
       // the toolbar's earlier pointer origin from when the modal was launched.
       this.onModalTransformPointerStart?.({ x: event.clientX, y: event.clientY }, event);
       this.onModalPointerStart?.(event);
-      event.preventDefault();
       try { this.renderer.domElement.setPointerCapture(event.pointerId); } catch { /* capture is unavailable for some synthetic pointers */ }
-      event.stopImmediatePropagation();
       return;
     }
+    this.lastPointer = { x: event.clientX, y: event.clientY };
     if (event.button === 0 && this.selectionTool !== 'tap') {
       this.onBeforePick?.({ x: event.clientX, y: event.clientY, event });
       event.preventDefault();
