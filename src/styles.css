@@ -114,10 +114,12 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .scene-explorer-search:focus{border-color:#a8754d;box-shadow:0 0 0 2px #ed9b5220}
 .scene-explorer-tree{display:flex;flex-direction:column;gap:2px;min-height:100px;max-height:clamp(190px,42vh,420px);overflow:auto;overscroll-behavior:contain;padding:4px;background:#191d24;border:1px solid #343d49;border-radius:8px;scrollbar-width:thin;scrollbar-color:#515c6b transparent}
 .scene-explorer-row{display:flex;align-items:center;gap:3px;min-width:0;min-height:32px}
+.scene-explorer-object-row{min-height:44px}
 .scene-explorer-expand{width:25px;min-width:25px;height:29px;padding:0;border:0;background:transparent;color:#aab5c3;font-size:17px;line-height:1}
 .scene-explorer-expand:hover{background:#303945;color:#fff}
 .scene-explorer-select,.scene-explorer-group,.scene-explorer-element{display:flex;align-items:center;gap:7px;min-width:0;min-height:30px;width:100%;padding:0 7px;border:1px solid transparent;border-radius:6px;background:transparent;color:#d5dce5;text-align:left;font-size:10px;touch-action:manipulation}
 .scene-explorer-select:hover,.scene-explorer-group:hover,.scene-explorer-element:hover{background:#2b323d;border-color:#424d5b}
+.scene-explorer-object{min-height:42px;padding-top:4px;padding-bottom:4px;font-size:11px}
 .scene-explorer-object.is-selected{background:#263443;border-color:#415b72}
 .scene-explorer-object.is-active{background:#3b3027;border-color:#88603d;color:#ffd0a7}
 .scene-explorer-object.is-hidden{opacity:.48}
@@ -129,6 +131,9 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .scene-explorer-object-row.is-hidden .scene-explorer-visibility{color:#f0bd8f}
 .scene-explorer-icon{color:#e5ad79;font-size:12px;flex:none}
 .scene-explorer-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scene-explorer-object-details{display:flex;flex:1;flex-direction:column;justify-content:center;gap:2px;min-width:0}
+.scene-explorer-object-details .scene-explorer-name{flex:none;width:100%}
+.scene-explorer-object-details .scene-explorer-meta{align-self:flex-start;color:#a5b2c0;font-size:8px}
 .scene-explorer-meta{flex:none;color:#8f9baa;font:8px ui-monospace,SFMono-Regular,Consolas,monospace;white-space:nowrap}
 .scene-explorer-child-row{padding-left:17px}
 .scene-explorer-group{color:#b7c2cf;font-size:9px}
@@ -150,6 +155,8 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 @media(max-width:650px){
   .scene-explorer-tree{max-height:min(45vh,380px);min-height:120px}
   .scene-explorer-select,.scene-explorer-group,.scene-explorer-element{min-height:36px;font-size:11px}
+  .scene-explorer-object{min-height:46px;font-size:12px}
+  .scene-explorer-object-row{min-height:48px}
   .scene-explorer-expand{height:34px;width:29px;min-width:29px;font-size:19px}
   .scene-explorer-rename,.scene-explorer-visibility{width:38px;min-width:38px;height:36px;font-size:17px}
   .scene-explorer-reveal{min-height:30px;font-size:9px}

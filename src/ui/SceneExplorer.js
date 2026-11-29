@@ -195,13 +195,16 @@ export class SceneExplorer {
     select.dataset.objectIndex = String(row.objectIndex);
     select.setAttribute('role', 'treeitem');
     select.setAttribute('aria-selected', String(row.active || row.selected));
-    select.setAttribute('aria-label', `${row.name}${row.active ? ', active' : ''}${row.selected ? ', selected' : ''}${row.visible ? '' : ', hidden; show it to select'}`);
     select.disabled = !row.visible;
     const icon = document.createElement('span'); icon.className = 'scene-explorer-icon'; icon.textContent = '▣';
+    const details = document.createElement('span'); details.className = 'scene-explorer-object-details';
     const name = document.createElement('span'); name.className = 'scene-explorer-name'; name.textContent = row.name;
     const meta = document.createElement('span'); meta.className = 'scene-explorer-meta';
     meta.textContent = `${row.vertexCount}V · ${row.edgeCount}E · ${row.faceCount}F`;
-    select.append(icon, name, meta);
+    details.append(name, meta);
+    select.title = row.name;
+    select.setAttribute('aria-label', `${row.name}${row.active ? ', active' : ''}${row.selected ? ', selected' : ''}, ${row.vertexCount} vertices, ${row.edgeCount} edges, ${row.faceCount} faces${row.visible ? '' : ', hidden; show it to select'}`);
+    select.append(icon, details);
     const rename = document.createElement('button');
     rename.type = 'button';
     rename.className = 'scene-explorer-rename';

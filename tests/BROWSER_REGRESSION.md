@@ -950,3 +950,11 @@ Repeat the `Shift+D` path with one and multiple selected objects. Verify pointer
 
 ### Desktop — Chrome / Edge
 Repeat F2, the object-row pencil, renaming a non-active and hidden object, duplicate-name suffixing, cancel, blank input, Undo and Redo using a physical keyboard/mouse. Desktop acceptance remains deferred until a desktop browser is available.
+
+## Scene Explorer object-row readability
+
+1. Open List on a phone-sized viewport with several objects and long names. Confirm every object name appears on the first line and its `V · E · F` counts appear directly beneath the name, not on the far right of the row.
+2. Confirm the object name has enough width to remain readable beside the expand, rename and visibility controls. Long names may truncate, but tapping/pressing the object row should still expose its full name to assistive technology and the desktop hover tooltip.
+3. Confirm selected/active/hidden row states remain visible and the pencil, eye and expand controls remain individually tappable. Renaming from the pencil must update the first line without changing selection.
+4. Confirm the same two-line hierarchy is legible in desktop Chrome/Edge and that expanded Vertex/Edge/Face rows retain their existing layout.
+

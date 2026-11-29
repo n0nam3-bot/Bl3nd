@@ -104,6 +104,13 @@ test('Scene Explorer object rows expose an accessible pencil action that renames
     active: false, selected: false, expanded: false,
     vertexCount: 8, edgeCount: 12, faceCount: 6
   }));
+  const select = row.children.find(child => child.dataset.explorerAction === 'select-object');
+  assert.ok(select, 'object row should retain its selectable name region');
+  const details = select.children.find(child => child.className === 'scene-explorer-object-details');
+  assert.ok(details, 'object metadata should be grouped below the object name');
+  assert.deepEqual(details.children.map(child => child.textContent), ['Cube', '8V · 12E · 6F']);
+  assert.equal(select.title, 'Cube', 'full object name remains available as a tooltip');
+  assert.match(select.attributes['aria-label'], /8 vertices, 12 edges, 6 faces/);
   const pencil = row.children.find(child => child.dataset.explorerAction === 'rename-object');
   assert.ok(pencil, 'object row should include a rename button');
   assert.equal(pencil.dataset.objectIndex, '0');
