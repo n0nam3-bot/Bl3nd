@@ -10,6 +10,8 @@ export const DEFAULT_SCULPT_SETTINGS = Object.freeze({
   symmetry: Object.freeze({ x: false, y: false, z: false })
 });
 
+const SUPPORTED_BRUSHES = new Set(['draw', 'smooth', 'inflate', 'flatten', 'pinch', 'grab']);
+
 export function normalizeSculptSettings(input = {}, base = DEFAULT_SCULPT_SETTINGS) {
   const source = { ...base, ...input };
   const radius = Number(source.radius);
@@ -17,7 +19,7 @@ export function normalizeSculptSettings(input = {}, base = DEFAULT_SCULPT_SETTIN
   const symmetryInput = source.symmetry && typeof source.symmetry === 'object' ? source.symmetry : {};
   const baseSymmetry = base.symmetry || DEFAULT_SCULPT_SETTINGS.symmetry;
   return {
-    brush: source.brush === 'smooth' ? 'smooth' : 'draw',
+    brush: SUPPORTED_BRUSHES.has(source.brush) ? source.brush : 'draw',
     radius: Number.isFinite(radius) ? Math.max(0.05, Math.min(1000, radius)) : DEFAULT_SCULPT_SETTINGS.radius,
     strength: Number.isFinite(strength) ? Math.max(0.01, Math.min(1, strength)) : DEFAULT_SCULPT_SETTINGS.strength,
     symmetry: {
@@ -150,6 +152,26 @@ function sculptFalloff(distanceValue, radius) {
   return remaining * remaining * (3 - 2 * remaining);
 }
 
+function buildVertexNormals(positions, faces) {
+  const accumulated = positions.map(() => [0, 0, 0]);
+  for (const face of faces) {
+    const origin = positions[face[0]];
+    const faceNormal = [0, 0, 0];
+    for (let index = 1; index < face.length - 1; index++) {
+      const a = positions[face[index]].map((value, axis) => value - origin[axis]);
+      const b = positions[face[index + 1]].map((value, axis) => value - origin[axis]);
+      faceNormal[0] += a[1] * b[2] - a[2] * b[1];
+      faceNormal[1] += a[2] * b[0] - a[0] * b[2];
+      faceNormal[2] += a[0] * b[1] - a[1] * b[0];
+    }
+    if (vectorLength(faceNormal) <= EPSILON) continue;
+    for (const vertexId of face) {
+      for (let axis = 0; axis < 3; axis++) accumulated[vertexId][axis] += faceNormal[axis];
+    }
+  }
+  return accumulated.map(normalizeVector);
+}
+
 function makeDabs(samples, radius, dabLimit = MAX_DABS) {
   const validSamples = samples.filter(sample => validVector(sample?.point) && validVector(sample?.normal))
     .map(sample => ({ point: sample.point.slice(0, 3), normal: normalizeVector(sample.normal.slice(0, 3)) }))
@@ -278,8 +300,19 @@ export function applySculptStroke({ positions, faces, samples, settings = {}, sy
   }
 
   const output = positions.map(point => point.slice(0, 3));
-  const drawOffsets = normalized.brush === 'draw' ? Array.from({ length: positions.length }, () => [0, 0, 0]) : null;
+  const offsetBrush = normalized.brush === 'draw' || normalized.brush === 'inflate';
+  const drawOffsets = offsetBrush ? Array.from({ length: positions.length }, () => [0, 0, 0]) : null;
   const smoothBlend = normalized.brush === 'smooth' ? new Float64Array(positions.length) : null;
+  const flattenOffsets = normalized.brush === 'flatten' ? Array.from({ length: positions.length }, () => [0, 0, 0]) : null;
+  const flattenWeights = normalized.brush === 'flatten' ? new Float64Array(positions.length) : null;
+  const flattenBlend = normalized.brush === 'flatten' ? new Float64Array(positions.length) : null;
+  const pinchOffsets = normalized.brush === 'pinch' ? Array.from({ length: positions.length }, () => [0, 0, 0]) : null;
+  const pinchWeights = normalized.brush === 'pinch' ? new Float64Array(positions.length) : null;
+  const pinchBlend = normalized.brush === 'pinch' ? new Float64Array(positions.length) : null;
+  const grabOffsets = normalized.brush === 'grab' ? Array.from({ length: positions.length }, () => [0, 0, 0]) : null;
+  const grabWeights = normalized.brush === 'grab' ? new Float64Array(positions.length) : null;
+  const grabBlend = normalized.brush === 'grab' ? new Float64Array(positions.length) : null;
+  const vertexNormals = normalized.brush === 'inflate' ? buildVertexNormals(positions, faces) : null;
   const averages = normalized.brush === 'smooth'
     ? positions.map((point, id) => {
       const neighbors = [...adjacency[id].keys()];
@@ -292,18 +325,57 @@ export function applySculptStroke({ positions, faces, samples, settings = {}, sy
     })
     : null;
 
+  if (grabOffsets) {
+    // Grab uses one immutable-source influence region per original/reflected
+    // path, then translates that region by the complete pointer displacement.
+    for (const path of samplePaths) {
+      const validPath = path.filter(sample => validVector(sample?.point) && validVector(sample?.normal));
+      if (validPath.length < 2) continue;
+      const start = validPath[0].point;
+      const end = validPath.at(-1).point;
+      const delta = end.map((value, axis) => value - start[axis]);
+      if (vectorLength(delta) <= EPSILON) continue;
+      for (const [vertexId, vertexDistance] of distancesWithinRadius(start, positions, adjacency, normalized.radius)) {
+        const blend = normalized.strength * sculptFalloff(vertexDistance, normalized.radius);
+        if (blend <= EPSILON) continue;
+        for (let axis = 0; axis < 3; axis++) grabOffsets[vertexId][axis] += delta[axis] * blend;
+        grabWeights[vertexId] += blend;
+        grabBlend[vertexId] = 1 - (1 - grabBlend[vertexId]) * (1 - Math.min(1, blend));
+      }
+    }
+  }
+
   for (const dab of dabs) {
     const affected = distancesWithinRadius(dab.point, positions, adjacency, normalized.radius);
     const dabRatio = Math.max(0.04, Math.min(1, dab.stepDistance / normalized.radius));
     for (const [vertexId, vertexDistance] of affected) {
       const weight = sculptFalloff(vertexDistance, normalized.radius);
       if (weight <= 0) continue;
-      if (drawOffsets) {
+      if (normalized.brush === 'draw') {
         const amount = normalized.strength * dab.stepDistance * weight;
         for (let axis = 0; axis < 3; axis++) drawOffsets[vertexId][axis] += dab.normal[axis] * amount;
-      } else {
+      } else if (normalized.brush === 'inflate') {
+        const normal = vertexNormals[vertexId] || dab.normal;
+        const amount = normalized.strength * dab.stepDistance * weight;
+        for (let axis = 0; axis < 3; axis++) drawOffsets[vertexId][axis] += normal[axis] * amount;
+      } else if (smoothBlend) {
         const blend = Math.min(0.72, normalized.strength * 0.72 * weight * dabRatio);
         smoothBlend[vertexId] = 1 - (1 - smoothBlend[vertexId]) * (1 - blend);
+      } else if (flattenOffsets) {
+        const signedDistance = (positions[vertexId][0] - dab.point[0]) * dab.normal[0] +
+          (positions[vertexId][1] - dab.point[1]) * dab.normal[1] +
+          (positions[vertexId][2] - dab.point[2]) * dab.normal[2];
+        const blend = Math.min(0.72, normalized.strength * 0.7 * weight * dabRatio);
+        for (let axis = 0; axis < 3; axis++) flattenOffsets[vertexId][axis] += -dab.normal[axis] * signedDistance * blend;
+        flattenWeights[vertexId] += blend;
+        flattenBlend[vertexId] = 1 - (1 - flattenBlend[vertexId]) * (1 - blend);
+      } else if (pinchOffsets) {
+        const towardCenter = positions[vertexId].map((value, axis) => dab.point[axis] - value);
+        const normalAmount = towardCenter[0] * dab.normal[0] + towardCenter[1] * dab.normal[1] + towardCenter[2] * dab.normal[2];
+        const blend = Math.min(0.72, normalized.strength * 0.65 * weight * dabRatio);
+        for (let axis = 0; axis < 3; axis++) pinchOffsets[vertexId][axis] += (towardCenter[axis] - dab.normal[axis] * normalAmount) * blend;
+        pinchWeights[vertexId] += blend;
+        pinchBlend[vertexId] = 1 - (1 - pinchBlend[vertexId]) * (1 - blend);
       }
     }
   }
@@ -314,10 +386,24 @@ export function applySculptStroke({ positions, faces, samples, settings = {}, sy
       const offset = drawOffsets[id];
       output[id] = output[id].map((value, axis) => value + offset[axis]);
       if (Math.hypot(...offset) > EPSILON) affectedVertices++;
-    } else if (smoothBlend[id] > EPSILON) {
+    } else if (smoothBlend && smoothBlend[id] > EPSILON) {
       const blend = smoothBlend[id];
       output[id] = output[id].map((value, axis) => value + (averages[id][axis] - value) * blend);
       affectedVertices++;
+    } else if (flattenOffsets && flattenWeights[id] > EPSILON) {
+      const blend = flattenBlend[id];
+      const offset = flattenOffsets[id].map(value => value / flattenWeights[id] * blend);
+      output[id] = output[id].map((value, axis) => value + offset[axis]);
+      if (vectorLength(offset) > EPSILON) affectedVertices++;
+    } else if (pinchOffsets && pinchWeights[id] > EPSILON) {
+      const blend = pinchBlend[id];
+      const offset = pinchOffsets[id].map(value => value / pinchWeights[id] * blend);
+      output[id] = output[id].map((value, axis) => value + offset[axis]);
+      if (vectorLength(offset) > EPSILON) affectedVertices++;
+    } else if (grabOffsets && grabWeights[id] > EPSILON) {
+      const offset = grabOffsets[id].map(value => value / grabWeights[id] * grabBlend[id]);
+      output[id] = output[id].map((value, axis) => value + offset[axis]);
+      if (vectorLength(offset) > EPSILON) affectedVertices++;
     }
   }
 

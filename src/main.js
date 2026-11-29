@@ -474,6 +474,10 @@ function sculptSymmetryPlanes(matrixWorld) {
   };
 }
 
+function sculptBrushLabel(brush = sculptSettings.brush) {
+  return ({ draw: 'Draw', smooth: 'Smooth', inflate: 'Inflate', flatten: 'Flatten', pinch: 'Pinch', grab: 'Grab' })[brush] || 'Draw';
+}
+
 function buildSculptCandidate(session) {
   const source = session.sourceHem;
   const worldPositions = source.positions.map(position => new THREE.Vector3(...position).applyMatrix4(session.matrixWorld).toArray());
@@ -553,7 +557,7 @@ function beginSculptStroke(event) {
   };
   updateSculptPreview();
   if (!sculptSession) return false;
-  status(`${sculptSettings.brush === 'smooth' ? 'Smooth' : 'Draw'} preview · release to apply · Esc to cancel`);
+  status(`${sculptBrushLabel()} preview · release to apply · Esc to cancel`);
   return true;
 }
 
@@ -617,7 +621,7 @@ async function setSculptMode(enabled, { announce = true } = {}) {
   viewport.setSculptModeEnabled(next);
   syncSculptUI();
   if (next && window.matchMedia('(max-width: 650px)').matches) minimizeMobilePropertiesPanel();
-  if (announce) notify(next ? 'Sculpt Mode on · drag the active mesh to draw or smooth.' : 'Sculpt Mode off · viewport navigation restored.', 'success');
+  if (announce) notify(next ? `Sculpt Mode on · ${sculptBrushLabel()} brush ready.` : 'Sculpt Mode off · viewport navigation restored.', 'success');
   status(next ? 'Sculpt Mode · drag on the active mesh · release applies one undoable stroke' : 'Object Mode · viewport navigation');
   return true;
 }
@@ -2432,6 +2436,7 @@ $$('[data-sculpt-brush]').forEach(button=>button.addEventListener('click',()=>{
   cancelSculptStroke();
   sculptSettings=normalizeSculptSettings({brush:button.dataset.sculptBrush},sculptSettings);
   syncSculptUI();
+  status(`Sculpt brush · ${sculptBrushLabel()}`);
 }));
 $$('[data-sculpt-symmetry]').forEach(button=>button.addEventListener('click',()=>{
   cancelSculptStroke();

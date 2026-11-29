@@ -340,9 +340,10 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .sculpt-mode-pill.active{background:#3b3027;border-color:#9a6b43;color:#ffd0a7;box-shadow:inset 0 0 0 1px #ed9b5233}
 .sculpt-enable-action{width:100%;min-height:38px;padding:8px 10px;background:#3a3027;border-color:#8e6747;color:#ffd0a7;font-size:11px;font-weight:800;letter-spacing:.35px}
 .sculpt-enable-action.active{background:#23392f;border-color:#4d966e;color:#a6e6bd}
-.sculpt-brush-grid{margin:8px 0 14px}
+.sculpt-brush-grid{grid-template-columns:repeat(3,minmax(0,1fr));margin:8px 0 8px}
 .sculpt-brush-grid button{min-height:38px;text-align:center;font-weight:750}
 .sculpt-brush-grid button.active{background:#3b3027;border-color:#a6744a;color:#ffd0a7;box-shadow:inset 0 0 0 1px #ed9b5233}
+.sculpt-brush-note{margin:0 0 12px;line-height:1.45}
 
 .sculpt-symmetry-grid{grid-template-columns:repeat(3,minmax(0,1fr));margin:8px 0 5px}
 .sculpt-symmetry-grid button{min-height:42px;text-align:center;font-weight:850;letter-spacing:.5px}

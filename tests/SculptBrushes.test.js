@@ -221,3 +221,81 @@ test('X/Y/Z symmetry expands one stroke to all eight reflected octants', () => {
   }
   assert.ok(result.dabCount <= 128);
 });
+
+test('additional sculpt brush types normalize and unsupported names safely fall back to Draw', () => {
+  for (const brush of ['inflate', 'flatten', 'pinch', 'grab']) {
+    assert.equal(normalizeSculptSettings({ brush }).brush, brush);
+  }
+  assert.equal(normalizeSculptSettings({ brush: 'voxel-remesh' }).brush, 'draw');
+});
+
+test('Inflate pushes affected vertices along topology-derived vertex normals', () => {
+  const result = applySculptStroke({
+    ...square,
+    samples: stroke([0, 0, 0], [0, 0, 1]),
+    settings: { brush: 'inflate', radius: 1.5, strength: 0.5 }
+  });
+  assert.equal(result.changed, true);
+  assert.ok(result.positions[0][2] > 0);
+  assert.ok(result.positions[1][2] >= 0);
+  assert.deepEqual(square.positions[0], [0, 0, 0]);
+});
+
+test('Flatten brush moves an uneven surface toward the sampled tangent plane', () => {
+  const positions = [[0, 0, 1], [1, 0, 2], [1, 1, 3], [0, 1, 4]];
+  const result = applySculptStroke({
+    positions,
+    faces: [[0, 1, 2, 3]],
+    samples: stroke([0, 0, 0], [0, 0, 1]),
+    settings: { brush: 'flatten', radius: 5, strength: 0.8 }
+  });
+  assert.equal(result.changed, true);
+  assert.ok(result.positions.every((point, index) => point[2] < positions[index][2]));
+  assert.deepEqual(positions.map(point => point[2]), [1, 2, 3, 4]);
+});
+
+test('Pinch brush contracts vertices toward the sampled point within the surface tangent plane', () => {
+  const result = applySculptStroke({
+    ...square,
+    samples: stroke([0.5, 0.5, 0], [0, 0, 1]),
+    settings: { brush: 'pinch', radius: 2, strength: 0.8 }
+  });
+  assert.equal(result.changed, true);
+  assert.ok(result.positions[0][0] > square.positions[0][0]);
+  assert.ok(result.positions[0][1] > square.positions[0][1]);
+  assert.equal(result.positions[0][2], 0);
+});
+
+test('Grab brush translates its initial geodesic region by the full pointer displacement', () => {
+  const result = applySculptStroke({
+    ...square,
+    samples: [
+      { point: [0, 0, 0], normal: [0, 0, 1] },
+      { point: [0.6, 0, 0], normal: [0, 0, 1] }
+    ],
+    settings: { brush: 'grab', radius: 2, strength: 0.5 }
+  });
+  assert.equal(result.changed, true);
+  assert.ok(Math.abs(result.positions[0][0] - 0.3) < 1e-8);
+  assert.equal(result.positions[0][1], 0);
+  assert.equal(result.positions[0][2], 0);
+});
+
+test('Grab respects mirror symmetry and keeps opposite movement balanced across the seam', () => {
+  const positions = [[-1, 0, 0], [0, 0, 0], [1, 0, 0], [0, 1, 0], [-1, 1, 0], [1, 1, 0]];
+  const faces = [[0, 1, 3, 4], [1, 2, 5, 3]];
+  const result = applySculptStroke({
+    positions,
+    faces,
+    samples: [
+      { point: [1, 0, 0], normal: [0, 0, 1] },
+      { point: [1.5, 0, 0], normal: [0, 0, 1] }
+    ],
+    settings: { brush: 'grab', radius: 2, strength: 0.6, symmetry: { x: true } },
+    symmetryPlanes: { x: { point: [0, 0, 0], normal: [1, 0, 0] } }
+  });
+  assert.equal(result.changed, true);
+  assert.ok(result.positions[2][0] > positions[2][0]);
+  assert.ok(result.positions[0][0] < positions[0][0]);
+  assert.ok(Math.abs(result.positions[1][0] - positions[1][0]) < 1e-8);
+});
