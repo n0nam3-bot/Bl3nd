@@ -678,13 +678,13 @@ function scheduleLocalizedTopologyPreview(session) {
   if (!session?.settings.localizedDetail || typeof Worker !== 'function') return false;
   if (!sculptTopologyPreviewScheduler) {
     sculptTopologyPreviewScheduler = new LocalizedTopologyPreviewScheduler({
-      delayMs: 240,
+      delayMs: 180,
       run: value => createSculptTopologyPreviewRequest(value),
       onResult: (result, context) => applyLocalizedTopologyPreview(result, context?.session)
     });
   }
-  // Build the triangulated payload only after the debounce expires, avoiding
-  // extra main-thread work for pointer samples that are immediately superseded.
+  // Build the triangulated payload only when the bounded cadence starts, so
+  // rapid pointer samples coalesce before doing extra main-thread work.
   sculptTopologyPreviewScheduler.schedule(() => buildLocalizedTopologyPreviewPayload(session), { session });
   return true;
 }

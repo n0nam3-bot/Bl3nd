@@ -1073,30 +1073,34 @@ Repeat the WebGPU path on a supported GPU and the WebGL2 fallback with WebGPU di
 ### Desktop acceptance (deferred)
 Repeat the same Draw/Smooth, radius/strength, Escape, Undo/Redo, active-modifier guard and occlusion checks with mouse input. Confirm right/middle/scroll camera input is blocked while Sculpt is on and restored when it is off.
 
-### v0.1.124 — localized topology detail
-1. In Object Mode with modifiers disabled, open List → Sculpt and enable **Local Detail After Each Stroke**. Use a subdivided cube, choose Draw, and make one short stroke. Confirm the brush preview remains responsive while dragging and local refinement starts only after release.
+### v0.1.124 — localized topology release/commit path (historical foundation)
+1. In Object Mode with modifiers disabled, open List → Sculpt and enable **Live Local Detail**. Use a subdivided cube, choose Draw, and make one short stroke. In the current v0.1.127 release, confirm the private preview may refresh during movement; the final validated topology candidate must still be recomputed and committed on release.
 2. Inspect the result: only oversized edges near the stroke should gain split points and new faces; distant source polygons should remain unchanged. Repeat with Smooth and Grab. With X symmetry enabled, confirm equivalent local detail appears on the mirrored side.
 3. Confirm one Undo restores both the brush deformation and all added topology; Redo restores both. Refresh and confirm the committed result is recovered. Cancel while the worker is running and confirm the uncommitted stroke is discarded.
 4. Repeat on an open surface; existing boundary edges should remain open, with no new non-manifold edges. Try a dense mesh/long stroke and confirm a safe-budget skip still applies the brush deformation without adding partial topology.
 5. Turn Local Detail off and verify strokes preserve their original topology. Use the separate Voxel Remesh button to confirm whole-object remeshing remains available.
 
 ### Known first-pass limits
-Localized detail is release-time only: it does not split continuously during pointer movement and does not collapse/redistribute short edges. Very large mesh/stroke combinations can skip the topology refinement under explicit mobile safety budgets. Manual Voxel Remesh remains a separate whole-object operation. Symmetry reflects the local refinement paths but does not weld unrelated source seams. Texture/displacement brushes, multi-brush stamping and scalable/disk-backed sculpt history remain unimplemented.
+Localized detail only splits oversized edges near the stroke path; conservative edge collapse/redistribution is not implemented. Very large mesh/stroke combinations can skip topology refinement under explicit mobile safety budgets. Manual Voxel Remesh remains a separate whole-object operation. Symmetry reflects local refinement paths but does not weld unrelated source seams. Texture/displacement brushes, multi-brush stamping and scalable/disk-backed sculpt history remain unimplemented.
 
 
-### v0.1.125 — in-stroke local-detail preview
-1. Enable **Local Detail After Each Stroke** in List → Sculpt. Start a brush stroke on a subdivided cube and pause the pointer for about a quarter second. Confirm nearby extra detail appears while the stroke is still active, without changing distant regions.
-2. Move the pointer again. Confirm the detailed preview is replaced by the latest brush preview and does not leave stale geometry behind. Pause again and confirm the new local preview follows the updated stroke path.
-3. Release the pointer. Confirm the final result is committed once; one Undo restores the original, and Redo restores the sculpt + local topology. Refresh to verify local scene recovery.
-4. Start another stroke, wait for a local-detail preview, then press Escape or trigger pointer cancellation. Confirm the original geometry returns and no Undo step is added.
-5. Repeat with Local Detail off and confirm the ordinary brush preview/commit path is unchanged. If a worker result is superseded by new pointer input, it must never flash back over the newer preview. Desktop Chrome/Edge remains deferred.
+### v0.1.125 — pause-triggered in-stroke local-detail preview (superseded by v0.1.127)
+1. Earlier releases showed a private topology preview after a short pointer pause. The current release replaces that pause-only behavior with bounded live refresh; use the v0.1.127 steps below for current acceptance.
 
-### Known local-detail preview limits
-The preview is deliberately pause-triggered (240 ms debounce) to protect mobile responsiveness; it is not a continuous update on every pointer move. Every new accepted pointer sample cancels the prior preview worker and invalidates its result. The final stroke is still recomputed and topology-validated on release before the one Undo transaction. Edge collapse/redistribution and scalable sculpt history remain planned.
+### v0.1.127 — bounded continuous live local-detail preview
+1. In List → Sculpt, enable **Live Local Detail**. Use a subdivided cube and a medium Draw brush. Begin a stroke and keep moving continuously; nearby oversized edges should appear in a temporary preview while the finger/mouse is still moving, without requiring a pause.
+2. Keep moving through several seconds of stroke input. Confirm the preview follows the newest path, distant regions remain unchanged, and an older worker result never flashes back over a newer brush preview.
+3. On a dense mesh, move faster than the preview cadence. Confirm pointer samples are coalesced, no more than one local-topology worker runs at a time, and the newest queued sample is processed when the active worker finishes. The brush itself must remain responsive.
+4. Release. Confirm the final candidate is recomputed and committed once; one Undo restores the exact source and Redo restores the sculpt + local topology. Refresh and verify committed-scene recovery.
+5. During a live preview, use Cancel Stroke or Escape. Confirm source geometry returns, pending worker work is cancelled, and no Undo entry is created. Repeat immediately after release while final localized-detail work is pending.
+6. Turn Live Local Detail off and confirm ordinary brush preview/commit is unchanged. In a browser without module Workers, the brush must remain usable and safely skip live topology previews. Desktop Chrome/Edge remains deferred.
+
+### Known live local-detail limits
+Preview starts are bounded to one per 180 ms cadence and only one worker may run at a time. New samples invalidate the active result and coalesce into one latest pending payload; if a worker takes longer than the cadence, the newest queued candidate starts when it settles. The final stroke is still recomputed and topology-validated on release before the single Undo transaction. This increment only splits oversized edges; edge collapse/redistribution and scalable sculpt history remain planned.
 
 
 ### v0.1.126 — explicit Sculpt Cancel
-1. Enter Sculpt Mode and start a stroke with Local Detail enabled. Confirm **Cancel Stroke** appears in the Sculpt panel and **Cancel** appears temporarily in the mobile bottom actionbar.
+1. Enter Sculpt Mode and start a stroke with Live Local Detail enabled. Confirm **Cancel Stroke** appears in the Sculpt panel and **Cancel** appears temporarily in the mobile bottom actionbar.
 2. On a touch device, keep the drawing finger on the viewport and tap the bottom-bar **Cancel** with a second finger. Confirm the preview returns to the source and no Undo entry is created. Release the first finger and confirm it does not commit afterward.
 3. Repeat with the drawer open and tap the panel's **Cancel Stroke** control. On desktop, repeat with Escape. Each route must terminate the debounce/preview worker, discard temporary geometry and preserve the original source mesh.
 4. Release a Local Detail stroke and immediately tap **Cancel** while the final worker is running. Confirm the pending topology result is discarded and no partial geometry is committed. Undo must continue to restore completed strokes as one operation.
