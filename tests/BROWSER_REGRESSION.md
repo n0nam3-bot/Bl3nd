@@ -1,3 +1,12 @@
+## v0.1.133 — Mobile History panel scrolling and bottom-bar clearance
+
+1. On a phone-sized viewport, create at least 12 distinct edits so the History list extends beyond the drawer height. Open **More → History**.
+2. Scroll to the final entry. Confirm the entire title, timestamp and Undo/Redo state label are visible and the row can be tapped without the bottom quick-action bar covering it.
+3. Scroll back to the top and confirm the History heading/summary stay readable while the entry list scrolls independently. The final row should leave a clear blank scroll tail below it.
+4. Repeat with the browser's bottom navigation visible and, where available, on a device with a display cutout/safe-area inset. Confirm touch scrolling remains vertical and tapping an entry restores the intended state.
+5. Switch between History and List/Scene/Sculpt/Mods/System tabs. Confirm other panel contents still scroll normally and the mobile actionbar remains usable.
+6. Repeat on a short landscape viewport. No History row may be trapped underneath the actionbar or become impossible to read/tap.
+
 # Bl3nd Desktop / Mobile Browser Regression
 
 This is a manual acceptance run for the deployed Bl3nd app. It checks the real browser input path and cannot be replaced by a successful GitHub Pages deployment or by the Node topology tests.

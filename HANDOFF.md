@@ -372,6 +372,15 @@ Status meanings: **Working** = implemented end-to-end in the current foundation;
 
 ## Changelog
 
+### 2026-11-30 — `bl3nd-v0.1.133-mobile-history-scroll-clearance-delta.zip` — v0.1.133
+
+- Fixed the mobile History drawer's nested scrolling. The properties panel is now a bounded flex column, active panel content gets its own scroll area, and the History panel allocates remaining height to the timeline instead of using a viewport-derived max-height that could compete with the parent drawer.
+- Increased mobile history row height and title readability, retained touch vertical scrolling, and added a 70 px plus safe-area scroll tail after the final entry so it can be brought fully clear of the bottom quick-action bar. Other property tabs retain their own normal scrolling; the actionbar layout and scene/history behavior are unchanged.
+- Added a service-worker integration regression for the mobile flex/scroll contract and Android browser acceptance steps for long timelines, short landscape viewports, browser navigation bars and tab switching. Advanced release markers to v0.1.133. No app modules, APIs, AI services, dependencies, secrets or workflows changed.
+- Based on deployed `main` commit `58d63b1d7c54d76308497c944b5b5a5ee743355d` (v0.1.132, 2026-11-30 UTC).
+- Full Node regression suite passed: 754 tests, 0 failures. All 132 JavaScript modules under `src/` and `tests/`, plus `sw.js`, passed syntax checks; both executable inline HTML scripts parsed, the import map is valid JSON, all 182 HTML IDs are unique, and all 75 service-worker app-shell paths resolve. Clean-copy ZIP application and archive integrity passed. Android acceptance of the drawer/list scrolling fix remains pending; desktop Chrome/Edge remains deferred.
+
+
 ### 2026-11-30 — `bl3nd-v0.1.132-cooperative-snapshot-streaming-delta.zip` — v0.1.132
 
 - Added `src/core/SnapshotStream.js`, an incremental plain-JSON encoder that yields bounded UTF-8 chunks and returns control to the browser between traversal batches. It produces the same JSON representation as `JSON.stringify` for the app's plain SceneDocument snapshot data.
@@ -898,7 +907,7 @@ Status meanings: **Working** = implemented end-to-end in the current foundation;
 - This delta is based on current `main` commit `9d187c36d74b88dcef81d86463833da79acc51c` (`Apply uploaded project update package`, 2026-11-29).
 
 ## Next Roadmap Step
-Next: verify v0.1.132 on Android using a subdivided dense mesh and a multi-object scene. Confirm large Undo captures and local autosave stay responsive while the viewport remains interactive; wait for history persistence, refresh, Undo/Redo several steps, and repeat with a Sculpt + Live Local Detail stroke to verify it remains one entry. Confirm the no-OPFS bounded fallback when practical and that over-budget snapshots still fail safely without a broken history chain. v0.1.129 persistent Undo/Redo after refresh is owner-confirmed; the v0.1.131 branch warning is visible to the owner; Android acceptance of the History timeline/branch confirmation and this serialization increment remains pending. Next optimization after device acceptance: stream/decode the stored snapshot and parse in bounded chunks or a worker-safe path, since restore still uses whole-buffer decompression and `JSON.parse`. Desktop Chrome/Edge remains deferred; v0.1.128 density balancing also needs focused Android acceptance.
+Next: verify v0.1.133 on Android with a long History list, ensuring the final row scrolls completely above the mobile actionbar on portrait and short landscape viewports. Then continue the v0.1.132 dense-scene snapshot responsiveness/recovery checks and v0.1.131 history-branch confirmation checks. After device acceptance, optimize snapshot restoration (decompression and JSON parsing currently use a whole buffer) while preserving the saved history schema and atomic Undo/Redo behavior.
 
 ### 2026-11-28 — `bl3nd-v0.1.72-mobile-transform-drag-fix.zip` — v0.1.72
 - Fixed the v0.1.71 mobile regression where the full-viewport SVG gizmo overlay intercepted pointerdown events outside its visible handles, preventing the normal canvas drag-to-adjust behavior.

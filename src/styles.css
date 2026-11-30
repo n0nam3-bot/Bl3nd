@@ -397,3 +397,17 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .history-entry.is-baseline{background:#222832;border-style:dashed}
 .history-entry.is-baseline .history-entry-title{color:#c7d0dc}
 @media(max-width:650px){.history-list{max-height:calc(100dvh - 230px)}.history-entry{min-height:58px;padding:9px 10px}.history-entry-title{font-size:12px}.history-entry-state{font-size:8px}}
+
+
+/* Mobile History timeline: keep the drawer and the entry list as separate, bounded scroll areas.
+   Extra scroll tail lets the final row clear the quick-action bar on short/safe-area viewports. */
+@media(max-width:650px){
+  .properties-panel{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+  .properties-panel .panel-tabs{flex:none}
+  .properties-panel .panel-content:not([hidden]){flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+  .properties-panel #panel-history:not([hidden]){display:flex;flex-direction:column;min-height:0;overflow:hidden}
+  .properties-panel #panel-history>.panel-heading,.properties-panel #panel-history>.history-summary,.properties-panel #panel-history>.history-intro{flex:none}
+  .properties-panel #history-list{flex:1 1 auto;min-height:0;max-height:none;overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;padding-bottom:calc(70px + env(safe-area-inset-bottom));scroll-padding-bottom:calc(70px + env(safe-area-inset-bottom))}
+  .properties-panel #history-list .history-entry{min-height:66px;padding:10px 11px;scroll-margin-block:8px}
+  .properties-panel #history-list .history-entry-title{font-size:13px;line-height:1.35;white-space:normal}
+}
