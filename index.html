@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17191e">
   <meta name="application-name" content="Bl3nd">
-  <meta name="app-release" content="0.1.124">
+  <meta name="app-release" content="0.1.125">
   <meta name="apple-mobile-web-app-title" content="Bl3nd">
   <meta name="description" content="Bl3nd is a mobile-first, browser-native 3D modeling workspace.">
   <title>Bl3nd — 3D Workspace</title>
@@ -26,7 +26,7 @@
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.124</small></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.125</small></div>
       <div class="top-actions">
         <button class="mode-pill active" id="object-mode-btn" title="Object Mode (Tab)">Object</button>
         <button class="mode-pill" id="edit-mode-btn" title="Edit Mode (Tab)">Edit</button>
@@ -307,7 +307,7 @@
             <input id="sculpt-dynamic-topology" type="checkbox">
             <span><strong>Local Detail After Each Stroke</strong><small>Split only nearby oversized edges along the brush path.</small></span>
           </label>
-          <p class="panel-note sculpt-dynamic-note">On release, nearby oversized edges are split into smaller faces. Distant mesh regions keep their existing topology. The brush + detail update share one Undo step. This first pass updates after release, not continuously during the drag.</p>
+          <p class="panel-note sculpt-dynamic-note">After a short pointer pause, nearby oversized edges appear in a temporary preview; moving again refreshes it. Release commits the brush + local detail as one Undo step. The editable mesh changes only on release. This is a pause-triggered preview, not continuously updating topology during the drag.</p>
           <div class="panel-heading section-gap">VOXEL REMESH</div>
           <p class="panel-note">Rebuilds the selected closed mesh into a more even triangle surface so you can keep sculpting after large shape changes. The source topology is replaced in one Undo step. Open, non-manifold or inconsistently wound meshes are rejected unchanged.</p>
           <label class="sculpt-range-control" for="sculpt-voxel-resolution">Voxel resolution <b id="sculpt-voxel-resolution-value">32</b></label>
@@ -318,7 +318,7 @@
           </div>
           <p class="panel-note sculpt-remesh-note">Higher resolution keeps finer detail but uses more time and memory. Remeshing runs in a background worker; Cancel keeps the original mesh.</p>
           <div class="panel-heading section-gap">CURRENT LIMITS</div>
-          <p class="panel-note">With Local Detail off, brushes move existing vertices and preserve topology. With it on, only nearby oversized edges are split after each released stroke; untouched regions keep their original faces. This is localized release-time refinement, not continuous live-drag remeshing or edge collapse. Use Voxel Remesh below for a separate whole-object rebuild. Enabled modifiers are blocked so the visible surface and editable cage cannot become misaligned.</p>
+          <p class="panel-note">With Local Detail off, brushes move existing vertices and preserve topology. With it on, a pause-triggered temporary preview shows nearby detail during the stroke; the validated topology is committed only on release. Distant mesh regions keep their existing topology. It does not rebuild on every pointer event or collapse/redistribute short edges. Use Voxel Remesh below for a separate whole-object rebuild. Enabled modifiers are blocked so the visible surface and editable cage cannot become misaligned.</p>
         </section>
         <section class="panel-content" id="panel-modifiers" hidden>
           <div class="panel-heading">NON-DESTRUCTIVE STACK</div>
@@ -344,8 +344,8 @@
         </section>
         <section class="panel-content" id="panel-system" hidden>
           <div class="panel-heading">VERSION</div>
-          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.124</b></div>
-          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.124</b></div>
+          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.125</b></div>
+          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.125</b></div>
           <div class="panel-heading section-gap">RUNTIME PROFILE</div>
           <div class="system-row"><span>Renderer</span><b id="renderer-profile">Detecting…</b></div>
           <div class="system-row"><span>Memory hint</span><b id="memory-profile">Unknown</b></div>
@@ -441,7 +441,7 @@
       if ('serviceWorker' in navigator) {
         // Bump this once per app release. The query string changes the worker script URL,
         // while updateViaCache:'none' prevents HTTP cache reuse for the worker and imports.
-        const APP_RELEASE = '0.1.124';
+        const APP_RELEASE = '0.1.125';
         const hadController = Boolean(navigator.serviceWorker.controller);
         let controllerReloaded = false;
         if (hadController) {

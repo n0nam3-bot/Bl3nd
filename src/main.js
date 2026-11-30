@@ -37,6 +37,7 @@ import { buildTopologyDiagnostics } from './core/TopologyDiagnostics.js';
 import { HalfEdgeMesh } from './core/HalfEdgeMesh.js';
 import { applySculptStroke, DEFAULT_SCULPT_SETTINGS, normalizeSculptSettings } from './sculpt/SculptBrushes.js';
 import { refineLocalizedTopology } from './sculpt/LocalizedTopology.js';
+import { LocalizedTopologyPreviewScheduler } from './sculpt/LocalizedTopologyPreview.js';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -338,6 +339,7 @@ let sculptModeEnabled = false;
 let sculptSession = null;
 let sculptSettings = normalizeSculptSettings(DEFAULT_SCULPT_SETTINGS);
 let activeSculptRemeshJob = null;
+let sculptTopologyPreviewScheduler = null;
 let sceneAutosaveEnabled = false;
 let autosaveFailureNotified = false;
 let sceneAutosave = null;
@@ -576,23 +578,116 @@ function buildSculptCandidate(session) {
     positions: worldPositions, faces: source.faces, samples: session.samples,
     settings: session.settings, symmetryPlanes: session.symmetryPlanes
   });
-  if (!result.changed) return { result, previewGeometry: null };
+  if (!result.changed) return { result, previewHem: null, previewGeometry: null };
   const localPositions = result.positions.map(position => new THREE.Vector3(...position).applyMatrix4(session.inverseWorld).toArray());
   const previewHem = new HalfEdgeMesh(localPositions, source.faces);
   previewHem.selectionMode = source.selectionMode;
   previewHem.vertexSelection = new Set(source.vertexSelection);
   previewHem.edgeSelection = new Set(source.edgeSelection);
   previewHem.faceSelection = new Set(source.faceSelection);
-  return { result, previewGeometry: sceneDocument.geometryFromHem(previewHem) };
+  return { result, previewHem, previewGeometry: sceneDocument.geometryFromHem(previewHem) };
+}
+
+function buildLocalizedTopologyPreviewPayload(session) {
+  const result = session?.previewResult;
+  const previewHem = session?.previewHem;
+  if (!result?.changed || !previewHem || !session.settings.localizedDetail) return null;
+  const triangles = [], triangleFaceIds = [];
+  for (let faceId = 0; faceId < previewHem.faces.length; faceId++) {
+    const faceTriangles = previewHem.triangulateFace(faceId);
+    if (!faceTriangles.length) return null;
+    for (const triangle of faceTriangles) {
+      triangles.push(triangle);
+      triangleFaceIds.push(faceId);
+    }
+  }
+  if (!triangles.length) return null;
+  return {
+    positions: result.positions,
+    faces: session.sourceHem.faces,
+    triangles,
+    triangleFaceIds,
+    samples: session.samples.map(sample => ({ point: [...sample.point], normal: [...sample.normal] })),
+    radius: session.settings.radius,
+    symmetry: { ...session.settings.symmetry },
+    symmetryPlanes: session.symmetryPlanes
+  };
+}
+
+function createSculptTopologyPreviewRequest(payload) {
+  if (typeof Worker !== 'function') return { promise: Promise.resolve(null), cancel() {} };
+  const worker = new Worker(new URL('./workers/sculpt-topology.worker.js', import.meta.url), { type: 'module' });
+  let settled = false;
+  let resolvePromise, rejectPromise;
+  const promise = new Promise((resolve, reject) => { resolvePromise = resolve; rejectPromise = reject; });
+  const finish = (callback, value) => {
+    if (settled) return;
+    settled = true;
+    worker.terminate();
+    callback(value);
+  };
+  worker.onmessage = event => {
+    const message = event.data || {};
+    if (message.error) finish(rejectPromise, new Error(message.error));
+    else finish(resolvePromise, message.result);
+  };
+  worker.onerror = event => finish(rejectPromise, new Error(event.message || 'Localized detail preview worker failed.'));
+  try {
+    worker.postMessage({ id: 3, payload });
+  } catch (error) {
+    finish(rejectPromise, error);
+  }
+  return {
+    promise,
+    cancel: () => finish(rejectPromise, new DOMException('Localized detail preview superseded.', 'AbortError'))
+  };
+}
+
+function applyLocalizedTopologyPreview(result, session) {
+  if (sculptSession !== session || !session.settings.localizedDetail || !result?.changed) return false;
+  try {
+    const localPositions = result.positions.map(position => new THREE.Vector3(...position).applyMatrix4(session.inverseWorld).toArray());
+    const candidate = new HalfEdgeMesh(localPositions, result.faces);
+    const report = candidate.validateTopology({ allowSafeWarpedQuads: true });
+    if (!report.valid) return false;
+    const geometry = sceneDocument.geometryFromHem(candidate);
+    const previousPreview = session.previewGeometry;
+    session.mesh.geometry = geometry;
+    session.previewGeometry = geometry;
+    session.topologyPreviewVisible = true;
+    if (previousPreview && previousPreview !== geometry) previousPreview.dispose?.();
+    status('Local Detail preview · move to continue · release to apply');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function scheduleLocalizedTopologyPreview(session) {
+  if (!session?.settings.localizedDetail || typeof Worker !== 'function') return false;
+  if (!sculptTopologyPreviewScheduler) {
+    sculptTopologyPreviewScheduler = new LocalizedTopologyPreviewScheduler({
+      delayMs: 240,
+      run: value => createSculptTopologyPreviewRequest(value),
+      onResult: (result, context) => applyLocalizedTopologyPreview(result, context?.session)
+    });
+  }
+  // Build the triangulated payload only after the debounce expires, avoiding
+  // extra main-thread work for pointer samples that are immediately superseded.
+  sculptTopologyPreviewScheduler.schedule(() => buildLocalizedTopologyPreviewPayload(session), { session });
+  return true;
 }
 
 function restoreSculptPreview(session) {
   if (!session) return;
+  sculptTopologyPreviewScheduler?.cancel();
   const mesh = session.mesh;
   if (mesh) {
     mesh.geometry = session.sourceGeometry;
     session.previewGeometry?.dispose?.();
     session.previewGeometry = null;
+    session.previewHem = null;
+    session.previewResult = null;
   }
 }
 
@@ -600,10 +695,13 @@ function updateSculptPreview() {
   const session = sculptSession;
   if (!session) return false;
   try {
-    const { result, previewGeometry } = buildSculptCandidate(session);
+    const { result, previewHem, previewGeometry } = buildSculptCandidate(session);
     const previousPreview = session.previewGeometry;
+    session.previewResult = result;
+    session.previewHem = previewHem;
     session.mesh.geometry = previewGeometry || session.sourceGeometry;
     session.previewGeometry = previewGeometry;
+    session.topologyPreviewVisible = false;
     if (previousPreview && previousPreview !== previewGeometry) previousPreview.dispose?.();
     return result.changed;
   } catch (error) {
@@ -653,6 +751,7 @@ function beginSculptStroke(event) {
   };
   updateSculptPreview();
   if (!sculptSession) return false;
+  scheduleLocalizedTopologyPreview(sculptSession);
   status(`${sculptBrushLabel()} preview · release to apply · Esc to cancel`);
   return true;
 }
@@ -668,6 +767,7 @@ function moveSculptStroke(event) {
   session.samples.push(sample);
   if (session.samples.length > 96) session.samples = session.samples.filter((_, index) => index % 2 === 0).concat(session.samples.at(-1));
   updateSculptPreview();
+  scheduleLocalizedTopologyPreview(session);
   return true;
 }
 

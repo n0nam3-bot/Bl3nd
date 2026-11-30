@@ -1082,3 +1082,14 @@ Repeat the same Draw/Smooth, radius/strength, Escape, Undo/Redo, active-modifier
 
 ### Known first-pass limits
 Localized detail is release-time only: it does not split continuously during pointer movement and does not collapse/redistribute short edges. Very large mesh/stroke combinations can skip the topology refinement under explicit mobile safety budgets. Manual Voxel Remesh remains a separate whole-object operation. Symmetry reflects the local refinement paths but does not weld unrelated source seams. Texture/displacement brushes, multi-brush stamping and scalable/disk-backed sculpt history remain unimplemented.
+
+
+### v0.1.125 — in-stroke local-detail preview
+1. Enable **Local Detail After Each Stroke** in List → Sculpt. Start a brush stroke on a subdivided cube and pause the pointer for about a quarter second. Confirm nearby extra detail appears while the stroke is still active, without changing distant regions.
+2. Move the pointer again. Confirm the detailed preview is replaced by the latest brush preview and does not leave stale geometry behind. Pause again and confirm the new local preview follows the updated stroke path.
+3. Release the pointer. Confirm the final result is committed once; one Undo restores the original, and Redo restores the sculpt + local topology. Refresh to verify local scene recovery.
+4. Start another stroke, wait for a local-detail preview, then press Escape or trigger pointer cancellation. Confirm the original geometry returns and no Undo step is added.
+5. Repeat with Local Detail off and confirm the ordinary brush preview/commit path is unchanged. If a worker result is superseded by new pointer input, it must never flash back over the newer preview. Desktop Chrome/Edge remains deferred.
+
+### Known local-detail preview limits
+The preview is deliberately pause-triggered (240 ms debounce) to protect mobile responsiveness; it is not a continuous update on every pointer move. Every new accepted pointer sample cancels the prior preview worker and invalidates its result. The final stroke is still recomputed and topology-validated on release before the one Undo transaction. Edge collapse/redistribution and scalable sculpt history remain planned.
