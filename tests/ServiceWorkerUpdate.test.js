@@ -72,7 +72,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
     async match(key) { return cache.match(key); }
   };
   const self = {
-    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.125'),
+    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.126'),
     registration: { scope: 'https://example.test/Bl3nd/' },
     clients: { async claim() {} },
     addEventListener(type, listener) { listeners.set(type, listener); },
@@ -89,8 +89,8 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
 }
 
 test('app entry versions the worker URL and checks for updates on startup/foreground return', () => {
-  assert.match(entrySource, /<meta name="app-release" content="0\.1\.125">/);
-  assert.match(entrySource, /const APP_RELEASE = '0\.1\.125'/);
+  assert.match(entrySource, /<meta name="app-release" content="0\.1\.126">/);
+  assert.match(entrySource, /const APP_RELEASE = '0\.1\.126'/);
   assert.match(entrySource, /workerURL\.searchParams\.set\('v', APP_RELEASE\)/);
   assert.match(entrySource, /updateViaCache: 'none'/);
   assert.match(entrySource, /serviceWorkerRegistration\.update\(\)/);
@@ -152,7 +152,7 @@ test('v0.1.122 routes mobile Sculpt settings through the List drawer instead of 
   assert.match(mainSource, /openMobilePropertiesTab\('sculpt'\)/);
   assert.match(mainSource, /openMobilePropertiesTab\(sculptModeEnabled \? 'sculpt' : 'explorer'\)/);
   assert.match(mainSource, /classList\.add\('mobile-open'\)/);
-  assert.match(styleSource, /\.mobile-actionbar\.sculpt-mode-active>button:not\(#mobile-sculpt-mode\):not\(#mobile-more\)\{display:none!important\}/);
+  assert.match(styleSource, /\.mobile-actionbar\.sculpt-mode-active>button:not\(#mobile-sculpt-mode\):not\(#mobile-sculpt-cancel\):not\(#mobile-more\)\{display:none!important\}/);
   assert.match(mainSource, /classList\.toggle\('sculpt-mode-active', enabled\)/);
   assert.match(mainSource, /\$\$\('\[data-sculpt-brush\]'\)/);
 });
@@ -174,8 +174,8 @@ test('v0.1.119 exposes object-local X/Y/Z Sculpt mirror symmetry controls and bo
   assert.match(sculptBrushSource, /expandSymmetricSamplePaths/);
   assert.match(sculptBrushSource, /mergeMirroredDabs/);
   assert.match(sculptBrushSource, /MAX_DABS \/ Math\.max\(1, paths\.length\)/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.125'/);
-  assert.match(workerSource, /0\.1\.125/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.126'/);
+  assert.match(workerSource, /0\.1\.126/);
 });
 
 test('v0.1.122 exposes six direct Sculpt brushes and routes them through the shared stroke pipeline', () => {
@@ -188,8 +188,8 @@ test('v0.1.122 exposes six direct Sculpt brushes and routes them through the sha
   assert.match(sculptBrushSource, /const signedDistance/);
   assert.match(mainSource, /function sculptBrushLabel/);
   assert.match(styleSource, /\.sculpt-brush-grid\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.125'/);
-  assert.match(workerSource, /0\.1\.125/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.126'/);
+  assert.match(workerSource, /0\.1\.126/);
 });
 
 test('v0.1.122 exposes safe background Voxel Remesh controls and preserves the undoable scene path', () => {
@@ -234,7 +234,23 @@ test('v0.1.124 adds localized worker-based sculpt detail with one atomic Undo st
   assert.match(sculptTopologyWorkerSource, /refineLocalizedTopology\(payload/);
   assert.match(workerSource, /src\/sculpt\/LocalizedTopology\.js/);
   assert.match(workerSource, /src\/workers\/sculpt-topology\.worker\.js/);
-  assert.match(workerSource, /0\.1\.125/);
+  assert.match(workerSource, /0\.1\.126/);
+});
+
+test('v0.1.126 exposes a direct mobile/desktop Sculpt Cancel that discards the preview or pending localized-detail worker', () => {
+  assert.match(entrySource, /id="sculpt-stroke-cancel"[^>]*hidden/);
+  assert.match(entrySource, /id="mobile-sculpt-cancel"[^>]*hidden/);
+  assert.match(mainSource, /function syncSculptCancelUI\(\)/);
+  assert.match(mainSource, /function cancelSculptOperation\(\)/);
+  assert.match(mainSource, /const cancelledStroke = cancelSculptStroke\(\)/);
+  assert.match(mainSource, /const cancelledWorker = activeSculptRemeshJob \? cancelSculptRemesh\(\) : false/);
+  assert.match(mainSource, /restoreSculptPreview\(session\);[\s\S]*?syncSculptCancelUI\(\)/);
+  assert.match(mainSource, /sculpt-stroke-cancel'\)\.addEventListener\('click', cancelSculptOperation/);
+  assert.match(mainSource, /mobile-sculpt-cancel'\)\.addEventListener\('click', cancelSculptOperation/);
+  assert.match(mainSource, /event\.key !== 'Escape' \|\| \(!sculptSession && !\(sculptModeEnabled && activeSculptRemeshJob\)\)/);
+  assert.match(styleSource, /sculpt-mode-active>button:not\(#mobile-sculpt-mode\):not\(#mobile-sculpt-cancel\):not\(#mobile-more\)/);
+  assert.match(styleSource, /#mobile-sculpt-cancel\[hidden\]/);
+  assert.match(mainSource, /sculptTopologyPreviewScheduler\?\.cancel\(\)/);
 });
 
 test('v0.1.125 previews localized detail during a paused live stroke without committing source geometry', () => {
@@ -250,7 +266,7 @@ test('v0.1.125 previews localized detail during a paused live stroke without com
   assert.match(localizedTopologyPreviewSource, /generation !== this\.generation/);
   assert.match(localizedTopologyPreviewSource, /active\?\.request\?\.cancel/);
   assert.match(workerSource, /src\/sculpt\/LocalizedTopologyPreview\.js/);
-  assert.match(workerSource, /0\.1\.125/);
+  assert.match(workerSource, /0\.1\.126/);
 });
 
 test('latest repository release marker bypasses the app-shell cache', async () => {
@@ -348,7 +364,7 @@ test('new release derives fresh shell/runtime caches and bypasses HTTP cache for
   harness.listeners.get('install')({ waitUntil(promise) { installPromise = promise; } });
   await installPromise;
 
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.125'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.126'));
   assert.ok(harness.precacheRequests.length > 0);
   assert.ok(harness.precacheRequests.every(request => request.cache === 'reload'));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/index.html')));
@@ -385,7 +401,7 @@ test('page navigation bypasses HTTP cache, returns the network page and stores a
   assert.equal(harness.fetchCalls.length, 1);
   assert.equal(harness.fetchCalls[0].cache, 'no-store');
   assert.equal(response.body, 'fresh-page');
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.125'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.126'));
 });
 
 test('offline navigation keeps the last cached app page available', async () => {

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17191e">
   <meta name="application-name" content="Bl3nd">
-  <meta name="app-release" content="0.1.125">
+  <meta name="app-release" content="0.1.126">
   <meta name="apple-mobile-web-app-title" content="Bl3nd">
   <meta name="description" content="Bl3nd is a mobile-first, browser-native 3D modeling workspace.">
   <title>Bl3nd — 3D Workspace</title>
@@ -26,7 +26,7 @@
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.125</small></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.126</small></div>
       <div class="top-actions">
         <button class="mode-pill active" id="object-mode-btn" title="Object Mode (Tab)">Object</button>
         <button class="mode-pill" id="edit-mode-btn" title="Edit Mode (Tab)">Edit</button>
@@ -280,7 +280,8 @@
         <section class="panel-content" id="panel-sculpt" hidden>
           <div class="panel-heading">SCULPT MODE</div>
           <button id="sculpt-enable-btn" class="sculpt-enable-action" type="button" aria-pressed="false">Enable Sculpting</button>
-          <p class="panel-note">Drag directly on the selected mesh. One completed stroke creates one Undo step. Turn Sculpt off to return to normal viewport navigation.</p>
+          <button id="sculpt-stroke-cancel" class="sculpt-stroke-cancel" type="button" hidden>Cancel Stroke</button>
+          <p class="panel-note">Drag directly on the selected mesh. One completed stroke creates one Undo step. During a stroke, use Cancel Stroke (or Escape) to discard the preview without an Undo step. Turn Sculpt off to return to normal viewport navigation.</p>
           <div class="panel-heading section-gap">BRUSHES</div>
           <div class="button-grid sculpt-brush-grid" role="group" aria-label="Choose sculpt brush">
             <button id="sculpt-brush-draw" type="button" data-sculpt-brush="draw" aria-pressed="true" class="active" title="Push the surface along its sampled normal">Draw</button>
@@ -344,8 +345,8 @@
         </section>
         <section class="panel-content" id="panel-system" hidden>
           <div class="panel-heading">VERSION</div>
-          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.125</b></div>
-          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.125</b></div>
+          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.126</b></div>
+          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.126</b></div>
           <div class="panel-heading section-gap">RUNTIME PROFILE</div>
           <div class="system-row"><span>Renderer</span><b id="renderer-profile">Detecting…</b></div>
           <div class="system-row"><span>Memory hint</span><b id="memory-profile">Unknown</b></div>
@@ -371,6 +372,7 @@
       <button id="mobile-projection-toggle" data-projection-toggle aria-label="Switch to Orthographic projection" aria-pressed="false" title="Switch to Orthographic projection"><span data-projection-label>P</span><small>View</small></button>
       <button id="mobile-multi-select" aria-label="Object Multi-Select off" aria-pressed="false" title="Enable to add or remove objects with taps">◎<small>Multi</small></button>
       <button id="mobile-sculpt-mode" aria-label="Enter Sculpt Mode" aria-pressed="false" title="Sculpt Mode · drag the active mesh">✎<small>Sculpt</small></button>
+      <button id="mobile-sculpt-cancel" type="button" aria-label="Cancel sculpt stroke" title="Discard the active sculpt stroke and localized-detail preview" hidden>×<small>Cancel</small></button>
       <button id="mobile-proportional" aria-label="Enable proportional editing" aria-pressed="false" title="Proportional Editing · OFF">◎<small>Prop OFF</small></button>
       <button id="mobile-edit">◫<small>Edit</small></button>
       <button id="mobile-separate-faces" type="button" aria-label="Separate Selected Geometry" title="Separate complete faces from Vertex, Edge or Face selection (P)" hidden>⇱<small>Separate</small></button>
@@ -441,7 +443,7 @@
       if ('serviceWorker' in navigator) {
         // Bump this once per app release. The query string changes the worker script URL,
         // while updateViaCache:'none' prevents HTTP cache reuse for the worker and imports.
-        const APP_RELEASE = '0.1.125';
+        const APP_RELEASE = '0.1.126';
         const hadController = Boolean(navigator.serviceWorker.controller);
         let controllerReloaded = false;
         if (hadController) {

@@ -340,6 +340,8 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .sculpt-mode-pill.active{background:#3b3027;border-color:#9a6b43;color:#ffd0a7;box-shadow:inset 0 0 0 1px #ed9b5233}
 .sculpt-enable-action{width:100%;min-height:38px;padding:8px 10px;background:#3a3027;border-color:#8e6747;color:#ffd0a7;font-size:11px;font-weight:800;letter-spacing:.35px}
 .sculpt-enable-action.active{background:#23392f;border-color:#4d966e;color:#a6e6bd}
+.sculpt-stroke-cancel{width:100%;min-height:40px;margin:7px 0 9px;padding:8px 10px;background:#3a2b2b;border-color:#905b5b;color:#ffd0d0;font-size:11px;font-weight:850;letter-spacing:.3px}
+.sculpt-stroke-cancel[hidden]{display:none!important}
 .sculpt-brush-grid{grid-template-columns:repeat(3,minmax(0,1fr));margin:8px 0 8px}
 .sculpt-brush-grid button{min-height:38px;text-align:center;font-weight:750}
 .sculpt-brush-grid button.active{background:#3b3027;border-color:#a6744a;color:#ffd0a7;box-shadow:inset 0 0 0 1px #ed9b5233}
@@ -355,10 +357,11 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 @media(max-width:650px){.sculpt-mode-pill{display:none}.sculpt-range{min-height:28px}.sculpt-brush-grid button{min-height:42px}}
 
 @media(max-width:650px){.mobile-actionbar #mobile-sculpt-mode.active{color:#ffd0a7;background:#3b3027;border-radius:8px;outline:1px solid #a6744a;outline-offset:-1px}.mobile-actionbar #mobile-sculpt-mode small{font-size:8px}}
+@media(max-width:650px){.mobile-actionbar #mobile-sculpt-cancel{min-width:0;color:#ffd0d0;background:#3a2b2b;border-radius:8px;outline:1px solid #905b5b;outline-offset:-1px;touch-action:manipulation;pointer-events:auto}.mobile-actionbar #mobile-sculpt-cancel small{font-size:8px}.mobile-actionbar #mobile-sculpt-cancel[hidden]{display:none!important}}
 
 
 /* Keep every brush/settings control in the Sculpt properties tab; the active mobile bar is mode + List only. */
-@media(max-width:650px){.mobile-actionbar.sculpt-mode-active>button:not(#mobile-sculpt-mode):not(#mobile-more){display:none!important}}
+@media(max-width:650px){.mobile-actionbar.sculpt-mode-active>button:not(#mobile-sculpt-mode):not(#mobile-sculpt-cancel):not(#mobile-more){display:none!important}}
 
 .sculpt-remesh-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:8px 0 4px}
 .sculpt-remesh-action{min-height:42px;background:#273c36;border-color:#4d896f;color:#b9f0ce;font-weight:800;letter-spacing:.25px}

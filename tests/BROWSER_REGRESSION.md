@@ -1093,3 +1093,11 @@ Localized detail is release-time only: it does not split continuously during poi
 
 ### Known local-detail preview limits
 The preview is deliberately pause-triggered (240 ms debounce) to protect mobile responsiveness; it is not a continuous update on every pointer move. Every new accepted pointer sample cancels the prior preview worker and invalidates its result. The final stroke is still recomputed and topology-validated on release before the one Undo transaction. Edge collapse/redistribution and scalable sculpt history remain planned.
+
+
+### v0.1.126 — explicit Sculpt Cancel
+1. Enter Sculpt Mode and start a stroke with Local Detail enabled. Confirm **Cancel Stroke** appears in the Sculpt panel and **Cancel** appears temporarily in the mobile bottom actionbar.
+2. On a touch device, keep the drawing finger on the viewport and tap the bottom-bar **Cancel** with a second finger. Confirm the preview returns to the source and no Undo entry is created. Release the first finger and confirm it does not commit afterward.
+3. Repeat with the drawer open and tap the panel's **Cancel Stroke** control. On desktop, repeat with Escape. Each route must terminate the debounce/preview worker, discard temporary geometry and preserve the original source mesh.
+4. Release a Local Detail stroke and immediately tap **Cancel** while the final worker is running. Confirm the pending topology result is discarded and no partial geometry is committed. Undo must continue to restore completed strokes as one operation.
+5. Confirm the Cancel controls are hidden when no stroke or localized-detail job is active, and Sculpt/List remain available in the compact actionbar. Manual Voxel Remesh retains its separate Cancel control.

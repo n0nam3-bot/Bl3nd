@@ -492,6 +492,16 @@ function sculptBrushLabel(brush = sculptSettings.brush) {
   return ({ draw: 'Draw', smooth: 'Smooth', inflate: 'Inflate', flatten: 'Flatten', pinch: 'Pinch', grab: 'Grab' })[brush] || 'Draw';
 }
 
+function syncSculptCancelUI() {
+  const visible = Boolean(sculptModeEnabled && (sculptSession || activeSculptRemeshJob));
+  for (const selector of ['#sculpt-stroke-cancel', '#mobile-sculpt-cancel']) {
+    const button = $(selector);
+    if (!button) continue;
+    button.hidden = !visible;
+    button.disabled = !visible;
+  }
+}
+
 function syncSculptRemeshUI() {
   const running = Boolean(activeSculptRemeshJob);
   const button = $('#sculpt-voxel-remesh');
@@ -504,6 +514,7 @@ function syncSculptRemeshUI() {
   if (dynamicTopology) dynamicTopology.disabled = running;
   const readout = $('#sculpt-voxel-resolution-value');
   if (resolution && readout && document.activeElement !== resolution) readout.textContent = resolution.value;
+  syncSculptCancelUI();
 }
 
 function cancelSculptRemesh() {
@@ -751,8 +762,9 @@ function beginSculptStroke(event) {
   };
   updateSculptPreview();
   if (!sculptSession) return false;
+  syncSculptCancelUI();
   scheduleLocalizedTopologyPreview(sculptSession);
-  status(`${sculptBrushLabel()} preview · release to apply · Esc to cancel`);
+  status(`${sculptBrushLabel()} preview · release to apply · Cancel or Esc to discard`);
   return true;
 }
 
@@ -776,8 +788,18 @@ function cancelSculptStroke() {
   if (!session) return false;
   sculptSession = null;
   restoreSculptPreview(session);
+  syncSculptCancelUI();
   status('Sculpt stroke cancelled · source kept');
   return true;
+}
+
+function cancelSculptOperation() {
+  const cancelledStroke = cancelSculptStroke();
+  const cancelledWorker = activeSculptRemeshJob ? cancelSculptRemesh() : false;
+  const cancelled = cancelledStroke || cancelledWorker;
+  syncSculptCancelUI();
+  if (cancelled) status('Sculpt cancelled · uncommitted changes discarded');
+  return cancelled;
 }
 
 async function finishSculptStroke() {
@@ -785,6 +807,7 @@ async function finishSculptStroke() {
   if (!session) return false;
   sculptSession = null;
   restoreSculptPreview(session);
+  syncSculptCancelUI();
   if (!session.samples.length) return false;
   return run('sculpt.stroke', { mesh: session.mesh, samples: session.samples, settings: session.settings, symmetryPlanes: session.symmetryPlanes });
 }
@@ -862,6 +885,7 @@ function syncSculptUI() {
   if (strength && document.activeElement !== strength) strength.value = String(sculptSettings.strength);
   $('#sculpt-radius-value').textContent = sculptSettings.radius.toFixed(2);
   $('#sculpt-strength-value').textContent = sculptSettings.strength.toFixed(2);
+  syncSculptCancelUI();
   const desktopHint = $('.hint-desktop'), mobileHint = $('.hint-mobile');
   if (desktopHint) desktopHint.textContent = enabled
     ? 'Drag on the mesh to sculpt · Release applies one Undo step · Esc cancels · Sculpt OFF to orbit'
@@ -876,10 +900,10 @@ viewport.onSculptPointerMove = event => moveSculptStroke(event);
 viewport.onSculptPointerEnd = () => { void finishSculptStroke(); };
 viewport.onSculptPointerCancel = () => cancelSculptStroke();
 const cancelSculptOnEscape = event => {
-  if (event.key !== 'Escape' || !sculptSession) return;
+  if (event.key !== 'Escape' || (!sculptSession && !(sculptModeEnabled && activeSculptRemeshJob))) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  cancelSculptStroke();
+  cancelSculptOperation();
 };
 window.addEventListener('keydown', cancelSculptOnEscape, true);
 
@@ -2759,6 +2783,8 @@ $('#edit-mode-btn').addEventListener('click',()=>run('mode.set',{mode:'edit'}));
 $('#sculpt-mode-btn').addEventListener('click',()=>setSculptMode(!sculptModeEnabled));
 $('#mobile-sculpt-mode').addEventListener('click',()=>setSculptMode(!sculptModeEnabled));
 $('#sculpt-enable-btn').addEventListener('click',()=>setSculptMode(!sculptModeEnabled));
+$('#sculpt-stroke-cancel').addEventListener('click', cancelSculptOperation);
+$('#mobile-sculpt-cancel').addEventListener('click', cancelSculptOperation);
 $$('[data-sculpt-brush]').forEach(button=>button.addEventListener('click',()=>{
   cancelSculptStroke();
   sculptSettings=normalizeSculptSettings({brush:button.dataset.sculptBrush},sculptSettings);
