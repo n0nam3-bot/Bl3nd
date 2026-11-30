@@ -1,5 +1,9 @@
 const LABELS = {
   'mesh.subdivide': 'Subdivide Mesh',
+  'mesh.face_operation_confirm': 'Apply Extrude / Inset',
+  'mesh.bevel_confirm': 'Apply Bevel',
+  'mesh.loop_cut_confirm': 'Apply Loop Cut',
+  'transform.modal_confirm': 'Apply Transform',
   'mesh.bevel': 'Bevel Mesh',
   'mesh.extrude_region': 'Extrude Faces',
   'mesh.inset': 'Inset Faces',
@@ -45,6 +49,10 @@ function titleWords(value) {
 
 export function describeHistoryAction(command, payload = {}) {
   const key = String(command || 'change');
+  if (key === 'model.import') {
+    const fileName = String(payload.fileName || payload.file?.name || '').replace(/\.[^.]+$/, '').trim();
+    return fileName ? `Import Model · ${fileName}` : 'Import Model';
+  }
   if (key === 'object.add_primitive') {
     const primitive = titleWords(payload.primitive || 'Cube');
     return `Add ${primitive}`;

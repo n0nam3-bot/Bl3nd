@@ -4,6 +4,7 @@ import { describeHistoryAction, formatHistoryLabel } from '../src/core/HistoryLa
 
 test('history labels turn command IDs into human-readable modeling actions', () => {
   assert.equal(describeHistoryAction('object.add_primitive', { primitive: 'cube' }), 'Add Cube');
+  assert.equal(describeHistoryAction('model.import', { file: { name: 'robot.glb' } }), 'Import Model · robot');
   assert.equal(describeHistoryAction('object.set_transform', { kind: 'position', axis: 'y' }), 'Set Position · Y');
   assert.equal(describeHistoryAction('modifier.add', { type: 'mirror' }), 'Add Mirror Modifier');
   assert.equal(describeHistoryAction('sculpt.stroke'), 'Sculpt Stroke');
@@ -18,6 +19,7 @@ test('history labels turn command IDs into human-readable modeling actions', () 
 test('saved labels from earlier app versions are formatted without changing their stored text', () => {
   assert.equal(formatHistoryLabel('object.add_primitive'), 'Add Cube');
   assert.equal(formatHistoryLabel('mesh.subdivide'), 'Subdivide Mesh');
+  assert.equal(formatHistoryLabel('mesh.bevel_confirm'), 'Apply Bevel');
   assert.equal(formatHistoryLabel('sculpt.stroke'), 'Sculpt Stroke');
   assert.equal(formatHistoryLabel('move transform'), 'Move Transform');
 });

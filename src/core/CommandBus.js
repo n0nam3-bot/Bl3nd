@@ -12,7 +12,8 @@ export class CommandBus {
 
   register(name, handler, options = {}) {
     if (this.handlers.has(name)) throw new Error(`Command already registered: ${name}`);
-    this.handlers.set(name, { handler, recordUndo: options.recordUndo !== false });
+    const recordUndo = options.recordUndo !== false;
+    this.handlers.set(name, { handler, recordUndo, branchSensitive: options.branchSensitive ?? recordUndo });
   }
 
   async dispatch(name, payload = {}) {
@@ -21,8 +22,10 @@ export class CommandBus {
     if (this.running) return false;
     this.running = true;
     try {
-      try { this.onBeforeCommand?.({ name, payload }); }
-      catch (error) { this.status?.(`Command preflight failed · ${error?.message || String(error)}`); throw error; }
+      try {
+        const accepted = this.onBeforeCommand?.({ name, payload, recordUndo: entry.recordUndo, branchSensitive: entry.branchSensitive });
+        if (accepted === false) return false;
+      } catch (error) { this.status?.(`Command preflight failed · ${error?.message || String(error)}`); throw error; }
       const before = entry.recordUndo ? await payload.document?.serialize?.() : null;
       // Capture the target before the handler runs (Delete/Separate can change active selection).
       const objectName = String(payload.objectName || payload.document?.activeObject?.name || '').trim();

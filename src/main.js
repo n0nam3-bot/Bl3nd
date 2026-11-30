@@ -10,6 +10,7 @@ import { getTransformToolFromDataset, loadTransformToolSelection, saveTransformT
 import { bindProjectionToggleButton, syncProjectionToggleButton } from './core/ProjectionToggle.js';
 import { UndoManager } from './core/UndoManager.js';
 import { formatHistoryLabel } from './core/HistoryLabel.js';
+import { confirmHistoryBranchChange } from './core/HistoryBranchConfirmation.js';
 import { MeshOperators } from './operators/MeshOperators.js';
 import { SelectionOperators } from './operators/SelectionOperators.js';
 import { ModalTransform } from './operators/ModalTransform.js';
@@ -476,8 +477,22 @@ viewport.onModalPointerStart = event => faceOperationModal.setPointerAnchor({ x:
 const commandBus = new CommandBus({
   undoManager,
   status,
-  onBeforeCommand: ({ name }) => {
+  onBeforeCommand: ({ name, branchSensitive }) => {
     if (undoManager.restoring) throw new Error('Wait for History to finish restoring the scene.');
+    // A new undoable edit after time-traveling would delete the saved Redo path.
+    // Confirm before touching any transient preview or session state. Selection,
+    // camera and other non-undoable commands never enter this confirmation gate.
+    if (branchSensitive && undoManager.canRedo) {
+      const accepted = confirmHistoryBranchChange({
+        undoManager,
+        action: formatHistoryLabel(name),
+        confirm: message => window.confirm(message)
+      });
+      if (!accepted) {
+        status('Change cancelled · restored scene and Redo history kept');
+        return false;
+      }
+    }
     // Restore temporary sculpt geometry before any unrelated command, including
     // keyboard/touch paths that dispatch directly instead of going through run().
     if (!name.startsWith('sculpt.') && sculptSession) cancelSculptStroke();
@@ -523,10 +538,6 @@ async function run(name, payload = {}) {
   if (modifierStack.busy && !name.startsWith('view.')) {
     status('Modifier evaluation is running. Cancel or wait before editing the scene.');
     return false;
-  }
-  if (modifierStack.isPreviewing && !name.startsWith('view.')) {
-    modifierStack.restoreStagePreview();
-    refreshModifiers();
   }
   try { return await commandBus.dispatch(name, { ...payload, document: sceneDocument }); }
   catch (error) {
@@ -1232,6 +1243,15 @@ function registerCommands() {
     }
   });
   commandBus.register('object.add_primitive', ({ primitive = 'cube' }) => { const mesh = sceneDocument.addPrimitive(primitive); refresh(); viewport.frame(mesh); return mesh; });
+  commandBus.register('model.import', async ({ file } = {}) => {
+    if (!file) return false;
+    const meshes = await modelIO.importFile(file);
+    const issues = meshes.reduce((sum, mesh) => sum + (mesh.userData.hem?.validateTopology().issueCount || 0), 0);
+    if (issues) notify(`Imported mesh validation found ${issues} topology issue(s). Use Validate Mesh for details.`, 'error');
+    refresh();
+    viewport.frame(meshes[0]);
+    return meshes;
+  });
   commandBus.register('object.duplicate', async ({ pointer = null } = {}) => {
     if (sceneDocument.mode !== 'object') return false;
     if (modifierStack.busy) {
@@ -1547,7 +1567,7 @@ function registerCommands() {
     }
     refresh(); ui.refreshModal();
     return Boolean(result);
-  }, { recordUndo: false });
+  }, { recordUndo: false, branchSensitive: true });
   commandBus.register('mesh.face_operation_cancel', async () => {
     const result = await faceOperationModal.cancel();
     viewport.controls.enabled = true;
@@ -1761,7 +1781,7 @@ function registerCommands() {
     }
     refresh(); ui.refreshModal();
     return Boolean(result);
-  }, { recordUndo: false });
+  }, { recordUndo: false, branchSensitive: true });
   commandBus.register('mesh.bevel_cancel', async () => {
     const result = await bevelModal.cancel();
     viewport.controls.enabled = true;
@@ -1830,7 +1850,7 @@ function registerCommands() {
     }
     refresh(); ui.refreshModal();
     return Boolean(result);
-  }, { recordUndo: false });
+  }, { recordUndo: false, branchSensitive: true });
   commandBus.register('mesh.loop_cut_cancel', async () => {
     const result = await loopCutModal.cancel();
     viewport.controls.enabled = true;
@@ -1852,7 +1872,7 @@ function registerCommands() {
     viewport.controls.enabled = true;
     await reapplyActiveModifiers(); refresh();
     return result;
-  }, { recordUndo: false });
+  }, { recordUndo: false, branchSensitive: true });
   commandBus.register('transform.modal_cancel', async () => {
     const result = await modalTransform.cancel();
     viewport.modalOperationActive = false;
@@ -2906,8 +2926,8 @@ $('#sculpt-voxel-remesh').addEventListener('click', () => {
 });
 $('#sculpt-voxel-remesh-cancel').addEventListener('click', () => cancelSculptRemesh());
 $('#save-btn').addEventListener('click',async()=>{if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Export.');return;}if(modifierStack.isPreviewing){modifierStack.restoreStagePreview();refreshModifiers();}try{await modelIO.exportFile('glb');}catch(e){notify(e.message,'error');}});
-$('#open-btn').addEventListener('click',()=>{if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Import.');return;}if(modifierStack.isPreviewing){modifierStack.restoreStagePreview();refreshModifiers();}$('#file-input').click();});
-$('#file-input').addEventListener('change',async event=>{const file=event.target.files?.[0];if(!file)return;if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Import.');event.target.value='';return;}if(modifierStack.isPreviewing){modifierStack.restoreStagePreview();refreshModifiers();}try{const meshes=await modelIO.importFile(file);const issues=meshes.reduce((sum,mesh)=>sum+(mesh.userData.hem?.validateTopology().issueCount||0),0);if(issues)notify(`Imported mesh validation found ${issues} topology issue(s). Use Validate Mesh for details.`,'error');refresh();viewport.frame(meshes[0]);scheduleSceneAutosave();}catch(e){notify(e.message,'error');}finally{event.target.value='';}});
+$('#open-btn').addEventListener('click',()=>{if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Import.');return;}$('#file-input').click();});
+$('#file-input').addEventListener('change',async event=>{const file=event.target.files?.[0];if(!file)return;if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Import.');event.target.value='';return;}try{await run('model.import',{file});}catch(e){notify(e.message,'error');}finally{event.target.value='';}});
 $('#add-menu-btn').addEventListener('click',()=>ui.togglePie('add'));
 $('#mobile-add').addEventListener('click',()=>ui.togglePie('add'));
 $('#mobile-proportional').addEventListener('click',()=>run('transform.proportional_toggle'));

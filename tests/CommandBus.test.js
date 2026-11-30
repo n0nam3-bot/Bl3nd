@@ -117,3 +117,40 @@ test('CommandBus reports when a completed command cannot be retained in Undo his
   assert.equal((await document.serialize()).revision, 1);
   assert.ok(messages.some(message => message.includes('Undo step not retained')));
 });
+
+
+test('CommandBus supplies undoability to preflight and stops cleanly when a destructive branch is declined', async () => {
+  const order = [];
+  const document = documentStub();
+  const bus = new CommandBus({
+    onBeforeCommand: detail => { order.push(['before', detail.name, detail.recordUndo, detail.branchSensitive]); return false; },
+    undoManager: { async record() { order.push(['undo']); } },
+    onCommand: () => order.push(['after'])
+  });
+  bus.register('mesh.change', () => { order.push(['handler']); document.change(); return true; });
+  assert.equal(await bus.dispatch('mesh.change', { document }), false);
+  assert.deepEqual(order, [['before', 'mesh.change', true, true]]);
+  assert.equal((await document.serialize()).revision, 0);
+  assert.equal(bus.running, false);
+});
+
+test('non-undoable commands receive an explicit non-undoable preflight flag', async () => {
+  let preflight;
+  const bus = new CommandBus({ onBeforeCommand: detail => { preflight = detail; } });
+  bus.register('selection.change', () => true, { recordUndo: false });
+  assert.equal(await bus.dispatch('selection.change'), true);
+  assert.equal(preflight.recordUndo, false);
+  assert.equal(preflight.branchSensitive, false);
+});
+
+
+test('modal commits can be branch-sensitive without creating a duplicate CommandBus snapshot', async () => {
+  let preflight;
+  let handlerRan = false;
+  const bus = new CommandBus({ onBeforeCommand: detail => { preflight = detail; return false; } });
+  bus.register('transform.modal_confirm', () => { handlerRan = true; }, { recordUndo: false, branchSensitive: true });
+  assert.equal(await bus.dispatch('transform.modal_confirm'), false);
+  assert.equal(preflight.recordUndo, false);
+  assert.equal(preflight.branchSensitive, true);
+  assert.equal(handlerRan, false);
+});
