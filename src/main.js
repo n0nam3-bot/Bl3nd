@@ -36,6 +36,7 @@ import { setSceneObjectSelectionLocked, unlockAllSceneObjects } from './core/Obj
 import { buildTopologyDiagnostics } from './core/TopologyDiagnostics.js';
 import { HalfEdgeMesh } from './core/HalfEdgeMesh.js';
 import { applySculptStroke, DEFAULT_SCULPT_SETTINGS, normalizeSculptSettings } from './sculpt/SculptBrushes.js';
+import { refineLocalizedTopology } from './sculpt/LocalizedTopology.js';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -540,6 +541,34 @@ function runSculptRemeshWorker(payload) {
   });
 }
 
+function runSculptTopologyWorker(payload) {
+  if (typeof Worker !== 'function') return Promise.resolve(refineLocalizedTopology(payload));
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./workers/sculpt-topology.worker.js', import.meta.url), { type: 'module' });
+    let settled = false;
+    const finish = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      worker.terminate();
+      if (activeSculptRemeshJob?.worker === worker) activeSculptRemeshJob = null;
+      syncSculptRemeshUI();
+      callback(value);
+    };
+    activeSculptRemeshJob = {
+      worker,
+      cancel: () => finish(reject, new DOMException('Localized detail cancelled. The source mesh was kept.', 'AbortError'))
+    };
+    syncSculptRemeshUI();
+    worker.onmessage = event => {
+      const message = event.data || {};
+      if (message.error) finish(reject, new Error(message.error));
+      else finish(resolve, message.result);
+    };
+    worker.onerror = event => finish(reject, new Error(event.message || 'Localized detail worker failed. The source mesh was kept.'));
+    worker.postMessage({ id: 2, payload });
+  });
+}
+
 function buildSculptCandidate(session) {
   const source = session.sourceHem;
   const worldPositions = source.positions.map(position => new THREE.Vector3(...position).applyMatrix4(session.matrixWorld).toArray());
@@ -586,7 +615,7 @@ function updateSculptPreview() {
 
 function beginSculptStroke(event) {
   if (!sculptModeEnabled || sceneDocument.mode !== 'object') return false;
-  if (activeSculptRemeshJob) { status('Voxel Remesh is running · cancel it before starting another stroke'); return false; }
+  if (activeSculptRemeshJob) { status('Sculpt topology job is running · cancel it before starting another stroke'); return false; }
   if (modifierStack.busy || modifierStack.isPreviewing || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
     notify('Finish the current modeling operation before sculpting.', 'error');
     return false;
@@ -619,8 +648,7 @@ function beginSculptStroke(event) {
     settings: {
       ...sculptSettings,
       symmetry: { ...sculptSettings.symmetry },
-      dynamicTopology: Boolean($('#sculpt-dynamic-topology')?.checked),
-      remeshResolution: Number($('#sculpt-voxel-resolution')?.value || 32)
+      localizedDetail: Boolean($('#sculpt-dynamic-topology')?.checked)
     }
   };
   updateSculptPreview();
@@ -872,48 +900,65 @@ function registerCommands() {
 
     const inverseWorld = mesh.matrixWorld.clone().invert();
     const strokedLocalPositions = result.positions.map(position => new THREE.Vector3(...position).applyMatrix4(inverseWorld).toArray());
-    let committedMesh = null;
-    if (settings?.dynamicTopology === true) {
-      // Rebuild from the private stroke candidate. The live source object is not
-      // changed until the worker output passes full topology validation.
+    let committedMesh = source;
+    let localizedDetailResult = null;
+    let localizedDetailApplied = false;
+    if (settings?.localizedDetail === true) {
+      // Build the triangulated stroke candidate privately. Only edges close to
+      // the brush path are refined; the rest of each untouched source polygon
+      // remains as-is. The worker result is validated before scene mutation.
       const strokedHem = new HalfEdgeMesh(strokedLocalPositions, source.faces);
-      const triangles = strokedHem.faces.flatMap((_, faceId) => strokedHem.triangulateFace(faceId));
-      if (triangles.length < 4) {
-        notify('Dynamic Topology needs a closed mesh with valid triangulated faces. The original mesh was kept.', 'error');
-        return false;
+      const triangles = [], triangleFaceIds = [];
+      for (let faceId = 0; faceId < strokedHem.faces.length; faceId++) {
+        const faceTriangles = strokedHem.triangulateFace(faceId);
+        if (!faceTriangles.length) {
+          localizedDetailResult = { changed: false, reason: 'A source face could not be triangulated safely; the brush movement was kept without adding topology.' };
+          break;
+        }
+        for (const triangle of faceTriangles) {
+          triangles.push(triangle);
+          triangleFaceIds.push(faceId);
+        }
       }
-      status('Dynamic Topology · remeshing the completed stroke in the background…');
-      try {
-        const remeshed = await runSculptRemeshWorker({
-          positions: strokedHem.positions,
-          triangles,
-          settings: { resolution: settings.remeshResolution || 32 }
-        });
-        if (!remeshed?.changed) {
-          notify(remeshed?.reason || 'Dynamic Topology could not rebuild this stroke. The original mesh was kept.', 'error');
-          status('Dynamic Topology rejected · original mesh kept');
-          return false;
+      if (!localizedDetailResult) {
+        status('Localized Detail · refining nearby oversized edges in the background…');
+        try {
+          localizedDetailResult = await runSculptTopologyWorker({
+            positions: result.positions,
+            faces: source.faces,
+            triangles,
+            triangleFaceIds,
+            samples,
+            radius: settings.radius,
+            symmetry: settings.symmetry,
+            symmetryPlanes
+          });
+        } catch (error) {
+          if (error?.name === 'AbortError') {
+            status('Localized Detail cancelled · original mesh kept');
+            return false;
+          }
+          localizedDetailResult = { changed: false, reason: `Localized detail worker failed: ${error?.message || String(error)}. The brush movement was kept without extra topology.` };
         }
-        committedMesh = new HalfEdgeMesh(remeshed.positions, remeshed.faces);
-        const report = committedMesh.validateTopology({ allowSafeWarpedQuads: true });
-        if (!report.valid) {
-          notify('Dynamic Topology output failed topology validation. The original mesh was kept.', 'error');
-          return false;
-        }
-        committedMesh.selectionMode = 'face';
-        committedMesh.vertexSelection.clear();
-        committedMesh.edgeSelection.clear();
-        committedMesh.faceSelection.clear();
-      } catch (error) {
-        if (error?.name === 'AbortError') {
-          status('Dynamic Topology cancelled · original mesh kept');
-          return false;
-        }
-        throw error;
       }
+      if (localizedDetailResult?.changed) {
+        const refinedLocalPositions = localizedDetailResult.positions.map(position => new THREE.Vector3(...position).applyMatrix4(inverseWorld).toArray());
+        const candidate = new HalfEdgeMesh(refinedLocalPositions, localizedDetailResult.faces);
+        const report = candidate.validateTopology({ allowSafeWarpedQuads: true });
+        if (report.valid) {
+          committedMesh = candidate;
+          committedMesh.selectionMode = 'face';
+          committedMesh.vertexSelection.clear();
+          committedMesh.edgeSelection.clear();
+          committedMesh.faceSelection.clear();
+          localizedDetailApplied = true;
+        } else {
+          localizedDetailResult = { changed: false, reason: 'Localized detail candidate failed topology validation; the brush movement was kept without adding topology.' };
+        }
+      }
+      if (!localizedDetailApplied) source.positions = strokedLocalPositions;
     } else {
       source.positions = strokedLocalPositions;
-      committedMesh = source;
     }
 
     // This is the only live-scene mutation. CommandBus captures one before
@@ -922,9 +967,12 @@ function registerCommands() {
     sceneDocument.updateMesh(mesh);
     refresh();
     const brushName = ({ draw: 'Draw', smooth: 'Smooth', inflate: 'Inflate', flatten: 'Flatten', pinch: 'Pinch', grab: 'Grab' })[result.settings.brush] || 'Sculpt';
-    if (settings?.dynamicTopology === true) {
-      notify(`${brushName} + Dynamic Topology · ${committedMesh.positions.length.toLocaleString()} vertices · one Undo step`, 'success');
-      status(`Dynamic Topology complete · resolution ${settings.remeshResolution || 32}`);
+    if (localizedDetailApplied) {
+      notify(`${brushName} + Local Detail · ${localizedDetailResult.refinedEdges} edges refined · ${localizedDetailResult.addedVertices} new vertices · one Undo step`, 'success');
+      status('Localized Detail complete · distant mesh regions unchanged');
+    } else if (settings?.localizedDetail === true) {
+      notify(`${brushName} stroke · ${result.affectedVertices} vertices · no extra topology`, 'success');
+      if (localizedDetailResult?.reason) status(localizedDetailResult.reason);
     } else {
       notify(`${brushName} stroke · ${result.affectedVertices} vertices`, 'success');
     }
@@ -2640,8 +2688,8 @@ $('#sculpt-voxel-resolution').addEventListener('input', event => {
 $('#sculpt-dynamic-topology').addEventListener('change', event => {
   if (activeSculptRemeshJob) { event.target.checked = false; return; }
   status(event.target.checked
-    ? 'Dynamic Topology ON · each released brush stroke will remesh the whole closed object'
-    : 'Dynamic Topology OFF · brush strokes keep the current topology');
+    ? 'Localized Detail ON · only nearby oversized edges are split after each released stroke'
+    : 'Localized Detail OFF · brush strokes keep the current topology');
 });
 $('#sculpt-voxel-remesh').addEventListener('click', () => {
   const mesh = sceneDocument.activeObject;

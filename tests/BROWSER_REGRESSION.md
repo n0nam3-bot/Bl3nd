@@ -1073,5 +1073,12 @@ Repeat the WebGPU path on a supported GPU and the WebGL2 fallback with WebGPU di
 ### Desktop acceptance (deferred)
 Repeat the same Draw/Smooth, radius/strength, Escape, Undo/Redo, active-modifier guard and occlusion checks with mouse input. Confirm right/middle/scroll camera input is blocked while Sculpt is on and restored when it is off.
 
+### v0.1.124 — localized topology detail
+1. In Object Mode with modifiers disabled, open List → Sculpt and enable **Local Detail After Each Stroke**. Use a subdivided cube, choose Draw, and make one short stroke. Confirm the brush preview remains responsive while dragging and local refinement starts only after release.
+2. Inspect the result: only oversized edges near the stroke should gain split points and new faces; distant source polygons should remain unchanged. Repeat with Smooth and Grab. With X symmetry enabled, confirm equivalent local detail appears on the mirrored side.
+3. Confirm one Undo restores both the brush deformation and all added topology; Redo restores both. Refresh and confirm the committed result is recovered. Cancel while the worker is running and confirm the uncommitted stroke is discarded.
+4. Repeat on an open surface; existing boundary edges should remain open, with no new non-manifold edges. Try a dense mesh/long stroke and confirm a safe-budget skip still applies the brush deformation without adding partial topology.
+5. Turn Local Detail off and verify strokes preserve their original topology. Use the separate Voxel Remesh button to confirm whole-object remeshing remains available.
+
 ### Known first-pass limits
-Sculpt changes existing vertices only. Dynamic topology, symmetry, voxel remeshing, texture/displacement brushes, multi-brush stamping and scalable/disk-backed sculpt history are not implemented. Large source meshes above the brush module’s vertex budget are rejected safely.
+Localized detail is release-time only: it does not split continuously during pointer movement and does not collapse/redistribute short edges. Very large mesh/stroke combinations can skip the topology refinement under explicit mobile safety budgets. Manual Voxel Remesh remains a separate whole-object operation. Symmetry reflects the local refinement paths but does not weld unrelated source seams. Texture/displacement brushes, multi-brush stamping and scalable/disk-backed sculpt history remain unimplemented.
