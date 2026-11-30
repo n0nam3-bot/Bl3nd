@@ -3,6 +3,7 @@ import { snapshotJsonChunks } from './SnapshotStream.js';
 const HISTORY_SCHEMA = 2;
 const HISTORY_DIRECTORY = 'bl3nd-undo-v2';
 const HISTORY_MANIFEST = 'history.json';
+const SNAPSHOT_WORKER_FALLBACK = Symbol('snapshot-worker-fallback');
 
 function positiveInteger(value, fallback) {
   return Number.isSafeInteger(value) && value > 0 ? value : fallback;
@@ -31,7 +32,10 @@ export class UndoManager {
     onRestore,
     status,
     onChange,
-    storage = globalThis.navigator?.storage
+    storage = globalThis.navigator?.storage,
+    snapshotWorkerFactory = () => typeof Worker === 'function'
+      ? new Worker(new URL('../workers/undo-snapshot.worker.js', import.meta.url), { type: 'module', name: 'Bl3nd Undo Snapshot Reader' })
+      : null
   } = {}) {
     this.maxEntries = positiveInteger(maxEntries, 20);
     this.maxBytes = positiveInteger(maxBytes, 128 * 1024 * 1024);
@@ -41,6 +45,7 @@ export class UndoManager {
     this.status = status;
     this.onChange = onChange;
     this.storage = storage;
+    this.snapshotWorkerFactory = snapshotWorkerFactory;
     this.entries = [];
     this.index = -1;
     this.directoryPromise = null;
@@ -133,6 +138,43 @@ export class UndoManager {
     }
   }
 
+  async decodeSnapshotInWorker(file, ref) {
+    let worker;
+    try { worker = this.snapshotWorkerFactory?.(); }
+    catch { return SNAPSHOT_WORKER_FALLBACK; }
+    if (!worker) return SNAPSHOT_WORKER_FALLBACK;
+
+    const id = `undo-snapshot-${Date.now()}-${++this.serial}`;
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = (callback, value) => {
+        if (settled) return;
+        settled = true;
+        worker.onmessage = null;
+        worker.onerror = null;
+        worker.onmessageerror = null;
+        try { worker.terminate?.(); } catch { /* The worker may already have stopped. */ }
+        callback(value);
+      };
+      worker.onmessage = event => {
+        const data = event.data || {};
+        if (data.id !== id) return;
+        if (data.error) {
+          if (/cannot decompress saved Undo history|file stream is unavailable/i.test(data.error)) {
+            finish(resolve, SNAPSHOT_WORKER_FALLBACK);
+          } else finish(reject, new Error(data.error));
+        } else finish(resolve, data.snapshot);
+      };
+      worker.onerror = () => finish(resolve, SNAPSHOT_WORKER_FALLBACK);
+      worker.onmessageerror = () => finish(resolve, SNAPSHOT_WORKER_FALLBACK);
+      try {
+        // File/Blob is structured-cloned by reference; compressed bytes are read,
+        // inflated and parsed inside the worker rather than copied onto the UI thread.
+        worker.postMessage({ id, file, codec: ref.codec, rawBytes: ref.rawBytes });
+      } catch { finish(resolve, SNAPSHOT_WORKER_FALLBACK); }
+    });
+  }
+
   async loadSnapshot(ref) {
     if (ref?.memory) return ref.memory;
     if (!isSnapshotReference(ref)) throw new Error('Undo snapshot reference is invalid.');
@@ -140,15 +182,20 @@ export class UndoManager {
     if (!dir) throw new Error('Undo snapshot storage is unavailable.');
     const handle = await dir.getFileHandle(ref.file);
     const file = await handle.getFile();
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    if (bytes.byteLength !== ref.bytes) throw new Error('Undo snapshot file is incomplete.');
-    let jsonBytes = bytes;
-    if (ref.codec === 'gzip') {
-      if (typeof DecompressionStream !== 'function') throw new Error('This browser cannot decompress saved Undo history.');
-      jsonBytes = await transformBytes(bytes, DecompressionStream);
+    if (file.size !== ref.bytes) throw new Error('Undo snapshot file is incomplete.');
+
+    let snapshot = await this.decodeSnapshotInWorker(file, ref);
+    if (snapshot === SNAPSHOT_WORKER_FALLBACK) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (bytes.byteLength !== ref.bytes) throw new Error('Undo snapshot file is incomplete.');
+      let jsonBytes = bytes;
+      if (ref.codec === 'gzip') {
+        if (typeof DecompressionStream !== 'function') throw new Error('This browser cannot decompress saved Undo history.');
+        jsonBytes = await transformBytes(bytes, DecompressionStream);
+      }
+      if (jsonBytes.byteLength !== ref.rawBytes) throw new Error('Undo snapshot content is incomplete.');
+      snapshot = JSON.parse(new TextDecoder().decode(jsonBytes));
     }
-    if (jsonBytes.byteLength !== ref.rawBytes) throw new Error('Undo snapshot content is incomplete.');
-    const snapshot = JSON.parse(new TextDecoder().decode(jsonBytes));
     if (!snapshot || typeof snapshot !== 'object') throw new Error('Undo snapshot content is invalid.');
     return snapshot;
   }

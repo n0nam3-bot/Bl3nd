@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { UndoManager } from '../src/core/UndoManager.js';
+import { decodeSnapshotFile } from '../src/core/SnapshotDecode.js';
 
 const snapshot = value => ({ value });
 
 function fakeStorage() {
   const directories = new Map();
-  const state = { failWrites: false, writeCalls: 0, maxWriteBytes: 0 };
+  const state = { failWrites: false, writeCalls: 0, maxWriteBytes: 0, readArrayBufferCalls: 0 };
   const root = {
     async getDirectoryHandle(name, { create = false } = {}) {
       if (!directories.has(name)) {
@@ -50,8 +51,9 @@ function fakeStorage() {
             const bytes = files.get(name);
             return {
               size: bytes.byteLength,
-              async arrayBuffer() { return bytes.slice().buffer; },
-              async text() { return new TextDecoder().decode(bytes); }
+              async arrayBuffer() { state.readArrayBufferCalls++; return bytes.slice().buffer; },
+              async text() { return new TextDecoder().decode(bytes); },
+              stream() { return new Blob([bytes]).stream(); }
             };
           }
         };
@@ -131,6 +133,64 @@ test('large OPFS history snapshots stream through the encoder and remain fully r
   assert.equal(await reloaded.undo(), true);
   assert.equal(restored[0].objects[0].positions.length, 9000);
   assert.deepEqual(restored[0].objects[0].positions.at(-1), mesh.positions.at(-1));
+});
+
+test('OPFS snapshot restore delegates gzip decoding and JSON parsing to the module worker', async () => {
+  const storage = fakeStorage();
+  let workerCount = 0, terminated = 0;
+  const workerFactory = () => {
+    workerCount++;
+    const worker = {
+      onmessage: null, onerror: null,
+      postMessage({ id, file, codec, rawBytes }) {
+        decodeSnapshotFile(file, { codec, rawBytes }).then(
+          snapshot => queueMicrotask(() => worker.onmessage?.({ data: { id, snapshot } })),
+          error => queueMicrotask(() => worker.onmessage?.({ data: { id, error: error.message } }))
+        );
+      },
+      terminate() { terminated++; }
+    };
+    return worker;
+  };
+  const manager = new UndoManager({ storage, onRestore: async () => {}, snapshotWorkerFactory: workerFactory });
+  await manager.initialize();
+  const before = { value: 0, mesh: Array.from({ length: 2048 }, (_, index) => [index, index + 1, index + 2]) };
+  const after = { value: 1, mesh: before.mesh.map(point => point.map(component => component + 1)) };
+  await manager.record('Large edit', before, after);
+  const beforeWorkerReads = storage.state.readArrayBufferCalls;
+
+  const reloaded = new UndoManager({ storage, snapshotWorkerFactory: workerFactory, onRestore: async value => { reloaded.restored = value; } });
+  await reloaded.initialize();
+  assert.equal(await reloaded.undo(), true);
+  assert.equal(reloaded.restored.value, 0);
+  assert.equal(reloaded.restored.mesh.length, 2048);
+  assert.equal(storage.state.readArrayBufferCalls, beforeWorkerReads, 'the worker path must not copy the snapshot file into the main thread');
+  assert.ok(workerCount >= 1);
+  assert.equal(terminated, workerCount, 'each one-shot worker is terminated after the result');
+});
+
+test('snapshot restore falls back to the legacy reader when the worker cannot stream the OPFS File', async () => {
+  const storage = fakeStorage();
+  const manager = new UndoManager({ storage, onRestore: async () => {} });
+  await manager.initialize();
+  await manager.record('saved change', snapshot(0), snapshot(1));
+  const readsBefore = storage.state.readArrayBufferCalls;
+  const reloaded = new UndoManager({
+    storage,
+    onRestore: async value => { reloaded.restored = value; },
+    snapshotWorkerFactory: () => {
+      const worker = {
+        onmessage: null, onerror: null,
+        postMessage({ id }) { queueMicrotask(() => worker.onmessage?.({ data: { id, error: 'Undo snapshot file stream is unavailable.' } })); },
+        terminate() {}
+      };
+      return worker;
+    }
+  });
+  await reloaded.initialize();
+  assert.equal(await reloaded.undo(), true);
+  assert.equal(reloaded.restored.value, 0);
+  assert.ok(storage.state.readArrayBufferCalls > readsBefore, 'legacy fallback reads the stored file on the main thread');
 });
 
 test('recording after Undo removes the redo branch and its stored files', async () => {

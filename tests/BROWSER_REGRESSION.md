@@ -1166,3 +1166,10 @@ History uses gzip-compressed OPFS snapshots when both CompressionStream and Deco
 4. Confirm camera navigation, object/element selection, opening History, moving within the History timeline, ordinary Undo and ordinary Redo do not ask to discard history. These operations must preserve the current branch.
 5. Start a Move/Rotate/Scale, Bevel, Loop Cut, Extrude or Inset modal while a Redo branch exists. Change the preview, then Apply. The branch warning should appear before the commit. Choosing Cancel must leave the modal preview active so it can still be adjusted or Esc-cancelled; Esc-cancelling the modal must not prompt or discard Redo. Choosing Continue applies one action and replaces the future branch.
 6. Choose a GLB/GLTF/OBJ/STL file after jumping backward. Cancel the branch warning and confirm nothing imports; then repeat and Continue. Confirm the imported mesh appears as one **Import Model · filename** history step. Undo removes the import, Redo restores it, and refresh preserves the resulting history. Repeat on Android. Desktop Chrome/Edge remains deferred.
+
+
+### v0.1.134 — worker-based persistent History restore
+1. On Android, create a dense mesh, make several distinct edits, refresh, then Undo and Redo repeatedly. Confirm the restored scene, object names, selection sets and History CURRENT position match each saved step.
+2. Open History and jump to a distant earlier entry and a later Redo entry. Confirm the OPFS File is decoded in the module Worker, the viewport stays responsive during inflation/parse, and the same stored history chain remains available after another refresh.
+3. Repeat with the app offline after the release has been installed once. Confirm both worker modules are available from the versioned service-worker shell.
+4. In a test browser without module Worker support, confirm the legacy main-thread fallback still restores snapshots. A corrupt/truncated saved snapshot must reject restore and invalidate the broken chain rather than display partial scene data. Desktop Chrome/Edge remains deferred.
