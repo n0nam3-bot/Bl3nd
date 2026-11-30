@@ -23,11 +23,13 @@ export class CommandBus {
       catch (error) { this.status?.(`Command preflight failed · ${error?.message || String(error)}`); throw error; }
       const before = entry.recordUndo ? await payload.document?.serialize?.() : null;
       const result = await entry.handler(payload);
+      let undoRecorded = true;
       if (entry.recordUndo && result !== false && before && payload.document) {
         const after = await payload.document.serialize();
-        await this.undoManager?.record(name, before, after);
+        const outcome = await this.undoManager?.record(name, before, after);
+        if (outcome === false) undoRecorded = false;
       }
-      this.status?.(name.replaceAll('.', ' '));
+      this.status?.(`${name.replaceAll('.', ' ')}${undoRecorded ? '' : ' · Undo step not retained (device history limit)'}`);
       const normalizedResult = result ?? true;
       if (result !== false) {
         try { this.onCommand?.({ name, payload, result: normalizedResult }); }

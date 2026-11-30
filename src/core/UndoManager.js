@@ -1,62 +1,349 @@
+const HISTORY_SCHEMA = 2;
+const HISTORY_DIRECTORY = 'bl3nd-undo-v2';
+const HISTORY_MANIFEST = 'history.json';
+const encoder = new TextEncoder();
+
+function positiveInteger(value, fallback) {
+  return Number.isSafeInteger(value) && value > 0 ? value : fallback;
+}
+
+function isSnapshotReference(value) {
+  return Boolean(value && typeof value === 'object' &&
+    typeof value.file === 'string' && /^snapshot-[a-z0-9-]+\.bin$/i.test(value.file) &&
+    (value.codec === 'gzip' || value.codec === 'json') &&
+    Number.isSafeInteger(value.bytes) && value.bytes > 0 &&
+    Number.isSafeInteger(value.rawBytes) && value.rawBytes > 0);
+}
+
+async function transformBytes(bytes, StreamType) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new StreamType('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
 export class UndoManager {
-  constructor({ maxEntries = 20, onRestore, status }) {
-    this.maxEntries = maxEntries; this.onRestore = onRestore; this.status = status;
-    this.entries = []; this.index = -1; this.directoryPromise = null; this.serial = 0;
+  constructor({
+    maxEntries = 20,
+    maxBytes = 128 * 1024 * 1024,
+    maxSnapshotBytes = 64 * 1024 * 1024,
+    maxMemoryBytes = 16 * 1024 * 1024,
+    onRestore,
+    status,
+    onChange,
+    storage = globalThis.navigator?.storage
+  } = {}) {
+    this.maxEntries = positiveInteger(maxEntries, 20);
+    this.maxBytes = positiveInteger(maxBytes, 128 * 1024 * 1024);
+    this.maxSnapshotBytes = positiveInteger(maxSnapshotBytes, 64 * 1024 * 1024);
+    this.maxMemoryBytes = positiveInteger(maxMemoryBytes, 16 * 1024 * 1024);
+    this.onRestore = onRestore;
+    this.status = status;
+    this.onChange = onChange;
+    this.storage = storage;
+    this.entries = [];
+    this.index = -1;
+    this.directoryPromise = null;
+    this.serial = 0;
+    this.totalBytes = 0;
+    this.diskBytes = 0;
+    this.memoryBytes = 0;
+    this.ready = false;
+    this.persistent = false;
+    this.persistQueue = Promise.resolve();
   }
+
   async directory() {
-    if (!navigator.storage?.getDirectory) return null;
-    if (!this.directoryPromise) this.directoryPromise = navigator.storage.getDirectory().then(root => root.getDirectoryHandle('bl3nd-undo-v1', { create: true })).catch(() => null);
+    if (!this.storage?.getDirectory) return null;
+    if (!this.directoryPromise) {
+      this.directoryPromise = this.storage.getDirectory()
+        .then(root => root.getDirectoryHandle(HISTORY_DIRECTORY, { create: true }))
+        .catch(() => null);
+    }
     return this.directoryPromise;
   }
+
+  async encodeSnapshot(snapshot, { compress = true } = {}) {
+    const json = JSON.stringify(snapshot);
+    if (typeof json !== 'string') throw new Error('Undo snapshot could not be serialized.');
+    const raw = encoder.encode(json);
+    if (raw.byteLength > this.maxSnapshotBytes) return null;
+
+    const canCompress = compress && typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
+    if (canCompress) {
+      try {
+        const bytes = await transformBytes(raw, CompressionStream);
+        return { bytes, codec: 'gzip', rawBytes: raw.byteLength };
+      } catch { /* A plain JSON file is a safe fallback when stream compression fails. */ }
+    }
+    return { bytes: raw, codec: 'json', rawBytes: raw.byteLength };
+  }
+
   async saveSnapshot(snapshot) {
     const dir = await this.directory();
-    if (!dir) return { memory: snapshot };
-    const name = `snapshot-${Date.now()}-${++this.serial}.json`;
-    try {
-      const handle = await dir.getFileHandle(name, { create: true });
-      const writer = await handle.createWritable();
-      await writer.write(JSON.stringify(snapshot)); await writer.close();
-      return { file: name };
-    } catch { return { memory: snapshot }; }
+    const encoded = await this.encodeSnapshot(snapshot, { compress: Boolean(dir) });
+    if (!encoded) return null;
+    if (dir) {
+      const nonce = globalThis.crypto?.randomUUID?.().replaceAll('-', '') || Math.random().toString(36).slice(2, 10);
+      const name = `snapshot-${Date.now()}-${++this.serial}-${nonce}.bin`;
+      try {
+        const handle = await dir.getFileHandle(name, { create: true });
+        const writer = await handle.createWritable();
+        await writer.write(encoded.bytes);
+        await writer.close();
+        return {
+          file: name, codec: encoded.codec,
+          bytes: encoded.bytes.byteLength, rawBytes: encoded.rawBytes
+        };
+      } catch {
+        try { await dir.removeEntry(name); } catch { /* A partial write is cleaned on the next load. */ }
+        return null;
+      }
+    }
+    if (encoded.rawBytes > this.maxMemoryBytes) return null;
+    return { memory: snapshot, bytes: encoded.rawBytes, rawBytes: encoded.rawBytes };
   }
+
   async loadSnapshot(ref) {
-    if (ref.memory) return ref.memory;
+    if (ref?.memory) return ref.memory;
+    if (!isSnapshotReference(ref)) throw new Error('Undo snapshot reference is invalid.');
     const dir = await this.directory();
     if (!dir) throw new Error('Undo snapshot storage is unavailable.');
-    const handle = await dir.getFileHandle(ref.file); const file = await handle.getFile();
-    return JSON.parse(await file.text());
+    const handle = await dir.getFileHandle(ref.file);
+    const file = await handle.getFile();
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.byteLength !== ref.bytes) throw new Error('Undo snapshot file is incomplete.');
+    let jsonBytes = bytes;
+    if (ref.codec === 'gzip') {
+      if (typeof DecompressionStream !== 'function') throw new Error('This browser cannot decompress saved Undo history.');
+      jsonBytes = await transformBytes(bytes, DecompressionStream);
+    }
+    if (jsonBytes.byteLength !== ref.rawBytes) throw new Error('Undo snapshot content is incomplete.');
+    const snapshot = JSON.parse(new TextDecoder().decode(jsonBytes));
+    if (!snapshot || typeof snapshot !== 'object') throw new Error('Undo snapshot content is invalid.');
+    return snapshot;
   }
+
   async removeSnapshot(ref) {
     if (!ref?.file) return;
-    try { const dir = await this.directory(); await dir?.removeEntry(ref.file); } catch { /* stale entries are harmless */ }
+    try { const dir = await this.directory(); await dir?.removeEntry(ref.file); }
+    catch { /* Stale files are harmless and are swept during history initialization. */ }
   }
-  async record(label, before, after) {
-    const beforeRef = await this.saveSnapshot(before), afterRef = await this.saveSnapshot(after);
-    const stale = this.entries.splice(this.index + 1);
-    for (const e of stale) { await this.removeSnapshot(e.before); await this.removeSnapshot(e.after); }
-    this.entries.push({ label, before: beforeRef, after: afterRef }); this.index = this.entries.length - 1;
-    while (this.entries.length > this.maxEntries) {
-      const old = this.entries.shift(); this.index--;
-      await this.removeSnapshot(old.before); await this.removeSnapshot(old.after);
+
+  recount() {
+    this.totalBytes = 0;
+    this.diskBytes = 0;
+    this.memoryBytes = 0;
+    for (const entry of this.entries) {
+      this.totalBytes += entry.bytes || 0;
+      for (const ref of [entry.before, entry.after]) {
+        if (ref?.file) this.diskBytes += ref.bytes || 0;
+        else if (ref?.memory) this.memoryBytes += ref.bytes || ref.rawBytes || 0;
+      }
     }
   }
+
+  emitChange() {
+    this.recount();
+    try {
+      this.onChange?.({
+        entries: this.entries.length,
+        undo: Math.max(0, this.index + 1),
+        redo: Math.max(0, this.entries.length - this.index - 1),
+        totalBytes: this.totalBytes,
+        diskBytes: this.diskBytes,
+        memoryBytes: this.memoryBytes,
+        persistent: this.persistent,
+        canUndo: this.canUndo,
+        canRedo: this.canRedo
+      });
+    } catch { /* History UI must never interrupt a modeling command. */ }
+  }
+
+  async prune() {
+    this.recount();
+    while (this.entries.length > this.maxEntries ||
+      this.totalBytes > this.maxBytes || this.memoryBytes > this.maxMemoryBytes) {
+      const old = this.entries.shift();
+      if (!old) break;
+      this.index--;
+      await this.removeSnapshot(old.before);
+      await this.removeSnapshot(old.after);
+      this.recount();
+    }
+  }
+
+  async persistManifest() {
+    const dir = await this.directory();
+    if (!dir) { this.persistent = false; return false; }
+    const task = async () => {
+      const entries = [];
+      let index = -1;
+      for (let i = 0; i < this.entries.length; i++) {
+        const entry = this.entries[i];
+        if (!isSnapshotReference(entry.before) || !isSnapshotReference(entry.after)) continue;
+        entries.push({ label: entry.label, before: entry.before, after: entry.after });
+        if (i <= this.index) index++;
+      }
+      const payload = JSON.stringify({ schema: HISTORY_SCHEMA, entries, index, savedAt: Date.now() });
+      const handle = await dir.getFileHandle(HISTORY_MANIFEST, { create: true });
+      const writer = await handle.createWritable();
+      await writer.write(payload);
+      await writer.close();
+      this.persistent = true;
+      return true;
+    };
+    this.persistQueue = this.persistQueue.then(task, task);
+    try { return await this.persistQueue; }
+    catch {
+      this.persistent = false;
+      try { await dir.removeEntry(HISTORY_MANIFEST); } catch { /* A stale index must never be restored. */ }
+      this.status?.('Undo history is available for this session but could not be saved for the next visit.');
+      return false;
+    }
+  }
+
+  async cleanOrphanFiles() {
+    const dir = await this.directory();
+    if (!dir?.entries) return;
+    const keep = new Set();
+    for (const entry of this.entries) {
+      if (entry.before?.file) keep.add(entry.before.file);
+      if (entry.after?.file) keep.add(entry.after.file);
+    }
+    try {
+      for await (const [name] of dir.entries()) {
+        if (name.startsWith('snapshot-') && name.endsWith('.bin') && !keep.has(name)) {
+          await dir.removeEntry(name);
+        }
+      }
+    } catch { /* Cleanup is best-effort; referenced history remains intact. */ }
+  }
+
+  async initialize() {
+    if (this.ready) return this.entries.length;
+    const dir = await this.directory();
+    if (!dir) {
+      this.ready = true;
+      this.emitChange();
+      return 0;
+    }
+
+    try {
+      const handle = await dir.getFileHandle(HISTORY_MANIFEST);
+      const manifest = JSON.parse(await (await handle.getFile()).text());
+      if (manifest?.schema !== HISTORY_SCHEMA || !Array.isArray(manifest.entries) ||
+        !Number.isInteger(manifest.index) || manifest.index < -1 || manifest.index >= manifest.entries.length) {
+        throw new Error('Unsupported Undo history manifest.');
+      }
+      let restoredIndex = -1;
+      for (let i = 0; i < manifest.entries.length; i++) {
+        const item = manifest.entries[i];
+        if (!item || typeof item.label !== 'string' || !isSnapshotReference(item.before) || !isSnapshotReference(item.after) ||
+          item.before.rawBytes > this.maxSnapshotBytes || item.after.rawBytes > this.maxSnapshotBytes) {
+          throw new Error('Undo history contains an invalid snapshot pair.');
+        }
+        const beforeHandle = await dir.getFileHandle(item.before.file);
+        const afterHandle = await dir.getFileHandle(item.after.file);
+        const [beforeFile, afterFile] = await Promise.all([beforeHandle.getFile(), afterHandle.getFile()]);
+        if (beforeFile.size !== item.before.bytes || afterFile.size !== item.after.bytes) {
+          throw new Error('Undo history contains a missing or incomplete snapshot pair.');
+        }
+        this.entries.push({
+          label: item.label.slice(0, 120), before: item.before, after: item.after,
+          bytes: item.before.bytes + item.after.bytes
+        });
+        if (i <= manifest.index) restoredIndex++;
+      }
+      this.index = restoredIndex;
+      this.persistent = this.entries.length > 0;
+      this.serial = Date.now() % 1000000;
+      await this.prune();
+      await this.cleanOrphanFiles();
+      if (this.entries.length) await this.persistManifest();
+      else { try { await dir.removeEntry(HISTORY_MANIFEST); } catch { /* Empty history needs no manifest. */ } }
+    } catch {
+      this.entries = [];
+      this.index = -1;
+      this.persistent = false;
+      try { await dir.removeEntry(HISTORY_MANIFEST); } catch { /* A missing manifest is already clean. */ }
+      await this.cleanOrphanFiles();
+    }
+    this.ready = true;
+    this.emitChange();
+    return this.entries.length;
+  }
+
+  async record(label, before, after) {
+    const beforeRef = await this.saveSnapshot(before);
+    const afterRef = await this.saveSnapshot(after);
+    if (!beforeRef || !afterRef) {
+      await this.removeSnapshot(beforeRef);
+      await this.removeSnapshot(afterRef);
+      await this.clear();
+      this.status?.('Undo history cleared · this change exceeded the device storage limit and was not added to Undo.');
+      this.emitChange();
+      return false;
+    }
+
+    const stale = this.entries.splice(this.index + 1);
+    for (const entry of stale) {
+      await this.removeSnapshot(entry.before);
+      await this.removeSnapshot(entry.after);
+    }
+    const entry = {
+      label: String(label || 'Change').slice(0, 120),
+      before: beforeRef,
+      after: afterRef,
+      bytes: beforeRef.bytes + afterRef.bytes
+    };
+    this.entries.push(entry);
+    this.index = this.entries.length - 1;
+    await this.prune();
+    const kept = this.entries.includes(entry);
+    await this.persistManifest();
+    await this.cleanOrphanFiles();
+    this.emitChange();
+    if (!kept) this.status?.('Undo history limit reached · this change remains, but its Undo step could not be retained.');
+    return kept;
+  }
+
   async undo() {
     if (this.index < 0) return false;
-    const entry = this.entries[this.index--];
-    await this.onRestore(await this.loadSnapshot(entry.before)); this.status?.(`Undo: ${entry.label}`); return true;
+    const entry = this.entries[this.index];
+    const snapshot = await this.loadSnapshot(entry.before);
+    await this.onRestore?.(snapshot);
+    this.index--;
+    await this.persistManifest();
+    this.emitChange();
+    this.status?.(`Undo: ${entry.label}`);
+    return true;
   }
+
   async redo() {
     if (this.index + 1 >= this.entries.length) return false;
-    const entry = this.entries[++this.index];
-    await this.onRestore(await this.loadSnapshot(entry.after)); this.status?.(`Redo: ${entry.label}`); return true;
+    const entry = this.entries[this.index + 1];
+    const snapshot = await this.loadSnapshot(entry.after);
+    await this.onRestore?.(snapshot);
+    this.index++;
+    await this.persistManifest();
+    this.emitChange();
+    this.status?.(`Redo: ${entry.label}`);
+    return true;
   }
+
   async clear() {
+    try { await this.persistQueue; } catch { /* A failed prior write must not re-create history after clear. */ }
     const entries = this.entries.splice(0);
     this.index = -1;
+    this.recount();
     await Promise.all(entries.flatMap(entry => [this.removeSnapshot(entry.before), this.removeSnapshot(entry.after)]));
+    const dir = await this.directory();
+    try { await dir?.removeEntry(HISTORY_MANIFEST); } catch { /* No manifest is already a clean state. */ }
+    this.persistent = false;
     this.status?.('Undo history cleared');
+    this.emitChange();
     return entries.length;
   }
+
   get canUndo() { return this.index >= 0; }
   get canRedo() { return this.index + 1 < this.entries.length; }
 }

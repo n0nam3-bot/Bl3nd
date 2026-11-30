@@ -31,6 +31,9 @@ export async function detectCapabilities() {
     rendererPreference: webgpu ? 'WebGPU available · initializing' : webgl2 ? 'WebGL2' : 'Unavailable',
     workerConcurrency: tier === 'PC' ? Math.max(1, Math.min(threads - 1, 6)) : 1,
     maxUndoEntries: tier === 'PC' ? 40 : 12,
+    undoHistoryMaxBytes: tier === 'PC' ? 384 * 1024 * 1024 : 112 * 1024 * 1024,
+    undoHistoryMaxSnapshotBytes: tier === 'PC' ? 192 * 1024 * 1024 : 64 * 1024 * 1024,
+    undoHistoryMaxMemoryBytes: tier === 'PC' ? 48 * 1024 * 1024 : 12 * 1024 * 1024,
     pixelRatioCap: tier === 'PC' ? 2 : 1.35
   };
 }

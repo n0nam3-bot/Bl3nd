@@ -88,3 +88,17 @@ test('an async modeling command waits for its complete worker stage before recor
   assert.equal(records.length, 1);
   assert.deepEqual(records[0], { name: 'sculpt.stroke', before: { revision: 0 }, after: { revision: 2 } });
 });
+
+
+test('CommandBus reports when a completed command cannot be retained in Undo history', async () => {
+  const messages = [];
+  const document = documentStub();
+  const bus = new CommandBus({
+    undoManager: { async record() { return false; } },
+    status: message => messages.push(message)
+  });
+  bus.register('sculpt.stroke', () => { document.change(); return true; });
+  assert.equal(await bus.dispatch('sculpt.stroke', { document }), true);
+  assert.equal((await document.serialize()).revision, 1);
+  assert.ok(messages.some(message => message.includes('Undo step not retained')));
+});

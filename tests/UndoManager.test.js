@@ -4,10 +4,61 @@ import { UndoManager } from '../src/core/UndoManager.js';
 
 const snapshot = value => ({ value });
 
-test('clear removes undo and redo entries and resets both history boundaries', async () => {
-  const manager = new UndoManager({ onRestore: async () => {} });
-  // Keep this test on the in-memory path without depending on browser OPFS.
-  manager.directoryPromise = Promise.resolve(null);
+function fakeStorage() {
+  const directories = new Map();
+  const state = { failWrites: false };
+  const root = {
+    async getDirectoryHandle(name, { create = false } = {}) {
+      if (!directories.has(name)) {
+        if (!create) throw new Error('Directory not found');
+        directories.set(name, fakeDirectory());
+      }
+      return directories.get(name);
+    }
+  };
+  function fakeDirectory() {
+    const files = new Map();
+    return {
+      files,
+      async getFileHandle(name, { create = false } = {}) {
+        if (!files.has(name)) {
+          if (!create) throw new Error('File not found');
+          files.set(name, new Uint8Array());
+        }
+        return {
+          async createWritable() {
+            if (state.failWrites) throw new Error('Quota/write failure');
+            let pending = new Uint8Array();
+            return {
+              async write(value) {
+                pending = typeof value === 'string' ? new TextEncoder().encode(value) : new Uint8Array(value);
+              },
+              async close() { files.set(name, pending); }
+            };
+          },
+          async getFile() {
+            const bytes = files.get(name);
+            return {
+              size: bytes.byteLength,
+              async arrayBuffer() { return bytes.slice().buffer; },
+              async text() { return new TextDecoder().decode(bytes); }
+            };
+          }
+        };
+      },
+      async removeEntry(name) {
+        if (!files.delete(name)) throw new Error('File not found');
+      },
+      async *entries() {
+        for (const [name] of files) yield [name, {}];
+      }
+    };
+  }
+  return { async getDirectory() { return root; }, directories, state };
+}
+
+test('clear removes in-memory history and resets both history boundaries', async () => {
+  const manager = new UndoManager({ onRestore: async () => {}, storage: null });
   await manager.record('first', snapshot(0), snapshot(1));
   await manager.record('second', snapshot(1), snapshot(2));
   assert.equal(manager.canUndo, true);
@@ -19,4 +70,132 @@ test('clear removes undo and redo entries and resets both history boundaries', a
   assert.equal(manager.index, -1);
   assert.equal(manager.canUndo, false);
   assert.equal(manager.canRedo, false);
+});
+
+test('OPFS history compresses snapshots and restores Undo/Redo after a new manager instance', async () => {
+  const storage = fakeStorage();
+  const original = [];
+  const first = new UndoManager({ storage, onRestore: async value => original.push(value) });
+  await first.initialize();
+  assert.equal(await first.record('sculpt.stroke', { value: 0, padding: 'mesh-data-'.repeat(400) }, { value: 1, padding: 'mesh-data-'.repeat(400) }), true);
+  assert.equal(first.persistent, true);
+  assert.ok(first.diskBytes > 0);
+  const directory = storage.directories.get('bl3nd-undo-v2');
+  const stored = [...directory.files.entries()].find(([name]) => name.startsWith('snapshot-'));
+  assert.ok(stored);
+  const manifest = JSON.parse(new TextDecoder().decode(directory.files.get('history.json')));
+  assert.equal(manifest.schema, 2);
+  assert.equal(manifest.entries.length, 1);
+  assert.equal(manifest.entries[0].before.codec, typeof CompressionStream === 'function' ? 'gzip' : 'json');
+
+  const restored = [];
+  const afterReload = new UndoManager({ storage, onRestore: async value => restored.push(value) });
+  assert.equal(await afterReload.initialize(), 1);
+  assert.equal(afterReload.canUndo, true);
+  assert.equal(await afterReload.undo(), true);
+  assert.equal(restored[0].value, 0);
+  assert.equal(afterReload.canRedo, true);
+  const reloadedAgain = new UndoManager({ storage, onRestore: async value => restored.push(value) });
+  await reloadedAgain.initialize();
+  assert.equal(reloadedAgain.canRedo, true, 'Undo index should persist across another reload');
+  assert.equal(await reloadedAgain.redo(), true);
+  assert.equal(restored.at(-1).value, 1);
+});
+
+test('recording after Undo removes the redo branch and its stored files', async () => {
+  const storage = fakeStorage();
+  const manager = new UndoManager({ storage, onRestore: async () => {} });
+  await manager.initialize();
+  await manager.record('first', snapshot(0), snapshot(1));
+  await manager.record('second', snapshot(1), snapshot(2));
+  assert.equal(await manager.undo(), true);
+  assert.equal(manager.canRedo, true);
+  await manager.record('alternate', snapshot(1), snapshot(3));
+  assert.equal(manager.canRedo, false);
+  const reloaded = new UndoManager({ storage, onRestore: async () => {} });
+  await reloaded.initialize();
+  assert.equal(reloaded.entries.length, 2);
+  assert.equal(reloaded.canRedo, false);
+  assert.equal(reloaded.entries.at(-1).label, 'alternate');
+});
+
+test('history evicts oldest snapshots within entry and byte budgets', async () => {
+  const manager = new UndoManager({
+    storage: null, maxEntries: 2, maxBytes: 4096, maxSnapshotBytes: 2048, maxMemoryBytes: 4096
+  });
+  await manager.record('one', snapshot(0), snapshot(1));
+  await manager.record('two', snapshot(1), snapshot(2));
+  await manager.record('three', snapshot(2), snapshot(3));
+  assert.equal(manager.entries.length, 2);
+  assert.equal(manager.entries[0].label, 'two');
+  assert.equal(manager.entries[1].label, 'three');
+  assert.ok(manager.totalBytes <= 4096);
+});
+
+test('oversized snapshots are not retained in unbounded memory fallback', async () => {
+  const messages = [];
+  const manager = new UndoManager({
+    storage: null, maxSnapshotBytes: 1024, maxMemoryBytes: 128,
+    status: message => messages.push(message)
+  });
+  await manager.record('prior valid step', snapshot(0), snapshot(1));
+  assert.equal(manager.canUndo, true);
+  const result = await manager.record('large sculpt', snapshot(1), { value: 'x'.repeat(256) });
+  assert.equal(result, false);
+  assert.equal(manager.entries.length, 0, 'an omitted mutation must not leave an older misleading Undo chain');
+  assert.equal(manager.canUndo, false);
+  assert.ok(messages.some(message => message.includes('device storage limit')));
+});
+
+test('a broken snapshot pair invalidates the full history chain and orphaned files are cleaned', async () => {
+  const storage = fakeStorage();
+  const original = new UndoManager({ storage, onRestore: async () => {} });
+  await original.initialize();
+  await original.record('first', snapshot(0), snapshot(1));
+  await original.record('second', snapshot(1), snapshot(2));
+  await original.record('third', snapshot(2), snapshot(3));
+  const directory = storage.directories.get('bl3nd-undo-v2');
+  directory.files.delete(original.entries[1].before.file);
+  directory.files.set('snapshot-orphan.bin', new Uint8Array([1, 2, 3]));
+  const restored = new UndoManager({ storage, onRestore: async () => {} });
+  assert.equal(await restored.initialize(), 0);
+  assert.equal(restored.canUndo, false, 'Undo must not jump across a missing link in the command chain');
+  assert.equal(restored.canRedo, false);
+  assert.equal(directory.files.has('history.json'), false);
+  assert.equal([...directory.files.keys()].some(name => name.startsWith('snapshot-')), false);
+});
+
+
+test('Clear Saved Work removes the OPFS manifest and all referenced history files', async () => {
+  const storage = fakeStorage();
+  const manager = new UndoManager({ storage, onRestore: async () => {} });
+  await manager.initialize();
+  await manager.record('one', snapshot(0), snapshot(1));
+  const directory = storage.directories.get('bl3nd-undo-v2');
+  assert.ok(directory.files.has('history.json'));
+  assert.ok([...directory.files.keys()].some(name => name.startsWith('snapshot-')));
+  await manager.clear();
+  assert.equal(directory.files.has('history.json'), false);
+  assert.equal([...directory.files.keys()].some(name => name.startsWith('snapshot-')), false);
+  const reloaded = new UndoManager({ storage, onRestore: async () => {} });
+  assert.equal(await reloaded.initialize(), 0);
+  assert.equal(reloaded.canUndo, false);
+});
+
+test('an OPFS write failure clears stale disk history rather than persisting a broken gap', async () => {
+  const storage = fakeStorage();
+  const messages = [];
+  const manager = new UndoManager({ storage, status: message => messages.push(message), onRestore: async () => {} });
+  await manager.initialize();
+  await manager.record('saved', snapshot(0), snapshot(1));
+  assert.equal(manager.canUndo, true);
+  storage.state.failWrites = true;
+  assert.equal(await manager.record('write failure', snapshot(1), snapshot(2)), false);
+  assert.equal(manager.canUndo, false);
+  const directory = storage.directories.get('bl3nd-undo-v2');
+  assert.equal(directory.files.has('history.json'), false);
+  assert.ok(messages.some(message => message.includes('device storage limit')));
+  storage.state.failWrites = false;
+  const reloaded = new UndoManager({ storage, onRestore: async () => {} });
+  assert.equal(await reloaded.initialize(), 0);
 });

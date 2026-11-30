@@ -1081,7 +1081,7 @@ Repeat the same Draw/Smooth, radius/strength, Escape, Undo/Redo, active-modifier
 5. Turn Local Detail off and verify strokes preserve their original topology. Use the separate Voxel Remesh button to confirm whole-object remeshing remains available.
 
 ### Known first-pass limits
-Localized detail only splits oversized edges near the stroke path; conservative edge collapse/redistribution is not implemented. Very large mesh/stroke combinations can skip topology refinement under explicit mobile safety budgets. Manual Voxel Remesh remains a separate whole-object operation. Symmetry reflects local refinement paths but does not weld unrelated source seams. Texture/displacement brushes, multi-brush stamping and scalable/disk-backed sculpt history remain unimplemented.
+Localized detail attempts conservative short-edge collapse on eligible interior triangle edges before splitting oversized edges near the stroke path. Boundary, polygon and ambiguous/non-manifold neighborhoods are skipped. Very large mesh/stroke combinations can skip topology refinement under explicit mobile safety budgets. Manual Voxel Remesh remains a separate whole-object operation. Symmetry reflects local refinement paths but does not weld unrelated source seams. Texture/displacement brushes and multi-brush stamping remain unimplemented.
 
 
 ### v0.1.125 — pause-triggered in-stroke local-detail preview (superseded by v0.1.127)
@@ -1113,3 +1113,15 @@ Preview starts are bounded to one per 180 ms cadence and only one worker may run
 3. On a closed triangulated mesh with a deliberately very short interior triangle edge near the brush path, enable Live Local Detail and make a short stroke. Confirm eligible short interior edges can be collapsed and oversized nearby edges can be split in the same private candidate; the final result must pass topology validation.
 4. Repeat around an open boundary and a polygon-face region. Confirm boundary edges and edges inside non-triangle polygon faces are not collapsed. Unsafe/inverted or ambiguous candidate edges must be skipped without partial topology changes.
 5. Confirm Cancel/Escape still discards the preview, release creates one Undo step, Undo restores the source exactly, Redo restores the result and refresh recovers the committed scene. The owner reports v0.1.127 live preview appears to work on Android; this local-density adjustment still needs live-device acceptance. Desktop Chrome/Edge remains deferred.
+
+
+### v0.1.129 — persistent compressed Undo/Redo history
+1. With OPFS available, create or open a scene, perform at least three edits including one Sculpt stroke (Live Local Detail may be on), and confirm each completed command remains one Undo step. The Undo/Redo button accessible labels should show the available step counts; their tooltips should report history storage and whether it is on this device or session-only.
+2. Refresh the page. Confirm the same scene recovers, then Undo each of the prior commands in reverse order and Redo them. In particular, the Sculpt stroke and its local topology must restore together as one step. Refresh again after an Undo and confirm the Redo position also survives.
+3. Undo one or more steps, make a different edit, and confirm the abandoned Redo branch is removed. Refresh and confirm only the new branch remains usable.
+4. Create enough edits to reach the device's history limits. Confirm the oldest entries are evicted first, current Undo/Redo still works, and storage remains bounded. On a deliberately low-budget test harness, an oversized command must clear the stale chain and clearly report that its Undo step was not retained rather than allowing a misleading Undo.
+5. Use System → Local Saved Work → **Clear saved work & start fresh**. Confirm both the recovered scene and persisted Undo/Redo history are removed. A fresh cube should appear and Undo should have no prior-scene entries.
+6. Repeat in a browser/profile without OPFS. Confirm the bounded in-memory history works for the current session and the UI identifies it as session-only; it is not expected to survive a reload. Desktop Chrome/Edge remains deferred.
+
+### v0.1.129 — history storage limits and recovery behavior
+History uses gzip-compressed OPFS snapshots when both CompressionStream and DecompressionStream are available, otherwise OPFS stores plain JSON. Snapshot pairs are committed as one command entry; the manifest records only complete disk-backed pairs. Invalid/missing files are skipped and orphan files are cleaned at startup. Mobile budgets are 12 Undo entries, 112 MiB aggregate storage, 64 MiB maximum raw snapshot and 12 MiB memory fallback; PC budgets are 40 entries, 384 MiB aggregate, 192 MiB maximum raw snapshot and 48 MiB memory fallback. SceneDocument serialization still allocates its complete JavaScript snapshot before the compression stream, so very large snapshot generation is not yet chunked.

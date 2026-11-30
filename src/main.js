@@ -387,11 +387,37 @@ loadingProgress(43, 'Viewport created · preparing the scene document…');
 let ui;
 let sceneExplorer = null;
 let touchController = null;
+function formatHistoryBytes(bytes = 0) {
+  if (!bytes) return '0 KB';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+function refreshUndoControls(info = {}) {
+  const undoButton = $('#undo-btn');
+  const redoButton = $('#redo-btn');
+  const summary = `${info.undo || 0} Undo · ${info.redo || 0} Redo · ${formatHistoryBytes(info.totalBytes)} stored${info.persistent ? ' on this device' : ' for this session'}`;
+  if (undoButton) {
+    undoButton.disabled = !info.canUndo;
+    undoButton.title = `Undo (Ctrl+Z) · ${summary}`;
+    undoButton.setAttribute('aria-label', `Undo · ${info.undo || 0} available`);
+  }
+  if (redoButton) {
+    redoButton.disabled = !info.canRedo;
+    redoButton.title = `Redo (Ctrl+Shift+Z) · ${summary}`;
+    redoButton.setAttribute('aria-label', `Redo · ${info.redo || 0} available`);
+  }
+}
 const undoManager = new UndoManager({
   maxEntries: capabilities.maxUndoEntries,
+  maxBytes: capabilities.undoHistoryMaxBytes,
+  maxSnapshotBytes: capabilities.undoHistoryMaxSnapshotBytes,
+  maxMemoryBytes: capabilities.undoHistoryMaxMemoryBytes,
   status,
+  onChange: refreshUndoControls,
   onRestore: async snapshot => { await sceneDocument.restore(snapshot); await reapplyModifiers(); refresh(); scheduleSceneAutosave(); }
 });
+loadingProgress(78, 'Restoring compressed local Undo/Redo history…');
+await undoManager.initialize();
 const modalTransform = new ModalTransform({ document: sceneDocument, undoManager, viewport, status, transformSnapSettings: loadTransformSnapSettings(), proportionalSettings: loadProportionalSettings(), onChange: () => ui?.refreshModal() });
 const loopCutModal = new LoopCutModal({ document: sceneDocument, undoManager, viewport, status, onChange: () => { refresh(); ui?.refreshModal(); } });
 const bevelModal = new BevelModal({ document: sceneDocument, undoManager, viewport, status, onChange: () => { refresh(); ui?.refreshModal(); } });
