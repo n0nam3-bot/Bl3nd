@@ -67,3 +67,24 @@ test('CommandBus does not execute a command when its pre-command hook rejects', 
   assert.equal(handled, false);
   assert.equal(bus.running, false);
 });
+
+
+test('an async modeling command waits for its complete worker stage before recording one undo step', async () => {
+  const document = documentStub();
+  const records = [];
+  let workerFinished = false;
+  const bus = new CommandBus({
+    undoManager: { async record(name, before, after) { records.push({ name, before, after }); } }
+  });
+  bus.register('sculpt.stroke', async () => {
+    await Promise.resolve();
+    workerFinished = true;
+    document.change();
+    document.change();
+    return true;
+  });
+  assert.equal(await bus.dispatch('sculpt.stroke', { document }), true);
+  assert.equal(workerFinished, true);
+  assert.equal(records.length, 1);
+  assert.deepEqual(records[0], { name: 'sculpt.stroke', before: { revision: 0 }, after: { revision: 2 } });
+});

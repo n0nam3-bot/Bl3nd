@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_VOXEL_REMESH_SETTINGS, normalizeVoxelRemeshSettings, voxelRemesh } from '../src/sculpt/VoxelRemesh.js';
+import { applySculptStroke } from '../src/sculpt/SculptBrushes.js';
 
 const cubePositions = [
   [-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],
@@ -86,4 +87,23 @@ test('voxel remesh guards work and output budgets without returning a partial su
   assert.ok(result.gridNodes <= 600000);
   assert.ok(result.outputFaces <= 180000);
   assert.ok(result.rasterTests > 0);
+});
+
+
+test('voxel remesh rebuilds a completed brush-stroke candidate into a closed surface', () => {
+  const strokeResult = applySculptStroke({
+    positions: cubePositions,
+    faces: cubePolygons,
+    samples: [{ point: [1, 0, 0], normal: [1, 0, 0] }],
+    settings: { brush: 'draw', radius: 2, strength: 0.35 }
+  });
+  assert.equal(strokeResult.changed, true);
+  const result = voxelRemesh({
+    positions: strokeResult.positions,
+    triangles: cubeTriangles,
+    settings: { resolution: 20, smoothing: 1 }
+  });
+  assert.equal(result.changed, true, result.reason);
+  assert.ok(isClosedConsistent(result.positions, result.faces));
+  assert.ok(result.faces.length > 0);
 });

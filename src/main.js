@@ -496,7 +496,9 @@ function syncSculptRemeshUI() {
   if (button) button.disabled = running;
   if (cancel) cancel.hidden = !running;
   const resolution = $('#sculpt-voxel-resolution');
+  const dynamicTopology = $('#sculpt-dynamic-topology');
   if (resolution) resolution.disabled = running;
+  if (dynamicTopology) dynamicTopology.disabled = running;
   const readout = $('#sculpt-voxel-resolution-value');
   if (resolution && readout && document.activeElement !== resolution) readout.textContent = resolution.value;
 }
@@ -614,7 +616,12 @@ function beginSculptStroke(event) {
     inverseWorld: matrixWorld.clone().invert(),
     symmetryPlanes: sculptSymmetryPlanes(matrixWorld),
     samples: [sample],
-    settings: { ...sculptSettings, symmetry: { ...sculptSettings.symmetry } }
+    settings: {
+      ...sculptSettings,
+      symmetry: { ...sculptSettings.symmetry },
+      dynamicTopology: Boolean($('#sculpt-dynamic-topology')?.checked),
+      remeshResolution: Number($('#sculpt-voxel-resolution')?.value || 32)
+    }
   };
   updateSculptPreview();
   if (!sculptSession) return false;
@@ -847,24 +854,80 @@ function registerCommands() {
     }
     return true;
   }, { recordUndo: false });
-  commandBus.register('sculpt.stroke', ({ mesh, samples, settings, symmetryPlanes } = {}) => {
+  commandBus.register('sculpt.stroke', async ({ mesh, samples, settings, symmetryPlanes } = {}) => {
     if (sceneDocument.mode !== 'object' || !mesh || mesh !== sceneDocument.activeObject || !mesh.userData?.hem || mesh.visible === false || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) return false;
     if ((mesh.userData.modifiers || []).some(modifier => modifier?.enabled !== false)) {
       notify('Disable active modifiers before sculpting the editable base mesh.', 'error');
       return false;
     }
+    if (activeSculptRemeshJob) return false;
     mesh.updateWorldMatrix(true, false);
-    const worldPositions = mesh.userData.hem.positions.map(position => new THREE.Vector3(...position).applyMatrix4(mesh.matrixWorld).toArray());
-    const result = applySculptStroke({ positions: worldPositions, faces: mesh.userData.hem.faces, samples, settings, symmetryPlanes });
+    const source = mesh.userData.hem;
+    const worldPositions = source.positions.map(position => new THREE.Vector3(...position).applyMatrix4(mesh.matrixWorld).toArray());
+    const result = applySculptStroke({ positions: worldPositions, faces: source.faces, samples, settings, symmetryPlanes });
     if (!result.changed) {
       if (result.reason) notify(result.reason, 'error');
       return false;
     }
+
     const inverseWorld = mesh.matrixWorld.clone().invert();
-    mesh.userData.hem.positions = result.positions.map(position => new THREE.Vector3(...position).applyMatrix4(inverseWorld).toArray());
+    const strokedLocalPositions = result.positions.map(position => new THREE.Vector3(...position).applyMatrix4(inverseWorld).toArray());
+    let committedMesh = null;
+    if (settings?.dynamicTopology === true) {
+      // Rebuild from the private stroke candidate. The live source object is not
+      // changed until the worker output passes full topology validation.
+      const strokedHem = new HalfEdgeMesh(strokedLocalPositions, source.faces);
+      const triangles = strokedHem.faces.flatMap((_, faceId) => strokedHem.triangulateFace(faceId));
+      if (triangles.length < 4) {
+        notify('Dynamic Topology needs a closed mesh with valid triangulated faces. The original mesh was kept.', 'error');
+        return false;
+      }
+      status('Dynamic Topology · remeshing the completed stroke in the background…');
+      try {
+        const remeshed = await runSculptRemeshWorker({
+          positions: strokedHem.positions,
+          triangles,
+          settings: { resolution: settings.remeshResolution || 32 }
+        });
+        if (!remeshed?.changed) {
+          notify(remeshed?.reason || 'Dynamic Topology could not rebuild this stroke. The original mesh was kept.', 'error');
+          status('Dynamic Topology rejected · original mesh kept');
+          return false;
+        }
+        committedMesh = new HalfEdgeMesh(remeshed.positions, remeshed.faces);
+        const report = committedMesh.validateTopology({ allowSafeWarpedQuads: true });
+        if (!report.valid) {
+          notify('Dynamic Topology output failed topology validation. The original mesh was kept.', 'error');
+          return false;
+        }
+        committedMesh.selectionMode = 'face';
+        committedMesh.vertexSelection.clear();
+        committedMesh.edgeSelection.clear();
+        committedMesh.faceSelection.clear();
+      } catch (error) {
+        if (error?.name === 'AbortError') {
+          status('Dynamic Topology cancelled · original mesh kept');
+          return false;
+        }
+        throw error;
+      }
+    } else {
+      source.positions = strokedLocalPositions;
+      committedMesh = source;
+    }
+
+    // This is the only live-scene mutation. CommandBus captures one before
+    // snapshot and one after snapshot, so brush + remesh undo as a single edit.
+    mesh.userData.hem = committedMesh;
     sceneDocument.updateMesh(mesh);
     refresh();
-    notify(`${result.settings.brush === 'smooth' ? 'Smooth' : 'Draw'} stroke · ${result.affectedVertices} vertices`, 'success');
+    const brushName = ({ draw: 'Draw', smooth: 'Smooth', inflate: 'Inflate', flatten: 'Flatten', pinch: 'Pinch', grab: 'Grab' })[result.settings.brush] || 'Sculpt';
+    if (settings?.dynamicTopology === true) {
+      notify(`${brushName} + Dynamic Topology · ${committedMesh.positions.length.toLocaleString()} vertices · one Undo step`, 'success');
+      status(`Dynamic Topology complete · resolution ${settings.remeshResolution || 32}`);
+    } else {
+      notify(`${brushName} stroke · ${result.affectedVertices} vertices`, 'success');
+    }
     return true;
   });
   commandBus.register('sculpt.voxel_remesh', async ({ mesh, resolution = 32 } = {}) => {
@@ -2573,6 +2636,12 @@ $('#sculpt-strength').addEventListener('input',event=>{
 });
 $('#sculpt-voxel-resolution').addEventListener('input', event => {
   $('#sculpt-voxel-resolution-value').textContent = event.target.value;
+});
+$('#sculpt-dynamic-topology').addEventListener('change', event => {
+  if (activeSculptRemeshJob) { event.target.checked = false; return; }
+  status(event.target.checked
+    ? 'Dynamic Topology ON · each released brush stroke will remesh the whole closed object'
+    : 'Dynamic Topology OFF · brush strokes keep the current topology');
 });
 $('#sculpt-voxel-remesh').addEventListener('click', () => {
   const mesh = sceneDocument.activeObject;
