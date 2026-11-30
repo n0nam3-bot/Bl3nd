@@ -49,6 +49,7 @@ export class UndoManager {
     this.ready = false;
     this.persistent = false;
     this.persistQueue = Promise.resolve();
+    this.restoring = false;
   }
 
   async directory() {
@@ -180,7 +181,7 @@ export class UndoManager {
       for (let i = 0; i < this.entries.length; i++) {
         const entry = this.entries[i];
         if (!isSnapshotReference(entry.before) || !isSnapshotReference(entry.after)) continue;
-        entries.push({ label: entry.label, before: entry.before, after: entry.after });
+        entries.push({ label: entry.label, before: entry.before, after: entry.after, createdAt: entry.createdAt || null });
         if (i <= this.index) index++;
       }
       const payload = JSON.stringify({ schema: HISTORY_SCHEMA, entries, index, savedAt: Date.now() });
@@ -249,7 +250,8 @@ export class UndoManager {
         }
         this.entries.push({
           label: item.label.slice(0, 120), before: item.before, after: item.after,
-          bytes: item.before.bytes + item.after.bytes
+          bytes: item.before.bytes + item.after.bytes,
+          createdAt: Number.isFinite(item.createdAt) ? item.createdAt : null
         });
         if (i <= manifest.index) restoredIndex++;
       }
@@ -293,7 +295,8 @@ export class UndoManager {
       label: String(label || 'Change').slice(0, 120),
       before: beforeRef,
       after: afterRef,
-      bytes: beforeRef.bytes + afterRef.bytes
+      bytes: beforeRef.bytes + afterRef.bytes,
+      createdAt: Date.now()
     };
     this.entries.push(entry);
     this.index = this.entries.length - 1;
@@ -306,28 +309,50 @@ export class UndoManager {
     return kept;
   }
 
+  getTimeline() {
+    return {
+      index: this.index,
+      entries: this.entries.map((entry, index) => ({
+        index,
+        label: entry.label,
+        createdAt: entry.createdAt || null,
+        current: index === this.index,
+        direction: index < this.index ? 'undo' : index > this.index ? 'redo' : 'current'
+      }))
+    };
+  }
+
+  async jumpTo(targetIndex, { statusMessage = null } = {}) {
+    if (!Number.isInteger(targetIndex) || targetIndex < -1 || targetIndex >= this.entries.length ||
+      targetIndex === this.index || this.restoring || !this.entries.length) return false;
+    this.restoring = true;
+    try {
+      const snapshotRef = targetIndex === -1
+        ? this.entries[0].before
+        : this.entries[targetIndex].after;
+      const snapshot = await this.loadSnapshot(snapshotRef);
+      await this.onRestore?.(snapshot);
+      this.index = targetIndex;
+      await this.persistManifest();
+      const label = targetIndex === -1 ? 'earliest saved state' : this.entries[targetIndex].label;
+      this.status?.(statusMessage || `History restored · ${label}`);
+      return true;
+    } finally {
+      this.restoring = false;
+      this.emitChange();
+    }
+  }
+
   async undo() {
-    if (this.index < 0) return false;
-    const entry = this.entries[this.index];
-    const snapshot = await this.loadSnapshot(entry.before);
-    await this.onRestore?.(snapshot);
-    this.index--;
-    await this.persistManifest();
-    this.emitChange();
-    this.status?.(`Undo: ${entry.label}`);
-    return true;
+    if (!this.canUndo) return false;
+    const label = this.entries[this.index].label;
+    return this.jumpTo(this.index - 1, { statusMessage: `Undo: ${label}` });
   }
 
   async redo() {
-    if (this.index + 1 >= this.entries.length) return false;
-    const entry = this.entries[this.index + 1];
-    const snapshot = await this.loadSnapshot(entry.after);
-    await this.onRestore?.(snapshot);
-    this.index++;
-    await this.persistManifest();
-    this.emitChange();
-    this.status?.(`Redo: ${entry.label}`);
-    return true;
+    if (!this.canRedo) return false;
+    const label = this.entries[this.index + 1].label;
+    return this.jumpTo(this.index + 1, { statusMessage: `Redo: ${label}` });
   }
 
   async clear() {

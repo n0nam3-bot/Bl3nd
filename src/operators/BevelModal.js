@@ -537,7 +537,7 @@ export class BevelModal {
     if (!this.active) return false;
     const after = await this.document.serialize();
     const label = this.mode === 'face-region' ? 'Face Bevel' : this.mode === 'vertex' ? 'Vertex Bevel' : 'Bevel';
-    await this.undoManager?.record(label, this.before, after);
+    await this.undoManager?.record(this.mesh?.name ? `${label} · ${this.mesh.name}` : label, this.before, after);
     const result = this.lastResult ? {
       ...this.lastResult,
       amount: this.amount,

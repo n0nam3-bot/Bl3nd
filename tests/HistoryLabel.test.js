@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { describeHistoryAction, formatHistoryLabel } from '../src/core/HistoryLabel.js';
+
+test('history labels turn command IDs into human-readable modeling actions', () => {
+  assert.equal(describeHistoryAction('object.add_primitive', { primitive: 'cube' }), 'Add Cube');
+  assert.equal(describeHistoryAction('object.set_transform', { kind: 'position', axis: 'y' }), 'Set Position · Y');
+  assert.equal(describeHistoryAction('modifier.add', { type: 'mirror' }), 'Add Mirror Modifier');
+  assert.equal(describeHistoryAction('sculpt.stroke'), 'Sculpt Stroke');
+  assert.equal(describeHistoryAction('sculpt.stroke', { mesh: { name: 'Head' } }), 'Sculpt Stroke · Head');
+  assert.equal(describeHistoryAction('object.rename', { name: 'Body' }), 'Rename Object · Body');
+  assert.equal(describeHistoryAction('mesh.separate_faces'), 'Separate Faces');
+  assert.equal(describeHistoryAction('mesh.bevel', { objectName: 'Body' }), 'Bevel Mesh · Body');
+  assert.equal(describeHistoryAction('object.delete', { objectName: 'Camera' }), 'Delete Object · Camera');
+  assert.equal(describeHistoryAction('modifier.add', { type: 'mirror', objectName: 'Head' }), 'Add Mirror Modifier · Head');
+});
+
+test('saved labels from earlier app versions are formatted without changing their stored text', () => {
+  assert.equal(formatHistoryLabel('object.add_primitive'), 'Add Cube');
+  assert.equal(formatHistoryLabel('mesh.subdivide'), 'Subdivide Mesh');
+  assert.equal(formatHistoryLabel('sculpt.stroke'), 'Sculpt Stroke');
+  assert.equal(formatHistoryLabel('move transform'), 'Move Transform');
+});

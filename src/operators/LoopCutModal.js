@@ -181,7 +181,7 @@ export class LoopCutModal {
   async confirm() {
     if (!this.active) return false;
     const after = await this.document.serialize();
-    await this.undoManager?.record('Loop Cut', this.before, after);
+    await this.undoManager?.record(this.mesh?.name ? `Loop Cut · ${this.mesh.name}` : 'Loop Cut', this.before, after);
     const result = this.lastResult ? { ...this.lastResult, offset: this.offset, cuts: this.cuts } : null;
     const loopSummary = this.loopSummary(result);
     const poleSummary = this.poleSummary(result);

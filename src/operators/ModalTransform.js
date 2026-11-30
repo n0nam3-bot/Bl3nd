@@ -34,6 +34,7 @@ export class ModalTransform {
     this.startPointer = { x: 0, y: 0 };
     this.lastPointer = { x: 0, y: 0 };
     this.before = null;
+    this.undoLabel = null;
     this.object = null;
     this.original = null;
     this.objectTransforms = [];
@@ -55,11 +56,12 @@ export class ModalTransform {
     this.proportionalSettings = normalizeProportionalSettings(proportionalSettings);
   }
 
-  async begin(type, pointer = null, { beforeSnapshot = null } = {}) {
+  async begin(type, pointer = null, { beforeSnapshot = null, undoLabel = null } = {}) {
     if (!['move', 'rotate', 'scale'].includes(type) || !this.document.activeObject) return false;
     if (this.active) await this.cancel();
 
     this.before = beforeSnapshot || await this.document.serialize();
+    this.undoLabel = typeof undoLabel === 'string' && undoLabel.trim() ? undoLabel.trim().slice(0, 120) : null;
     this.type = type;
     this.axis = null;
     this.planeNormal = null;
@@ -90,6 +92,10 @@ export class ModalTransform {
         this.before = null;
         this.object = null;
         return false;
+      }
+      if (!this.undoLabel) {
+        const action = type[0].toUpperCase() + type.slice(1);
+        this.undoLabel = `${action}${this.object.name ? ` · ${this.object.name}` : ''} (Edit · ${this.vertexIds.length} verts)`;
       }
       this.sourcePositions = hem.positions.map(position => [...position]);
       this.selectedGroups = selectedGroups.map(group => [...group]);
@@ -124,6 +130,16 @@ export class ModalTransform {
         this.object = null;
         this.objectTransforms = [];
         return false;
+      }
+      if (!this.undoLabel) {
+        const action = type[0].toUpperCase() + type.slice(1);
+        const names = targets.map(item => String(item.name || '').trim()).filter(Boolean);
+        const summary = targets.length === 1
+          ? names[0]
+          : names.length <= 2
+            ? names.join(' + ')
+            : `${names.slice(0, 2).join(' + ')} +${targets.length - 2}`;
+        this.undoLabel = (summary ? `${action} · ${summary}` : action).slice(0, 120);
       }
       this.original = activeTransform;
       this.startWorldQuaternion.copy(activeTransform.worldQuaternion);
@@ -685,7 +701,7 @@ export class ModalTransform {
   async commit() {
     if (!this.active) return false;
     const after = await this.document.serialize();
-    await this.undoManager?.record(`${this.type} transform`, this.before, after);
+    await this.undoManager?.record(this.undoLabel || `${this.type} transform`, this.before, after);
     this.clear();
     this.status?.('Transform applied');
     this.onChange?.();
@@ -708,6 +724,7 @@ export class ModalTransform {
     this.planeNormal = null;
     this.numeric = '';
     this.before = null;
+    this.undoLabel = null;
     this.object = null;
     this.original = null;
     this.objectTransforms = [];

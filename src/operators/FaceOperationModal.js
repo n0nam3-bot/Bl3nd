@@ -259,7 +259,8 @@ export class FaceOperationModal {
   async confirm() {
     if (!this.active) return false;
     const after = await this.document.serialize();
-    await this.undoManager?.record(this.operation === 'extrude' ? 'Extrude' : 'Inset', this.before, after);
+    const label = this.operation === 'extrude' ? 'Extrude' : 'Inset';
+    await this.undoManager?.record(this.mesh?.name ? `${label} · ${this.mesh.name}` : label, this.before, after);
     const result = this.lastResult ? { ...this.lastResult, value: this.value } : null;
     const operation = this.operation;
     this.clear();

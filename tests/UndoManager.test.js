@@ -199,3 +199,56 @@ test('an OPFS write failure clears stale disk history rather than persisting a b
   const reloaded = new UndoManager({ storage, onRestore: async () => {} });
   assert.equal(await reloaded.initialize(), 0);
 });
+
+test('history timeline exposes the current point and jumpTo restores any retained state', async () => {
+  const restored = [];
+  const changeRestoringStates = [];
+  let manager;
+  manager = new UndoManager({
+    storage: null,
+    onRestore: async value => restored.push(value.value),
+    onChange: () => changeRestoringStates.push(manager.restoring)
+  });
+  await manager.record('Add Cube', snapshot(0), snapshot(1));
+  await manager.record('Move Transform', snapshot(1), snapshot(2));
+  await manager.record('Sculpt Stroke', snapshot(2), snapshot(3));
+
+  let timeline = manager.getTimeline();
+  assert.equal(timeline.index, 2);
+  assert.deepEqual(timeline.entries.map(entry => entry.direction), ['undo', 'undo', 'current']);
+  assert.ok(timeline.entries.every(entry => Number.isFinite(entry.createdAt)));
+
+  assert.equal(await manager.jumpTo(0), true);
+  assert.equal(changeRestoringStates.at(-1), false, 'the History UI must re-enable rows after a restore completes');
+  assert.equal(restored.at(-1), 1);
+  assert.equal(manager.index, 0);
+  assert.equal(manager.canRedo, true);
+  timeline = manager.getTimeline();
+  assert.deepEqual(timeline.entries.map(entry => entry.direction), ['current', 'redo', 'redo']);
+
+  assert.equal(await manager.jumpTo(-1), true);
+  assert.equal(restored.at(-1), 0);
+  assert.equal(manager.canUndo, false);
+  assert.equal(manager.canRedo, true);
+  assert.equal(await manager.jumpTo(3), false, 'out-of-range history targets are rejected');
+  assert.equal(await manager.jumpTo(-1), false, 'jumping to the current point is a no-op');
+});
+
+test('jumping within history persists the selected Redo branch position after refresh', async () => {
+  const storage = fakeStorage();
+  const manager = new UndoManager({ storage, onRestore: async () => {} });
+  await manager.initialize();
+  await manager.record('Add Cube', snapshot(0), snapshot(1));
+  await manager.record('Move Transform', snapshot(1), snapshot(2));
+  await manager.record('Sculpt Stroke', snapshot(2), snapshot(3));
+  await manager.jumpTo(0);
+
+  const reloaded = new UndoManager({ storage, onRestore: async () => {} });
+  await reloaded.initialize();
+  assert.equal(reloaded.index, 0);
+  assert.equal(reloaded.canUndo, true);
+  assert.equal(reloaded.canRedo, true);
+  const timeline = reloaded.getTimeline();
+  assert.deepEqual(timeline.entries.map(entry => entry.direction), ['current', 'redo', 'redo']);
+  assert.ok(timeline.entries[0].createdAt > 0);
+});

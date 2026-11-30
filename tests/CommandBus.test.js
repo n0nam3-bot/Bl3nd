@@ -5,6 +5,7 @@ import { CommandBus } from '../src/core/CommandBus.js';
 function documentStub() {
   let revision = 0;
   return {
+    activeObject: { name: 'Cube' },
     async serialize() { return { revision }; },
     change() { revision++; }
   };
@@ -19,7 +20,21 @@ test('CommandBus notifies the observer after a successful command and undo snaps
   });
   bus.register('mesh.test', () => { document.change(); return true; });
   assert.equal(await bus.dispatch('mesh.test', { document }), true);
-  assert.deepEqual(order, [['undo', 'mesh.test', 0, 1], ['change', 'mesh.test', true]]);
+  assert.deepEqual(order, [['undo', 'Mesh Test · Cube', 0, 1], ['change', 'mesh.test', true]]);
+});
+
+
+test('CommandBus captures the affected object name before a command changes active selection', async () => {
+  const document = documentStub();
+  const recorded = [];
+  const bus = new CommandBus({ undoManager: { async record(label) { recorded.push(label); } } });
+  bus.register('object.delete', () => {
+    document.activeObject = { name: 'Sphere' };
+    document.change();
+    return true;
+  });
+  await bus.dispatch('object.delete', { document });
+  assert.deepEqual(recorded, ['Delete Object · Cube']);
 });
 
 test('CommandBus notifies the observer for successful non-undoable state changes', async () => {
@@ -86,7 +101,7 @@ test('an async modeling command waits for its complete worker stage before recor
   assert.equal(await bus.dispatch('sculpt.stroke', { document }), true);
   assert.equal(workerFinished, true);
   assert.equal(records.length, 1);
-  assert.deepEqual(records[0], { name: 'sculpt.stroke', before: { revision: 0 }, after: { revision: 2 } });
+  assert.deepEqual(records[0], { name: 'Sculpt Stroke · Cube', before: { revision: 0 }, after: { revision: 2 } });
 });
 
 

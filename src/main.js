@@ -9,6 +9,7 @@ import { normalizeProportionalSettings } from './core/ProportionalEditing.js';
 import { getTransformToolFromDataset, loadTransformToolSelection, saveTransformToolSelection } from './core/TransformToolSelection.js';
 import { bindProjectionToggleButton, syncProjectionToggleButton } from './core/ProjectionToggle.js';
 import { UndoManager } from './core/UndoManager.js';
+import { formatHistoryLabel } from './core/HistoryLabel.js';
 import { MeshOperators } from './operators/MeshOperators.js';
 import { SelectionOperators } from './operators/SelectionOperators.js';
 import { ModalTransform } from './operators/ModalTransform.js';
@@ -392,6 +393,53 @@ function formatHistoryBytes(bytes = 0) {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+function refreshHistoryPanel(info = {}) {
+  const host = $('#history-list');
+  const summary = $('#history-summary');
+  if (!host || !summary || !undoManager) return;
+  const timeline = undoManager.getTimeline();
+  summary.textContent = `${info.undo ?? undoManager.index + 1} Undo · ${info.redo ?? Math.max(0, timeline.entries.length - timeline.index - 1)} Redo · ${formatHistoryBytes(info.totalBytes)} stored · ${info.persistent ? 'On this device' : 'This session'}`;
+  host.replaceChildren();
+  if (!timeline.entries.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.textContent = 'No modeling changes yet. Completed edits will appear here.';
+    host.append(empty);
+    return;
+  }
+  const makeRow = ({ index, label, current, direction, createdAt, baseline = false }) => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = `history-entry${current ? ' is-current' : ''}${baseline ? ' is-baseline' : ''}`;
+    row.disabled = current || undoManager.restoring;
+    row.dataset.historyIndex = String(index);
+    row.setAttribute('aria-current', current ? 'step' : 'false');
+    const copy = document.createElement('span');
+    copy.className = 'history-entry-copy';
+    const title = document.createElement('strong');
+    title.className = 'history-entry-title';
+    title.textContent = label;
+    const time = document.createElement('small');
+    time.className = 'history-entry-time';
+    time.textContent = createdAt ? new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(createdAt)) : (baseline ? 'Beginning of retained history' : 'Saved step');
+    copy.append(title, time);
+    const state = document.createElement('span');
+    state.className = 'history-entry-state';
+    state.textContent = current ? 'CURRENT' : direction === 'undo' ? 'UNDO TO HERE' : 'REDO TO HERE';
+    row.append(copy, state);
+    return row;
+  };
+  host.append(makeRow({
+    index: -1,
+    label: 'Earliest saved state',
+    current: timeline.index === -1,
+    direction: 'undo',
+    baseline: true
+  }));
+  for (const entry of timeline.entries) {
+    host.append(makeRow({ ...entry, label: `Step ${entry.index + 1} · ${formatHistoryLabel(entry.label)}` }));
+  }
+}
 function refreshUndoControls(info = {}) {
   const undoButton = $('#undo-btn');
   const redoButton = $('#redo-btn');
@@ -406,6 +454,7 @@ function refreshUndoControls(info = {}) {
     redoButton.title = `Redo (Ctrl+Shift+Z) · ${summary}`;
     redoButton.setAttribute('aria-label', `Redo · ${info.redo || 0} available`);
   }
+  refreshHistoryPanel(info);
 }
 const undoManager = new UndoManager({
   maxEntries: capabilities.maxUndoEntries,
@@ -428,6 +477,7 @@ const commandBus = new CommandBus({
   undoManager,
   status,
   onBeforeCommand: ({ name }) => {
+    if (undoManager.restoring) throw new Error('Wait for History to finish restoring the scene.');
     // Restore temporary sculpt geometry before any unrelated command, including
     // keyboard/touch paths that dispatch directly instead of going through run().
     if (!name.startsWith('sculpt.') && sculptSession) cancelSculptStroke();
@@ -1006,14 +1056,14 @@ function assertStableModelForModifiers() {
   }
 }
 
-async function beginTransformModal(type, pointer, { beforeSnapshot = null, checkpoint = true } = {}) {
+async function beginTransformModal(type, pointer, { beforeSnapshot = null, checkpoint = true, undoLabel = null } = {}) {
   transformSnapSettingsOpen = false;
   if (loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
     notify('Apply or cancel the current modeling operation before starting a transform.');
     return false;
   }
   if (checkpoint) await checkpointCommittedSceneBeforeModal();
-  const started = await modalTransform.begin(type, pointer || ui.pointerOrigin(), { beforeSnapshot });
+  const started = await modalTransform.begin(type, pointer || ui.pointerOrigin(), { beforeSnapshot, undoLabel });
   viewport.modalOperationActive = Boolean(started);
   document.body.classList.toggle('transform-modal-active', Boolean(started));
   if (!started) notify('Select an object or mesh elements before transforming.');
@@ -1201,7 +1251,7 @@ function registerCommands() {
     }
     setActiveTransformTool('move');
     const started = await beginTransformModal('move', pointer || viewport.getPointerOrigin?.() || ui.pointerCenter(), {
-      beforeSnapshot, checkpoint: false
+      beforeSnapshot, checkpoint: false, undoLabel: `Duplicate ${duplicates.length} Object${duplicates.length === 1 ? '' : 's'}`
     });
     if (!started) {
       await sceneDocument.restore(beforeSnapshot);
@@ -2459,8 +2509,9 @@ const PIE_MENU_DEFINITIONS = {
 };
 
 ui = {
-  async undo(){if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Undo.');return;}if(loopCutModal.active || bevelModal.active || faceOperationModal.active){notify('Apply or cancel the active mesh operation before undoing.');return;}if(!undoManager.canUndo){notify('Nothing to undo.');return;} await undoManager.undo();refresh();},
-  async redo(){if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Redo.');return;}if(loopCutModal.active || bevelModal.active || faceOperationModal.active){notify('Apply or cancel the active mesh operation before redoing.');return;}if(!undoManager.canRedo){notify('Nothing to redo.');return;} await undoManager.redo();refresh();},
+  async undo(){if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Undo.');return;}if(loopCutModal.active || bevelModal.active || faceOperationModal.active || modalTransform.active || viewport.modalOperationActive || sculptSession || activeSculptRemeshJob){notify('Apply or cancel the active operation before undoing.');return;}if(!undoManager.canUndo){notify('Nothing to undo.');return;} await undoManager.undo();refresh();},
+  async redo(){if(modifierStack.busy){notify('Cancel or finish modifier evaluation before Redo.');return;}if(loopCutModal.active || bevelModal.active || faceOperationModal.active || modalTransform.active || viewport.modalOperationActive || sculptSession || activeSculptRemeshJob){notify('Apply or cancel the active operation before redoing.');return;}if(!undoManager.canRedo){notify('Nothing to redo.');return;} await undoManager.redo();refresh();},
+  async jumpHistory(index){if(modifierStack.busy || loopCutModal.active || bevelModal.active || faceOperationModal.active || modalTransform.active || viewport.modalOperationActive || sculptSession || activeSculptRemeshJob){notify('Apply or cancel the active operation before changing history.');return false;}const changed=await undoManager.jumpTo(index);if(changed)refresh();return changed;},
   get pieMenuOpen(){return radialPieMenu.isOpen;},
   openPie(kind, options={}){
     const definition=PIE_MENU_DEFINITIONS[kind];
@@ -2737,10 +2788,16 @@ loadingProgress(73, 'Building the workspace panels and editing controls…');
 
 // Header, panels, tools and mobile quick actions all route into the command bus.
 $('#undo-btn').addEventListener('click',()=>ui.undo()); $('#redo-btn').addEventListener('click',()=>ui.redo());
+$('#history-list').addEventListener('click', event => {
+  const row = event.target.closest('button[data-history-index]');
+  if (!row || row.disabled) return;
+  const index = Number(row.dataset.historyIndex);
+  if (Number.isInteger(index)) ui.jumpHistory(index);
+});
 $('#reset-workspace-panel-btn').addEventListener('click',()=>$('#reset-workspace-btn').click());
 $('#clear-saved-work-btn').addEventListener('click',async()=>{
-  if(modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive){
-    notify('Apply or cancel the current operation before clearing saved work.','error');
+  if(undoManager.restoring || modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive){
+    notify('Wait for History to finish or apply/cancel the current operation before clearing saved work.','error');
     return;
   }
   const accepted=window.confirm('Clear saved work and start a new scene?\n\nThis deletes the current scene from this browser, clears its local recovery copy and removes its Undo/Redo history. A fresh cube will be created. Downloaded GLB exports are not affected.');
@@ -2771,8 +2828,8 @@ $('#clear-saved-work-btn').addEventListener('click',async()=>{
   }
 });
 $('#reset-workspace-btn').addEventListener('click',async()=>{
-  if(modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive){
-    notify('Apply or cancel the current operation before resetting the workspace.','error');
+  if(undoManager.restoring || modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive){
+    notify('Wait for History to finish or apply/cancel the current operation before resetting the workspace.','error');
     return;
   }
   const accepted=window.confirm('Reset Bl3nd to its default workspace?\n\nThis restores the default view, panel, tool and editing preferences. Your current scene and model are kept.');

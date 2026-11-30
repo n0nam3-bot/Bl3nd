@@ -1,0 +1,83 @@
+const LABELS = {
+  'mesh.subdivide': 'Subdivide Mesh',
+  'mesh.bevel': 'Bevel Mesh',
+  'mesh.extrude_region': 'Extrude Faces',
+  'mesh.inset': 'Inset Faces',
+  'mesh.delete': 'Delete Mesh Elements',
+  'mesh.dissolve': 'Dissolve Mesh Elements',
+  'mesh.separate_faces': 'Separate Faces',
+  'mesh.repair_topology': 'Repair Mesh Topology',
+  'mesh.validate_topology': 'Validate Mesh Topology',
+  'mesh.select_edge_loop': 'Select Edge Loop',
+  'mesh.select_edge_ring': 'Select Edge Ring',
+  'object.delete': 'Delete Object',
+  'object.duplicate': 'Duplicate Objects',
+  'object.rename': 'Rename Object',
+  'object.set_transform': 'Set Object Transform',
+  'object.set_selection_lock': 'Change Object Lock',
+  'object.lock_active': 'Lock Object',
+  'object.unlock_all': 'Unlock All Objects',
+  'object.reveal_all': 'Show Hidden Objects',
+  'sculpt.stroke': 'Sculpt Stroke',
+  'sculpt.voxel_remesh': 'Voxel Remesh',
+  'modifier.move': 'Reorder Modifiers',
+  'modifier.move_to': 'Reorder Modifiers',
+  'modifier.toggle': 'Toggle Modifier',
+  'modifier.update': 'Adjust Modifier',
+  'modifier.remove': 'Remove Modifier',
+  'mode.set': 'Change Mode',
+  'pivot.set': 'Change Pivot',
+  'selection.tool.set': 'Change Selection Tool'
+};
+
+function withObjectContext(label, payload = {}) {
+  const name = String(payload.objectName || '').trim();
+  return name ? `${label} · ${name}` : label;
+}
+
+function titleWords(value) {
+  return String(value || 'Change')
+    .replace(/[._-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\b\w/g, character => character.toUpperCase());
+}
+
+export function describeHistoryAction(command, payload = {}) {
+  const key = String(command || 'change');
+  if (key === 'object.add_primitive') {
+    const primitive = titleWords(payload.primitive || 'Cube');
+    return `Add ${primitive}`;
+  }
+  if (key === 'object.rename') {
+    const name = String(payload.name || '').trim();
+    return name ? `Rename Object · ${name}` : withObjectContext('Rename Object', payload);
+  }
+  if (key === 'sculpt.stroke' || key === 'sculpt.voxel_remesh') {
+    const objectName = String(payload.mesh?.name || payload.objectName || '').trim();
+    const action = key === 'sculpt.stroke' ? 'Sculpt Stroke' : 'Voxel Remesh';
+    return objectName ? `${action} · ${objectName}` : action;
+  }
+  if (key === 'object.set_transform') {
+    const kind = titleWords(payload.kind || 'Transform');
+    const axis = String(payload.axis || '').toUpperCase();
+    return withObjectContext(`Set ${kind}${axis ? ` · ${axis}` : ''}`, payload);
+  }
+  if (key === 'modifier.add') return withObjectContext(`Add ${titleWords(payload.type || 'Modifier')} Modifier`, payload);
+  if (key === 'modifier.remove' || key === 'modifier.toggle' || key === 'modifier.update') {
+    const action = key.split('.')[1];
+    const verb = action === 'remove' ? 'Remove' : action === 'toggle' ? 'Toggle' : 'Adjust';
+    return withObjectContext(`${verb} ${titleWords(payload.type || 'Modifier')} Modifier`, payload);
+  }
+  const label = LABELS[key] || titleWords(key);
+  return (key.startsWith('mesh.') || key.startsWith('modifier.') || key === 'object.delete' || key === 'object.set_selection_lock' || key === 'object.lock_active')
+    ? withObjectContext(label, payload) : label;
+}
+
+export function formatHistoryLabel(label) {
+  const value = String(label || 'Change').trim();
+  if (!value) return 'Change';
+  if (LABELS[value]) return LABELS[value];
+  if (value.includes('.')) return describeHistoryAction(value);
+  return titleWords(value);
+}

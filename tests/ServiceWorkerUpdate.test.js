@@ -17,6 +17,9 @@ const duplicateSource = await readFile(new URL('../src/core/ObjectDuplicate.js',
 const objectRenameSource = await readFile(new URL('../src/core/ObjectRename.js', import.meta.url), 'utf8');
 const sceneDocumentSource = await readFile(new URL('../src/core/SceneDocument.js', import.meta.url), 'utf8');
 const modalTransformSource = await readFile(new URL('../src/operators/ModalTransform.js', import.meta.url), 'utf8');
+const loopCutModalSource = await readFile(new URL('../src/operators/LoopCutModal.js', import.meta.url), 'utf8');
+const bevelModalSource = await readFile(new URL('../src/operators/BevelModal.js', import.meta.url), 'utf8');
+const faceOperationModalSource = await readFile(new URL('../src/operators/FaceOperationModal.js', import.meta.url), 'utf8');
 const keyboardSource = await readFile(new URL('../src/input/KeyboardController.js', import.meta.url), 'utf8');
 const separationSource = await readFile(new URL('../src/core/MeshSeparation.js', import.meta.url), 'utf8');
 const rendererSelectionSource = await readFile(new URL('../src/core/RendererSelection.js', import.meta.url), 'utf8');
@@ -73,7 +76,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
     async match(key) { return cache.match(key); }
   };
   const self = {
-    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.129'),
+    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.130'),
     registration: { scope: 'https://example.test/Bl3nd/' },
     clients: { async claim() {} },
     addEventListener(type, listener) { listeners.set(type, listener); },
@@ -90,8 +93,8 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
 }
 
 test('app entry versions the worker URL and checks for updates on startup/foreground return', () => {
-  assert.match(entrySource, /<meta name="app-release" content="0\.1\.129">/);
-  assert.match(entrySource, /const APP_RELEASE = '0\.1\.129'/);
+  assert.match(entrySource, /<meta name="app-release" content="0\.1\.130">/);
+  assert.match(entrySource, /const APP_RELEASE = '0\.1\.130'/);
   assert.match(entrySource, /workerURL\.searchParams\.set\('v', APP_RELEASE\)/);
   assert.match(entrySource, /updateViaCache: 'none'/);
   assert.match(entrySource, /serviceWorkerRegistration\.update\(\)/);
@@ -175,8 +178,8 @@ test('v0.1.119 exposes object-local X/Y/Z Sculpt mirror symmetry controls and bo
   assert.match(sculptBrushSource, /expandSymmetricSamplePaths/);
   assert.match(sculptBrushSource, /mergeMirroredDabs/);
   assert.match(sculptBrushSource, /MAX_DABS \/ Math\.max\(1, paths\.length\)/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.129'/);
-  assert.match(workerSource, /0\.1\.129/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.130'/);
+  assert.match(workerSource, /0\.1\.130/);
 });
 
 test('v0.1.122 exposes six direct Sculpt brushes and routes them through the shared stroke pipeline', () => {
@@ -189,8 +192,8 @@ test('v0.1.122 exposes six direct Sculpt brushes and routes them through the sha
   assert.match(sculptBrushSource, /const signedDistance/);
   assert.match(mainSource, /function sculptBrushLabel/);
   assert.match(styleSource, /\.sculpt-brush-grid\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.129'/);
-  assert.match(workerSource, /0\.1\.129/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.130'/);
+  assert.match(workerSource, /0\.1\.130/);
 });
 
 test('v0.1.122 exposes safe background Voxel Remesh controls and preserves the undoable scene path', () => {
@@ -235,7 +238,7 @@ test('v0.1.124 adds localized worker-based sculpt detail with one atomic Undo st
   assert.match(sculptTopologyWorkerSource, /refineLocalizedTopology\(payload/);
   assert.match(workerSource, /src\/sculpt\/LocalizedTopology\.js/);
   assert.match(workerSource, /src\/workers\/sculpt-topology\.worker\.js/);
-  assert.match(workerSource, /0\.1\.129/);
+  assert.match(workerSource, /0\.1\.130/);
 });
 
 test('v0.1.126 exposes a direct mobile/desktop Sculpt Cancel that discards the preview or pending localized-detail worker', () => {
@@ -273,7 +276,7 @@ test('v0.1.127 live preview retains bounded scheduling and v0.1.128 adds conserv
   assert.match(localizedTopologySource, /MAX_COLLAPSE_CANDIDATES = 2048/);
   assert.match(mainSource, /allowEdgeCollapse: false/);
   assert.match(workerSource, /src\/sculpt\/LocalizedTopologyPreview\.js/);
-  assert.match(workerSource, /0\.1\.129/);
+  assert.match(workerSource, /0\.1\.130/);
 });
 
 test('v0.1.129 stores bounded compressed Undo/Redo history in OPFS and restores it on startup', () => {
@@ -292,8 +295,34 @@ test('v0.1.129 stores bounded compressed Undo/Redo history in OPFS and restores 
   assert.match(deviceCapabilitiesSource, /undoHistoryMaxBytes:/);
   assert.match(deviceCapabilitiesSource, /undoHistoryMaxMemoryBytes:/);
   assert.match(commandBusSource, /Undo step not retained \(device history limit\)/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.129'/);
-  assert.match(workerSource, /0\.1\.129/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.130'/);
+  assert.match(workerSource, /0\.1\.130/);
+});
+
+test('v0.1.130 exposes a persistent, selectable Undo/Redo timeline', async () => {
+  const historyLabelSource = await readFile(new URL('../src/core/HistoryLabel.js', import.meta.url), 'utf8');
+  assert.match(entrySource, /data-panel=\"history\"/);
+  assert.match(entrySource, /id=\"panel-history\"/);
+  assert.match(entrySource, /id=\"history-list\"/);
+  assert.match(mainSource, /refreshHistoryPanel/);
+  assert.match(mainSource, /undoManager\.jumpTo\(index\)/);
+  assert.match(commandBusSource, /const objectName = String\(payload\.objectName \|\| payload\.document\?\.activeObject\?\.name \|\| ''\)\.trim\(\)/);
+  assert.match(historyLabelSource, /withObjectContext\(label, payload\)/);
+  assert.match(modalTransformSource, /const names = targets\.map/);
+  assert.match(loopCutModalSource, /record\(this\.mesh\?\.name \? `Loop Cut/);
+  assert.match(bevelModalSource, /record\(this\.mesh\?\.name \? `\$\{label\}/);
+  assert.match(faceOperationModalSource, /record\(this\.mesh\?\.name \? `\$\{label\}/);
+  assert.match(mainSource, /data-history-index/);
+  assert.match(mainSource, /if \(undoManager\.restoring\) throw new Error\('Wait for History to finish restoring the scene\.'\)/);
+  assert.match(mainSource, /if\(undoManager\.restoring \|\| modifierStack\.busy/);
+  assert.match(undoManagerSource, /getTimeline\(\)/);
+  assert.match(undoManagerSource, /async jumpTo\(targetIndex, \{ statusMessage = null \} = \{\}\)/);
+  assert.match(undoManagerSource, /createdAt: entry\.createdAt/);
+  assert.match(commandBusSource, /describeHistoryAction\(name, \{ \.\.\.payload, objectName \}\)/);
+  assert.match(workerSource, /src\/core\/HistoryLabel\.js/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.130'/);
+  assert.match(workerSource, /0\.1\.130/);
+  assert.ok(historyLabelSource.includes('Sculpt Stroke'));
 });
 
 test('latest repository release marker bypasses the app-shell cache', async () => {
@@ -391,7 +420,7 @@ test('new release derives fresh shell/runtime caches and bypasses HTTP cache for
   harness.listeners.get('install')({ waitUntil(promise) { installPromise = promise; } });
   await installPromise;
 
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.129'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.130'));
   assert.ok(harness.precacheRequests.length > 0);
   assert.ok(harness.precacheRequests.every(request => request.cache === 'reload'));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/index.html')));
@@ -428,7 +457,7 @@ test('page navigation bypasses HTTP cache, returns the network page and stores a
   assert.equal(harness.fetchCalls.length, 1);
   assert.equal(harness.fetchCalls[0].cache, 'no-store');
   assert.equal(response.body, 'fresh-page');
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.129'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.130'));
 });
 
 test('offline navigation keeps the last cached app page available', async () => {
@@ -599,11 +628,11 @@ test('Object duplication copies the selected Object Mode group into one transact
   assert.match(sceneDocumentSource, /sourceEvaluated\?\.clone\?\./);
   assert.match(sceneDocumentSource, /JSON\.parse\(JSON\.stringify\(modifiers\)\)/);
   assert.match(sceneDocumentSource, /makeDuplicateObjectName/);
-  assert.match(modalTransformSource, /async begin\(type, pointer = null, \{ beforeSnapshot = null \} = \{\}\)/);
+  assert.match(modalTransformSource, /async begin\(type, pointer = null, \{ beforeSnapshot = null, undoLabel = null \} = \{\}\)/);
   assert.match(modalTransformSource, /this\.before = beforeSnapshot \|\| await this\.document\.serialize\(\)/);
   assert.match(mainSource, /commandBus\.register\('object\.duplicate'/);
   assert.match(mainSource, /sceneDocument\.duplicateSelectedObjects\(\)/);
-  assert.match(mainSource, /beginTransformModal\('move',[\s\S]*?beforeSnapshot, checkpoint: false/);
+  assert.match(mainSource, /beginTransformModal\('move',[\s\S]*?beforeSnapshot, checkpoint: false, undoLabel: `Duplicate/);
   assert.match(mainSource, /commandBus\.register\('transform\.modal_confirm'/);
   assert.match(keyboardSource, /key==='d'[\s\S]*?object\.duplicate/);
   assert.match(mainSource, /Finish or cancel the active modeling operation before duplicating objects/);

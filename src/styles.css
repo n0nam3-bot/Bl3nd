@@ -380,3 +380,20 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .sculpt-dynamic-toggle:has(input:disabled){opacity:.6;cursor:wait}
 .sculpt-dynamic-note{margin:7px 0 12px;line-height:1.45}
 @media(max-width:650px){.sculpt-dynamic-toggle{min-height:48px;padding:12px}.sculpt-dynamic-toggle input{width:22px;height:22px;flex-basis:22px}}
+
+/* Undo/Redo history: a compact, touch-friendly timeline with an explicit restore point. */
+.history-summary{padding:10px;border:1px solid #49515e;border-radius:8px;background:#252b34;color:#ffd0a7;font-size:11px;font-weight:800;line-height:1.4}
+.history-intro{margin:9px 1px 12px;line-height:1.45}
+.history-list{display:grid;gap:6px;max-height:calc(100vh - 250px);overflow-y:auto;overscroll-behavior:contain;padding:1px 2px 8px}
+.history-entry{width:100%;min-height:52px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 9px;text-align:left;background:#252a33;border-color:#414957;touch-action:manipulation}
+.history-entry:disabled{cursor:default;opacity:1}
+.history-entry-copy{display:grid;gap:4px;min-width:0}
+.history-entry-title{color:#e7edf5;font-size:11px;font-weight:750;line-height:1.25;overflow-wrap:anywhere}
+.history-entry-time{color:#8995a4;font-size:9px}
+.history-entry-state{flex:none;color:#aeb8c5;font-size:8px;font-weight:850;letter-spacing:.45px;text-align:right}
+.history-entry.is-current{border-color:#4d966e;background:#24392f;box-shadow:inset 3px 0 #65c89a}
+.history-entry.is-current .history-entry-state{color:#9ce1b8}
+.history-entry:not(:disabled):active{border-color:var(--accent);background:#3b3027}
+.history-entry.is-baseline{background:#222832;border-style:dashed}
+.history-entry.is-baseline .history-entry-title{color:#c7d0dc}
+@media(max-width:650px){.history-list{max-height:calc(100dvh - 230px)}.history-entry{min-height:58px;padding:9px 10px}.history-entry-title{font-size:12px}.history-entry-state{font-size:8px}}
