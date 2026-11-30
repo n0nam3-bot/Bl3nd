@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17191e">
   <meta name="application-name" content="Bl3nd">
-  <meta name="app-release" content="0.1.127">
+  <meta name="app-release" content="0.1.128">
   <meta name="apple-mobile-web-app-title" content="Bl3nd">
   <meta name="description" content="Bl3nd is a mobile-first, browser-native 3D modeling workspace.">
   <title>Bl3nd — 3D Workspace</title>
@@ -26,7 +26,7 @@
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.127</small></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.128</small></div>
       <div class="top-actions">
         <button class="mode-pill active" id="object-mode-btn" title="Object Mode (Tab)">Object</button>
         <button class="mode-pill" id="edit-mode-btn" title="Edit Mode (Tab)">Edit</button>
@@ -279,9 +279,18 @@
         </section>
         <section class="panel-content" id="panel-sculpt" hidden>
           <div class="panel-heading">SCULPT MODE</div>
+          <details id="sculpt-help-hub" class="panel-help panel-help-hub">
+            <summary>ⓘ Help &amp; sculpting</summary>
+            <div class="help-topic-list">
+              <details class="help-topic"><summary>Brushes &amp; stroke controls</summary><p class="panel-note">Enable Sculpting, choose a brush, then drag on the active mesh. Draw pushes along the sampled surface normal; Smooth relaxes connected vertices; Inflate expands along vertex normals; Flatten presses toward the sampled plane; Pinch pulls toward the stroke centerline; Grab moves the starting brush region with your drag. Radius is measured in world units and Strength controls the effect. Each completed stroke is one Undo step. Cancel Stroke or Escape discards an active stroke without adding an Undo step. Turn Sculpt off to restore viewport navigation.</p></details>
+              <details class="help-topic"><summary>Mirror symmetry</summary><p class="panel-note">Enable one or more X/Y/Z axes to reflect the brush path across the active object's local origin planes. The object's local orientation determines each plane. This mirrors stroke influence and local detail work; it does not automatically weld unrelated center seams.</p></details>
+              <details class="help-topic"><summary>Live Local Detail</summary><p class="panel-note">When enabled, a background worker refreshes a private nearby-topology preview while you draw. pointer updates are coalesced, only one worker runs at a time, and outdated results are never shown. Distant mesh regions keep their existing topology. On release, a fresh candidate is validated and the brush + topology commit as one Undo step. Cancel or Escape discards the preview. Local density adjustment is limited to conservative interior triangle-edge collapse and oversized-edge splitting; ambiguous, boundary or unsafe collapse candidates are skipped.</p></details>
+              <details class="help-topic"><summary>Voxel Remesh</summary><p class="panel-note">Voxel Remesh rebuilds the entire selected mesh into a more even triangle surface. Higher resolution retains finer detail but uses more time and memory. It runs in a background worker and replaces the source in one Undo step. Cancel keeps the original mesh. Only closed, consistently wound manifold meshes are accepted; open or invalid meshes are rejected unchanged.</p></details>
+              <details class="help-topic"><summary>Requirements &amp; limits</summary><p class="panel-note">Sculpt edits the active object’s base mesh, so disable enabled non-destructive modifiers first. Brush influence follows connected mesh edges and does not jump between disconnected surfaces. Live Local Detail preserves distant regions and uses mobile safety budgets; some edge-collapse candidates are intentionally skipped around boundaries, non-triangle faces, non-manifold links or geometry that would invert. If the worker is unavailable, brush sculpting remains available but live topology preview is skipped.</p></details>
+            </div>
+          </details>
           <button id="sculpt-enable-btn" class="sculpt-enable-action" type="button" aria-pressed="false">Enable Sculpting</button>
           <button id="sculpt-stroke-cancel" class="sculpt-stroke-cancel" type="button" hidden>Cancel Stroke</button>
-          <p class="panel-note">Drag directly on the selected mesh. One completed stroke creates one Undo step. During a stroke, use Cancel Stroke (or Escape) to discard the preview without an Undo step. Turn Sculpt off to return to normal viewport navigation.</p>
           <div class="panel-heading section-gap">BRUSHES</div>
           <div class="button-grid sculpt-brush-grid" role="group" aria-label="Choose sculpt brush">
             <button id="sculpt-brush-draw" type="button" data-sculpt-brush="draw" aria-pressed="true" class="active" title="Push the surface along its sampled normal">Draw</button>
@@ -291,14 +300,12 @@
             <button id="sculpt-brush-pinch" type="button" data-sculpt-brush="pinch" aria-pressed="false" title="Pull surface points toward the stroke centerline">Pinch</button>
             <button id="sculpt-brush-grab" type="button" data-sculpt-brush="grab" aria-pressed="false" title="Move the starting brush region with the pointer">Grab</button>
           </div>
-          <p class="panel-note sculpt-brush-note">Draw pushes along the surface. Smooth relaxes the mesh. Inflate expands along vertex normals. Flatten presses toward the sampled plane. Pinch pulls toward the stroke center. Grab moves the starting surface region with your drag. All brushes preserve the existing faces and edges.</p>
           <div class="panel-heading section-gap">MIRROR SYMMETRY</div>
           <div class="button-grid sculpt-symmetry-grid" role="group" aria-label="Sculpt mirror symmetry axes">
             <button type="button" data-sculpt-symmetry="x" aria-pressed="false" title="Mirror strokes across the object's local X plane">X</button>
             <button type="button" data-sculpt-symmetry="y" aria-pressed="false" title="Mirror strokes across the object's local Y plane">Y</button>
             <button type="button" data-sculpt-symmetry="z" aria-pressed="false" title="Mirror strokes across the object's local Z plane">Z</button>
           </div>
-          <p class="panel-note sculpt-symmetry-note">Tap one or more axes to mirror each stroke through the object's origin. Axes follow the object's local orientation; brush radius remains in world units.</p>
           <label class="sculpt-range-control" for="sculpt-radius">Radius <b id="sculpt-radius-value">1.50</b></label>
           <input id="sculpt-radius" class="sculpt-range" type="range" min="0.1" max="8" step="0.05" value="1.5">
           <label class="sculpt-range-control" for="sculpt-strength">Strength <b id="sculpt-strength-value">0.35</b></label>
@@ -306,20 +313,15 @@
           <div class="panel-heading section-gap">LOCALIZED TOPOLOGY</div>
           <label class="sculpt-dynamic-toggle" for="sculpt-dynamic-topology">
             <input id="sculpt-dynamic-topology" type="checkbox">
-            <span><strong>Live Local Detail</strong><small>Refresh nearby oversized edges while the brush is moving.</small></span>
+            <span><strong>Live Local Detail</strong><small>Adjust nearby mesh density during strokes.</small></span>
           </label>
-          <p class="panel-note sculpt-dynamic-note">While you draw, a background worker refreshes nearby topology at a bounded cadence. New movement replaces queued work, only one worker runs at a time, and outdated results are never shown. The editable mesh stays untouched until release commits the final brush + local detail as one Undo step; Cancel or Escape discards the stroke.</p>
           <div class="panel-heading section-gap">VOXEL REMESH</div>
-          <p class="panel-note">Rebuilds the selected closed mesh into a more even triangle surface so you can keep sculpting after large shape changes. The source topology is replaced in one Undo step. Open, non-manifold or inconsistently wound meshes are rejected unchanged.</p>
           <label class="sculpt-range-control" for="sculpt-voxel-resolution">Voxel resolution <b id="sculpt-voxel-resolution-value">32</b></label>
           <input id="sculpt-voxel-resolution" class="sculpt-range" type="range" min="16" max="64" step="4" value="32">
           <div class="sculpt-remesh-actions">
             <button id="sculpt-voxel-remesh" type="button" class="sculpt-remesh-action">Voxel Remesh</button>
             <button id="sculpt-voxel-remesh-cancel" type="button" class="sculpt-remesh-cancel" hidden>Cancel</button>
           </div>
-          <p class="panel-note sculpt-remesh-note">Higher resolution keeps finer detail but uses more time and memory. Remeshing runs in a background worker; Cancel keeps the original mesh.</p>
-          <div class="panel-heading section-gap">CURRENT LIMITS</div>
-          <p class="panel-note">With Live Local Detail off, brushes move existing vertices and preserve topology. With it on, a worker refreshes a private nearby-detail preview while you draw; pointer updates are coalesced, only one worker runs at a time, and stale results are ignored. The source cage changes only when the final validated result commits on release. Cancel or Escape discards the stroke. Distant mesh regions keep their existing topology. This pass splits oversized edges but does not yet collapse or redistribute short edges. Use Voxel Remesh below for a separate whole-object rebuild. Enabled modifiers are blocked so the visible surface and editable cage cannot become misaligned.</p>
         </section>
         <section class="panel-content" id="panel-modifiers" hidden>
           <div class="panel-heading">NON-DESTRUCTIVE STACK</div>
@@ -345,8 +347,8 @@
         </section>
         <section class="panel-content" id="panel-system" hidden>
           <div class="panel-heading">VERSION</div>
-          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.127</b></div>
-          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.127</b></div>
+          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.128</b></div>
+          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.128</b></div>
           <div class="panel-heading section-gap">RUNTIME PROFILE</div>
           <div class="system-row"><span>Renderer</span><b id="renderer-profile">Detecting…</b></div>
           <div class="system-row"><span>Memory hint</span><b id="memory-profile">Unknown</b></div>
@@ -443,7 +445,7 @@
       if ('serviceWorker' in navigator) {
         // Bump this once per app release. The query string changes the worker script URL,
         // while updateViaCache:'none' prevents HTTP cache reuse for the worker and imports.
-        const APP_RELEASE = '0.1.127';
+        const APP_RELEASE = '0.1.128';
         const hadController = Boolean(navigator.serviceWorker.controller);
         let controllerReloaded = false;
         if (hadController) {

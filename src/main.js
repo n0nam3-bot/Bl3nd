@@ -555,7 +555,7 @@ function runSculptRemeshWorker(payload) {
 }
 
 function runSculptTopologyWorker(payload) {
-  if (typeof Worker !== 'function') return Promise.resolve(refineLocalizedTopology(payload));
+  if (typeof Worker !== 'function') return Promise.resolve(refineLocalizedTopology({ ...payload, allowEdgeCollapse: false }));
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./workers/sculpt-topology.worker.js', import.meta.url), { type: 'module' });
     let settled = false;

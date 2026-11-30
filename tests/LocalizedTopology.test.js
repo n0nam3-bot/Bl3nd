@@ -112,3 +112,83 @@ test('a completed brush deformation and localized detail form one valid combined
   assert.equal(report.valid, true, JSON.stringify(report.counts));
   assert.ok(detail.positions.some((point, index) => point.some((value, axis) => Math.abs(value - cubePositions[index]?.[axis]) > 1e-8)));
 });
+
+
+const shortEdgeBipyramid = {
+  positions: [[0,0,1],[0,0,-1],[1,0,0],[1,0.01,0],[-1,0,0],[0,-1,0]],
+  faces: [[0,2,3],[0,3,4],[0,4,5],[0,5,2],[1,3,2],[1,4,3],[1,5,4],[1,2,5]]
+};
+
+test('localized detail collapses a very short interior triangle edge before splitting nearby oversized edges', () => {
+  const triangles = shortEdgeBipyramid.faces.map(face => [...face]);
+  const sourcePositions = structuredClone(shortEdgeBipyramid.positions);
+  const sourceFaces = structuredClone(shortEdgeBipyramid.faces);
+  const result = refineLocalizedTopology({
+    positions: shortEdgeBipyramid.positions,
+    faces: shortEdgeBipyramid.faces,
+    triangles,
+    triangleFaceIds: triangles.map((_, index) => index),
+    samples: [{ point: [1, 0.005, 0], normal: [1, 0, 0] }],
+    radius: 0.2
+  });
+  assert.equal(result.changed, true, result.reason);
+  assert.equal(result.collapsedEdges, 1);
+  assert.equal(result.removedVertices, 1);
+  assert.ok(result.refinedEdges > 0, 'large nearby edges should still be split after collapse');
+  assert.equal(shortEdgeBipyramid.positions.length, sourcePositions.length);
+  assert.deepEqual(shortEdgeBipyramid.positions, sourcePositions);
+  assert.deepEqual(shortEdgeBipyramid.faces, sourceFaces);
+  const candidate = new HalfEdgeMesh(result.positions, result.faces);
+  const report = candidate.validateTopology({ allowSafeWarpedQuads: true });
+  assert.equal(report.valid, true, JSON.stringify(report.counts));
+});
+
+test('localized detail never collapses an open boundary edge', () => {
+  const positions = [[0,0,0],[0.01,0,0],[0,1,0]];
+  const faces = [[0,1,2]];
+  const result = refineLocalizedTopology({
+    positions,
+    faces,
+    triangles: [[0,1,2]],
+    triangleFaceIds: [0],
+    samples: [{ point: [0.005, 0, 0], normal: [0,0,1] }],
+    radius: 0.2
+  });
+  assert.equal(result.collapsedEdges, 0);
+  assert.equal(result.removedVertices, 0);
+  assert.equal(result.positions.length, positions.length + result.addedVertices);
+  assert.deepEqual(faces, [[0,1,2]], 'the open source boundary remains unchanged');
+});
+
+test('localized detail skips short edges inside polygon faces instead of changing polygon connectivity', () => {
+  const positions = [[0,0,0],[0.01,0,0],[0.01,1,0],[0,1,0]];
+  const faces = [[0,1,2,3]];
+  const triangles = [[0,1,2],[0,2,3]];
+  const result = refineLocalizedTopology({
+    positions,
+    faces,
+    triangles,
+    triangleFaceIds: [0,0],
+    samples: [{ point: [0.005,0.1,0], normal: [0,0,1] }],
+    radius: 0.2
+  });
+  assert.equal(result.collapsedEdges, 0);
+  assert.equal(result.removedVertices, 0);
+  assert.deepEqual(faces, [[0,1,2,3]], 'the editable source polygon remains unchanged');
+});
+
+
+test('localized detail can skip edge collapse when only the main-thread fallback is available', () => {
+  const triangles = shortEdgeBipyramid.faces.map(face => [...face]);
+  const result = refineLocalizedTopology({
+    positions: shortEdgeBipyramid.positions,
+    faces: shortEdgeBipyramid.faces,
+    triangles,
+    triangleFaceIds: triangles.map((_, index) => index),
+    samples: [{ point: [1, 0.005, 0], normal: [1, 0, 0] }],
+    radius: 0.2,
+    allowEdgeCollapse: false
+  });
+  assert.equal(result.collapsedEdges, 0);
+  assert.equal(result.removedVertices, 0);
+});

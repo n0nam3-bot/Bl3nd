@@ -72,7 +72,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
     async match(key) { return cache.match(key); }
   };
   const self = {
-    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.127'),
+    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.128'),
     registration: { scope: 'https://example.test/Bl3nd/' },
     clients: { async claim() {} },
     addEventListener(type, listener) { listeners.set(type, listener); },
@@ -89,8 +89,8 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
 }
 
 test('app entry versions the worker URL and checks for updates on startup/foreground return', () => {
-  assert.match(entrySource, /<meta name="app-release" content="0\.1\.127">/);
-  assert.match(entrySource, /const APP_RELEASE = '0\.1\.127'/);
+  assert.match(entrySource, /<meta name="app-release" content="0\.1\.128">/);
+  assert.match(entrySource, /const APP_RELEASE = '0\.1\.128'/);
   assert.match(entrySource, /workerURL\.searchParams\.set\('v', APP_RELEASE\)/);
   assert.match(entrySource, /updateViaCache: 'none'/);
   assert.match(entrySource, /serviceWorkerRegistration\.update\(\)/);
@@ -174,8 +174,8 @@ test('v0.1.119 exposes object-local X/Y/Z Sculpt mirror symmetry controls and bo
   assert.match(sculptBrushSource, /expandSymmetricSamplePaths/);
   assert.match(sculptBrushSource, /mergeMirroredDabs/);
   assert.match(sculptBrushSource, /MAX_DABS \/ Math\.max\(1, paths\.length\)/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.127'/);
-  assert.match(workerSource, /0\.1\.127/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.128'/);
+  assert.match(workerSource, /0\.1\.128/);
 });
 
 test('v0.1.122 exposes six direct Sculpt brushes and routes them through the shared stroke pipeline', () => {
@@ -188,8 +188,8 @@ test('v0.1.122 exposes six direct Sculpt brushes and routes them through the sha
   assert.match(sculptBrushSource, /const signedDistance/);
   assert.match(mainSource, /function sculptBrushLabel/);
   assert.match(styleSource, /\.sculpt-brush-grid\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.127'/);
-  assert.match(workerSource, /0\.1\.127/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.128'/);
+  assert.match(workerSource, /0\.1\.128/);
 });
 
 test('v0.1.122 exposes safe background Voxel Remesh controls and preserves the undoable scene path', () => {
@@ -234,7 +234,7 @@ test('v0.1.124 adds localized worker-based sculpt detail with one atomic Undo st
   assert.match(sculptTopologyWorkerSource, /refineLocalizedTopology\(payload/);
   assert.match(workerSource, /src\/sculpt\/LocalizedTopology\.js/);
   assert.match(workerSource, /src\/workers\/sculpt-topology\.worker\.js/);
-  assert.match(workerSource, /0\.1\.127/);
+  assert.match(workerSource, /0\.1\.128/);
 });
 
 test('v0.1.126 exposes a direct mobile/desktop Sculpt Cancel that discards the preview or pending localized-detail worker', () => {
@@ -253,7 +253,7 @@ test('v0.1.126 exposes a direct mobile/desktop Sculpt Cancel that discards the p
   assert.match(mainSource, /sculptTopologyPreviewScheduler\?\.cancel\(\)/);
 });
 
-test('v0.1.127 refreshes private localized detail continuously with bounded single-worker scheduling', () => {
+test('v0.1.127 live preview retains bounded scheduling and v0.1.128 adds conservative local collapse', () => {
   assert.match(mainSource, /new LocalizedTopologyPreviewScheduler/);
   assert.match(mainSource, /delayMs:\s*180/);
   assert.match(mainSource, /scheduleLocalizedTopologyPreview\(sculptSession\)/);
@@ -267,8 +267,12 @@ test('v0.1.127 refreshes private localized detail continuously with bounded sing
   assert.match(localizedTopologyPreviewSource, /if \(this\.ready\) this\._pump\(\)/);
   assert.match(localizedTopologyPreviewSource, /active\?\.request\?\.cancel/);
   assert.match(localizedTopologyPreviewSource, /Only one worker may run at a time/);
+  assert.match(localizedTopologySource, /collapseShortInteriorEdges/);
+  assert.match(localizedTopologySource, /MAX_COLLAPSE_EDGES = 128/);
+  assert.match(localizedTopologySource, /MAX_COLLAPSE_CANDIDATES = 2048/);
+  assert.match(mainSource, /allowEdgeCollapse: false/);
   assert.match(workerSource, /src\/sculpt\/LocalizedTopologyPreview\.js/);
-  assert.match(workerSource, /0\.1\.127/);
+  assert.match(workerSource, /0\.1\.128/);
 });
 
 test('latest repository release marker bypasses the app-shell cache', async () => {
@@ -366,7 +370,7 @@ test('new release derives fresh shell/runtime caches and bypasses HTTP cache for
   harness.listeners.get('install')({ waitUntil(promise) { installPromise = promise; } });
   await installPromise;
 
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.127'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.128'));
   assert.ok(harness.precacheRequests.length > 0);
   assert.ok(harness.precacheRequests.every(request => request.cache === 'reload'));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/index.html')));
@@ -403,7 +407,7 @@ test('page navigation bypasses HTTP cache, returns the network page and stores a
   assert.equal(harness.fetchCalls.length, 1);
   assert.equal(harness.fetchCalls[0].cache, 'no-store');
   assert.equal(response.body, 'fresh-page');
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.127'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.128'));
 });
 
 test('offline navigation keeps the last cached app page available', async () => {
@@ -616,4 +620,16 @@ test('Separate Selected Faces is transactional, searchable, shortcut-accessible 
   assert.match(mainSource, /Finish or cancel the active modeling operation before separating faces/);
   assert.match(keyboardSource, /key==='p'.*mesh\.separate_faces/);
   assert.match(searchSource, /separate-faces.*mesh\.separate_faces/);
+});
+
+
+test('v0.1.128 keeps Sculpt controls compact behind one closed-by-default help hub', () => {
+  const sculptPanel = entrySource.match(/<section class="panel-content" id="panel-sculpt" hidden>([\s\S]*?)<\/section>/)?.[1] || '';
+  assert.match(sculptPanel, /<details id="sculpt-help-hub" class="panel-help panel-help-hub">/);
+  assert.match(sculptPanel, /<summary>ⓘ Help &amp; sculpting<\/summary>/);
+  assert.doesNotMatch(sculptPanel, /<details id="sculpt-help-hub"[^>]*\sopen/);
+  assert.match(sculptPanel, /Brushes &amp; stroke controls/);
+  assert.match(sculptPanel, /Live Local Detail/);
+  assert.match(sculptPanel, /Voxel Remesh/);
+  assert.doesNotMatch(sculptPanel, /sculpt-dynamic-note|sculpt-remesh-note|CURRENT LIMITS/);
 });

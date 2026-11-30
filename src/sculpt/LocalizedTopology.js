@@ -7,6 +7,8 @@ const MAX_OUTPUT_VERTICES = 50000;
 const MAX_OUTPUT_FACES = 100000;
 const MAX_PATH_POINTS = 16;
 const MAX_EDGE_SEGMENTS = 4;
+const MAX_COLLAPSE_EDGES = 128;
+const MAX_COLLAPSE_CANDIDATES = 2048;
 
 function validVector(value) {
   return Array.isArray(value) && value.length >= 3 && value.slice(0, 3).every(Number.isFinite);
@@ -96,6 +98,154 @@ function edgeNearStroke(a, b, strokeSegments, radiusSquared) {
   return false;
 }
 
+
+function cross(a, b) {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+}
+
+/**
+ * Collapse only short interior edges between two source triangle faces. The
+ * strict link check, boundary/duplicate-face checks and local orientation test
+ * deliberately reject ambiguous polygon, boundary and non-manifold cases.
+ */
+function collapseShortInteriorEdges({ positions, faces, triangles, triangleFaceIds, strokeSegments, influenceRadius, targetEdgeLength }) {
+  const faceEdges = new Map(), neighbors = Array.from({ length: positions.length }, () => new Set());
+  const facesByVertex = Array.from({ length: positions.length }, () => new Set());
+  const trianglesByFace = Array.from({ length: faces.length }, () => []);
+  for (let faceId = 0; faceId < faces.length; faceId++) {
+    const face = faces[faceId];
+    for (const vertexId of face) facesByVertex[vertexId].add(faceId);
+    for (let index = 0; index < face.length; index++) {
+      const a = face[index], b = face[(index + 1) % face.length], key = edgeKey(a, b);
+      neighbors[a].add(b); neighbors[b].add(a);
+      if (!faceEdges.has(key)) faceEdges.set(key, { a: Math.min(a, b), b: Math.max(a, b), faceIds: [] });
+      faceEdges.get(key).faceIds.push(faceId);
+    }
+  }
+  for (let index = 0; index < triangles.length; index++) trianglesByFace[triangleFaceIds[index]].push(triangles[index]);
+
+  const candidates = [];
+  const minimumLength = targetEdgeLength * 0.35;
+  const radiusSquared = influenceRadius * influenceRadius;
+  for (const edge of faceEdges.values()) {
+    if (edge.faceIds.length !== 2 || edge.faceIds[0] === edge.faceIds[1]) continue;
+    const [faceA, faceB] = edge.faceIds;
+    if (faces[faceA].length !== 3 || faces[faceB].length !== 3 ||
+        trianglesByFace[faceA].length !== 1 || trianglesByFace[faceB].length !== 1) continue;
+    const sourceA = faces[faceA], sourceB = faces[faceB];
+    if (!sourceA.includes(edge.a) || !sourceA.includes(edge.b) || !sourceB.includes(edge.a) || !sourceB.includes(edge.b)) continue;
+
+    const commonFaces = [...facesByVertex[edge.a]].filter(id => facesByVertex[edge.b].has(id));
+    if (commonFaces.length !== 2 || !commonFaces.includes(faceA) || !commonFaces.includes(faceB)) continue;
+    const commonNeighbors = [...neighbors[edge.a]].filter(id => neighbors[edge.b].has(id));
+    const opposite = new Set([...sourceA, ...sourceB].filter(id => id !== edge.a && id !== edge.b));
+    if (opposite.size !== 2 || commonNeighbors.length !== 2 || commonNeighbors.some(id => !opposite.has(id))) continue;
+
+    const a = positions[edge.a], b = positions[edge.b];
+    const edgeLength = length(subtract(b, a));
+    if (edgeLength <= EPSILON || edgeLength >= minimumLength || !edgeNearStroke(a, b, strokeSegments, radiusSquared)) continue;
+    candidates.push({ ...edge, edgeLength, faceIds: [faceA, faceB] });
+    if (candidates.length >= MAX_COLLAPSE_CANDIDATES) break;
+  }
+  candidates.sort((a, b) => a.edgeLength - b.edgeLength || a.a - b.a || a.b - b.b);
+
+  const selected = [], usedVertices = new Set(), usedFaces = new Set();
+  for (const edge of candidates) {
+    if (selected.length >= MAX_COLLAPSE_EDGES) break;
+    if (usedVertices.has(edge.a) || usedVertices.has(edge.b)) continue;
+    const affectedFaceIds = [...new Set([...facesByVertex[edge.a], ...facesByVertex[edge.b]])];
+    if (affectedFaceIds.some(faceId => usedFaces.has(faceId))) continue;
+    const midpoint = positions[edge.a].map((value, axis) => (value + positions[edge.b][axis]) * 0.5);
+    const movingVertices = new Map([[edge.a, midpoint], [edge.b, midpoint]]);
+    const removedFaces = new Set(edge.faceIds);
+    let safe = true;
+
+    // No other polygon may contain both endpoints, and no surviving source
+    // triangle may invert or flatten under the midpoint placement.
+    const affectedFaceSet = new Set(affectedFaceIds);
+    for (const faceId of affectedFaceSet) {
+      const mapped = faces[faceId].map(id => id === edge.b ? edge.a : id);
+      if (new Set(mapped).size !== mapped.length && !removedFaces.has(faceId)) { safe = false; break; }
+    }
+    if (!safe) continue;
+    for (const faceId of affectedFaceSet) {
+      for (const triangle of trianglesByFace[faceId]) {
+        if (!triangle.includes(edge.a) && !triangle.includes(edge.b)) continue;
+        const mapped = triangle.map(id => id === edge.b ? edge.a : id);
+        if (new Set(mapped).size !== 3) {
+          if (!removedFaces.has(faceId)) { safe = false; break; }
+          continue;
+        }
+        const oldPoints = triangle.map(id => positions[id]);
+        const newPoints = triangle.map(id => movingVertices.get(id) || positions[id]);
+        const oldNormal = cross(subtract(oldPoints[1], oldPoints[0]), subtract(oldPoints[2], oldPoints[0]));
+        const newNormal = cross(subtract(newPoints[1], newPoints[0]), subtract(newPoints[2], newPoints[0]));
+        const oldLength = length(oldNormal), newLength = length(newNormal);
+        if (oldLength <= EPSILON || newLength <= EPSILON || dot(oldNormal, newNormal) <= oldLength * newLength * 0.05) { safe = false; break; }
+      }
+      if (!safe) break;
+    }
+    if (!safe) continue;
+
+    // Only faces incident to either endpoint can become duplicates after the
+    // collapse, so keep this check bounded to the local one-ring.
+    const seen = new Set();
+    for (const faceId of affectedFaceSet) {
+      if (removedFaces.has(faceId)) continue;
+      const mapped = faces[faceId].map(id => id === edge.b ? edge.a : id);
+      const key = mapped.length === 3 ? mapped.slice().sort((x, y) => x - y).join(':') : null;
+      if (key && seen.has(key)) { safe = false; break; }
+      if (key) seen.add(key);
+    }
+    if (!safe) continue;
+    selected.push({ ...edge, midpoint });
+    usedVertices.add(edge.a); usedVertices.add(edge.b);
+    for (const faceId of affectedFaceSet) usedFaces.add(faceId);
+  }
+  if (!selected.length) return { positions, faces, triangles, triangleFaceIds, collapsedEdges: 0, removedVertices: 0 };
+
+  const collapseMap = new Map(), midpointBySurvivor = new Map(), removedFaceIds = new Set();
+  for (const edge of selected) {
+    collapseMap.set(edge.b, edge.a);
+    midpointBySurvivor.set(edge.a, edge.midpoint);
+    for (const faceId of edge.faceIds) removedFaceIds.add(faceId);
+  }
+  const remappedPositions = [], vertexIndex = new Map();
+  for (let id = 0; id < positions.length; id++) {
+    if (collapseMap.has(id)) continue;
+    vertexIndex.set(id, remappedPositions.length);
+    remappedPositions.push((midpointBySurvivor.get(id) || positions[id]).slice(0, 3));
+  }
+  const remapVertex = id => vertexIndex.get(collapseMap.get(id) ?? id);
+  const remappedFaces = [], faceIndex = new Map();
+  for (let faceId = 0; faceId < faces.length; faceId++) {
+    if (removedFaceIds.has(faceId)) continue;
+    const face = faces[faceId].map(remapVertex);
+    if (face.some(id => !Number.isInteger(id)) || face.length < 3 || new Set(face).size !== face.length) {
+      return { positions, faces, triangles, triangleFaceIds, collapsedEdges: 0, removedVertices: 0 };
+    }
+    faceIndex.set(faceId, remappedFaces.length);
+    remappedFaces.push(face);
+  }
+  const remappedTriangles = [], remappedTriangleFaceIds = [];
+  for (let index = 0; index < triangles.length; index++) {
+    const oldFaceId = triangleFaceIds[index];
+    if (!faceIndex.has(oldFaceId)) continue;
+    const triangle = triangles[index].map(remapVertex);
+    if (new Set(triangle).size !== 3) continue;
+    remappedTriangles.push(triangle);
+    remappedTriangleFaceIds.push(faceIndex.get(oldFaceId));
+  }
+  return {
+    positions: remappedPositions,
+    faces: remappedFaces,
+    triangles: remappedTriangles,
+    triangleFaceIds: remappedTriangleFaceIds,
+    collapsedEdges: selected.length,
+    removedVertices: selected.length
+  };
+}
+
 /**
  * Add triangle-fan detail only to oversized edges close to one or more sculpt
  * paths. Original untouched polygons remain unchanged. A touched polygon is
@@ -110,9 +260,10 @@ export function refineLocalizedTopology({
   samples,
   radius = 1.5,
   symmetry = {},
-  symmetryPlanes = {}
+  symmetryPlanes = {},
+  allowEdgeCollapse = true
 } = {}) {
-  const fail = reason => ({ changed: false, reason, positions: Array.isArray(positions) ? positions.map(point => point?.slice?.(0, 3) || []) : [], faces: Array.isArray(faces) ? faces.map(face => [...face]) : [], refinedEdges: 0, addedVertices: 0 });
+  const fail = reason => ({ changed: false, reason, positions: Array.isArray(positions) ? positions.map(point => point?.slice?.(0, 3) || []) : [], faces: Array.isArray(faces) ? faces.map(face => [...face]) : [], refinedEdges: 0, collapsedEdges: 0, removedVertices: 0, addedVertices: 0 });
   if (!Array.isArray(positions) || positions.length < 3 || positions.length > MAX_SOURCE_VERTICES || !positions.every(validVector)) {
     return fail(`Localized detail supports 3–${MAX_SOURCE_VERTICES.toLocaleString()} finite source vertices.`);
   }
@@ -148,11 +299,23 @@ export function refineLocalizedTopology({
 
   const influenceRadius = brushRadius * 0.65;
   const targetEdgeLength = Math.max(0.02, brushRadius * 0.55);
+  const collapsed = allowEdgeCollapse
+    ? collapseShortInteriorEdges({ positions, faces, triangles, triangleFaceIds, strokeSegments, influenceRadius, targetEdgeLength })
+    : { positions, faces, triangles, triangleFaceIds, collapsedEdges: 0, removedVertices: 0 };
+  const workingPositions = collapsed.positions;
+  const workingFaces = collapsed.faces;
+  const workingTriangles = collapsed.triangles;
+  const workingTriangleFaceIds = collapsed.triangleFaceIds;
   const splitPointsByEdge = new Map();
   let refinedEdges = 0;
-  const outputPositions = positions.map(point => point.slice(0, 3));
-  for (const [key, edge] of edgeMap) {
-    const a = positions[edge.a], b = positions[edge.b];
+  const outputPositions = workingPositions.map(point => point.slice(0, 3));
+  const workingEdgeMap = new Map();
+  for (const triangle of workingTriangles) for (let index = 0; index < 3; index++) {
+    const a = triangle[index], b = triangle[(index + 1) % 3], key = edgeKey(a, b);
+    if (!workingEdgeMap.has(key)) workingEdgeMap.set(key, { a: Math.min(a, b), b: Math.max(a, b) });
+  }
+  for (const [key, edge] of workingEdgeMap) {
+    const a = workingPositions[edge.a], b = workingPositions[edge.b];
     const edgeLength = length([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
     if (edgeLength < targetEdgeLength * 1.35 ||
         !edgeNearStroke(a, b, strokeSegments, influenceRadius * influenceRadius)) continue;
@@ -168,15 +331,15 @@ export function refineLocalizedTopology({
     splitPointsByEdge.set(key, ids);
     refinedEdges++;
   }
-  if (!refinedEdges) {
-    return { changed: false, reason: 'No nearby edges were large enough to add detail. Try a larger brush radius or Subdivide the mesh first.', positions: positions.map(point => point.slice(0, 3)), faces: faces.map(face => [...face]), refinedEdges: 0, addedVertices: 0 };
+  if (!refinedEdges && !collapsed.collapsedEdges) {
+    return { changed: false, reason: 'No nearby edges needed local density adjustment. Try a larger brush radius or Subdivide the mesh first.', positions: positions.map(point => point.slice(0, 3)), faces: faces.map(face => [...face]), refinedEdges: 0, collapsedEdges: 0, removedVertices: 0, addedVertices: 0 };
   }
 
-  const trianglesByFace = Array.from({ length: faces.length }, () => []);
-  for (let index = 0; index < triangles.length; index++) trianglesByFace[triangleFaceIds[index]].push(triangles[index]);
+  const trianglesByFace = Array.from({ length: workingFaces.length }, () => []);
+  for (let index = 0; index < workingTriangles.length; index++) trianglesByFace[workingTriangleFaceIds[index]].push(workingTriangles[index]);
   const outputFaces = [];
   let addedFaceCenters = 0;
-  for (let faceId = 0; faceId < faces.length; faceId++) {
+  for (let faceId = 0; faceId < workingFaces.length; faceId++) {
     const faceTriangles = trianglesByFace[faceId];
     let faceNeedsDetail = false;
     for (const triangle of faceTriangles) {
@@ -186,7 +349,7 @@ export function refineLocalizedTopology({
       }
     }
     if (!faceNeedsDetail) {
-      outputFaces.push([...faces[faceId]]);
+      outputFaces.push([...workingFaces[faceId]]);
       continue;
     }
     for (const triangle of faceTriangles) {
@@ -204,7 +367,7 @@ export function refineLocalizedTopology({
         continue;
       }
       if (outputPositions.length >= MAX_OUTPUT_VERTICES) return fail(`Localized detail reached its ${MAX_OUTPUT_VERTICES.toLocaleString()}-vertex safety limit; the brush movement can still be applied without extra topology.`);
-      const center = [0, 1, 2].map(axis => (positions[triangle[0]][axis] + positions[triangle[1]][axis] + positions[triangle[2]][axis]) / 3);
+      const center = [0, 1, 2].map(axis => (workingPositions[triangle[0]][axis] + workingPositions[triangle[1]][axis] + workingPositions[triangle[2]][axis]) / 3);
       const centerId = outputPositions.length;
       outputPositions.push(center);
       addedFaceCenters++;
@@ -223,7 +386,9 @@ export function refineLocalizedTopology({
     positions: outputPositions,
     faces: outputFaces,
     refinedEdges,
-    addedVertices: outputPositions.length - positions.length,
+    collapsedEdges: collapsed.collapsedEdges,
+    removedVertices: collapsed.removedVertices,
+    addedVertices: outputPositions.length - workingPositions.length,
     addedFaceCenters
   };
 }

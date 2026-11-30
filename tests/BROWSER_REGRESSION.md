@@ -1105,3 +1105,11 @@ Preview starts are bounded to one per 180 ms cadence and only one worker may run
 3. Repeat with the drawer open and tap the panel's **Cancel Stroke** control. On desktop, repeat with Escape. Each route must terminate the debounce/preview worker, discard temporary geometry and preserve the original source mesh.
 4. Release a Local Detail stroke and immediately tap **Cancel** while the final worker is running. Confirm the pending topology result is discarded and no partial geometry is committed. Undo must continue to restore completed strokes as one operation.
 5. Confirm the Cancel controls are hidden when no stroke or localized-detail job is active, and Sculpt/List remain available in the compact actionbar. Manual Voxel Remesh retains its separate Cancel control.
+
+
+### v0.1.128 — compact Sculpt help and conservative local density balancing
+1. Open List → Sculpt. Confirm the panel shows a single closed-by-default **Help & sculpting** row and no long explanatory paragraphs between the controls. Open it and verify the Brushes, Mirror symmetry, Live Local Detail, Voxel Remesh and Requirements & limits topics appear; close it and confirm the panel is compact again.
+2. Confirm brush buttons, mirror axes, Radius, Strength, Live Local Detail, Voxel resolution and Voxel Remesh remain directly available without opening Help. The mobile layout should not require horizontal scrolling.
+3. On a closed triangulated mesh with a deliberately very short interior triangle edge near the brush path, enable Live Local Detail and make a short stroke. Confirm eligible short interior edges can be collapsed and oversized nearby edges can be split in the same private candidate; the final result must pass topology validation.
+4. Repeat around an open boundary and a polygon-face region. Confirm boundary edges and edges inside non-triangle polygon faces are not collapsed. Unsafe/inverted or ambiguous candidate edges must be skipped without partial topology changes.
+5. Confirm Cancel/Escape still discards the preview, release creates one Undo step, Undo restores the source exactly, Redo restores the result and refresh recovers the committed scene. The owner reports v0.1.127 live preview appears to work on Android; this local-density adjustment still needs live-device acceptance. Desktop Chrome/Edge remains deferred.
