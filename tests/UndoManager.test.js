@@ -6,7 +6,7 @@ const snapshot = value => ({ value });
 
 function fakeStorage() {
   const directories = new Map();
-  const state = { failWrites: false };
+  const state = { failWrites: false, writeCalls: 0, maxWriteBytes: 0 };
   const root = {
     async getDirectoryHandle(name, { create = false } = {}) {
       if (!directories.has(name)) {
@@ -28,12 +28,22 @@ function fakeStorage() {
         return {
           async createWritable() {
             if (state.failWrites) throw new Error('Quota/write failure');
-            let pending = new Uint8Array();
+            let pending = [];
             return {
               async write(value) {
-                pending = typeof value === 'string' ? new TextEncoder().encode(value) : new Uint8Array(value);
+                const chunk = typeof value === 'string' ? new TextEncoder().encode(value) : new Uint8Array(value).slice();
+                state.writeCalls++;
+                state.maxWriteBytes = Math.max(state.maxWriteBytes, chunk.byteLength);
+                pending.push(chunk);
               },
-              async close() { files.set(name, pending); }
+              async close() {
+                const length = pending.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+                const output = new Uint8Array(length);
+                let offset = 0;
+                for (const chunk of pending) { output.set(chunk, offset); offset += chunk.byteLength; }
+                files.set(name, output);
+              },
+              async abort() { pending = []; }
             };
           },
           async getFile() {
@@ -100,6 +110,27 @@ test('OPFS history compresses snapshots and restores Undo/Redo after a new manag
   assert.equal(reloadedAgain.canRedo, true, 'Undo index should persist across another reload');
   assert.equal(await reloadedAgain.redo(), true);
   assert.equal(restored.at(-1).value, 1);
+});
+
+test('large OPFS history snapshots stream through the encoder and remain fully restorable', async () => {
+  const storage = fakeStorage();
+  const manager = new UndoManager({ storage, onRestore: async () => {} });
+  await manager.initialize();
+  const mesh = {
+    positions: Array.from({ length: 9000 }, (_, index) => [index / 10, index / 20, -index / 30]),
+    faces: Array.from({ length: 9000 }, (_, index) => [index, index + 1, index + 2])
+  };
+  const before = { version: 1, objects: [{ name: 'Dense', ...mesh }] };
+  const after = { version: 1, objects: [{ name: 'Dense', ...mesh, nameAfter: 'Changed' }] };
+  assert.equal(await manager.record('Dense edit', before, after), true);
+  assert.ok(storage.state.writeCalls > 2, 'the OPFS writer should receive multiple stream chunks');
+
+  const restored = [];
+  const reloaded = new UndoManager({ storage, onRestore: async value => restored.push(value) });
+  assert.equal(await reloaded.initialize(), 1);
+  assert.equal(await reloaded.undo(), true);
+  assert.equal(restored[0].objects[0].positions.length, 9000);
+  assert.deepEqual(restored[0].objects[0].positions.at(-1), mesh.positions.at(-1));
 });
 
 test('recording after Undo removes the redo branch and its stored files', async () => {

@@ -4,6 +4,7 @@ import { resolveObjectSelection, resolveRestoredObjectSelection } from './Object
 import { getDuplicableObjects, makeDuplicateObjectName } from './ObjectDuplicate.js';
 import { separateSelectedFaces as buildSeparatedMeshes } from './MeshSeparation.js';
 import { makeUniqueObjectName } from './ObjectRename.js';
+import { yieldToMainThread } from './SnapshotStream.js';
 
 const DEFAULT_MATERIAL = () => new THREE.MeshStandardMaterial({ color: 0xc8cbd0, roughness: 0.64, metalness: 0.08, flatShading: true, side: THREE.DoubleSide });
 
@@ -12,7 +13,7 @@ export class SceneDocument {
     this.scene = scene;
     this.content = new THREE.Group(); this.content.name = 'Scene Objects'; this.scene.add(this.content);
     this.objects = []; this.activeObject = null; this.selectedObjects = new Set(); this.cursor = new THREE.Vector3(0, 0, 0); this.mode = 'object';
-    this.pivot = 'median'; this.selectionMode = 'face'; this.nameCounter = 1;
+    this.pivot = 'median'; this.selectionMode = 'face'; this.nameCounter = 1; this.serializeQueue = Promise.resolve();
   }
 
   addPrimitive(type = 'cube', at = this.cursor) {
@@ -228,31 +229,91 @@ export class SceneDocument {
     }
   }
 
-  async serialize() {
+  async withSerializationQueue(operation) {
+    const previous = this.serializeQueue;
+    let release;
+    this.serializeQueue = new Promise(resolve => { release = resolve; });
+    await previous.catch(() => {});
+    try { return await operation(); }
+    finally { release(); }
+  }
+
+  async serialize(options = {}) {
+    // Keep autosave and Undo snapshots sequential so a large snapshot cannot
+    // observe a half-mutated scene from a command that starts mid-copy.
+    return this.withSerializationQueue(() => this.serializeChunked(options));
+  }
+
+  async serializeChunked({ yieldEvery = 2048, yieldControl = yieldToMainThread } = {}) {
+    // Copy mesh records in bounded slices. The returned object is fully detached
+    // from the live HalfEdgeMesh before it is handed to Undo or scene recovery.
+    const workLimit = Math.max(64, Number(yieldEvery) || 2048);
+    let work = 0;
+    const shouldYield = () => {
+      work++;
+      if (work < workLimit) return false;
+      work = 0;
+      return true;
+    };
+    const copyRows = async rows => {
+      const output = new Array(rows.length);
+      for (let index = 0; index < rows.length; index++) {
+        output[index] = Array.isArray(rows[index]) ? rows[index].slice() : rows[index];
+        if (shouldYield()) await yieldControl();
+      }
+      return output;
+    };
+    const copySet = async values => {
+      const output = new Array(values.size);
+      let index = 0;
+      for (const value of values) {
+        output[index++] = value;
+        if (shouldYield()) await yieldControl();
+      }
+      return output;
+    };
+
+    const objects = new Array(this.objects.length);
+    for (let index = 0; index < this.objects.length; index++) {
+      const mesh = this.objects[index];
+      const hem = mesh.userData.hem;
+      const [positions, faces, vertices, edges, faceSelection] = await Promise.all([
+        copyRows(hem.positions), copyRows(hem.faces), copySet(hem.vertexSelection),
+        copySet(hem.edgeSelection), copySet(hem.faceSelection)
+      ]);
+      objects[index] = {
+        name: mesh.name,
+        positions,
+        faces,
+        position: mesh.position.toArray(), rotation: mesh.rotation.toArray(), scale: mesh.scale.toArray(),
+        color: mesh.material?.color?.getHex?.() ?? 0xc8cbd0,
+        modifiers: JSON.parse(JSON.stringify(mesh.userData.modifiers || [])),
+        selection: { vertices, edges, faces: faceSelection },
+        visible: mesh.visible,
+        selectionLocked: mesh.userData.selectionLocked === true
+      };
+      if (shouldYield()) await yieldControl();
+    }
+
+    const selectedIndices = [];
+    for (let index = 0; index < this.objects.length; index++) {
+      if (this.selectedObjects.has(this.objects[index])) selectedIndices.push(index);
+      if (shouldYield()) await yieldControl();
+    }
     return {
       version: 1, cursor: this.cursor.toArray(), mode: this.mode, pivot: this.pivot, selectionMode: this.selectionMode,
       nameCounter: this.nameCounter,
       activeIndex: this.objects.indexOf(this.activeObject),
-      selectedIndices: this.objects.map((mesh, index) => this.selectedObjects.has(mesh) ? index : -1).filter(index => index >= 0),
-      objects: this.objects.map(mesh => ({
-        name: mesh.name,
-        positions: mesh.userData.hem.positions.map(position => [...position]),
-        faces: mesh.userData.hem.faces.map(face => [...face]),
-        position: mesh.position.toArray(), rotation: mesh.rotation.toArray(), scale: mesh.scale.toArray(),
-        color: mesh.material?.color?.getHex?.() ?? 0xc8cbd0,
-        modifiers: mesh.userData.modifiers || [],
-        selection: {
-          vertices: [...mesh.userData.hem.vertexSelection],
-          edges: [...mesh.userData.hem.edgeSelection],
-          faces: [...mesh.userData.hem.faceSelection]
-        },
-        visible: mesh.visible,
-        selectionLocked: mesh.userData.selectionLocked === true
-      }))
+      selectedIndices,
+      objects
     };
   }
 
   async restore(data) {
+    return this.withSerializationQueue(() => this.restoreChunked(data));
+  }
+
+  async restoreChunked(data) {
     for (const mesh of [...this.objects]) { this.content.remove(mesh); mesh.geometry?.dispose?.(); }
     this.objects = []; this.activeObject = null;
     this.cursor.fromArray(data.cursor || [0, 0, 0]); this.mode = data.mode || 'object'; this.pivot = data.pivot || 'median';

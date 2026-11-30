@@ -11,6 +11,21 @@ Open the deployed app only after the latest Pages workflow succeeds:
 `https://n0nam3-bot.github.io/Bl3nd/`
 
 
+## v0.1.132 — Cooperative scene and Undo snapshot creation
+
+### Android — Chrome
+1. Open a scene with several meshes. Subdivide a mesh multiple times to create a relatively dense cage, then make a few edits so Undo history contains several large snapshots. Keep the viewport visible while edits commit.
+2. During a large edit commit and while the footer autosave runs, verify the page remains responsive: scroll a panel, tap a UI control, and orbit the viewport after the command finishes. Snapshot work should yield between bounded batches rather than freezing the page for one large serialization call.
+3. Wait for Undo history to finish saving. Refresh and confirm the latest scene and the History timeline restore as before. Undo several steps, Redo them, and refresh again.
+4. Repeat with Live Local Detail and a Sculpt stroke. Confirm brush preview remains responsive, the stroke creates exactly one history entry, and Undo/Redo restores the full sculpt + topology result.
+5. Test a scene near the device's Undo snapshot limit. If a snapshot exceeds the configured budget, the existing safe history-limit message/clear behavior must remain; no partial snapshot or broken timeline may appear.
+6. Repeat with OPFS unavailable where practical. The smaller bounded in-memory fallback should remain functional for snapshots that fit its budget and reject oversize history safely.
+
+### Desktop — Chrome / Edge (deferred)
+1. Repeat with one large subdivided mesh and a multi-object scene. Confirm UI input remains responsive during history capture and local autosave.
+2. Use browser performance tools to compare the old monolithic serialization behavior with the new bounded slices; no single snapshot-copy/JSON-encoding task should monopolize the main thread for the full scene traversal.
+3. Verify persistent Undo/Redo, History timeline jumps, branching confirmation, Cancel and refresh recovery remain unchanged.
+
 ## v0.1.89 — Pointer/touch multi-position modifier reorder
 
 ### Android — Chrome / Samsung Internet

@@ -1,7 +1,8 @@
+import { snapshotJsonChunks } from './SnapshotStream.js';
+
 const HISTORY_SCHEMA = 2;
 const HISTORY_DIRECTORY = 'bl3nd-undo-v2';
 const HISTORY_MANIFEST = 'history.json';
-const encoder = new TextEncoder();
 
 function positiveInteger(value, fallback) {
   return Number.isSafeInteger(value) && value > 0 ? value : fallback;
@@ -19,6 +20,7 @@ async function transformBytes(bytes, StreamType) {
   const stream = new Blob([bytes]).stream().pipeThrough(new StreamType('gzip'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
+
 
 export class UndoManager {
   constructor({
@@ -62,45 +64,73 @@ export class UndoManager {
     return this.directoryPromise;
   }
 
-  async encodeSnapshot(snapshot, { compress = true } = {}) {
-    const json = JSON.stringify(snapshot);
-    if (typeof json !== 'string') throw new Error('Undo snapshot could not be serialized.');
-    const raw = encoder.encode(json);
-    if (raw.byteLength > this.maxSnapshotBytes) return null;
-
-    const canCompress = compress && typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
-    if (canCompress) {
-      try {
-        const bytes = await transformBytes(raw, CompressionStream);
-        return { bytes, codec: 'gzip', rawBytes: raw.byteLength };
-      } catch { /* A plain JSON file is a safe fallback when stream compression fails. */ }
+  async measureSnapshot(snapshot, limit = this.maxSnapshotBytes) {
+    let rawBytes = 0;
+    for await (const chunk of snapshotJsonChunks(snapshot)) {
+      rawBytes += chunk.byteLength;
+      if (rawBytes > limit) return null;
     }
-    return { bytes: raw, codec: 'json', rawBytes: raw.byteLength };
+    return rawBytes;
   }
 
   async saveSnapshot(snapshot) {
     const dir = await this.directory();
-    const encoded = await this.encodeSnapshot(snapshot, { compress: Boolean(dir) });
-    if (!encoded) return null;
-    if (dir) {
-      const nonce = globalThis.crypto?.randomUUID?.().replaceAll('-', '') || Math.random().toString(36).slice(2, 10);
-      const name = `snapshot-${Date.now()}-${++this.serial}-${nonce}.bin`;
-      try {
-        const handle = await dir.getFileHandle(name, { create: true });
-        const writer = await handle.createWritable();
-        await writer.write(encoded.bytes);
-        await writer.close();
-        return {
-          file: name, codec: encoded.codec,
-          bytes: encoded.bytes.byteLength, rawBytes: encoded.rawBytes
-        };
-      } catch {
-        try { await dir.removeEntry(name); } catch { /* A partial write is cleaned on the next load. */ }
-        return null;
-      }
+    if (!dir) {
+      const rawBytes = await this.measureSnapshot(snapshot, Math.min(this.maxSnapshotBytes, this.maxMemoryBytes));
+      if (!rawBytes) return null;
+      return { memory: snapshot, bytes: rawBytes, rawBytes };
     }
-    if (encoded.rawBytes > this.maxMemoryBytes) return null;
-    return { memory: snapshot, bytes: encoded.rawBytes, rawBytes: encoded.rawBytes };
+
+    const nonce = globalThis.crypto?.randomUUID?.().replaceAll('-', '') || Math.random().toString(36).slice(2, 10);
+    const name = `snapshot-${Date.now()}-${++this.serial}-${nonce}.bin`;
+    let fileWriter = null;
+    let compressorWriter = null;
+    let drainPromise = null;
+    let rawBytes = 0;
+    let storedBytes = 0;
+    let codec = 'json';
+    try {
+      const handle = await dir.getFileHandle(name, { create: true });
+      fileWriter = await handle.createWritable();
+      const canCompress = typeof CompressionStream === 'function';
+      if (canCompress) {
+        codec = 'gzip';
+        const compressor = new CompressionStream('gzip');
+        compressorWriter = compressor.writable.getWriter();
+        const reader = compressor.readable.getReader();
+        drainPromise = (async () => {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            storedBytes += value.byteLength;
+            await fileWriter.write(value);
+          }
+        })();
+      }
+
+      for await (const chunk of snapshotJsonChunks(snapshot)) {
+        rawBytes += chunk.byteLength;
+        if (rawBytes > this.maxSnapshotBytes) throw new Error('Undo snapshot exceeds the device storage limit.');
+        if (compressorWriter) await compressorWriter.write(chunk);
+        else {
+          storedBytes += chunk.byteLength;
+          await fileWriter.write(chunk);
+        }
+      }
+      if (compressorWriter) {
+        await compressorWriter.close();
+        await drainPromise;
+      }
+      await fileWriter.close();
+      if (!rawBytes || !storedBytes) return null;
+      return { file: name, codec, bytes: storedBytes, rawBytes };
+    } catch {
+      try { await compressorWriter?.abort?.(); } catch { /* The compressor may already be closed. */ }
+      try { await drainPromise; } catch { /* A failed write is discarded below. */ }
+      try { await fileWriter?.abort?.(); } catch { /* Some test/browser writers expose no abort. */ }
+      try { await dir.removeEntry(name); } catch { /* A partial file is cleaned on the next load. */ }
+      return null;
+    }
   }
 
   async loadSnapshot(ref) {
