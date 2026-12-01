@@ -5,6 +5,7 @@ import { getDuplicableObjects, makeDuplicateObjectName } from './ObjectDuplicate
 import { separateSelectedFaces as buildSeparatedMeshes } from './MeshSeparation.js';
 import { makeUniqueObjectName } from './ObjectRename.js';
 import { yieldToMainThread } from './SnapshotStream.js';
+import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperatively } from './CooperativeRestore.js';
 
 const DEFAULT_MATERIAL = () => new THREE.MeshStandardMaterial({ color: 0xc8cbd0, roughness: 0.64, metalness: 0.08, flatShading: true, side: THREE.DoubleSide });
 
@@ -309,36 +310,132 @@ export class SceneDocument {
     };
   }
 
-  async restore(data) {
-    return this.withSerializationQueue(() => this.restoreChunked(data));
+  async restore(data, options = {}) {
+    return this.withSerializationQueue(() => this.restoreChunked(data, options));
   }
 
-  async restoreChunked(data) {
-    for (const mesh of [...this.objects]) { this.content.remove(mesh); mesh.geometry?.dispose?.(); }
-    this.objects = []; this.activeObject = null;
-    this.cursor.fromArray(data.cursor || [0, 0, 0]); this.mode = data.mode || 'object'; this.pivot = data.pivot || 'median';
-    this.selectionMode = data.selectionMode || 'face'; this.nameCounter = data.nameCounter || 1;
-    for (const item of data.objects || []) {
-      const hem = new HalfEdgeMesh(item.positions || [], item.faces || []);
-      hem.setSelectionMode(this.selectionMode);
-      hem.vertexSelection = new Set(item.selection?.vertices || []);
-      hem.edgeSelection = new Set(item.selection?.edges || []);
-      hem.faceSelection = new Set(item.selection?.faces || []);
-      const mesh = new THREE.Mesh(this.geometryFromHem(hem), new THREE.MeshStandardMaterial({ color: item.color ?? 0xc8cbd0, roughness: 0.64, metalness: 0.08, flatShading: true, side: THREE.DoubleSide }));
-      mesh.name = item.name || 'Mesh'; mesh.position.fromArray(item.position || [0,0,0]); mesh.rotation.fromArray(item.rotation || [0,0,0]); mesh.scale.fromArray(item.scale || [1,1,1]);
-      mesh.visible = item.visible !== false; mesh.castShadow = true; mesh.receiveShadow = true;
-      mesh.userData.hem = hem; mesh.userData.modifiers = item.modifiers || []; mesh.userData.baseMaterialColor = item.color ?? 0xc8cbd0;
-      mesh.userData.selectionLocked = item.selectionLocked === true;
-      this.content.add(mesh); this.objects.push(mesh);
+  async restoreChunked(data, { yieldEvery = 2048, yieldControl = yieldToMainThread, signal } = {}) {
+    const stagedObjects = [];
+    let committed = false;
+    let commitStarted = false;
+    let previousState = null;
+    const checkAbort = () => {
+      if (!signal?.aborted) return;
+      const error = new Error('Scene restoration was cancelled.');
+      error.name = 'AbortError';
+      throw error;
+    };
+    const disposeResource = resource => {
+      try { resource?.dispose?.(); }
+      catch { /* Cleanup failures must not invalidate an already committed scene swap. */ }
+    };
+    const disposeObject = mesh => {
+      if (mesh.userData?.evaluatedGeometry && mesh.userData.evaluatedGeometry !== mesh.geometry) {
+        disposeResource(mesh.userData.evaluatedGeometry);
+      }
+      disposeResource(mesh.geometry);
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) disposeResource(material);
+    };
+
+    try {
+      checkAbort();
+      const nextSelectionMode = ['vertex', 'edge', 'face'].includes(data.selectionMode) ? data.selectionMode : 'face';
+      for (const item of data.objects || []) {
+        checkAbort();
+        const restoreOptions = { yieldEvery, yieldControl, signal };
+        const hem = await hydrateHalfEdgeMeshCooperatively(item, nextSelectionMode, restoreOptions);
+        const buffers = await buildRestoredGeometryDataCooperatively(hem, restoreOptions);
+        checkAbort();
+
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(buffers.positions, 3));
+        geometry.setAttribute('normal', new THREE.BufferAttribute(buffers.normals, 3));
+        geometry.setIndex(new THREE.BufferAttribute(buffers.indices, 1));
+        geometry.boundingSphere = new THREE.Sphere(
+          new THREE.Vector3(...buffers.boundingSphereCenter),
+          buffers.boundingSphereRadius
+        );
+        const material = new THREE.MeshStandardMaterial({
+          color: item.color ?? 0xc8cbd0,
+          roughness: 0.64,
+          metalness: 0.08,
+          flatShading: true,
+          side: THREE.DoubleSide
+        });
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.name = item.name || 'Mesh';
+        mesh.position.fromArray(item.position || [0, 0, 0]);
+        mesh.rotation.fromArray(item.rotation || [0, 0, 0]);
+        mesh.scale.fromArray(item.scale || [1, 1, 1]);
+        mesh.visible = item.visible !== false;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.userData.hem = hem;
+        mesh.userData.modifiers = item.modifiers || [];
+        mesh.userData.baseMaterialColor = item.color ?? 0xc8cbd0;
+        mesh.userData.selectionLocked = item.selectionLocked === true;
+        stagedObjects.push(mesh);
+        await yieldControl();
+        checkAbort();
+      }
+
+      checkAbort();
+      const restored = resolveRestoredObjectSelection({
+        objects: stagedObjects,
+        selectedIndices: data.selectedIndices,
+        activeIndex: data.activeIndex ?? -1
+      });
+      const nextCursor = new THREE.Vector3().fromArray(data.cursor || [0, 0, 0]);
+      const nextMode = data.mode === 'edit' ? 'edit' : 'object';
+      const nextPivot = data.pivot || 'median';
+      const nextNameCounter = data.nameCounter || 1;
+      previousState = {
+        objects: this.objects,
+        activeObject: this.activeObject,
+        selectedObjects: this.selectedObjects,
+        cursor: this.cursor.clone(),
+        mode: this.mode,
+        pivot: this.pivot,
+        selectionMode: this.selectionMode,
+        nameCounter: this.nameCounter
+      };
+
+      // No await occurs during the swap. The browser can only paint the old or
+      // fully restored scene, never an intermediate collection of new meshes.
+      commitStarted = true;
+      for (const mesh of previousState.objects) this.content.remove(mesh);
+      for (const mesh of stagedObjects) this.content.add(mesh);
+      this.objects = stagedObjects;
+      this.cursor.copy(nextCursor);
+      this.mode = nextMode;
+      this.pivot = nextPivot;
+      this.selectionMode = nextSelectionMode;
+      this.nameCounter = nextNameCounter;
+      this.selectedObjects = new Set(restored.selectedObjects);
+      this.activeObject = restored.activeObject;
+      this.setActive(restored.activeObject, { preserveSelection: true });
+      if (this.mode === 'edit' && !this.activeObject) this.mode = 'object';
+      committed = true;
+
+      for (const mesh of previousState.objects) disposeObject(mesh);
+      return true;
+    } catch (error) {
+      if (!committed && commitStarted && previousState) {
+        for (const mesh of stagedObjects) this.content.remove(mesh);
+        for (const mesh of previousState.objects) this.content.add(mesh);
+        this.objects = previousState.objects;
+        this.activeObject = previousState.activeObject;
+        this.selectedObjects = previousState.selectedObjects;
+        this.cursor.copy(previousState.cursor);
+        this.mode = previousState.mode;
+        this.pivot = previousState.pivot;
+        this.selectionMode = previousState.selectionMode;
+        this.nameCounter = previousState.nameCounter;
+        this.syncObjectSelectionAppearance();
+      }
+      if (!committed) for (const mesh of stagedObjects) disposeObject(mesh);
+      throw error;
     }
-    const restored = resolveRestoredObjectSelection({
-      objects: this.objects,
-      selectedIndices: data.selectedIndices,
-      activeIndex: data.activeIndex ?? -1
-    });
-    this.selectedObjects = new Set(restored.selectedObjects);
-    this.setActive(restored.activeObject, { preserveSelection: true });
-    if (this.mode === 'edit' && !this.activeObject) this.mode = 'object';
   }
 
   stats() {
