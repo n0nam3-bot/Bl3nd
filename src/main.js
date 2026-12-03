@@ -381,10 +381,21 @@ function updateAutosaveIndicator(state, detail = null) {
 function syncProjectionUI(mode = viewport.projectionMode()) {
   const state = syncProjectionToggleButton($('#projection-toggle'), mode);
   syncProjectionToggleButton($('#mobile-projection-toggle'), mode);
+  const cameraView = viewport.cameraView;
   const label = $('#view-label');
-  if (label && state) label.textContent = `User ${state.mode === 'orthographic' ? 'Orthographic' : 'Perspective'}`;
+  if (label) label.textContent = cameraView
+    ? `Camera · ${cameraView.name || 'Camera'}`
+    : `User ${state?.mode === 'orthographic' ? 'Orthographic' : 'Perspective'}`;
+  for (const control of $$('[data-view], [data-projection-toggle], #frame-btn')) {
+    control.disabled = Boolean(cameraView);
+  }
+  const viewButton = $('#camera-view');
+  const exitButton = $('#camera-exit-view');
+  if (viewButton) viewButton.disabled = !sceneDocument.activeCamera || cameraView === sceneDocument.activeCamera;
+  if (exitButton) exitButton.hidden = !cameraView;
 }
 viewport.onProjectionChange = syncProjectionUI;
+viewport.onCameraViewChange = () => { syncProjectionUI(); refresh(); };
 syncProjectionUI();
 loadingProgress(43, 'Viewport created · preparing the scene document…');
 
@@ -1245,6 +1256,50 @@ function registerCommands() {
     }
   });
   commandBus.register('object.add_primitive', ({ primitive = 'cube' }) => { const mesh = sceneDocument.addPrimitive(primitive); refresh(); viewport.frame(mesh); return mesh; });
+  commandBus.register('scene.camera.add', ({ settings = {} } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the active operation before adding a camera.', 'error');
+      return false;
+    }
+    const sourceView = viewport.camera;
+    const camera = sceneDocument.addCamera({
+      position: sourceView.position.toArray(),
+      rotation: sourceView.rotation.toArray().slice(0, 3),
+      fov: sourceView.fov || viewport.perspectiveFov,
+      ...settings
+    });
+    refresh();
+    status(`Added ${camera.name} · independent scene camera`);
+    return camera;
+  });
+  commandBus.register('scene.camera.select', ({ camera } = {}) => {
+    const selected = sceneDocument.setActiveCamera(camera);
+    if (!selected) return false;
+    refresh();
+    return selected;
+  }, { recordUndo: false });
+  commandBus.register('scene.camera.set', ({ settings = {}, camera = sceneDocument.activeCamera } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the active operation before changing camera settings.', 'error');
+      return false;
+    }
+    const updated = sceneDocument.setCameraSettings(settings, camera);
+    if (!updated) return false;
+    camera.userData?.bl3ndCameraHelper?.update?.();
+    refresh();
+    return updated;
+  });
+  commandBus.register('scene.camera.remove', ({ camera = sceneDocument.activeCamera } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the active operation before deleting a camera.', 'error');
+      return false;
+    }
+    if (viewport.cameraView === camera) viewport.exitCameraView();
+    const removed = sceneDocument.removeCamera(camera);
+    if (!removed) return false;
+    refresh();
+    return true;
+  });
   commandBus.register('model.import', async ({ file } = {}) => {
     if (!file) return false;
     const meshes = await modelIO.importFile(file);
@@ -1505,6 +1560,15 @@ function registerCommands() {
     else hem.faceSelection = inverted;
     refresh(); return true;
   }, { recordUndo: false });
+  commandBus.register('view.camera', ({ camera = sceneDocument.activeCamera } = {}) => {
+    if (!camera || !sceneDocument.cameras.includes(camera)) {
+      status('Add or select a scene camera before entering Camera View.');
+      return false;
+    }
+    if (viewport.cameraView === camera) return viewport.exitCameraView();
+    return viewport.enterCameraView(camera);
+  }, { recordUndo: false });
+  commandBus.register('view.camera.exit', () => viewport.exitCameraView(), { recordUndo: false });
   commandBus.register('view.set', ({ view }) => viewport.setView(view), { recordUndo: false });
   commandBus.register('view.toggle_projection', () => viewport.toggleProjection(), { recordUndo: false });
   commandBus.register('view.orbit_step', ({ horizontalSteps = 0, verticalSteps = 0 } = {}) =>
@@ -2452,6 +2516,41 @@ function refreshModifiers() {
 }
 
 function refresh() {
+  if (viewport.cameraView && !sceneDocument.cameras.includes(viewport.cameraView)) viewport.exitCameraView();
+  const activeCamera = sceneDocument.activeCamera;
+  const cameraSettings = sceneDocument.getCameraSettings(activeCamera);
+  const cameraName = $('#camera-name');
+  if (cameraName) {
+    if (document.activeElement !== cameraName) cameraName.value = cameraSettings?.name || '';
+    cameraName.disabled = !cameraSettings;
+  }
+  for (const input of $$('[data-camera-transform]')) {
+    const kind = input.dataset.cameraTransform;
+    const axis = input.dataset.axis;
+    if (document.activeElement !== input && cameraSettings) {
+      const source = cameraSettings[kind];
+      const raw = source[['x', 'y', 'z'].indexOf(axis)];
+      input.value = (kind === 'rotation' ? THREE.MathUtils.radToDeg(raw) : raw).toFixed(2);
+    }
+    input.disabled = !cameraSettings;
+  }
+  const cameraFov = $('#camera-fov');
+  if (cameraFov) {
+    if (document.activeElement !== cameraFov && cameraSettings) cameraFov.value = String(cameraSettings.fov);
+    cameraFov.disabled = !cameraSettings;
+  }
+  const cameraFovValue = $('#camera-fov-value');
+  if (cameraFovValue) cameraFovValue.textContent = cameraSettings ? `${cameraSettings.fov.toFixed(0)}°` : '—';
+  const cameraViewButton = $('#camera-view');
+  const cameraDeleteButton = $('#camera-delete');
+  if (cameraViewButton) {
+    cameraViewButton.disabled = !cameraSettings || viewport.cameraView === activeCamera;
+    cameraViewButton.textContent = viewport.cameraView === activeCamera ? 'In Camera View' : 'Camera View';
+  }
+  if (cameraDeleteButton) cameraDeleteButton.disabled = !cameraSettings;
+  const cameraExitButton = $('#camera-exit-view');
+  if (cameraExitButton) cameraExitButton.hidden = !viewport.cameraView;
+  syncProjectionUI();
   $('#pivot-select').value = ['median', 'bounds', 'individual', 'cursor'].includes(sceneDocument.pivot) ? sceneDocument.pivot : 'median';
   const lightingSettings = sceneDocument.getLightingSettings();
   viewport.setLightingSettings(lightingSettings);
@@ -3048,6 +3147,48 @@ $$('[data-proportional-falloff]').forEach(select=>select.addEventListener('chang
   run('transform.proportional_settings',{settings:{falloff:event.target.value}});
 }));
 $('#pivot-select').addEventListener('change',event=>run('pivot.set',{pivot:event.target.value}));
+$('#camera-add').addEventListener('click', () => {
+  const sourceView = viewport.camera;
+  run('scene.camera.add', { settings: {
+    position: sourceView.position.toArray(),
+    rotation: sourceView.rotation.toArray().slice(0, 3),
+    fov: sourceView.fov || viewport.perspectiveFov
+  } });
+});
+$('#camera-view').addEventListener('click', () => run('view.camera'));
+$('#camera-exit-view').addEventListener('click', () => run('view.camera.exit'));
+$('#camera-delete').addEventListener('click', async () => {
+  const camera = sceneDocument.activeCamera;
+  if (!camera) return;
+  let accepted = true;
+  try { accepted = typeof globalThis.confirm !== 'function' || globalThis.confirm(`Delete scene camera “${camera.name}”?`); }
+  catch { accepted = false; }
+  if (accepted) await run('scene.camera.remove', { camera });
+});
+$('#camera-name').addEventListener('change', event => {
+  if (!sceneDocument.activeCamera) { refresh(); return; }
+  run('scene.camera.set', { settings: { name: event.target.value } });
+});
+$$('[data-camera-transform]').forEach(input => input.addEventListener('change', event => {
+  const camera = sceneDocument.activeCamera;
+  const current = sceneDocument.getCameraSettings(camera);
+  if (!current) { refresh(); return; }
+  const kind = event.target.dataset.cameraTransform;
+  const axis = event.target.dataset.axis;
+  const index = ['x', 'y', 'z'].indexOf(axis);
+  const value = Number(event.target.value);
+  if (index < 0 || !Number.isFinite(value)) { refresh(); return; }
+  const vector = [...current[kind]];
+  vector[index] = kind === 'rotation' ? THREE.MathUtils.degToRad(value) : value;
+  run('scene.camera.set', { camera, settings: { [kind]: vector } });
+}));
+$('#camera-fov').addEventListener('input', event => {
+  $('#camera-fov-value').textContent = `${Number(event.target.value).toFixed(0)}°`;
+});
+$('#camera-fov').addEventListener('change', event => {
+  run('scene.camera.set', { settings: { fov: Number(event.target.value) } });
+});
+
 function readLightingControls() {
   return normalizeSceneLighting({
     hemisphereIntensity: Number($('#lighting-hemisphere').value),
@@ -3146,7 +3287,8 @@ $('#pie-menu').addEventListener('click',async event=>{
   if(command==='selection_actions'){ui.openPie('selection-actions');return;}
   if(command==='pie_back'){ui.openPie('selection');return;}
   ui.closePie();
-  if(command.startsWith('add_')) await run('object.add_primitive',{primitive:command.slice(4)});
+  if(command==='add_camera') await run('scene.camera.add');
+  else if(command.startsWith('add_')) await run('object.add_primitive',{primitive:command.slice(4)});
   else if(command==='toggle_mode') await run('mode.toggle_edit');
   else if(command==='cursor_center') await run('cursor.set',{point:viewport.controls.target.toArray()});
   else if(command==='select_all') await run('mesh.select_all');

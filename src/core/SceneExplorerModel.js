@@ -48,6 +48,8 @@ function collectMatches(items, { type, search, objectMatches, typedQuery, should
 /** Build a renderer-independent, searchable scene/object/vertex/edge/face tree. */
 export function buildSceneExplorerRows({
   objects = [],
+  cameras = [],
+  activeCamera = null,
   activeObject = null,
   selectedObjects = [],
   mode = 'object',
@@ -164,6 +166,16 @@ export function buildSceneExplorerRows({
         });
       }
     }
+  });
+
+  cameras.forEach((camera, cameraIndex) => {
+    const name = String(camera?.name || `Camera ${cameraIndex + 1}`);
+    if (search && !`${name} camera`.toLocaleLowerCase().includes(search)) return;
+    rows.push({
+      kind: 'camera', camera, cameraIndex, name,
+      active: camera === activeCamera,
+      fov: Number.isFinite(camera?.fov) ? camera.fov : 48
+    });
   });
 
   return rows;

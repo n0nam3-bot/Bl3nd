@@ -3,6 +3,8 @@ export const COMMAND_SEARCH_ITEMS = Object.freeze([
   { id:'add-sphere', label:'Add UV Sphere', category:'Add', description:'Create a UV sphere at the 3D cursor.', keywords:'primitive mesh object ball', scope:'any', command:'object.add_primitive', payload:{ primitive:'sphere' } },
   { id:'add-cylinder', label:'Add Cylinder', category:'Add', description:'Create a cylinder at the 3D cursor.', keywords:'primitive mesh object', scope:'any', command:'object.add_primitive', payload:{ primitive:'cylinder' } },
   { id:'add-plane', label:'Add Plane', category:'Add', description:'Create a plane at the 3D cursor.', keywords:'primitive mesh object surface', scope:'any', command:'object.add_primitive', payload:{ primitive:'plane' } },
+  { id:'add-camera', label:'Add Camera', category:'Add', description:'Create an independent scene camera at the current viewport view.', keywords:'camera object view projection fov', scope:'any', command:'scene.camera.add' },
+  { id:'view-camera', label:'Camera View', category:'View', description:'Look through the active scene camera.', keywords:'camera view lens perspective', scope:'any', command:'view.camera' },
 
   { id:'mode-edit', label:'Switch to Edit Mode', category:'Mode', description:'Edit the active mesh topology.', keywords:'tab modeling vertices edges faces mesh', scope:'object', command:'mode.set', payload:{ mode:'edit' } },
   { id:'mode-object', label:'Switch to Object Mode', category:'Mode', description:'Return to object-level selection and transforms.', keywords:'tab transform return', scope:'edit', command:'mode.set', payload:{ mode:'object' } },

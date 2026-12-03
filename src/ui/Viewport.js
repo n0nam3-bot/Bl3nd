@@ -100,6 +100,9 @@ export class Viewport {
     this.onBeforePick = null;
     this.scene = new THREE.Scene(); this.scene.background = new THREE.Color(0x252a33);
     this.camera = new THREE.PerspectiveCamera(this.perspectiveFov, 1, 0.05, 2000); this.camera.up.set(0,0,1); this.camera.position.set(7, -9, 7);
+    this.cameraView = null;
+    this.cameraNavigationState = null;
+    this.onCameraViewChange = null;
     if (!renderer) throw new Error('Viewport must be created through Viewport.create() so renderer initialization completes before startup.');
     this.renderer = renderer;
     // Bounding BoxHelpers depend on object transforms/geometry, not the camera.
@@ -264,7 +267,9 @@ export class Viewport {
       if (frustum) Object.assign(this.camera, frustum);
       this.camera.aspect = aspect;
     } else this.camera.aspect = aspect;
-    this.camera.updateProjectionMatrix(); this.renderer.setSize(width,height,false);
+    this.camera.updateProjectionMatrix();
+    this.cameraView?.userData?.bl3ndCameraHelper?.update?.();
+    this.renderer.setSize(width,height,false);
     this.updateTransformGuide(this.transformGuideState);
   }
 
@@ -620,6 +625,51 @@ export class Viewport {
     return this.camera?.isOrthographicCamera ? 'orthographic' : 'perspective';
   }
 
+  enterCameraView(camera) {
+    if (!camera?.isPerspectiveCamera || this.modalOperationActive || this.controls?.enabled === false && !this.cameraView) {
+      this.onStatus?.('Finish the active operation before entering Camera View.');
+      return false;
+    }
+    if (this.cameraView === camera) return true;
+    if (this.cameraView) this.exitCameraView();
+    this.cameraNavigationState = {
+      camera: this.camera,
+      target: this.controls.target.clone(),
+      enabled: this.controls.enabled
+    };
+    const aspect = this.viewportAspect || Math.max(1, this.container.clientWidth) / Math.max(1, this.container.clientHeight);
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+    camera.userData?.bl3ndCameraHelper?.update?.();
+    this.cameraView = camera;
+    this.camera = camera;
+    this.controls.object = camera;
+    this.controls.enabled = false;
+    this.updateGroundGridDetail(true);
+    this.updateTransformGuide(null);
+    this.onCameraViewChange?.(camera);
+    this.onStatus?.(`Camera View · ${camera.name || 'Camera'} · use Scene controls to adjust its position, rotation and field of view`);
+    return true;
+  }
+
+  exitCameraView() {
+    if (!this.cameraView || !this.cameraNavigationState) return false;
+    const state = this.cameraNavigationState;
+    this.cameraView = null;
+    this.cameraNavigationState = null;
+    this.camera = state.camera;
+    this.controls.object = state.camera;
+    this.controls.target.copy(state.target);
+    this.controls.enabled = state.enabled;
+    this.controls.update();
+    this.updateGroundGridDetail(true);
+    this.updateTransformGuide(this.transformGuideState);
+    this.onProjectionChange?.(this.projectionMode());
+    this.onCameraViewChange?.(null);
+    this.onStatus?.('Camera View closed · previous viewport navigation restored');
+    return true;
+  }
+
   setOrthographicViewHeight(viewHeight) {
     if (!this.camera?.isOrthographicCamera || !Number.isFinite(viewHeight) || viewHeight <= 1e-8) return false;
     const frustum = orthographicFrustum(viewHeight, this.viewportAspect || this.camera.aspect || 1);
@@ -632,6 +682,10 @@ export class Viewport {
 
   /** Switch projection without changing the target, view direction or apparent scale. */
   toggleProjection() {
+    if (this.cameraView) {
+      this.onStatus?.('Exit Camera View before changing the viewport projection.');
+      return false;
+    }
     if (this.modalOperationActive || this.controls?.enabled === false) {
       this.onStatus?.('Finish or cancel the active operation before changing projection.');
       return false;
@@ -687,6 +741,7 @@ export class Viewport {
 
   /** Restore the default perspective framing without changing any scene geometry. */
   resetDefaultView(subject = null) {
+    if (this.cameraView) this.exitCameraView();
     if (this.modalOperationActive || this.controls?.enabled === false) return false;
     if (this.camera?.isOrthographicCamera) this.toggleProjection();
 
@@ -715,6 +770,7 @@ export class Viewport {
   }
 
   setView(view) {
+    if (this.cameraView) { this.onStatus?.('Exit Camera View to use a standard viewport view.'); return false; }
     const target = this.controls.target.clone(); const distance = this.camera.position.distanceTo(target) || 10;
     const vectors = { front:new THREE.Vector3(0,-1,0), back:new THREE.Vector3(0,1,0), right:new THREE.Vector3(1,0,0), left:new THREE.Vector3(-1,0,0), top:new THREE.Vector3(0,0,1), bottom:new THREE.Vector3(0,0,-1) };
     const direction = vectors[view]; if (!direction) return;
@@ -724,6 +780,7 @@ export class Viewport {
   }
 
   orbitStep({ horizontalSteps = 0, verticalSteps = 0 } = {}) {
+    if (this.cameraView) { this.onStatus?.('Exit Camera View to orbit the viewport.'); return false; }
     const target = this.controls.target.clone();
     const offset = this.camera.position.clone().sub(target);
     const nextOffset = orbitOffsetBySteps(offset.toArray(), this.camera.up.toArray(), horizontalSteps, verticalSteps);
@@ -737,7 +794,7 @@ export class Viewport {
   }
 
   frame(object) {
-    if (!object) return;
+    if (!object || this.cameraView) return false;
     const box = new THREE.Box3().setFromObject(object); const sphere = box.getBoundingSphere(new THREE.Sphere());
     const target = sphere.center; const radius = Math.max(1,sphere.radius);
     const direction = this.camera.position.clone().sub(this.controls.target).normalize();
@@ -757,7 +814,7 @@ export class Viewport {
    * `focusFaceId` overrides group scoring and frames one active Individual Faces target.
    */
   frameSelection(object, topology, { faceIds = [], edgeIds = [], vertexIds = [], focusFaceId = null, force = false } = {}) {
-    if (!object || !topology?.faces?.length || !topology?.positions?.length) return false;
+    if (this.cameraView || !object || !topology?.faces?.length || !topology?.positions?.length) return false;
     const focusedFaceId = Number.isInteger(focusFaceId) && topology.faces[focusFaceId] ? focusFaceId : null;
     const selectedFaces = new Set();
     if (focusedFaceId !== null) {

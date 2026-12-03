@@ -54,9 +54,18 @@ export class SceneExplorer {
     if (!button || !this.tree?.contains(button)) return;
     const action = button.dataset.explorerAction;
     const index = Number(button.dataset.objectIndex);
+    const cameraIndex = Number(button.dataset.cameraIndex);
     const scene = this.getDocument?.();
+    if (!scene) return;
+    if (action === 'select-camera' || action === 'view-camera') {
+      const camera = Number.isInteger(cameraIndex) ? scene.cameras?.[cameraIndex] : null;
+      if (!camera) return;
+      if (action === 'select-camera') this.dispatch?.('scene.camera.select', { camera });
+      else this.dispatch?.('view.camera', { camera });
+      return;
+    }
     const object = Number.isInteger(index) ? scene?.objects?.[index] : null;
-    if (!scene || !object) return;
+    if (!object) return;
 
     const groupSets = {
       'toggle-vertices': this.expandedVertices,
@@ -168,6 +177,8 @@ export class SceneExplorer {
 
     const rows = buildSceneExplorerRows({
       objects: scene.objects,
+      cameras: scene.cameras,
+      activeCamera: scene.activeCamera,
       activeObject: active,
       selectedObjects: scene.selectedObjects,
       mode: scene.mode,
@@ -181,8 +192,8 @@ export class SceneExplorer {
       mode: scene.mode,
       selectionMode: scene.selectionMode,
       query: this.query,
-      rows: rows.map(row => [row.kind, row.objectIndex, row.vertexId ?? row.edgeId ?? row.faceId ?? -1,
-        row.name || '', row.vertexCount ?? row.edgeCount ?? row.faceCount ?? row.count ?? -1,
+      rows: rows.map(row => [row.kind, row.objectIndex, row.cameraIndex ?? -1, row.vertexId ?? row.edgeId ?? row.faceId ?? -1,
+        row.name || '', row.vertexCount ?? row.edgeCount ?? row.faceCount ?? row.count ?? row.fov ?? -1,
         row.detail || '', row.active, row.selected, row.visible, row.locked, row.expanded, row.selectedCount ?? -1])
     });
     if (renderKey === this.lastRenderKey) return;
@@ -202,6 +213,7 @@ export class SceneExplorer {
       else if (['vertices', 'edges', 'faces'].includes(row.kind)) fragment.append(this.makeGroupRow(row));
       else if (['vertex', 'edge', 'face'].includes(row.kind)) fragment.append(this.makeElementRow(row));
       else if (row.kind === 'limit') fragment.append(this.makeLimitRow(row));
+      else if (row.kind === 'camera') fragment.append(this.makeCameraRow(row));
     }
     this.tree.replaceChildren(fragment);
     this.tree.scrollTop = scrollTop;
@@ -268,6 +280,35 @@ export class SceneExplorer {
     wrap.append(toggle, select);
     if (this.getDocument?.()?.mode === 'object') wrap.append(rename, lock);
     wrap.append(visibility);
+    return wrap;
+  }
+
+  makeCameraRow(row) {
+    const wrap = document.createElement('div');
+    wrap.className = `scene-explorer-row scene-explorer-object-row scene-explorer-camera-row${row.active ? ' is-active' : ''}`;
+    const select = document.createElement('button');
+    select.type = 'button';
+    select.className = `scene-explorer-select scene-explorer-object${row.active ? ' is-active is-selected' : ''}`;
+    select.dataset.explorerAction = 'select-camera';
+    select.dataset.cameraIndex = String(row.cameraIndex);
+    select.setAttribute('role', 'treeitem');
+    select.setAttribute('aria-selected', String(row.active));
+    select.setAttribute('aria-label', `${row.name}, camera object${row.active ? ', active' : ''}`);
+    const icon = document.createElement('span'); icon.className = 'scene-explorer-icon'; icon.textContent = '◉';
+    const details = document.createElement('span'); details.className = 'scene-explorer-object-details';
+    const name = document.createElement('span'); name.className = 'scene-explorer-name'; name.textContent = row.name;
+    const meta = document.createElement('span'); meta.className = 'scene-explorer-meta'; meta.textContent = `CAMERA · ${row.fov.toFixed(0)}° FOV`;
+    details.append(name, meta);
+    select.append(icon, details);
+    const view = document.createElement('button');
+    view.type = 'button';
+    view.className = 'scene-explorer-camera-view';
+    view.dataset.explorerAction = 'view-camera';
+    view.dataset.cameraIndex = String(row.cameraIndex);
+    view.textContent = 'View';
+    view.title = `Look through ${row.name}`;
+    view.setAttribute('aria-label', `View through ${row.name}`);
+    wrap.append(select, view);
     return wrap;
   }
 

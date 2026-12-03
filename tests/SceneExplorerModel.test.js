@@ -189,3 +189,26 @@ test('Scene Explorer exposes selection-lock state on object and element rows', (
   assert.equal(rows.find(row=>row.kind==='object').locked,true);
   assert.equal(rows.find(row=>row.kind==='vertex').locked,true);
 });
+
+
+test('scene explorer lists independent cameras after meshes without counting them as mesh objects', () => {
+  const camera = { name: 'Camera.001', fov: 42 };
+  const rows = buildSceneExplorerRows({
+    objects: [cube], cameras: [camera], activeCamera: camera, activeObject: cube,
+    selectedObjects: new Set([cube])
+  });
+  assert.deepEqual(rows.map(row => row.kind), ['object', 'camera']);
+  assert.equal(rows[1].camera, camera);
+  assert.equal(rows[1].name, 'Camera.001');
+  assert.equal(rows[1].active, true);
+  assert.equal(rows[1].fov, 42);
+  assert.deepEqual(summarizeSceneExplorer({ objects: [cube], selectedObjects: new Set([cube]) }), { objectCount: 1, selectedCount: 1 });
+});
+
+test('scene explorer camera search matches camera names without changing mesh search behavior', () => {
+  const camera = { name: 'Portrait Camera', fov: 65 };
+  const rows = buildSceneExplorerRows({ objects: [cube], cameras: [camera], query: 'portrait' });
+  assert.deepEqual(rows.map(row => row.kind), ['camera']);
+  assert.equal(rows[0].name, 'Portrait Camera');
+  assert.deepEqual(buildSceneExplorerRows({ objects: [cube], cameras: [camera], query: 'camera' }).map(row => row.kind), ['camera']);
+});

@@ -8,6 +8,7 @@ import { yieldToMainThread } from './SnapshotStream.js';
 import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperatively } from './CooperativeRestore.js';
 import { applyMaterialSettings, inspectMaterialCapabilities, normalizeMaterialSettings, readMaterialSettings } from './MaterialSettings.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } from './SceneLighting.js';
+import { normalizeCameraObjectSettings, sameCameraObjectSettings, serializeCameraObject } from './CameraObject.js';
 
 const DEFAULT_MATERIAL = () => new THREE.MeshStandardMaterial({ color: 0xc8cbd0, roughness: 0.64, metalness: 0.08, flatShading: true, side: THREE.DoubleSide });
 
@@ -16,7 +17,8 @@ export class SceneDocument {
     this.scene = scene;
     this.content = new THREE.Group(); this.content.name = 'Scene Objects'; this.scene.add(this.content);
     this.objects = []; this.activeObject = null; this.selectedObjects = new Set(); this.selectionHelpers = new Map(); this.cursor = new THREE.Vector3(0, 0, 0); this.mode = 'object';
-    this.pivot = 'median'; this.selectionMode = 'face'; this.nameCounter = 1; this.lightingSettings = normalizeSceneLighting(DEFAULT_SCENE_LIGHTING); this.serializeQueue = Promise.resolve();
+    this.pivot = 'median'; this.selectionMode = 'face'; this.nameCounter = 1; this.lightingSettings = normalizeSceneLighting(DEFAULT_SCENE_LIGHTING);
+    this.cameras = []; this.activeCamera = null; this.cameraHelpers = new Map(); this.cameraCounter = 1; this.serializeQueue = Promise.resolve();
   }
 
   addPrimitive(type = 'cube', at = this.cursor) {
@@ -130,6 +132,86 @@ export class SceneDocument {
 
   getSelectedObjects() {
     return this.objects.filter(item => this.selectedObjects.has(item));
+  }
+
+  createCameraPair(record = {}) {
+    const settings = normalizeCameraObjectSettings(record);
+    const camera = new THREE.PerspectiveCamera(settings.fov, 1, settings.near, settings.far);
+    camera.name = settings.name;
+    camera.up.set(0, 0, 1);
+    camera.position.fromArray(settings.position);
+    camera.rotation.order = 'XYZ';
+    camera.rotation.set(...settings.rotation);
+    camera.userData.bl3ndCameraId = settings.id;
+    camera.updateProjectionMatrix();
+    const helper = new THREE.CameraHelper(camera);
+    helper.name = `${camera.name} Frustum`;
+    helper.userData.bl3ndCameraHelper = true;
+    helper.material.depthWrite = false;
+    camera.userData.bl3ndCameraHelper = helper;
+    helper.update();
+    return { camera, helper };
+  }
+
+  addCamera(record = {}) {
+    let id = typeof record.id === 'string' && record.id.trim() ? record.id.trim() : '';
+    if (!id) {
+      do { id = `camera-${String(this.cameraCounter++).padStart(3, '0')}`; }
+      while (this.cameras.some(camera => camera.userData?.bl3ndCameraId === id));
+    }
+    const requestedName = record.name || 'Camera';
+    const name = makeUniqueObjectName(requestedName, [...this.objects, ...this.cameras]);
+    const pair = this.createCameraPair({ ...record, id, name });
+    this.scene.add(pair.camera, pair.helper);
+    this.cameras.push(pair.camera);
+    this.cameraHelpers.set(pair.camera, pair.helper);
+    this.activeCamera = pair.camera;
+    const suffix = Number(id.match(/(\d+)$/)?.[1]);
+    if (Number.isSafeInteger(suffix)) this.cameraCounter = Math.max(this.cameraCounter, suffix + 1);
+    return pair.camera;
+  }
+
+  setActiveCamera(camera) {
+    if (!this.cameras.includes(camera)) return false;
+    this.activeCamera = camera;
+    return camera;
+  }
+
+  getCameraSettings(camera = this.activeCamera) {
+    return this.cameras.includes(camera) ? serializeCameraObject(camera) : null;
+  }
+
+  setCameraSettings(settings = {}, camera = this.activeCamera) {
+    if (!this.cameras.includes(camera)) return false;
+    const current = serializeCameraObject(camera);
+    const next = normalizeCameraObjectSettings({ ...current, ...settings, id: current.id }, current);
+    next.name = makeUniqueObjectName(next.name, [...this.objects, ...this.cameras], camera);
+    if (!next.name || sameCameraObjectSettings(current, next)) return false;
+    camera.name = next.name;
+    camera.position.fromArray(next.position);
+    camera.rotation.order = 'XYZ';
+    camera.rotation.set(...next.rotation);
+    camera.fov = next.fov;
+    camera.near = next.near;
+    camera.far = next.far;
+    camera.updateProjectionMatrix();
+    const helper = this.cameraHelpers.get(camera);
+    if (helper) { helper.update(); helper.name = `${camera.name} Frustum`; }
+    return serializeCameraObject(camera);
+  }
+
+  removeCamera(camera = this.activeCamera) {
+    const index = this.cameras.indexOf(camera);
+    if (index < 0) return false;
+    const helper = this.cameraHelpers.get(camera);
+    this.scene.remove(camera);
+    this.scene.remove(helper);
+    helper?.geometry?.dispose?.();
+    for (const material of Array.isArray(helper?.material) ? helper.material : [helper?.material]) material?.dispose?.();
+    this.cameraHelpers.delete(camera);
+    this.cameras.splice(index, 1);
+    this.activeCamera = this.cameras[Math.min(index, this.cameras.length - 1)] || null;
+    return true;
   }
 
   getLightingSettings() {
@@ -370,6 +452,9 @@ export class SceneDocument {
       activeIndex: this.objects.indexOf(this.activeObject),
       selectedIndices,
       lightingSettings: this.getLightingSettings(),
+      cameras: this.cameras.map(camera => serializeCameraObject(camera)),
+      activeCameraIndex: this.cameras.indexOf(this.activeCamera),
+      cameraCounter: this.cameraCounter,
       objects
     };
   }
@@ -380,6 +465,7 @@ export class SceneDocument {
 
   async restoreChunked(data, { yieldEvery = 2048, yieldControl = yieldToMainThread, signal } = {}) {
     const stagedObjects = [];
+    const stagedCameras = [];
     let committed = false;
     let commitStarted = false;
     let previousState = null;
@@ -444,6 +530,13 @@ export class SceneDocument {
         checkAbort();
       }
 
+      for (const cameraRecord of Array.isArray(data.cameras) ? data.cameras : []) {
+        checkAbort();
+        const pair = this.createCameraPair(cameraRecord || {});
+        stagedCameras.push(pair);
+        await yieldControl();
+      }
+
       checkAbort();
       const restored = resolveRestoredObjectSelection({
         objects: stagedObjects,
@@ -464,7 +557,11 @@ export class SceneDocument {
         pivot: this.pivot,
         selectionMode: this.selectionMode,
         nameCounter: this.nameCounter,
-        lightingSettings: this.getLightingSettings()
+        lightingSettings: this.getLightingSettings(),
+        cameras: this.cameras,
+        activeCamera: this.activeCamera,
+        cameraHelpers: this.cameraHelpers,
+        cameraCounter: this.cameraCounter
       };
 
       // No await occurs during the swap. The browser can only paint the old or
@@ -474,8 +571,19 @@ export class SceneDocument {
         this.removeSelectionHelper(mesh);
         this.content.remove(mesh);
       }
+      for (const camera of previousState.cameras) {
+        this.scene.remove(camera);
+        this.scene.remove(previousState.cameraHelpers.get(camera));
+      }
       for (const mesh of stagedObjects) this.content.add(mesh);
+      for (const pair of stagedCameras) this.scene.add(pair.camera, pair.helper);
       this.objects = stagedObjects;
+      this.cameras = stagedCameras.map(pair => pair.camera);
+      this.cameraHelpers = new Map(stagedCameras.map(pair => [pair.camera, pair.helper]));
+      const activeCameraIndex = Number.isInteger(data.activeCameraIndex) ? data.activeCameraIndex : -1;
+      this.activeCamera = this.cameras[activeCameraIndex] || this.cameras.at(-1) || null;
+      this.cameraCounter = Math.max(1, Number.isSafeInteger(data.cameraCounter) ? data.cameraCounter : 1,
+        ...this.cameras.map(camera => Number(camera.userData?.bl3ndCameraId?.match(/(\d+)$/)?.[1]) + 1).filter(Number.isSafeInteger));
       this.cursor.copy(nextCursor);
       this.mode = nextMode;
       this.pivot = nextPivot;
@@ -489,12 +597,23 @@ export class SceneDocument {
       committed = true;
 
       for (const mesh of previousState.objects) disposeObject(mesh);
+      for (const camera of previousState.cameras) {
+        const helper = previousState.cameraHelpers.get(camera);
+        helper?.geometry?.dispose?.();
+        for (const material of Array.isArray(helper?.material) ? helper.material : [helper?.material]) disposeResource(material);
+      }
       return true;
     } catch (error) {
       if (!committed && commitStarted && previousState) {
         for (const mesh of stagedObjects) this.content.remove(mesh);
+        for (const pair of stagedCameras) { this.scene.remove(pair.camera); this.scene.remove(pair.helper); }
         for (const mesh of previousState.objects) this.content.add(mesh);
+        for (const camera of previousState.cameras) this.scene.add(camera, previousState.cameraHelpers.get(camera));
         this.objects = previousState.objects;
+        this.cameras = previousState.cameras;
+        this.activeCamera = previousState.activeCamera;
+        this.cameraHelpers = previousState.cameraHelpers;
+        this.cameraCounter = previousState.cameraCounter;
         this.activeObject = previousState.activeObject;
         this.selectedObjects = previousState.selectedObjects;
         this.cursor.copy(previousState.cursor);
@@ -505,7 +624,13 @@ export class SceneDocument {
         this.lightingSettings = previousState.lightingSettings;
         this.syncObjectSelectionAppearance();
       }
-      if (!committed) for (const mesh of stagedObjects) disposeObject(mesh);
+      if (!committed) {
+        for (const mesh of stagedObjects) disposeObject(mesh);
+        for (const pair of stagedCameras) {
+          pair.helper?.geometry?.dispose?.();
+          for (const material of Array.isArray(pair.helper?.material) ? pair.helper.material : [pair.helper?.material]) disposeResource(material);
+        }
+      }
       throw error;
     }
   }

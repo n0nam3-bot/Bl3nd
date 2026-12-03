@@ -30,7 +30,7 @@ For each release, update `APP_RELEASE` in the service-worker registration block 
 
 Bl3nd automatically saves the last committed scene in this browser after a short pause. When you reopen or refresh the app, it restores that scene before creating the starter cube. The recovery includes mesh edits, object transforms, modifiers, visibility, selection, mode, pivot and 3D cursor position. The footer shows checking, ready, pending, saving, saved, restored or unavailable/error status. Open System → Local Saved Work → **Clear saved work & start fresh** to delete the recovered scene on this browser, clear its Undo/Redo history and start with a new cube. The action requires confirmation; downloaded GLB exports are not affected.
 
-Recovery is stored in this browser/device only; it is not synced to GitHub or another device. Active Move/Rotate/Scale, Bevel, Loop Cut and Extrude/Inset previews are not saved until Apply, and the last committed scene is checkpointed before those operations begin. Camera position is not restored. When Origin Private File System (OPFS) storage is available, the compressed Undo/Redo stack and its current position are also restored after a reload; browsers without OPFS keep a bounded in-memory history for the current session only. Export a GLB regularly for a portable copy. The explicit Clear Saved Work action removes the local recovery entry plus the active in-app scene/history; it does not delete files already exported to your device.
+Recovery is stored in this browser/device only; it is not synced to GitHub or another device. Active Move/Rotate/Scale, Bevel, Loop Cut and Extrude/Inset previews are not saved until Apply, and the last committed scene is checkpointed before those operations begin. Scene camera objects and their transforms/projection settings are saved with the scene; the temporary Camera View and free-viewport navigation state are not restored after reload. When Origin Private File System (OPFS) storage is available, the compressed Undo/Redo stack and its current position are also restored after a reload; browsers without OPFS keep a bounded in-memory history for the current session only. Export a GLB regularly for a portable copy. The explicit Clear Saved Work action removes the local recovery entry plus the active in-app scene/history; it does not delete files already exported to your device.
 
 ## Undo and redo history (v0.1.129)
 
@@ -279,3 +279,8 @@ This is the first scene-level lighting editor, not a collection of independently
 ## Key Light direction controls (v0.1.144)
 
 The direction heading now uses the same panel-heading typography as the other Scene sections. Each coordinate is labeled with its axis meaning: X left/right, Y front/back, Z down/up. The values position the Key Light around world origin (0, 0, 0), which the directional light points toward; they do not move the modeled objects.
+
+
+## Camera objects (v0.1.145)
+
+Add a Camera from the Scene tab or the Add pie menu. Each scene camera is stored independently from mesh objects and does not affect mesh selection or transforms. Select a camera row in the List to edit its name, world-space location, XYZ rotation (degrees) and field of view in the Scene tab. Use Camera View to look through it; Exit Camera View restores the previous free viewport and navigation state. Camera creation, settings and deletion are undoable, and camera transforms/projection settings are included in scene snapshots and local recovery. Camera instructions are nested inside Scene → Help & controls.
