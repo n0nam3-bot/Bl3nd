@@ -101,6 +101,9 @@ export class Viewport {
     this.camera = new THREE.PerspectiveCamera(this.perspectiveFov, 1, 0.05, 2000); this.camera.up.set(0,0,1); this.camera.position.set(7, -9, 7);
     if (!renderer) throw new Error('Viewport must be created through Viewport.create() so renderer initialization completes before startup.');
     this.renderer = renderer;
+    // Bounding BoxHelpers depend on object transforms/geometry, not the camera.
+    // Recompute only after an explicit scene-transform invalidation.
+    this.selectionOutlinesDirty = true;
     this.rendererBackend = backend;
     this.rendererFallbackReason = fallbackReason;
     this.rendererLabel = backend === 'WebGPU' ? 'WebGPU' : fallbackReason ? 'WebGL2 · WebGPU fallback' : 'WebGL2';
@@ -194,12 +197,20 @@ export class Viewport {
     this.axes = new THREE.AxesHelper(2.5); this.scene.add(this.axes);
   }
 
+  invalidateSelectionOutlines() {
+    this.selectionOutlinesDirty = true;
+  }
+
   updateSelectionOutlines() {
+    if (!this.selectionOutlinesDirty) return false;
+    this.selectionOutlinesDirty = false;
     // Selection helpers live beside the scene content, not on material
-    // channels. Refresh only the tagged BoxHelpers so they follow transforms.
+    // channels. Their world-space bounds change with objects, never with the
+    // camera, so do not traverse/recompute them on every rendered frame.
     for (const child of this.scene.children) {
       if (child.userData?.bl3ndSelectionOutline) child.update();
     }
+    return true;
   }
 
   resize() {
@@ -788,7 +799,10 @@ export class Viewport {
 
   animate = () => {
     if (!this.running) return;
-    requestAnimationFrame(this.animate); this.controls.update(); this.updateSelectionOutlines(); this.renderer.render(this.scene,this.camera);
+    requestAnimationFrame(this.animate);
+    this.controls.update();
+    if (this.selectionOutlinesDirty) this.updateSelectionOutlines();
+    this.renderer.render(this.scene,this.camera);
   };
 
   dispose() { this.running=false; this.clearEditOverlay(); this.transformGuideSvg?.remove(); window.removeEventListener('pointermove', this.trackPointer); window.removeEventListener('pointermove', this.transformGuidePointerMove); window.removeEventListener('pointermove', this.modalTransformPointerMove, true); window.removeEventListener('pointerup', this.transformGuidePointerUp); window.removeEventListener('pointerup', this.modalTransformPointerEnd, true); window.removeEventListener('pointercancel', this.transformGuidePointerCancel); window.removeEventListener('pointercancel', this.modalTransformPointerEnd, true); window.removeEventListener('pointermove', this.sculptPointerMove, true); window.removeEventListener('pointerup', this.sculptPointerEnd, true); window.removeEventListener('pointercancel', this.sculptPointerCancel, true); this.resizeObserver?.disconnect(); this.controls.dispose(); this.renderer.dispose(); this.renderer.domElement.remove(); }

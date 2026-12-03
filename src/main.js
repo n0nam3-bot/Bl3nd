@@ -469,7 +469,7 @@ const undoManager = new UndoManager({
 });
 loadingProgress(78, 'Restoring compressed local Undo/Redo history…');
 await undoManager.initialize();
-const modalTransform = new ModalTransform({ document: sceneDocument, undoManager, viewport, status, transformSnapSettings: loadTransformSnapSettings(), proportionalSettings: loadProportionalSettings(), onChange: () => ui?.refreshModal() });
+const modalTransform = new ModalTransform({ document: sceneDocument, undoManager, viewport, status, transformSnapSettings: loadTransformSnapSettings(), proportionalSettings: loadProportionalSettings(), onChange: () => { viewport.invalidateSelectionOutlines(); ui?.refreshModal(); } });
 const loopCutModal = new LoopCutModal({ document: sceneDocument, undoManager, viewport, status, onChange: () => { refresh(); ui?.refreshModal(); } });
 const bevelModal = new BevelModal({ document: sceneDocument, undoManager, viewport, status, onChange: () => { refresh(); ui?.refreshModal(); } });
 const faceOperationModal = new FaceOperationModal({ document: sceneDocument, undoManager, viewport, status, onChange: () => { refresh(); ui?.refreshModal(); } });
@@ -1518,6 +1518,7 @@ function registerCommands() {
   commandBus.register('object.set_transform', ({ kind, axis, value }) => {
     const mesh = sceneDocument.activeObject; if (!mesh || !['position','rotation','scale'].includes(kind) || !['x','y','z'].includes(axis)) return false;
     mesh[kind][axis] = kind === 'rotation' ? THREE.MathUtils.degToRad(Number(value) || 0) : Number(value);
+    viewport.invalidateSelectionOutlines();
     refresh(); return true;
   });
   commandBus.register('mode.toggle_edit', () => {

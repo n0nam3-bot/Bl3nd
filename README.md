@@ -252,3 +252,8 @@ Repeat the complete/partial Vertex and Edge selection cases with click and Shift
 
 The XY floor grid remains visible from both above and below. It uses a 100-unit extent with 2-unit spacing and half the previous line count to limit viewport work. The default studio lights are neutral white/gray, the renderer does not apply an ACES tone curve, and material Base Color is explicitly read and written in sRGB. Object Mode selection is drawn with separate orange/cyan bounding outlines instead of changing the material's emissive color; this prevents selection itself from shifting red, blue or green Base Colors. Surface orientation, shadows, Roughness and Metalness still affect shaded brightness, so the lit surface is not guaranteed to be pixel-identical to the picker swatch.
 
+
+
+## Viewport outline performance (v0.1.139)
+
+Selected-object bounding outlines are now recomputed only after a scene selection/transform change, not on every animation frame. Camera orbit does not alter their world-space bounds, so the viewport avoids repeatedly traversing selected object geometry while navigating. Modal G/R/S previews and numeric position/rotation/scale controls explicitly invalidate the outline bounds so feedback continues to track moving objects. The floor grid remains visible from both sides.

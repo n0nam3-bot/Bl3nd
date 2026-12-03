@@ -13,12 +13,21 @@ This is a manual acceptance run for the deployed Bl3nd app. It checks the real b
 
 ## Build under test
 
-Current candidate baseline is v0.1.138. v0.1.136 adds object-level PBR material controls with snapshot/Undo/Redo persistence. v0.1.137 adds neutral studio lighting, sRGB material color handling and no tone mapping. v0.1.138 restores the grid from all camera angles and replaces selection-driven emissive tinting with separate object outlines. The owner reports v0.1.135 probably worked but was unsure which focused checks to run. The current browser acceptance steps are listed at the top of this file. Earlier operator, renderer, modifier and input checks below are historical acceptance records; unresolved items are called out in the matching release sections and in the root HANDOFF.md. This document also retains historical v0.1.78 update-delivery and Mirror regression instructions.
+Current candidate baseline is v0.1.139. v0.1.139 recalculates selected-object bounding outlines only after scene transforms instead of on every rendered frame; v0.1.138 fixes selection-safe Base Color and keeps the grid visible from all camera angles. v0.1.136 adds object-level PBR material controls with snapshot/Undo/Redo persistence. v0.1.137 adds neutral studio lighting, sRGB material color handling and no tone mapping. v0.1.138 restores the grid from all camera angles and replaces selection-driven emissive tinting with separate object outlines. The owner reports v0.1.135 probably worked but was unsure which focused checks to run. The current browser acceptance steps are listed at the top of this file. Earlier operator, renderer, modifier and input checks below are historical acceptance records; unresolved items are called out in the matching release sections and in the root HANDOFF.md. This document also retains historical v0.1.78 update-delivery and Mirror regression instructions.
 
 Open the deployed app only after the latest Pages workflow succeeds:
 
 `https://n0nam3-bot.github.io/Bl3nd/`
 
+
+### v0.1.139 — event-driven selection outline updates
+
+1. On PC, select one dense mesh and orbit around it, including underneath the XY grid. Confirm the grid remains visible and camera movement stays responsive.
+2. Leave the camera still for several seconds, then orbit again. Selection outlines should remain visible without being recalculated every idle frame.
+3. Move, rotate and scale the selected object with G/R/S and with the Scene numeric transform fields. Confirm the orange/cyan outline follows each transform and remains correctly aligned.
+4. Multi-select two objects, transform the group, then Undo/Redo. Confirm each outline follows its corresponding object and no material Base Color/emissive value changes.
+5. Enter Edit Mode, modify geometry and return to Object Mode. Confirm the outline hides in Edit Mode and returns with updated bounds afterward.
+6. Repeat the orbit/move/rotate checks on Android Chrome. The grid must remain visible from above and below; the outline must track transforms and touch controls must remain responsive.
 
 ### v0.1.138 — selection-safe Base Color and all-angle grid
 
