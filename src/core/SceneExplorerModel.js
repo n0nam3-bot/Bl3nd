@@ -50,6 +50,8 @@ export function buildSceneExplorerRows({
   objects = [],
   cameras = [],
   activeCamera = null,
+  lights = [],
+  activeLight = null,
   viewingCamera = null,
   activeObject = null,
   selectedObjects = [],
@@ -178,6 +180,19 @@ export function buildSceneExplorerRows({
       viewing: camera === viewingCamera,
       visible: camera?.userData?.bl3ndCameraGuideVisible !== false,
       fov: Number.isFinite(camera?.fov) ? camera.fov : 48
+    });
+  });
+
+  lights.forEach((light, lightIndex) => {
+    const type = light?.userData?.bl3ndLightType || 'point';
+    const name = String(light?.name || `${type} light ${lightIndex + 1}`);
+    if (search && !`${name} ${type} light`.toLocaleLowerCase().includes(search)) return;
+    rows.push({
+      kind: 'light', light, lightIndex, name, type,
+      active: light === activeLight,
+      visible: light?.userData?.bl3ndLightVisible !== false,
+      intensity: Number.isFinite(light?.intensity) ? light.intensity : 0,
+      color: `#${light?.color?.getHexString?.() || 'ffffff'}`
     });
   });
 

@@ -274,7 +274,7 @@ The adaptive underside grid calls `chooseGroundGridDetail` during viewport setup
 
 Open **Scene → SCENE LIGHTING** to adjust the viewport's three-light studio rig. **Ambient** changes the hemisphere fill, **Key Light** changes the main directional source, **Fill Light** softens shadowed areas, and the Key Light X/Y/Z fields place it around the world origin. X is left/right, Y is front/back and Z is down/up; positive and negative values select opposite sides. The light points toward (0, 0, 0), and changing these values moves the light, not your model. **Reset Studio Lighting** restores the neutral defaults. Each completed change is one normal Undo/Redo step and is included in scene snapshots and browser-local recovery. Older scene snapshots without lighting data use the neutral defaults.
 
-This is the first scene-level lighting editor, not a collection of independently placeable light objects. Per-light color, point/spot/area lights, light objects and final render settings remain future work.
+At v0.1.142 this was the first scene-level lighting editor, separate from independent light objects. v0.1.151 adds Point/Spot/Area scene lights with their own color, brightness, transforms and type-specific settings. Final render settings and export remain future work.
 
 
 ## Key Light direction controls (v0.1.144)
@@ -285,3 +285,10 @@ The direction heading now uses the same panel-heading typography as the other Sc
 ## Camera objects (v0.1.150)
 
 Use the desktop Add button or mobile Add action, then tap **Camera** in the radial Add wheel. Each scene camera is stored independently from mesh objects and does not affect mesh selection or transforms. The List places camera rows after mesh rows; select a row to edit world-space location, XYZ rotation (degrees) and field of view in the Scene tab. The pencil renames the camera. Its open/closed eye enters or exits that camera’s Camera View, while the separate compact circle control hides or shows its viewport frustum guide. Those two controls are independent: hiding a guide does not disable the camera or affect Camera View. The open eye appears only on the camera currently being viewed; tapping it again exits and restores the previous free viewport and navigation state. Camera creation, rename, settings, guide visibility and deletion are undoable; camera transforms/projection settings and frustum-guide visibility are included in scene snapshots and local recovery. Camera rows have no selection lock; temporary Camera View is not restored after reload. All camera instructions stay nested inside Scene → Help & controls.
+
+
+## Independent scene light objects (v0.1.151)
+
+Open the existing **Add** radial wheel, choose **Light**, then choose **Point**, **Spot** or **Area**. A new light is placed at the current viewport camera position and orientation and appears as its own row after meshes and cameras in List. Select that row to edit its name, color, intensity and world-space location/rotation in Scene. The row pencil renames it, the circular visibility control hides/shows both its illumination and guide, and Delete asks for confirmation. These actions use normal CommandBus Undo/Redo and scene snapshot/local-recovery persistence.
+
+Point lights emit in all directions. Distance `0` means unlimited reach; Decay controls falloff. Spot lights point along local negative Z; Angle controls cone width and Soft Edge controls the penumbra. Area lights emit from a rectangular surface with editable Width and Height. These first-pass scene lights do not cast shadows yet; Area lights use Three.js RectAreaLight support for their rectangular emission. Independent lights add to, rather than replace, the existing Ambient/Key/Fill studio setup. A final render settings/output pipeline and viewport-pickable light gizmos are not included in this first pass. All detailed light instructions are nested under the existing **Scene → Help & controls** disclosure.

@@ -76,6 +76,20 @@ export class SceneExplorer {
       }
       return;
     }
+    if (['select-light', 'toggle-light-visibility', 'rename-light', 'delete-light'].includes(action)) {
+      const light = Number.isInteger(Number(button.dataset.lightIndex)) ? scene.lights?.[Number(button.dataset.lightIndex)] : null;
+      if (!light) return;
+      if (action === 'select-light') this.dispatch?.('scene.light.select', { light });
+      else if (action === 'toggle-light-visibility') this.dispatch?.('scene.light.set_visibility', { light, visible: light.userData?.bl3ndLightVisible === false });
+      else if (action === 'rename-light') this.dispatch?.('scene.light.rename', { light });
+      else {
+        let accepted = true;
+        try { accepted = typeof globalThis.confirm !== 'function' || globalThis.confirm(`Delete ${light.userData?.bl3ndLightType || 'scene'} light “${light.name}”?`); }
+        catch { accepted = false; }
+        if (accepted) this.dispatch?.('scene.light.remove', { light });
+      }
+      return;
+    }
     const object = Number.isInteger(index) ? scene?.objects?.[index] : null;
     if (!object) return;
 
@@ -185,12 +199,14 @@ export class SceneExplorer {
     }
     this.hint.textContent = scene.mode === 'edit'
       ? `Tap a Vertex, Edge or Face row to select it · ${scene.selectionMode} mode · Shift/Add toggles more`
-      : 'Tap a mesh or camera to select · camera rows have Camera View, guide visibility and Delete · pencil renames mesh/camera';
+      : 'Tap a mesh, camera or light to select · eye/circle controls manage visibility or Camera View · pencil renames';
 
     const rows = buildSceneExplorerRows({
       objects: scene.objects,
       cameras: scene.cameras,
       activeCamera: scene.activeCamera,
+      lights: scene.lights,
+      activeLight: scene.activeLight,
       viewingCamera: this.getViewingCamera?.() || null,
       activeObject: active,
       selectedObjects: scene.selectedObjects,
@@ -205,9 +221,9 @@ export class SceneExplorer {
       mode: scene.mode,
       selectionMode: scene.selectionMode,
       query: this.query,
-      rows: rows.map(row => [row.kind, row.objectIndex, row.cameraIndex ?? -1, row.vertexId ?? row.edgeId ?? row.faceId ?? -1,
+      rows: rows.map(row => [row.kind, row.objectIndex, row.cameraIndex ?? -1, row.lightIndex ?? -1, row.vertexId ?? row.edgeId ?? row.faceId ?? -1,
         row.name || '', row.vertexCount ?? row.edgeCount ?? row.faceCount ?? row.count ?? row.fov ?? -1,
-        row.detail || '', row.active, row.viewing, row.selected, row.visible, row.locked, row.expanded, row.selectedCount ?? -1])
+        row.detail || '', row.type || '', row.intensity ?? -1, row.active, row.viewing, row.selected, row.visible, row.locked, row.expanded, row.selectedCount ?? -1])
     });
     if (renderKey === this.lastRenderKey) return;
     this.lastRenderKey = renderKey;
@@ -217,7 +233,7 @@ export class SceneExplorer {
     if (!rows.length) {
       const empty = document.createElement('div');
       empty.className = 'scene-explorer-empty';
-      empty.textContent = this.query ? 'No matching objects or mesh elements.' : 'No objects yet. Use Add to create a mesh.';
+      empty.textContent = this.query ? 'No matching objects or mesh elements.' : 'No scene items yet. Use Add to create a mesh, camera or light.';
       fragment.append(empty);
     }
 
@@ -227,6 +243,7 @@ export class SceneExplorer {
       else if (['vertex', 'edge', 'face'].includes(row.kind)) fragment.append(this.makeElementRow(row));
       else if (row.kind === 'limit') fragment.append(this.makeLimitRow(row));
       else if (row.kind === 'camera') fragment.append(this.makeCameraRow(row));
+      else if (row.kind === 'light') fragment.append(this.makeLightRow(row));
     }
     this.tree.replaceChildren(fragment);
     this.tree.scrollTop = scrollTop;
@@ -358,6 +375,59 @@ export class SceneExplorer {
     remove.setAttribute('aria-label', `Delete ${row.name}`);
 
     wrap.append(select, rename, view, visibility, remove);
+    return wrap;
+  }
+
+  makeLightRow(row) {
+    const visible = row.visible !== false;
+    const wrap = document.createElement('div');
+    wrap.className = `scene-explorer-row scene-explorer-object-row scene-explorer-light-row${row.active ? ' is-active' : ''}${visible ? '' : ' is-hidden'}`;
+    const select = document.createElement('button');
+    select.type = 'button';
+    select.className = `scene-explorer-select scene-explorer-object${row.active ? ' is-active is-selected' : ''}${visible ? '' : ' is-hidden'}`;
+    select.dataset.explorerAction = 'select-light';
+    select.dataset.lightIndex = String(row.lightIndex);
+    select.setAttribute('role', 'treeitem');
+    select.setAttribute('aria-selected', String(row.active));
+    select.title = row.name;
+    select.setAttribute('aria-label', `${row.name}, ${row.type} light${row.active ? ', active' : ''}${visible ? '' : ', hidden'}`);
+    const icon = document.createElement('span'); icon.className = 'scene-explorer-icon';
+    icon.textContent = row.type === 'spot' ? '◢' : row.type === 'area' ? '▱' : '✧';
+    const details = document.createElement('span'); details.className = 'scene-explorer-object-details';
+    const name = document.createElement('span'); name.className = 'scene-explorer-name'; name.textContent = row.name;
+    const meta = document.createElement('span'); meta.className = 'scene-explorer-meta';
+    meta.textContent = `${row.type.toUpperCase()} LIGHT · ${row.intensity.toFixed(1)}`;
+    details.append(name, meta);
+    select.append(icon, details);
+
+    const rename = document.createElement('button');
+    rename.type = 'button';
+    rename.className = 'scene-explorer-rename';
+    rename.dataset.explorerAction = 'rename-light';
+    rename.dataset.lightIndex = String(row.lightIndex);
+    rename.textContent = '✎';
+    rename.title = `Rename ${row.name}`;
+    rename.setAttribute('aria-label', `Rename ${row.name}`);
+
+    const visibility = document.createElement('button');
+    visibility.type = 'button';
+    visibility.className = 'scene-explorer-visibility';
+    visibility.dataset.explorerAction = 'toggle-light-visibility';
+    visibility.dataset.lightIndex = String(row.lightIndex);
+    visibility.textContent = visible ? '◉' : '○';
+    visibility.title = `${visible ? 'Hide' : 'Show'} ${row.name}`;
+    visibility.setAttribute('aria-label', visibility.title);
+    visibility.setAttribute('aria-pressed', String(!visible));
+
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'scene-explorer-camera-delete';
+    remove.dataset.explorerAction = 'delete-light';
+    remove.dataset.lightIndex = String(row.lightIndex);
+    remove.textContent = '×';
+    remove.title = `Delete ${row.name}`;
+    remove.setAttribute('aria-label', `Delete ${row.name}`);
+    wrap.append(select, rename, visibility, remove);
     return wrap;
   }
 

@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { pieSlotFromVector, nextPieSlot } from '../src/ui/RadialPieMenu.js';
+
+const radialSource = await readFile(new URL('../src/ui/RadialPieMenu.js', import.meta.url), 'utf8');
+const mainSource = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
 
 test('radial pie pointer vectors map to eight clockwise sectors', () => {
   const vectors = [
@@ -37,4 +41,11 @@ test('radial pie boundaries are assigned deterministically between adjacent wedg
   assert.equal(pieSlotFromVector(100,-39), 2);
   assert.equal(pieSlotFromVector(-100,-42), 7);
   assert.equal(pieSlotFromVector(-100,-39), 6);
+});
+
+test('Add Light type submenu provides an accessible Back action that returns to Add', () => {
+  assert.match(radialSource, /kind === 'selection-tools' \|\| kind === 'selection-actions' \|\| kind === 'light-types'/);
+  assert.match(radialSource, /Back to Add menu/);
+  assert.match(mainSource, /radialPieMenu\.kind==='light-types'\?'add':'selection'/);
+  assert.match(mainSource, /ui\.openPie\('light-types'\)/);
 });

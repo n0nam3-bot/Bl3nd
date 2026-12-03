@@ -1333,6 +1333,80 @@ function registerCommands() {
     refresh();
     return true;
   });
+  commandBus.register('scene.light.add', ({ type = 'point', settings = {} } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the active operation before adding a light.', 'error');
+      return false;
+    }
+    const sourceView = viewport.camera;
+    const light = sceneDocument.addLight({
+      type,
+      position: sourceView.position.toArray(),
+      rotation: sourceView.rotation.toArray().slice(0, 3),
+      ...settings
+    });
+    refresh();
+    status(`Added ${light.name} · independent ${type} light`);
+    return light;
+  });
+  commandBus.register('scene.light.select', ({ light } = {}) => {
+    const selected = sceneDocument.setActiveLight(light);
+    if (!selected) return false;
+    refresh();
+    return selected;
+  }, { recordUndo: false });
+  commandBus.register('scene.light.set', ({ settings = {}, light = sceneDocument.activeLight } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the active operation before changing light settings.', 'error');
+      return false;
+    }
+    const updated = sceneDocument.setLightSettings(settings, light);
+    if (!updated) return false;
+    refresh();
+    return updated;
+  });
+  commandBus.register('scene.light.set_visibility', ({ light = sceneDocument.activeLight, visible } = {}) => {
+    if (!sceneDocument.lights.includes(light) || typeof visible !== 'boolean') return false;
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before changing light visibility.', 'error');
+      return false;
+    }
+    const updated = sceneDocument.setLightSettings({ visible }, light);
+    if (!updated) return false;
+    refresh();
+    status(`${visible ? 'Showing' : 'Hiding'} ${light.name}`);
+    return updated;
+  });
+  commandBus.register('scene.light.rename', ({ light = sceneDocument.activeLight, name } = {}) => {
+    if (!sceneDocument.lights.includes(light)) return false;
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before renaming a light.', 'error');
+      return false;
+    }
+    let requestedName = name;
+    if (requestedName === undefined) {
+      if (typeof globalThis.prompt !== 'function') return false;
+      try { requestedName = globalThis.prompt('Rename Light', light.name); }
+      catch { return false; }
+    }
+    if (requestedName === null || requestedName === undefined) return false;
+    const previousName = light.name;
+    const updated = sceneDocument.setLightSettings({ name: requestedName }, light);
+    if (!updated) return false;
+    refresh();
+    notify(`Renamed ${previousName} to ${updated.name}.`, 'success');
+    return updated;
+  });
+  commandBus.register('scene.light.remove', ({ light = sceneDocument.activeLight } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the active operation before deleting a light.', 'error');
+      return false;
+    }
+    const removed = sceneDocument.removeLight(light);
+    if (!removed) return false;
+    refresh();
+    return true;
+  });
   commandBus.register('model.import', async ({ file } = {}) => {
     if (!file) return false;
     const meshes = await modelIO.importFile(file);
@@ -2583,6 +2657,62 @@ function refresh() {
   if (cameraDeleteButton) cameraDeleteButton.disabled = !cameraSettings;
   const cameraExitButton = $('#camera-exit-view');
   if (cameraExitButton) cameraExitButton.hidden = !viewport.cameraView;
+  const activeLight = sceneDocument.activeLight;
+  const lightSettings = sceneDocument.getLightSettings(activeLight);
+  const lightName = $('#light-name');
+  if (lightName) {
+    if (document.activeElement !== lightName) lightName.value = lightSettings?.name || '';
+    lightName.disabled = !lightSettings;
+  }
+  const lightType = $('#light-type-value');
+  if (lightType) lightType.textContent = lightSettings ? lightSettings.type.toUpperCase() : '—';
+  const lightColor = $('#light-color');
+  if (lightColor) {
+    if (document.activeElement !== lightColor && lightSettings) lightColor.value = lightSettings.color;
+    lightColor.disabled = !lightSettings;
+  }
+  const lightIntensity = $('#light-intensity');
+  if (lightIntensity) {
+    if (document.activeElement !== lightIntensity && lightSettings) lightIntensity.value = String(lightSettings.intensity);
+    lightIntensity.disabled = !lightSettings;
+  }
+  $('#light-intensity-value').textContent = lightSettings ? lightSettings.intensity.toFixed(1) : '—';
+  for (const input of $$('[data-light-transform]')) {
+    const kind = input.dataset.lightTransform;
+    const axis = input.dataset.axis;
+    if (document.activeElement !== input && lightSettings) {
+      const raw = lightSettings[kind][['x', 'y', 'z'].indexOf(axis)];
+      input.value = (kind === 'rotation' ? THREE.MathUtils.radToDeg(raw) : raw).toFixed(2);
+    }
+    input.disabled = !lightSettings;
+  }
+  const lightDistance = $('#light-distance');
+  const lightDecay = $('#light-decay');
+  const lightAngle = $('#light-angle');
+  const lightPenumbra = $('#light-penumbra');
+  const lightWidth = $('#light-width');
+  const lightHeight = $('#light-height');
+  for (const [control, value] of [
+    [lightDistance, lightSettings?.distance], [lightDecay, lightSettings?.decay],
+    [lightAngle, lightSettings ? THREE.MathUtils.radToDeg(lightSettings.angle) : null],
+    [lightPenumbra, lightSettings?.penumbra], [lightWidth, lightSettings?.width], [lightHeight, lightSettings?.height]
+  ]) {
+    if (control) {
+      if (document.activeElement !== control && value !== null && value !== undefined) control.value = String(value);
+      control.disabled = !lightSettings;
+    }
+  }
+  $('#light-distance-value').textContent = lightSettings ? (lightSettings.distance ? lightSettings.distance.toFixed(1) : 'Unlimited') : '—';
+  $('#light-decay-value').textContent = lightSettings ? lightSettings.decay.toFixed(2) : '—';
+  $('#light-angle-value').textContent = lightSettings ? `${THREE.MathUtils.radToDeg(lightSettings.angle).toFixed(0)}°` : '—';
+  $('#light-penumbra-value').textContent = lightSettings ? lightSettings.penumbra.toFixed(2) : '—';
+  $('#light-range-controls').hidden = !lightSettings || lightSettings.type === 'area';
+  $('#light-spot-controls').hidden = !lightSettings || lightSettings.type !== 'spot';
+  $('#light-area-controls').hidden = !lightSettings || lightSettings.type !== 'area';
+  const lightSettingsNote = $('#light-settings-note');
+  if (lightSettingsNote) lightSettingsNote.textContent = !lightSettings
+    ? 'Select a Point, Spot or Area light in List to edit it. These lights are separate from the studio lighting controls below.'
+    : `${lightSettings.type.toUpperCase()} light · adjust its world position, direction, color and brightness here.`;
   syncProjectionUI();
   $('#pivot-select').value = ['median', 'bounds', 'individual', 'cursor'].includes(sceneDocument.pivot) ? sceneDocument.pivot : 'median';
   const lightingSettings = sceneDocument.getLightingSettings();
@@ -2709,7 +2839,10 @@ const radialPieMenu = new RadialPieMenu($('#pie-menu'));
 const PIE_MENU_DEFINITIONS = {
   add: { title: 'ADD', entries: [
     ['Cube','add_cube',0], ['UV Sphere','add_sphere',1], ['Cylinder','add_cylinder',2],
-    ['Camera','add_camera',3], ['Plane','add_plane',4], ['Edit Mode','toggle_mode',5], ['3D Cursor','cursor_center',6]
+    ['Camera','add_camera',3], ['Plane','add_plane',4], ['Edit Mode','toggle_mode',5], ['3D Cursor','cursor_center',6], ['Light','add_light_menu',7]
+  ] },
+  'light-types': { title: 'LIGHT', entries: [
+    ['Point','add_light_point',0], ['Spot','add_light_spot',2], ['Area','add_light_area',4]
   ] },
   shading: { title: 'SHADING', entries: [
     ['Solid','shade_solid',0], ['Wireframe','shade_wire',2], ['Material','shade_material',4], ['Rendered','shade_render',6]
@@ -3213,6 +3346,36 @@ $('#camera-fov').addEventListener('input', event => {
 $('#camera-fov').addEventListener('change', event => {
   run('scene.camera.set', { settings: { fov: Number(event.target.value) } });
 });
+$('#light-name').addEventListener('change', event => {
+  if (!sceneDocument.activeLight) { refresh(); return; }
+  run('scene.light.set', { settings: { name: event.target.value } });
+});
+$('#light-color').addEventListener('change', event => run('scene.light.set', { settings: { color: event.target.value } }));
+$('#light-intensity').addEventListener('input', event => { $('#light-intensity-value').textContent = Number(event.target.value).toFixed(1); });
+$('#light-intensity').addEventListener('change', event => run('scene.light.set', { settings: { intensity: Number(event.target.value) } }));
+$$('[data-light-transform]').forEach(input => input.addEventListener('change', event => {
+  const light = sceneDocument.activeLight;
+  const current = sceneDocument.getLightSettings(light);
+  if (!current) { refresh(); return; }
+  const kind = event.target.dataset.lightTransform;
+  const axis = event.target.dataset.axis;
+  const index = ['x', 'y', 'z'].indexOf(axis);
+  const value = Number(event.target.value);
+  if (index < 0 || !Number.isFinite(value)) { refresh(); return; }
+  const vector = [...current[kind]];
+  vector[index] = kind === 'rotation' ? THREE.MathUtils.degToRad(value) : value;
+  run('scene.light.set', { light, settings: { [kind]: vector } });
+}));
+$('#light-distance').addEventListener('input', event => { $('#light-distance-value').textContent = Number(event.target.value) ? Number(event.target.value).toFixed(1) : 'Unlimited'; });
+$('#light-distance').addEventListener('change', event => run('scene.light.set', { settings: { distance: Number(event.target.value) } }));
+$('#light-decay').addEventListener('input', event => { $('#light-decay-value').textContent = Number(event.target.value).toFixed(2); });
+$('#light-decay').addEventListener('change', event => run('scene.light.set', { settings: { decay: Number(event.target.value) } }));
+$('#light-angle').addEventListener('input', event => { $('#light-angle-value').textContent = `${Number(event.target.value).toFixed(0)}°`; });
+$('#light-angle').addEventListener('change', event => run('scene.light.set', { settings: { angle: THREE.MathUtils.degToRad(Number(event.target.value)) } }));
+$('#light-penumbra').addEventListener('input', event => { $('#light-penumbra-value').textContent = Number(event.target.value).toFixed(2); });
+$('#light-penumbra').addEventListener('change', event => run('scene.light.set', { settings: { penumbra: Number(event.target.value) } }));
+$('#light-width').addEventListener('change', event => run('scene.light.set', { settings: { width: Number(event.target.value) } }));
+$('#light-height').addEventListener('change', event => run('scene.light.set', { settings: { height: Number(event.target.value) } }));
 
 function readLightingControls() {
   return normalizeSceneLighting({
@@ -3310,9 +3473,11 @@ $('#pie-menu').addEventListener('click',async event=>{
   const command=button.dataset.command;
   if(command==='select_tools'){ui.openPie('selection-tools');return;}
   if(command==='selection_actions'){ui.openPie('selection-actions');return;}
-  if(command==='pie_back'){ui.openPie('selection');return;}
+  if(command==='pie_back'){ui.openPie(radialPieMenu.kind==='light-types'?'add':'selection');return;}
+  if(command==='add_light_menu'){ui.openPie('light-types');return;}
   ui.closePie();
   if(command==='add_camera') await run('scene.camera.add');
+  else if(command.startsWith('add_light_')) await run('scene.light.add',{type:command.slice('add_light_'.length)});
   else if(command.startsWith('add_')) await run('object.add_primitive',{primitive:command.slice(4)});
   else if(command==='toggle_mode') await run('mode.toggle_edit');
   else if(command==='cursor_center') await run('cursor.set',{point:viewport.controls.target.toArray()});

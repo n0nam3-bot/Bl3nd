@@ -21,7 +21,7 @@ function makeExplorer({ isAdditive = () => false } = {}) {
   const root = { querySelector: selector => selector === '#scene-explorer-tree' ? tree :
     selector === '#scene-explorer-reveal-all' ? revealButton :
     selector === '#scene-explorer-object-actions' ? selectionActions : selectionButtons[selector] || null };
-  const scene = { mode: 'object', objects: [{ name: 'Cube', visible: true }], cameras: [{ name: 'Camera', fov: 48, userData: {} }], activeCamera: null };
+  const scene = { mode: 'object', objects: [{ name: 'Cube', visible: true }], cameras: [{ name: 'Camera', fov: 48, userData: {} }], activeCamera: null, lights: [], activeLight: null };
   const calls = [];
   let viewingCamera = null;
   const explorer = new SceneExplorer(root, {
@@ -365,4 +365,38 @@ test('camera row no longer renders a selection Lock control', () => {
   assert.equal(select.disabled, undefined);
   assert.ok(view);
   assert.equal(remove.disabled, undefined, 'Delete remains available from the camera row');
+});
+
+
+test('Scene Explorer light rows dispatch selection, visibility, rename and confirmed delete for the exact light', () => {
+  const { explorer, scene, calls } = makeExplorer();
+  const light = { name: 'Key Spot', intensity: 80, visible: true, userData: { bl3ndLightType: 'spot', bl3ndLightVisible: true }, color: { getHexString: () => 'ffffff' } };
+  scene.lights = [light];
+  clickAction(explorer, 'select-light', { lightIndex: '0' });
+  clickAction(explorer, 'toggle-light-visibility', { lightIndex: '0' });
+  clickAction(explorer, 'rename-light', { lightIndex: '0' });
+  clickAction(explorer, 'delete-light', { lightIndex: '0' });
+  assert.deepEqual(calls.map(call => call.name), [
+    'scene.light.select', 'scene.light.set_visibility', 'scene.light.rename', 'scene.light.remove'
+  ]);
+  assert.ok(calls.every(call => call.payload.light === light));
+  assert.equal(calls[1].payload.visible, false);
+});
+
+test('Scene Explorer light row exposes a large selectable name, direct rename, hide/show and delete controls', () => {
+  const { explorer } = makeExplorer();
+  const row = withFakeDocument(() => explorer.makeLightRow({
+    kind: 'light', lightIndex: 2, name: 'Softbox', type: 'area', intensity: 4, active: true, visible: false
+  }));
+  const select = row.children.find(child => child.dataset.explorerAction === 'select-light');
+  const rename = row.children.find(child => child.dataset.explorerAction === 'rename-light');
+  const visibility = row.children.find(child => child.dataset.explorerAction === 'toggle-light-visibility');
+  const remove = row.children.find(child => child.dataset.explorerAction === 'delete-light');
+  assert.ok(select);
+  assert.equal(select.dataset.lightIndex, '2');
+  assert.match(select.attributes['aria-label'], /area light, active, hidden/);
+  assert.equal(rename.attributes['aria-label'], 'Rename Softbox');
+  assert.equal(visibility.textContent, '○');
+  assert.equal(visibility.attributes['aria-pressed'], 'true');
+  assert.equal(remove.attributes['aria-label'], 'Delete Softbox');
 });

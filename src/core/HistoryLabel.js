@@ -20,6 +20,11 @@ const LABELS = {
   'object.set_transform': 'Set Object Transform',
   'object.set_material': 'Adjust Material',
   'scene.set_lighting': 'Adjust Scene Lighting',
+  'scene.light.add': 'Add Light',
+  'scene.light.set': 'Adjust Light',
+  'scene.light.set_visibility': 'Change Light Visibility',
+  'scene.light.rename': 'Rename Light',
+  'scene.light.remove': 'Delete Light',
   'scene.camera.add': 'Add Camera',
   'scene.camera.set': 'Adjust Camera',
   'scene.camera.set_guide_visibility': 'Change Camera Guide Visibility',
@@ -76,6 +81,16 @@ export function describeHistoryAction(command, payload = {}) {
     const action = payload.visible === false ? 'Hide' : 'Show';
     const name = String(payload.camera?.name || '').trim();
     return name ? `${action} Camera Guide · ${name}` : `${action} Camera Guide`;
+  }
+  if (key === 'scene.light.add') return `Add ${titleWords(payload.type || 'Point')} Light`;
+  if (key === 'scene.light.rename') {
+    const name = String(payload.name || payload.light?.name || '').trim();
+    return name ? `Rename Light · ${name}` : 'Rename Light';
+  }
+  if (key === 'scene.light.set_visibility') {
+    const action = payload.visible === false ? 'Hide' : 'Show';
+    const name = String(payload.light?.name || '').trim();
+    return name ? `${action} Light · ${name}` : `${action} Light`;
   }
   if (key === 'sculpt.stroke' || key === 'sculpt.voxel_remesh') {
     const objectName = String(payload.mesh?.name || payload.objectName || '').trim();

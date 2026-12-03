@@ -9,8 +9,109 @@ import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperativel
 import { applyMaterialSettings, inspectMaterialCapabilities, normalizeMaterialSettings, readMaterialSettings } from './MaterialSettings.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } from './SceneLighting.js';
 import { normalizeCameraObjectSettings, sameCameraObjectSettings, serializeCameraObject } from './CameraObject.js';
+import { normalizeSceneLightSettings, sameSceneLightSettings, serializeSceneLight } from './SceneLightObject.js';
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
+
+RectAreaLightUniformsLib.init();
 
 const DEFAULT_MATERIAL = () => new THREE.MeshStandardMaterial({ color: 0xc8cbd0, roughness: 0.64, metalness: 0.08, flatShading: true, side: THREE.DoubleSide });
+
+
+function makeLightGuideGeometry(settings) {
+  const positions = [];
+  const addLine = (a, b) => positions.push(...a, ...b);
+  if (settings.type === 'point') {
+    const radius = 0.22;
+    const segments = 12;
+    for (let plane = 0; plane < 3; plane++) {
+      for (let index = 0; index < segments; index++) {
+        const first = index / segments * Math.PI * 2;
+        const second = (index + 1) / segments * Math.PI * 2;
+        const point = angle => {
+          const a = Math.cos(angle) * radius, b = Math.sin(angle) * radius;
+          return plane === 0 ? [a, b, 0] : plane === 1 ? [a, 0, b] : [0, a, b];
+        };
+        addLine(point(first), point(second));
+      }
+    }
+  } else if (settings.type === 'spot') {
+    const length = Math.min(settings.distance > 0 ? settings.distance : 6, 1000);
+    const radius = Math.tan(settings.angle) * length;
+    const segments = 16;
+    const ring = [];
+    for (let index = 0; index < segments; index++) {
+      const angle = index / segments * Math.PI * 2;
+      ring.push([Math.cos(angle) * radius, Math.sin(angle) * radius, -length]);
+      addLine([0, 0, 0], ring.at(-1));
+    }
+    for (let index = 0; index < segments; index++) addLine(ring[index], ring[(index + 1) % segments]);
+  } else {
+    const halfWidth = settings.width / 2, halfHeight = settings.height / 2;
+    const corners = [[-halfWidth, -halfHeight, 0], [halfWidth, -halfHeight, 0],
+      [halfWidth, halfHeight, 0], [-halfWidth, halfHeight, 0]];
+    for (let index = 0; index < 4; index++) addLine(corners[index], corners[(index + 1) % 4]);
+    addLine([-halfWidth * 0.35, 0, 0], [halfWidth * 0.35, 0, 0]);
+    addLine([0, -halfHeight * 0.35, 0], [0, halfHeight * 0.35, 0]);
+    addLine([0, 0, 0], [0, 0, -Math.max(0.25, Math.min(settings.width, settings.height) * 0.35)]);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+function updateLightGuide(helper, light, settings) {
+  for (const child of [...helper.children]) {
+    helper.remove(child);
+    child.geometry?.dispose?.();
+    for (const material of Array.isArray(child.material) ? child.material : [child.material]) material?.dispose?.();
+  }
+  const material = new THREE.LineBasicMaterial({ color: 0xffcf91, transparent: true, opacity: 0.9, depthWrite: false });
+  material.toneMapped = false;
+  const lines = new THREE.LineSegments(makeLightGuideGeometry(settings), material);
+  lines.name = `${settings.name} Guide Shape`;
+  lines.renderOrder = 1001;
+  lines.frustumCulled = false;
+  helper.add(lines);
+  helper.name = `${settings.name} Guide`;
+  helper.position.copy(light.position);
+  helper.quaternion.copy(light.quaternion);
+  helper.visible = settings.visible !== false;
+  helper.updateMatrixWorld(true);
+}
+
+function updateSpotTarget(light, target, settings) {
+  if (!target || settings.type !== 'spot') return;
+  const direction = new THREE.Vector3(0, 0, -1).applyEuler(light.rotation).normalize();
+  target.position.copy(light.position).addScaledVector(direction, Math.max(1, settings.distance || 6));
+  target.updateMatrixWorld(true);
+}
+
+function applySceneLightSettings(light, helper, target, settings) {
+  light.name = settings.name;
+  light.position.fromArray(settings.position);
+  light.rotation.order = 'XYZ';
+  light.rotation.set(...settings.rotation);
+  light.color.set(settings.color);
+  light.intensity = settings.intensity;
+  light.visible = settings.visible !== false;
+  if (settings.type === 'point' || settings.type === 'spot') {
+    light.distance = settings.distance;
+    light.decay = settings.decay;
+  }
+  if (settings.type === 'spot') {
+    light.angle = settings.angle;
+    light.penumbra = settings.penumbra;
+    updateSpotTarget(light, target, settings);
+  }
+  if (settings.type === 'area') {
+    light.width = settings.width;
+    light.height = settings.height;
+  }
+  light.updateMatrixWorld(true);
+  updateLightGuide(helper, light, settings);
+}
+
 
 export class SceneDocument {
   constructor(scene) {
@@ -18,7 +119,9 @@ export class SceneDocument {
     this.content = new THREE.Group(); this.content.name = 'Scene Objects'; this.scene.add(this.content);
     this.objects = []; this.activeObject = null; this.selectedObjects = new Set(); this.selectionHelpers = new Map(); this.cursor = new THREE.Vector3(0, 0, 0); this.mode = 'object';
     this.pivot = 'median'; this.selectionMode = 'face'; this.nameCounter = 1; this.lightingSettings = normalizeSceneLighting(DEFAULT_SCENE_LIGHTING);
-    this.cameras = []; this.activeCamera = null; this.cameraHelpers = new Map(); this.cameraCounter = 1; this.serializeQueue = Promise.resolve();
+    this.cameras = []; this.activeCamera = null; this.cameraHelpers = new Map(); this.cameraCounter = 1;
+    this.lights = []; this.activeLight = null; this.lightHelpers = new Map(); this.lightTargets = new Map(); this.lightCounter = 1;
+    this.serializeQueue = Promise.resolve();
   }
 
   addPrimitive(type = 'cube', at = this.cursor) {
@@ -218,6 +321,95 @@ export class SceneDocument {
     this.cameraHelpers.delete(camera);
     this.cameras.splice(index, 1);
     this.activeCamera = this.cameras[Math.min(index, this.cameras.length - 1)] || null;
+    return true;
+  }
+
+  createLightPair(record = {}) {
+    const settings = normalizeSceneLightSettings(record);
+    let light;
+    if (settings.type === 'spot') {
+      light = new THREE.SpotLight(settings.color, settings.intensity, settings.distance, settings.angle, settings.penumbra, settings.decay);
+      light.castShadow = false;
+    } else if (settings.type === 'area') {
+      light = new THREE.RectAreaLight(settings.color, settings.intensity, settings.width, settings.height);
+    } else {
+      light = new THREE.PointLight(settings.color, settings.intensity, settings.distance, settings.decay);
+      light.castShadow = false;
+    }
+    light.userData.bl3ndLightId = settings.id;
+    light.userData.bl3ndLightType = settings.type;
+    light.userData.bl3ndLightVisible = settings.visible !== false;
+    const helper = new THREE.Group();
+    helper.userData.bl3ndLightHelper = true;
+    let target = null;
+    if (settings.type === 'spot') {
+      target = new THREE.Object3D();
+      target.name = `${settings.name} Target`;
+      light.target = target;
+    }
+    applySceneLightSettings(light, helper, target, settings);
+    return { light, helper, target };
+  }
+
+  addLight(record = {}) {
+    const type = ['point', 'spot', 'area'].includes(record.type) ? record.type : 'point';
+    let id = typeof record.id === 'string' && record.id.trim() ? record.id.trim() : '';
+    if (!id) {
+      do { id = `light-${String(this.lightCounter++).padStart(3, '0')}`; }
+      while (this.lights.some(light => light.userData?.bl3ndLightId === id));
+    }
+    const normalized = normalizeSceneLightSettings({ ...record, id, type });
+    const name = makeUniqueObjectName(normalized.name, [...this.objects, ...this.cameras, ...this.lights]);
+    const pair = this.createLightPair({ ...normalized, name });
+    this.scene.add(pair.light, pair.helper);
+    if (pair.target) this.scene.add(pair.target);
+    this.lights.push(pair.light);
+    this.lightHelpers.set(pair.light, pair.helper);
+    if (pair.target) this.lightTargets.set(pair.light, pair.target);
+    this.activeLight = pair.light;
+    const suffix = Number(id.match(/(\d+)$/)?.[1]);
+    if (Number.isSafeInteger(suffix)) this.lightCounter = Math.max(this.lightCounter, suffix + 1);
+    return pair.light;
+  }
+
+  setActiveLight(light) {
+    if (!this.lights.includes(light)) return false;
+    this.activeLight = light;
+    return light;
+  }
+
+  getLightSettings(light = this.activeLight) {
+    return this.lights.includes(light) ? serializeSceneLight(light) : null;
+  }
+
+  setLightSettings(settings = {}, light = this.activeLight) {
+    if (!this.lights.includes(light)) return false;
+    const current = serializeSceneLight(light);
+    const next = normalizeSceneLightSettings({ ...current, ...settings, id: current.id, type: current.type }, current);
+    next.name = makeUniqueObjectName(next.name, [...this.objects, ...this.cameras, ...this.lights], light);
+    if (sameSceneLightSettings(current, next)) return false;
+    const helper = this.lightHelpers.get(light);
+    const target = this.lightTargets.get(light);
+    applySceneLightSettings(light, helper, target, next);
+    light.userData.bl3ndLightVisible = next.visible !== false;
+    return serializeSceneLight(light);
+  }
+
+  removeLight(light = this.activeLight) {
+    const index = this.lights.indexOf(light);
+    if (index < 0) return false;
+    const helper = this.lightHelpers.get(light);
+    const target = this.lightTargets.get(light);
+    this.scene.remove(light, helper);
+    if (target) this.scene.remove(target);
+    for (const child of [...(helper?.children || [])]) {
+      child.geometry?.dispose?.();
+      for (const material of Array.isArray(child.material) ? child.material : [child.material]) material?.dispose?.();
+    }
+    this.lightHelpers.delete(light);
+    this.lightTargets.delete(light);
+    this.lights.splice(index, 1);
+    this.activeLight = this.lights[Math.min(index, this.lights.length - 1)] || null;
     return true;
   }
 
@@ -462,6 +654,9 @@ export class SceneDocument {
       cameras: this.cameras.map(camera => serializeCameraObject(camera)),
       activeCameraIndex: this.cameras.indexOf(this.activeCamera),
       cameraCounter: this.cameraCounter,
+      lights: this.lights.map(light => serializeSceneLight(light)),
+      activeLightIndex: this.lights.indexOf(this.activeLight),
+      lightCounter: this.lightCounter,
       objects
     };
   }
@@ -473,6 +668,7 @@ export class SceneDocument {
   async restoreChunked(data, { yieldEvery = 2048, yieldControl = yieldToMainThread, signal } = {}) {
     const stagedObjects = [];
     const stagedCameras = [];
+    const stagedLights = [];
     let committed = false;
     let commitStarted = false;
     let previousState = null;
@@ -544,6 +740,13 @@ export class SceneDocument {
         await yieldControl();
       }
 
+      for (const lightRecord of Array.isArray(data.lights) ? data.lights : []) {
+        checkAbort();
+        const pair = this.createLightPair(lightRecord || {});
+        stagedLights.push(pair);
+        await yieldControl();
+      }
+
       checkAbort();
       const restored = resolveRestoredObjectSelection({
         objects: stagedObjects,
@@ -568,7 +771,12 @@ export class SceneDocument {
         cameras: this.cameras,
         activeCamera: this.activeCamera,
         cameraHelpers: this.cameraHelpers,
-        cameraCounter: this.cameraCounter
+        cameraCounter: this.cameraCounter,
+        lights: this.lights,
+        activeLight: this.activeLight,
+        lightHelpers: this.lightHelpers,
+        lightTargets: this.lightTargets,
+        lightCounter: this.lightCounter
       };
 
       // No await occurs during the swap. The browser can only paint the old or
@@ -582,8 +790,17 @@ export class SceneDocument {
         this.scene.remove(camera);
         this.scene.remove(previousState.cameraHelpers.get(camera));
       }
+      for (const light of previousState.lights) {
+        this.scene.remove(light, previousState.lightHelpers.get(light));
+        const target = previousState.lightTargets.get(light);
+        if (target) this.scene.remove(target);
+      }
       for (const mesh of stagedObjects) this.content.add(mesh);
       for (const pair of stagedCameras) this.scene.add(pair.camera, pair.helper);
+      for (const pair of stagedLights) {
+        this.scene.add(pair.light, pair.helper);
+        if (pair.target) this.scene.add(pair.target);
+      }
       this.objects = stagedObjects;
       this.cameras = stagedCameras.map(pair => pair.camera);
       this.cameraHelpers = new Map(stagedCameras.map(pair => [pair.camera, pair.helper]));
@@ -591,6 +808,13 @@ export class SceneDocument {
       this.activeCamera = this.cameras[activeCameraIndex] || this.cameras.at(-1) || null;
       this.cameraCounter = Math.max(1, Number.isSafeInteger(data.cameraCounter) ? data.cameraCounter : 1,
         ...this.cameras.map(camera => Number(camera.userData?.bl3ndCameraId?.match(/(\d+)$/)?.[1]) + 1).filter(Number.isSafeInteger));
+      this.lights = stagedLights.map(pair => pair.light);
+      this.lightHelpers = new Map(stagedLights.map(pair => [pair.light, pair.helper]));
+      this.lightTargets = new Map(stagedLights.filter(pair => pair.target).map(pair => [pair.light, pair.target]));
+      const activeLightIndex = Number.isInteger(data.activeLightIndex) ? data.activeLightIndex : -1;
+      this.activeLight = this.lights[activeLightIndex] || this.lights.at(-1) || null;
+      this.lightCounter = Math.max(1, Number.isSafeInteger(data.lightCounter) ? data.lightCounter : 1,
+        ...this.lights.map(light => Number(light.userData?.bl3ndLightId?.match(/(\d+)$/)?.[1]) + 1).filter(Number.isSafeInteger));
       this.cursor.copy(nextCursor);
       this.mode = nextMode;
       this.pivot = nextPivot;
@@ -609,18 +833,36 @@ export class SceneDocument {
         helper?.geometry?.dispose?.();
         for (const material of Array.isArray(helper?.material) ? helper.material : [helper?.material]) disposeResource(material);
       }
+      for (const light of previousState.lights) {
+        const helper = previousState.lightHelpers.get(light);
+        for (const child of [...(helper?.children || [])]) {
+          disposeResource(child.geometry);
+          for (const material of Array.isArray(child.material) ? child.material : [child.material]) disposeResource(material);
+        }
+      }
       return true;
     } catch (error) {
       if (!committed && commitStarted && previousState) {
         for (const mesh of stagedObjects) this.content.remove(mesh);
         for (const pair of stagedCameras) { this.scene.remove(pair.camera); this.scene.remove(pair.helper); }
+        for (const pair of stagedLights) { this.scene.remove(pair.light, pair.helper); if (pair.target) this.scene.remove(pair.target); }
         for (const mesh of previousState.objects) this.content.add(mesh);
         for (const camera of previousState.cameras) this.scene.add(camera, previousState.cameraHelpers.get(camera));
+        for (const light of previousState.lights) {
+          this.scene.add(light, previousState.lightHelpers.get(light));
+          const target = previousState.lightTargets.get(light);
+          if (target) this.scene.add(target);
+        }
         this.objects = previousState.objects;
         this.cameras = previousState.cameras;
         this.activeCamera = previousState.activeCamera;
         this.cameraHelpers = previousState.cameraHelpers;
         this.cameraCounter = previousState.cameraCounter;
+        this.lights = previousState.lights;
+        this.activeLight = previousState.activeLight;
+        this.lightHelpers = previousState.lightHelpers;
+        this.lightTargets = previousState.lightTargets;
+        this.lightCounter = previousState.lightCounter;
         this.activeObject = previousState.activeObject;
         this.selectedObjects = previousState.selectedObjects;
         this.cursor.copy(previousState.cursor);
@@ -636,6 +878,12 @@ export class SceneDocument {
         for (const pair of stagedCameras) {
           pair.helper?.geometry?.dispose?.();
           for (const material of Array.isArray(pair.helper?.material) ? pair.helper.material : [pair.helper?.material]) disposeResource(material);
+        }
+        for (const pair of stagedLights) {
+          for (const child of [...(pair.helper?.children || [])]) {
+            disposeResource(child.geometry);
+            for (const material of Array.isArray(child.material) ? child.material : [child.material]) disposeResource(material);
+          }
         }
       }
       throw error;

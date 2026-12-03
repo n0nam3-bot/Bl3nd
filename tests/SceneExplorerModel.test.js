@@ -225,3 +225,34 @@ test('Scene Explorer camera rows distinguish selected, viewed and guide visibili
   assert.equal(rows[0].visible, false, 'the row exposes persisted frustum-guide visibility independently');
   assert.equal(Object.hasOwn(rows[0], 'locked'), false, 'cameras no longer have a selection lock');
 });
+
+
+test('scene explorer lists independent Point, Spot and Area lights after meshes and cameras', () => {
+  const camera = { name: 'Camera.001', fov: 48 };
+  const makeLight = (name, type, intensity, visible = true) => ({
+    name, intensity, visible, userData: { bl3ndLightType: type, bl3ndLightVisible: visible },
+    color: { getHexString: () => 'ffffff' }
+  });
+  const point = makeLight('Point', 'point', 40);
+  const spot = makeLight('Key Spot', 'spot', 80, false);
+  const area = makeLight('Softbox', 'area', 4);
+  const rows = buildSceneExplorerRows({
+    objects: [cube], cameras: [camera], activeCamera: camera,
+    lights: [point, spot, area], activeLight: spot, activeObject: cube
+  });
+  assert.deepEqual(rows.map(row => row.kind), ['object', 'camera', 'light', 'light', 'light']);
+  assert.deepEqual(rows.slice(2).map(row => [row.name, row.type, row.active, row.visible, row.intensity]), [
+    ['Point', 'point', false, true, 40],
+    ['Key Spot', 'spot', true, false, 80],
+    ['Softbox', 'area', false, true, 4]
+  ]);
+  assert.deepEqual(summarizeSceneExplorer({ objects: [cube], selectedObjects: new Set() }), { objectCount: 1, selectedCount: 0 },
+    'lights and cameras do not affect mesh selection counts');
+});
+
+test('scene explorer light search matches the light name or type without changing mesh/camera rows', () => {
+  const point = { name: 'Point.001', userData: { bl3ndLightType: 'point' }, color: { getHexString: () => 'ffffff' }, intensity: 40 };
+  const area = { name: 'Large Softbox', userData: { bl3ndLightType: 'area' }, color: { getHexString: () => 'ffffff' }, intensity: 4 };
+  assert.deepEqual(buildSceneExplorerRows({ lights: [point, area], query: 'area' }).map(row => row.name), ['Large Softbox']);
+  assert.deepEqual(buildSceneExplorerRows({ lights: [point, area], query: 'point.001' }).map(row => row.name), ['Point.001']);
+});
