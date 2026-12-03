@@ -14,7 +14,7 @@ export class SceneDocument {
   constructor(scene) {
     this.scene = scene;
     this.content = new THREE.Group(); this.content.name = 'Scene Objects'; this.scene.add(this.content);
-    this.objects = []; this.activeObject = null; this.selectedObjects = new Set(); this.cursor = new THREE.Vector3(0, 0, 0); this.mode = 'object';
+    this.objects = []; this.activeObject = null; this.selectedObjects = new Set(); this.selectionHelpers = new Map(); this.cursor = new THREE.Vector3(0, 0, 0); this.mode = 'object';
     this.pivot = 'median'; this.selectionMode = 'face'; this.nameCounter = 1; this.serializeQueue = Promise.resolve();
   }
 
@@ -63,14 +63,42 @@ export class SceneDocument {
     previous?.dispose?.();
   }
 
+  removeSelectionHelper(mesh) {
+    const helper = this.selectionHelpers.get(mesh);
+    if (!helper) return false;
+    helper.parent?.remove(helper);
+    helper.geometry?.dispose?.();
+    for (const material of Array.isArray(helper.material) ? helper.material : [helper.material]) material?.dispose?.();
+    this.selectionHelpers.delete(mesh);
+    return true;
+  }
+
   syncObjectSelectionAppearance() {
     for (const item of this.objects) {
       const selected = this.selectedObjects.has(item);
       const active = item === this.activeObject;
-      const materials = Array.isArray(item.material) ? item.material : [item.material];
-      for (const material of materials) {
-        if (material?.emissive) material.emissive.setHex(active ? 0x8a4a19 : selected ? 0x075d82 : 0x000000);
+      let helper = this.selectionHelpers.get(item);
+      if (selected) {
+        if (!helper) {
+          helper = new THREE.BoxHelper(item, active ? 0xffa34a : 0x43bfe8);
+          helper.name = `${item.name} Selection Outline`;
+          helper.userData.bl3ndSelectionOutline = true;
+          helper.renderOrder = 1000;
+          helper.material.depthTest = true;
+          helper.material.depthWrite = false;
+          helper.material.toneMapped = false;
+          this.scene.add(helper);
+          this.selectionHelpers.set(item, helper);
+        }
+        helper.material.color.setHex(active ? 0xffa34a : 0x43bfe8);
+        helper.visible = this.mode === 'object' && item.visible !== false;
+        helper.update();
+      } else if (helper) {
+        this.removeSelectionHelper(item);
       }
+      // Never use emissive as a selection tint: it changes the perceived
+      // Base Color (red→orange, blue→purple, green→yellow) and overwrites
+      // emissive values authored by imported materials.
       item.userData.objectSelected = selected;
       item.userData.objectActive = active;
     }
@@ -231,6 +259,7 @@ export class SceneDocument {
     if (!targets.length && this.activeObject) targets.push(this.activeObject);
     if (!targets.length) return false;
     for (const mesh of targets) {
+      this.removeSelectionHelper(mesh);
       this.content.remove(mesh);
       mesh.geometry?.dispose?.();
       this.selectedObjects.delete(mesh);
@@ -246,10 +275,8 @@ export class SceneDocument {
     this.mode = mode === 'edit' ? 'edit' : 'object';
     // The current editing foundation operates on one active mesh. Collapse an
     // Object Mode multi-selection to that mesh before entering Edit Mode.
-    if (this.mode === 'edit' && this.activeObject) {
-      this.selectedObjects = new Set([this.activeObject]);
-      this.syncObjectSelectionAppearance();
-    }
+    if (this.mode === 'edit' && this.activeObject) this.selectedObjects = new Set([this.activeObject]);
+    this.syncObjectSelectionAppearance();
   }
 
   async withSerializationQueue(operation) {
@@ -428,7 +455,10 @@ export class SceneDocument {
       // No await occurs during the swap. The browser can only paint the old or
       // fully restored scene, never an intermediate collection of new meshes.
       commitStarted = true;
-      for (const mesh of previousState.objects) this.content.remove(mesh);
+      for (const mesh of previousState.objects) {
+        this.removeSelectionHelper(mesh);
+        this.content.remove(mesh);
+      }
       for (const mesh of stagedObjects) this.content.add(mesh);
       this.objects = stagedObjects;
       this.cursor.copy(nextCursor);

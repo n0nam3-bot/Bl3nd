@@ -5,8 +5,3 @@ export const VIEWPORT_STUDIO_LIGHTING = Object.freeze({
   fill: Object.freeze({ color: 0xffffff, intensity: 0.15 })
 });
 
-/** The modeling grid is a top-side floor reference, not an underside overlay. */
-export function shouldShowGroundGrid(cameraZ, gridZ = 0, clearance = 0.02) {
-  if (!Number.isFinite(cameraZ) || !Number.isFinite(gridZ) || !Number.isFinite(clearance) || clearance < 0) return false;
-  return cameraZ > gridZ + clearance;
-}

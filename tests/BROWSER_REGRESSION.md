@@ -13,22 +13,24 @@ This is a manual acceptance run for the deployed Bl3nd app. It checks the real b
 
 ## Build under test
 
-Current deployed baseline is v0.1.137. v0.1.136 adds object-level PBR material controls with snapshot/Undo/Redo persistence. v0.1.137 hides the floor grid from underside views and switches the viewport to neutral studio lighting, sRGB material color handling and no tone mapping. The owner reports v0.1.135 probably worked but was unsure which focused checks to run. The current browser acceptance steps are listed at the top of this file. Earlier operator, renderer, modifier and input checks below are historical acceptance records; unresolved items are called out in the matching release sections and in the root HANDOFF.md. This document also retains historical v0.1.78 update-delivery and Mirror regression instructions.
+Current candidate baseline is v0.1.138. v0.1.136 adds object-level PBR material controls with snapshot/Undo/Redo persistence. v0.1.137 adds neutral studio lighting, sRGB material color handling and no tone mapping. v0.1.138 restores the grid from all camera angles and replaces selection-driven emissive tinting with separate object outlines. The owner reports v0.1.135 probably worked but was unsure which focused checks to run. The current browser acceptance steps are listed at the top of this file. Earlier operator, renderer, modifier and input checks below are historical acceptance records; unresolved items are called out in the matching release sections and in the root HANDOFF.md. This document also retains historical v0.1.78 update-delivery and Mirror regression instructions.
 
 Open the deployed app only after the latest Pages workflow succeeds:
 
 `https://n0nam3-bot.github.io/Bl3nd/`
 
 
-### v0.1.137 — underside grid performance and Base Color fidelity
+### v0.1.138 — selection-safe Base Color and all-angle grid
 
-1. On desktop Chrome/Edge, start at the default view and slowly orbit below the XY floor grid. Confirm the grid disappears when the camera reaches/below its plane, the scene remains visible, and the orbit no longer experiences the reported grid-related slowdown. Orbit back above the plane; confirm the grid returns automatically.
-2. Repeat the same above/below/above orbit sequence on Android Chrome. Confirm the grid transition does not interrupt touch navigation, selection or camera controls.
-3. Select a cube and apply a saturated color such as `#ff2020`, `#20e040` or `#2050ff`. Compare the front-facing lit face with the picker swatch. Confirm warm/blue color casts and the old ACES tone-curve shift are reduced. Some shading differences remain from face orientation, shadows, Roughness and Metalness.
-4. Undo and Redo the color edit, then refresh. Confirm the same six-digit sRGB Base Color value returns exactly and the rest of the material properties remain intact.
-5. Adjust Roughness and Metalness. Confirm they still alter the material's highlight/reflectance response without changing the stored Base Color value.
-6. Confirm grid visibility is based on camera height relative to the grid plane; zooming, panning and switching Perspective/Orthographic should not permanently hide or permanently show the grid.
-7. Record PC and Android acceptance separately. The Node tests exercise the visibility policy and color-space contract but cannot measure real GPU frame rate or display calibration.
+1. On desktop Chrome/Edge, orbit above, below and through the XY floor-grid plane. Confirm the grid stays visible from every angle and has the same readable 2-unit spacing. The world extent is shorter than before, but the grid must not disappear when viewed from underneath.
+2. Repeat the above/below/above orbit sequence on Android Chrome. Confirm the grid remains visible, navigation stays responsive and touch selection/camera controls still work.
+3. Select a cube in Object Mode and set Base Color to vivid red `#ff2020`. Confirm the face remains red rather than being shifted orange by the active-selection indicator. Repeat with green `#20e040` and blue `#2050ff`; neither should be pushed yellow or purple by selection.
+4. Add a second object and multi-select it. Confirm the active object has an orange bounding outline and the secondary selected object has a cyan outline, while neither material surface changes color. Deselect and reselect both objects; their Base Colors must remain unchanged.
+5. With an object selected, move and rotate it. Confirm its outline follows the object. Enter Edit Mode and confirm the Object Mode bounding outline hides while edit overlays remain visible; return to Object Mode and confirm the outline returns.
+6. Undo and Redo the Base Color change, then refresh. Confirm each object's stored six-digit sRGB Base Color returns exactly. If an imported material has authored emissive color, selection must not overwrite it.
+7. Adjust Roughness and Metalness. Confirm they still change the material's lighting response without changing its saved Base Color. Compare front-facing faces to reduce differences caused by shadows and surface orientation.
+8. Record PC and Android acceptance separately. The Node tests verify that selection never writes emissive channels and the grid has no camera-height visibility rule, but only live browser testing can confirm displayed colors and GPU performance.
+
 
 ## v0.1.132 — Cooperative scene and Undo snapshot creation
 

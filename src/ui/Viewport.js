@@ -8,7 +8,7 @@ import { canStartModalTransformPointer, isTransformGizmoDrag, isTransformPointer
 import { orbitOffsetBySteps, rotateViewUpByHorizontalSteps } from '../core/ViewportNavigation.js';
 import { orthographicFrustum, orthographicViewHeight, perspectiveDistanceForViewHeight, perspectiveViewHeight } from '../core/CameraProjection.js';
 import { createRendererWithFallback } from '../core/RendererSelection.js';
-import { shouldShowGroundGrid, VIEWPORT_STUDIO_LIGHTING } from '../core/ViewportVisualPolicy.js';
+import { VIEWPORT_STUDIO_LIGHTING } from '../core/ViewportVisualPolicy.js';
 
 function configureRenderer(renderer, pixelRatio, { webgpu = false } = {}) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatio));
@@ -180,16 +180,26 @@ export class Viewport {
     const hemi = new THREE.HemisphereLight(lighting.hemisphere.skyColor, lighting.hemisphere.groundColor, lighting.hemisphere.intensity); hemi.position.set(0,0,1); this.scene.add(hemi);
     const key = new THREE.DirectionalLight(lighting.key.color, lighting.key.intensity); key.position.set(6,-5,9); key.castShadow = true; key.shadow.mapSize.set(1024,1024); this.scene.add(key);
     const fill = new THREE.DirectionalLight(lighting.fill.color, lighting.fill.intensity); fill.position.set(-7,4,5); this.scene.add(fill);
-    this.grid = new THREE.GridHelper(200, 100, 0x6d7785, 0x424a56); this.grid.rotation.x = Math.PI/2; this.grid.position.z = -0.002; this.scene.add(this.grid);
-    this.updateGroundGridVisibility();
+    // Keep the floor reference visible from both sides. A smaller world extent
+    // retains the same 2-unit spacing with half the line count.
+    this.grid = new THREE.GridHelper(100, 50, 0x6d7785, 0x424a56);
+    this.grid.rotation.x = Math.PI / 2;
+    this.grid.position.z = -0.002;
+    this.grid.frustumCulled = false;
+    for (const material of Array.isArray(this.grid.material) ? this.grid.material : [this.grid.material]) {
+      material.depthWrite = false;
+      material.toneMapped = false;
+    }
+    this.scene.add(this.grid);
     this.axes = new THREE.AxesHelper(2.5); this.scene.add(this.axes);
   }
 
-  updateGroundGridVisibility() {
-    if (!this.grid || !this.camera) return false;
-    const visible = shouldShowGroundGrid(this.camera.position.z, this.grid.position.z);
-    if (this.grid.visible !== visible) this.grid.visible = visible;
-    return visible;
+  updateSelectionOutlines() {
+    // Selection helpers live beside the scene content, not on material
+    // channels. Refresh only the tagged BoxHelpers so they follow transforms.
+    for (const child of this.scene.children) {
+      if (child.userData?.bl3ndSelectionOutline) child.update();
+    }
   }
 
   resize() {
@@ -778,7 +788,7 @@ export class Viewport {
 
   animate = () => {
     if (!this.running) return;
-    requestAnimationFrame(this.animate); this.controls.update(); this.updateGroundGridVisibility(); this.renderer.render(this.scene,this.camera);
+    requestAnimationFrame(this.animate); this.controls.update(); this.updateSelectionOutlines(); this.renderer.render(this.scene,this.camera);
   };
 
   dispose() { this.running=false; this.clearEditOverlay(); this.transformGuideSvg?.remove(); window.removeEventListener('pointermove', this.trackPointer); window.removeEventListener('pointermove', this.transformGuidePointerMove); window.removeEventListener('pointermove', this.modalTransformPointerMove, true); window.removeEventListener('pointerup', this.transformGuidePointerUp); window.removeEventListener('pointerup', this.modalTransformPointerEnd, true); window.removeEventListener('pointercancel', this.transformGuidePointerCancel); window.removeEventListener('pointercancel', this.modalTransformPointerEnd, true); window.removeEventListener('pointermove', this.sculptPointerMove, true); window.removeEventListener('pointerup', this.sculptPointerEnd, true); window.removeEventListener('pointercancel', this.sculptPointerCancel, true); this.resizeObserver?.disconnect(); this.controls.dispose(); this.renderer.dispose(); this.renderer.domElement.remove(); }

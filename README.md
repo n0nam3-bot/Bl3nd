@@ -248,7 +248,7 @@ Starting in v0.1.92, Catmull–Clark runs in bounded worker chunks rather than o
 ### Desktop — Chrome / Edge (deferred)
 Repeat the complete/partial Vertex and Edge selection cases with click and Shift-click. Verify the Scene panel button, `P`, optional Command Search, object independence and one-step Undo/Redo.
 
-## Viewport grid and material color fidelity (v0.1.137)
+## Viewport grid and material color fidelity (v0.1.138)
 
-The floor grid is now hidden when the camera drops to or below its plane, avoiding a dense full-viewport line overlay from underside views; it returns automatically when the camera rises above the floor. The default studio lights are neutral white/gray rather than warm/blue tinted, and the renderer no longer applies an ACES tone curve. Material Base Color is explicitly read and written in sRGB, so the picker hex value is interpreted consistently. Surface orientation, shadows, Roughness and Metalness still affect the final shaded appearance; Base Color is the material's sRGB reflectance value, not a guarantee that every lit pixel equals the picker swatch.
+The XY floor grid remains visible from both above and below. It uses a 100-unit extent with 2-unit spacing and half the previous line count to limit viewport work. The default studio lights are neutral white/gray, the renderer does not apply an ACES tone curve, and material Base Color is explicitly read and written in sRGB. Object Mode selection is drawn with separate orange/cyan bounding outlines instead of changing the material's emissive color; this prevents selection itself from shifting red, blue or green Base Colors. Surface orientation, shadows, Roughness and Metalness still affect shaded brightness, so the lit surface is not guaranteed to be pixel-identical to the picker swatch.
 
