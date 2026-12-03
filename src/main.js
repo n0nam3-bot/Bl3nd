@@ -2715,7 +2715,7 @@ const radialPieMenu = new RadialPieMenu($('#pie-menu'));
 const PIE_MENU_DEFINITIONS = {
   add: { title: 'ADD', entries: [
     ['Cube','add_cube',0], ['UV Sphere','add_sphere',1], ['Cylinder','add_cylinder',2],
-    ['Plane','add_plane',4], ['Edit Mode','toggle_mode',5], ['3D Cursor','cursor_center',6]
+    ['Camera','add_camera',3], ['Plane','add_plane',4], ['Edit Mode','toggle_mode',5], ['3D Cursor','cursor_center',6]
   ] },
   shading: { title: 'SHADING', entries: [
     ['Solid','shade_solid',0], ['Wireframe','shade_wire',2], ['Material','shade_material',4], ['Rendered','shade_render',6]
