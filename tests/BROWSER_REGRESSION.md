@@ -13,12 +13,22 @@ This is a manual acceptance run for the deployed Bl3nd app. It checks the real b
 
 ## Build under test
 
-Current deployed baseline is v0.1.136. The owner confirmed v0.1.134 Worker-backed History restore on both PC and mobile, and reports v0.1.135 probably worked but was unsure which focused checks to run. v0.1.136 adds object-level PBR material controls with snapshot/Undo/Redo persistence. The current browser acceptance steps are listed at the top of this file. Earlier operator, renderer, modifier and input checks below are historical acceptance records; unresolved items are called out in the matching release sections and in the root HANDOFF.md. This document also retains historical v0.1.78 update-delivery and Mirror regression instructions.
+Current deployed baseline is v0.1.137. v0.1.136 adds object-level PBR material controls with snapshot/Undo/Redo persistence. v0.1.137 hides the floor grid from underside views and switches the viewport to neutral studio lighting, sRGB material color handling and no tone mapping. The owner reports v0.1.135 probably worked but was unsure which focused checks to run. The current browser acceptance steps are listed at the top of this file. Earlier operator, renderer, modifier and input checks below are historical acceptance records; unresolved items are called out in the matching release sections and in the root HANDOFF.md. This document also retains historical v0.1.78 update-delivery and Mirror regression instructions.
 
 Open the deployed app only after the latest Pages workflow succeeds:
 
 `https://n0nam3-bot.github.io/Bl3nd/`
 
+
+### v0.1.137 — underside grid performance and Base Color fidelity
+
+1. On desktop Chrome/Edge, start at the default view and slowly orbit below the XY floor grid. Confirm the grid disappears when the camera reaches/below its plane, the scene remains visible, and the orbit no longer experiences the reported grid-related slowdown. Orbit back above the plane; confirm the grid returns automatically.
+2. Repeat the same above/below/above orbit sequence on Android Chrome. Confirm the grid transition does not interrupt touch navigation, selection or camera controls.
+3. Select a cube and apply a saturated color such as `#ff2020`, `#20e040` or `#2050ff`. Compare the front-facing lit face with the picker swatch. Confirm warm/blue color casts and the old ACES tone-curve shift are reduced. Some shading differences remain from face orientation, shadows, Roughness and Metalness.
+4. Undo and Redo the color edit, then refresh. Confirm the same six-digit sRGB Base Color value returns exactly and the rest of the material properties remain intact.
+5. Adjust Roughness and Metalness. Confirm they still alter the material's highlight/reflectance response without changing the stored Base Color value.
+6. Confirm grid visibility is based on camera height relative to the grid plane; zooming, panning and switching Perspective/Orthographic should not permanently hide or permanently show the grid.
+7. Record PC and Android acceptance separately. The Node tests exercise the visibility policy and color-space contract but cannot measure real GPU frame rate or display calibration.
 
 ## v0.1.132 — Cooperative scene and Undo snapshot creation
 

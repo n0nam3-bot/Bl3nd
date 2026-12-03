@@ -5,6 +5,7 @@ export const DEFAULT_MATERIAL_SETTINGS = Object.freeze({
 });
 
 const clamp01 = value => Math.min(1, Math.max(0, value));
+const MATERIAL_COLOR_SPACE = 'srgb';
 
 function parseColor(value) {
   if (typeof value === 'string') {
@@ -51,7 +52,7 @@ export function inspectMaterialCapabilities(material) {
 export function readMaterialSettings(material, fallback = DEFAULT_MATERIAL_SETTINGS) {
   const first = materialTargets(material)[0];
   return normalizeMaterialSettings({
-    color: first?.color?.getHex?.(),
+    color: first?.color?.getHex?.(MATERIAL_COLOR_SPACE),
     roughness: first?.roughness,
     metalness: first?.metalness
   }, fallback);
@@ -64,7 +65,7 @@ export function applyMaterialSettings(material, value, fallback = DEFAULT_MATERI
   let updated = 0;
   for (const item of targets) {
     if (typeof item.color?.setHex !== 'function') continue;
-    item.color.setHex(settings.color);
+    item.color.setHex(settings.color, MATERIAL_COLOR_SPACE);
     if (typeof item.roughness === 'number') item.roughness = settings.roughness;
     if (typeof item.metalness === 'number') item.metalness = settings.metalness;
     item.needsUpdate = true;

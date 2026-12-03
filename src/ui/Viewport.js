@@ -8,12 +8,13 @@ import { canStartModalTransformPointer, isTransformGizmoDrag, isTransformPointer
 import { orbitOffsetBySteps, rotateViewUpByHorizontalSteps } from '../core/ViewportNavigation.js';
 import { orthographicFrustum, orthographicViewHeight, perspectiveDistanceForViewHeight, perspectiveViewHeight } from '../core/CameraProjection.js';
 import { createRendererWithFallback } from '../core/RendererSelection.js';
+import { shouldShowGroundGrid, VIEWPORT_STUDIO_LIGHTING } from '../core/ViewportVisualPolicy.js';
 
 function configureRenderer(renderer, pixelRatio, { webgpu = false } = {}) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatio));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.15;
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.toneMappingExposure = 1;
   if (renderer.shadowMap) {
     renderer.shadowMap.enabled = true;
     // PCFSoftShadowMap is the existing WebGL2 choice; WebGPU supplies its own
@@ -175,11 +176,20 @@ export class Viewport {
   }
 
   setupStage() {
-    const hemi = new THREE.HemisphereLight(0xd9e6ff, 0x4b4139, 2.1); hemi.position.set(0,0,1); this.scene.add(hemi);
-    const key = new THREE.DirectionalLight(0xffe1c0, 3.2); key.position.set(6,-5,9); key.castShadow = true; key.shadow.mapSize.set(1024,1024); this.scene.add(key);
-    const fill = new THREE.DirectionalLight(0x8caeff, 0.7); fill.position.set(-7,4,5); this.scene.add(fill);
+    const lighting = VIEWPORT_STUDIO_LIGHTING;
+    const hemi = new THREE.HemisphereLight(lighting.hemisphere.skyColor, lighting.hemisphere.groundColor, lighting.hemisphere.intensity); hemi.position.set(0,0,1); this.scene.add(hemi);
+    const key = new THREE.DirectionalLight(lighting.key.color, lighting.key.intensity); key.position.set(6,-5,9); key.castShadow = true; key.shadow.mapSize.set(1024,1024); this.scene.add(key);
+    const fill = new THREE.DirectionalLight(lighting.fill.color, lighting.fill.intensity); fill.position.set(-7,4,5); this.scene.add(fill);
     this.grid = new THREE.GridHelper(200, 100, 0x6d7785, 0x424a56); this.grid.rotation.x = Math.PI/2; this.grid.position.z = -0.002; this.scene.add(this.grid);
+    this.updateGroundGridVisibility();
     this.axes = new THREE.AxesHelper(2.5); this.scene.add(this.axes);
+  }
+
+  updateGroundGridVisibility() {
+    if (!this.grid || !this.camera) return false;
+    const visible = shouldShowGroundGrid(this.camera.position.z, this.grid.position.z);
+    if (this.grid.visible !== visible) this.grid.visible = visible;
+    return visible;
   }
 
   resize() {
@@ -768,7 +778,7 @@ export class Viewport {
 
   animate = () => {
     if (!this.running) return;
-    requestAnimationFrame(this.animate); this.controls.update(); this.renderer.render(this.scene,this.camera);
+    requestAnimationFrame(this.animate); this.controls.update(); this.updateGroundGridVisibility(); this.renderer.render(this.scene,this.camera);
   };
 
   dispose() { this.running=false; this.clearEditOverlay(); this.transformGuideSvg?.remove(); window.removeEventListener('pointermove', this.trackPointer); window.removeEventListener('pointermove', this.transformGuidePointerMove); window.removeEventListener('pointermove', this.modalTransformPointerMove, true); window.removeEventListener('pointerup', this.transformGuidePointerUp); window.removeEventListener('pointerup', this.modalTransformPointerEnd, true); window.removeEventListener('pointercancel', this.transformGuidePointerCancel); window.removeEventListener('pointercancel', this.modalTransformPointerEnd, true); window.removeEventListener('pointermove', this.sculptPointerMove, true); window.removeEventListener('pointerup', this.sculptPointerEnd, true); window.removeEventListener('pointercancel', this.sculptPointerCancel, true); this.resizeObserver?.disconnect(); this.controls.dispose(); this.renderer.dispose(); this.renderer.domElement.remove(); }

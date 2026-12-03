@@ -13,8 +13,10 @@ function makeMaterial({ color = 0xc8cbd0, roughness = 0.64, metalness = 0.08 } =
   return {
     color: {
       value: color,
-      getHex() { return this.value; },
-      setHex(value) { this.value = value; }
+      lastReadColorSpace: null,
+      lastWriteColorSpace: null,
+      getHex(colorSpace) { this.lastReadColorSpace = colorSpace; return this.value; },
+      setHex(value, colorSpace) { this.value = value; this.lastWriteColorSpace = colorSpace; }
     },
     roughness,
     metalness,
@@ -43,6 +45,7 @@ test('material reads use the first slot and normalize its values', () => {
   assert.deepEqual(readMaterialSettings([first, second]), {
     color: 0xabcdef, roughness: 0.31, metalness: 0.72
   });
+  assert.equal(first.color.lastReadColorSpace, 'srgb');
   assert.deepEqual(inspectMaterialCapabilities([first, second]), { slots: 2, color: true, pbr: true });
 });
 
@@ -51,7 +54,8 @@ test('material updates apply one shared setting to all material slots', () => {
   const result = applyMaterialSettings(materials, { color: '#345678', roughness: 0.15, metalness: 0.95 });
   assert.equal(result.updated, 2);
   for (const material of materials) {
-    assert.equal(material.color.getHex(), 0x345678);
+    assert.equal(material.color.getHex('srgb'), 0x345678);
+    assert.equal(material.color.lastWriteColorSpace, 'srgb');
     assert.equal(material.roughness, 0.15);
     assert.equal(material.metalness, 0.95);
     assert.equal(material.needsUpdate, true);
