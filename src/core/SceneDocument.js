@@ -143,7 +143,6 @@ export class SceneDocument {
     camera.rotation.order = 'XYZ';
     camera.rotation.set(...settings.rotation);
     camera.userData.bl3ndCameraId = settings.id;
-    camera.userData.selectionLocked = settings.selectionLocked === true;
     camera.userData.bl3ndCameraGuideVisible = settings.guideVisible !== false;
     camera.updateProjectionMatrix();
     const helper = new THREE.CameraHelper(camera);

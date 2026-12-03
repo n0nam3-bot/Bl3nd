@@ -24,7 +24,6 @@ const LABELS = {
   'scene.camera.set': 'Adjust Camera',
   'scene.camera.set_guide_visibility': 'Change Camera Guide Visibility',
   'scene.camera.rename': 'Rename Camera',
-  'scene.camera.set_selection_lock': 'Change Camera Lock',
   'scene.camera.remove': 'Delete Camera',
   'object.set_selection_lock': 'Change Object Lock',
   'object.lock_active': 'Lock Object',

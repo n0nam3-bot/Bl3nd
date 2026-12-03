@@ -134,12 +134,16 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .scene-explorer-object.is-active{background:#3b3027;border-color:#88603d;color:#ffd0a7}
 .scene-explorer-object.is-hidden{opacity:.48}
 .scene-explorer-object:disabled{cursor:not-allowed}
-.scene-explorer-rename,.scene-explorer-visibility,.scene-explorer-lock{width:32px;min-width:32px;height:32px;padding:0;border:1px solid transparent;border-radius:6px;background:transparent;touch-action:manipulation;margin-left:-1px;margin-right:-1px}
+.scene-explorer-rename,.scene-explorer-visibility,.scene-explorer-lock,.scene-explorer-camera-view{width:32px;min-width:32px;height:32px;padding:0;border:1px solid transparent;border-radius:6px;background:transparent;touch-action:manipulation;margin-left:-1px;margin-right:-1px}
 .scene-explorer-rename{color:#b7c7da;font-size:17px}
-.scene-explorer-rename:hover,.scene-explorer-visibility:hover,.scene-explorer-lock:hover{background:#303945;border-color:#424d5b;color:#fff}
+.scene-explorer-rename:hover,.scene-explorer-visibility:hover,.scene-explorer-lock:hover,.scene-explorer-camera-view:hover{background:#303945;border-color:#424d5b;color:#fff}
 .scene-explorer-lock{display:inline-flex;align-items:center;justify-content:center;color:#91b8e8;font-size:0}
 .scene-explorer-lock-icon{display:block;width:18px;height:18px;overflow:visible}
 .scene-explorer-lock.is-locked{color:#f0bd8f}
+.scene-explorer-camera-view{display:inline-flex;align-items:center;justify-content:center;color:#91a8c1;font-size:0}
+.scene-explorer-camera-view-icon{display:block;width:18px;height:18px;overflow:visible}
+.scene-explorer-camera-view.is-viewing{color:#ffd0a7;background:#3b3027;border-color:#88603d}
+.scene-explorer-camera-row.is-viewing .scene-explorer-camera-view{color:#ffd0a7}
 .scene-explorer-object.is-locked .scene-explorer-icon{color:#a4adba}
 .scene-explorer-visibility{color:#d6b58f;font-size:15px}
 .scene-explorer-object-row.is-hidden .scene-explorer-visibility{color:#f0bd8f}
@@ -177,6 +181,7 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
   .scene-explorer-camera-row .scene-explorer-select{min-height:44px}
   .scene-explorer-expand{height:34px;width:29px;min-width:29px;font-size:19px}
   .scene-explorer-rename,.scene-explorer-visibility{width:38px;min-width:38px;height:36px;font-size:17px}
+  .scene-explorer-camera-view{width:38px;min-width:38px;height:36px}
   .scene-explorer-lock{width:32px;min-width:32px;height:36px}
   .scene-explorer-reveal{min-height:30px;font-size:9px}
   .scene-explorer-object-actions button{min-height:36px;font-size:10px}

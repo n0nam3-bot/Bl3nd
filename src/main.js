@@ -1009,6 +1009,7 @@ window.addEventListener('keydown', cancelSculptOnEscape, true);
 
 sceneExplorer = new SceneExplorer($('#panel-explorer'), {
   getDocument: () => sceneDocument,
+  getViewingCamera: () => viewport.cameraView,
   dispatch: (name, payload) => run(name, payload),
   isAdditive: kind => kind === 'object'
     ? Boolean(touchController?.objectSelectionAddMode?.enabled)
@@ -1273,7 +1274,6 @@ function registerCommands() {
     return camera;
   });
   commandBus.register('scene.camera.select', ({ camera } = {}) => {
-    if (camera?.userData?.selectionLocked === true) return false;
     const selected = sceneDocument.setActiveCamera(camera);
     if (!selected) return false;
     refresh();
@@ -1282,11 +1282,6 @@ function registerCommands() {
   commandBus.register('scene.camera.set', ({ settings = {}, camera = sceneDocument.activeCamera } = {}) => {
     if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish the active operation before changing camera settings.', 'error');
-      return false;
-    }
-    if (camera?.userData?.selectionLocked === true && Object.keys(settings).some(key => key !== 'name')) {
-      notify('Unlock this camera before changing its transform or lens settings.', 'error');
-      refresh();
       return false;
     }
     const updated = sceneDocument.setCameraSettings(settings, camera);
@@ -1326,18 +1321,6 @@ function registerCommands() {
     refresh();
     notify(`Renamed ${previousName} to ${updated.name}.`, 'success');
     return updated;
-  });
-  commandBus.register('scene.camera.set_selection_lock', ({ camera = sceneDocument.activeCamera, locked } = {}) => {
-    if (!sceneDocument.cameras.includes(camera) || typeof locked !== 'boolean') return false;
-    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
-      notify('Finish or cancel the active operation before changing camera locks.', 'error');
-      return false;
-    }
-    if (camera.userData?.selectionLocked === locked) return false;
-    camera.userData.selectionLocked = locked;
-    refresh();
-    notify(locked ? `Locked ${camera.name}.` : `Unlocked ${camera.name}.`, 'success');
-    return true;
   });
   commandBus.register('scene.camera.remove', ({ camera = sceneDocument.activeCamera } = {}) => {
     if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
@@ -2569,7 +2552,6 @@ function refresh() {
   if (viewport.cameraView && !sceneDocument.cameras.includes(viewport.cameraView)) viewport.exitCameraView();
   const activeCamera = sceneDocument.activeCamera;
   const cameraSettings = sceneDocument.getCameraSettings(activeCamera);
-  const cameraLocked = activeCamera?.userData?.selectionLocked === true;
   const cameraName = $('#camera-name');
   if (cameraName) {
     if (document.activeElement !== cameraName) cameraName.value = cameraSettings?.name || '';
@@ -2583,12 +2565,12 @@ function refresh() {
       const raw = source[['x', 'y', 'z'].indexOf(axis)];
       input.value = (kind === 'rotation' ? THREE.MathUtils.radToDeg(raw) : raw).toFixed(2);
     }
-    input.disabled = !cameraSettings || cameraLocked;
+    input.disabled = !cameraSettings;
   }
   const cameraFov = $('#camera-fov');
   if (cameraFov) {
     if (document.activeElement !== cameraFov && cameraSettings) cameraFov.value = String(cameraSettings.fov);
-    cameraFov.disabled = !cameraSettings || cameraLocked;
+    cameraFov.disabled = !cameraSettings;
   }
   const cameraFovValue = $('#camera-fov-value');
   if (cameraFovValue) cameraFovValue.textContent = cameraSettings ? `${cameraSettings.fov.toFixed(0)}°` : '—';

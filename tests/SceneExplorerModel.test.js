@@ -214,13 +214,14 @@ test('scene explorer camera search matches camera names without changing mesh se
 });
 
 
-test('Scene Explorer camera rows expose the persistent selection-lock state', () => {
+test('Scene Explorer camera rows distinguish selected, viewed and guide visibility states', () => {
   const camera = { name: 'Render Camera', fov: 55, userData: { selectionLocked: true, bl3ndCameraGuideVisible: false } };
-  const rows = buildSceneExplorerRows({ cameras: [camera], activeCamera: camera });
+  const rows = buildSceneExplorerRows({ cameras: [camera], activeCamera: camera, viewingCamera: camera });
   assert.equal(rows.length, 1);
   assert.equal(rows[0].kind, 'camera');
   assert.equal(rows[0].name, 'Render Camera');
-  assert.equal(rows[0].locked, true);
-  assert.equal(rows[0].active, true);
-  assert.equal(rows[0].visible, false, 'the row exposes persisted frustum-guide visibility');
+  assert.equal(rows[0].active, true, 'selection remains a separate state');
+  assert.equal(rows[0].viewing, true, 'the row identifies the camera currently driving the viewport');
+  assert.equal(rows[0].visible, false, 'the row exposes persisted frustum-guide visibility independently');
+  assert.equal(Object.hasOwn(rows[0], 'locked'), false, 'cameras no longer have a selection lock');
 });

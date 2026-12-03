@@ -23,12 +23,14 @@ function makeExplorer({ isAdditive = () => false } = {}) {
     selector === '#scene-explorer-object-actions' ? selectionActions : selectionButtons[selector] || null };
   const scene = { mode: 'object', objects: [{ name: 'Cube', visible: true }], cameras: [{ name: 'Camera', fov: 48, userData: {} }], activeCamera: null };
   const calls = [];
+  let viewingCamera = null;
   const explorer = new SceneExplorer(root, {
     getDocument: () => scene,
+    getViewingCamera: () => viewingCamera,
     dispatch: (name, payload) => calls.push({ name, payload }),
     isAdditive
   });
-  return { explorer, scene, calls, tree, revealButton };
+  return { explorer, scene, calls, tree, revealButton, setViewingCamera: camera => { viewingCamera = camera; } };
 }
 
 function clickAction(explorer, action, data = {}, shiftKey = false) {
@@ -232,76 +234,80 @@ test('Scene Explorer hides the row rename action while in Edit Mode', () => {
 });
 
 
-test('Scene Explorer camera selection stays separate from mesh selection and guide visibility toggles independently', () => {
+test('Scene Explorer camera selection, Camera View and guide visibility are independent actions', () => {
   const { explorer, scene, calls } = makeExplorer();
   const camera = scene.cameras[0];
   camera.userData.bl3ndCameraGuideVisible = true;
   clickAction(explorer, 'select-camera', { cameraIndex: '0' });
+  clickAction(explorer, 'toggle-camera-view', { cameraIndex: '0' });
   clickAction(explorer, 'toggle-camera-visibility', { cameraIndex: '0' });
-  assert.deepEqual(calls.map(call => call.name), ['scene.camera.select', 'scene.camera.set_guide_visibility']);
+  assert.deepEqual(calls.map(call => call.name), [
+    'scene.camera.select', 'view.camera', 'scene.camera.set_guide_visibility'
+  ]);
   assert.equal(calls[0].payload.camera, camera);
   assert.equal(calls[1].payload.camera, camera);
-  assert.equal(calls[1].payload.visible, false);
+  assert.equal(calls[2].payload.camera, camera);
+  assert.equal(calls[2].payload.visible, false);
   assert.equal(scene.objects[0].name, 'Cube', 'camera actions do not replace mesh selection state');
 });
 
-test('Scene Explorer camera row exposes compact circle visibility beside Rename and Lock', () => {
+test('camera view eye sends the row camera to the shared view command', () => {
+  const { explorer, scene, calls } = makeExplorer();
+  clickAction(explorer, 'toggle-camera-view', { cameraIndex: '0' });
+  assert.deepEqual(calls, [{ name: 'view.camera', payload: { camera: scene.cameras[0] } }]);
+});
+
+test('Scene Explorer camera row replaces Lock with a closed-eye Camera View action', () => {
   const { explorer } = makeExplorer();
   const row = withFakeDocument(() => explorer.makeCameraRow({
-    kind: 'camera', cameraIndex: 0, name: 'Camera.001', fov: 52, active: true, locked: false, visible: true
+    kind: 'camera', cameraIndex: 0, name: 'Camera.001', fov: 52, active: true, viewing: false, visible: true
   }));
   const select = row.children.find(child => child.dataset.explorerAction === 'select-camera');
   const rename = row.children.find(child => child.dataset.explorerAction === 'rename-camera');
-  const lock = row.children.find(child => child.dataset.explorerAction === 'toggle-camera-lock');
+  const view = row.children.find(child => child.dataset.explorerAction === 'toggle-camera-view');
   const visibility = row.children.find(child => child.dataset.explorerAction === 'toggle-camera-visibility');
   assert.ok(select);
   assert.ok(rename);
-  assert.ok(lock);
+  assert.ok(view);
+  assert.equal(row.children.some(child => child.dataset.explorerAction === 'toggle-camera-lock'), false);
   assert.equal(rename.attributes['aria-label'], 'Rename Camera.001');
-  assert.equal(lock.attributes['aria-pressed'], 'false');
-  assert.match(lock.innerHTML, /fill="none"/);
+  assert.equal(select.disabled, undefined, 'camera selection is never lock-disabled');
   assert.equal(select.attributes['aria-selected'], 'true');
   assert.equal(select.attributes['aria-label'], 'Camera.001, camera object, active');
+  assert.equal(view.attributes['aria-label'], 'Enter Camera View · Camera.001');
+  assert.equal(view.attributes['aria-pressed'], 'false');
+  assert.match(view.innerHTML, /scene-explorer-camera-view-icon/);
+  assert.match(view.innerHTML, /M1\.8 10\.2/, 'the non-viewing state uses the closed-eye glyph');
   assert.equal(visibility.className, 'scene-explorer-visibility');
   assert.equal(visibility.textContent, '◉');
   assert.equal(visibility.attributes['aria-label'], 'Hide Camera.001 camera guide');
   assert.equal(visibility.attributes['aria-pressed'], 'false');
 });
 
-test('hidden camera guide uses the hollow circle but camera remains selectable', () => {
+test('active Camera View shows the open eye and exposes an Exit action', () => {
   const { explorer } = makeExplorer();
   const row = withFakeDocument(() => explorer.makeCameraRow({
-    kind: 'camera', cameraIndex: 0, name: 'Hidden Camera', fov: 48, active: false, locked: false, visible: false
+    kind: 'camera', cameraIndex: 0, name: 'Viewing Camera', fov: 48, active: false, viewing: true, visible: false
   }));
   const select = row.children.find(child => child.dataset.explorerAction === 'select-camera');
+  const view = row.children.find(child => child.dataset.explorerAction === 'toggle-camera-view');
   const visibility = row.children.find(child => child.dataset.explorerAction === 'toggle-camera-visibility');
-  assert.equal(select.disabled, false);
-  assert.match(select.className, /is-hidden/);
-  assert.match(select.attributes['aria-label'], /camera guide hidden/);
-  assert.equal(visibility.textContent, '○');
-  assert.equal(visibility.attributes['aria-label'], 'Show Hidden Camera camera guide');
-  assert.equal(visibility.attributes['aria-pressed'], 'true');
-  assert.match(row.className, /is-hidden/);
+  assert.equal(select.disabled, undefined, 'hidden guides do not prevent selection');
+  assert.equal(select.attributes['aria-label'], 'Viewing Camera, camera object, currently in Camera View, camera guide hidden');
+  assert.equal(view.attributes['aria-label'], 'Exit Camera View · Viewing Camera');
+  assert.equal(view.attributes['aria-pressed'], 'true');
+  assert.match(view.className, /is-viewing/);
+  assert.match(view.innerHTML, /<circle cx="9" cy="9" r="2\.15"/, 'the viewing state uses the open-eye pupil');
+  assert.equal(visibility.textContent, '○', 'the frustum visibility control remains independent');
 });
 
-test('Scene Explorer camera Rename and Lock actions use camera-specific commands', () => {
-  const { explorer, scene, calls } = makeExplorer();
-  const camera = scene.cameras[0];
-  clickAction(explorer, 'rename-camera', { cameraIndex: '0' });
-  clickAction(explorer, 'toggle-camera-lock', { cameraIndex: '0' });
-  assert.deepEqual(calls.map(call => call.name), ['scene.camera.rename', 'scene.camera.set_selection_lock']);
-  assert.equal(calls[0].payload.camera, camera);
-  assert.equal(calls[1].payload.camera, camera);
-  assert.equal(calls[1].payload.locked, true);
-});
-
-test('Scene Explorer camera row exposes direct Delete beside Select, Rename, Lock and visibility', () => {
+test('Scene Explorer camera row exposes direct Delete beside selection, rename and both eye controls', () => {
   const { explorer } = makeExplorer();
   const row = withFakeDocument(() => explorer.makeCameraRow({
-    kind: 'camera', cameraIndex: 0, name: 'Camera.001', fov: 48, active: false, locked: false
+    kind: 'camera', cameraIndex: 0, name: 'Camera.001', fov: 48, active: false, viewing: false, visible: true
   }));
   const actions = row.children.map(child => child.dataset.explorerAction);
-  assert.deepEqual(actions, ['select-camera', 'rename-camera', 'toggle-camera-lock', 'toggle-camera-visibility', 'delete-camera']);
+  assert.deepEqual(actions, ['select-camera', 'rename-camera', 'toggle-camera-view', 'toggle-camera-visibility', 'delete-camera']);
   const remove = row.children.find(child => child.dataset.explorerAction === 'delete-camera');
   assert.equal(remove.textContent, '×');
   assert.equal(remove.attributes['aria-label'], 'Delete Camera.001');
@@ -336,32 +342,27 @@ test('camera Delete cancellation does not dispatch removal', () => {
   assert.equal(calls.length, 0);
 });
 
-test('locked camera rows cannot be selected but can toggle guide visibility and unlock', () => {
+test('legacy camera lock data no longer blocks selecting or viewing a camera', () => {
   const { explorer, scene, calls } = makeExplorer();
   const camera = scene.cameras[0];
   camera.userData.selectionLocked = true;
   clickAction(explorer, 'select-camera', { cameraIndex: '0' });
-  clickAction(explorer, 'toggle-camera-visibility', { cameraIndex: '0' });
-  clickAction(explorer, 'toggle-camera-lock', { cameraIndex: '0' });
-  assert.deepEqual(calls.map(call => call.name), ['scene.camera.set_guide_visibility', 'scene.camera.set_selection_lock']);
+  clickAction(explorer, 'toggle-camera-view', { cameraIndex: '0' });
+  assert.deepEqual(calls.map(call => call.name), ['scene.camera.select', 'view.camera']);
   assert.equal(calls[0].payload.camera, camera);
-  assert.equal(calls[0].payload.visible, false);
-  assert.equal(calls[1].payload.locked, false);
+  assert.equal(calls[1].payload.camera, camera);
 });
 
-test('Scene Explorer locked camera row is disabled and uses the filled lock glyph', () => {
+test('camera row no longer renders a selection Lock control', () => {
   const { explorer } = makeExplorer();
   const row = withFakeDocument(() => explorer.makeCameraRow({
-    kind: 'camera', cameraIndex: 0, name: 'Locked Camera', fov: 48, active: false, locked: true
+    kind: 'camera', cameraIndex: 0, name: 'Previously Locked Camera', fov: 48, active: false, viewing: false, visible: true
   }));
+  assert.equal(row.children.some(child => child.dataset.explorerAction === 'toggle-camera-lock'), false);
   const select = row.children.find(child => child.dataset.explorerAction === 'select-camera');
-  const lock = row.children.find(child => child.dataset.explorerAction === 'toggle-camera-lock');
-  const visibility = row.children.find(child => child.dataset.explorerAction === 'toggle-camera-visibility');
+  const view = row.children.find(child => child.dataset.explorerAction === 'toggle-camera-view');
   const remove = row.children.find(child => child.dataset.explorerAction === 'delete-camera');
-  assert.equal(select.disabled, true);
-  assert.match(select.attributes['aria-label'], /selection locked/);
-  assert.equal(lock.attributes['aria-pressed'], 'true');
-  assert.match(lock.innerHTML, /<rect[^>]+fill="currentColor"/);
-  assert.equal(visibility.disabled, undefined);
-  assert.equal(remove.disabled, undefined, 'an explicit Delete action remains available on locked rows');
+  assert.equal(select.disabled, undefined);
+  assert.ok(view);
+  assert.equal(remove.disabled, undefined, 'Delete remains available from the camera row');
 });

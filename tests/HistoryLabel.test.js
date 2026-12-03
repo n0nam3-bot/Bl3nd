@@ -9,7 +9,6 @@ test('history labels turn command IDs into human-readable modeling actions', () 
   assert.equal(describeHistoryAction('object.set_material', { objectName: 'Cube' }), 'Adjust Material · Cube');
   assert.equal(describeHistoryAction('scene.set_lighting'), 'Adjust Scene Lighting');
   assert.equal(describeHistoryAction('scene.camera.rename', { name: 'Portrait' }), 'Rename Camera · Portrait');
-  assert.equal(describeHistoryAction('scene.camera.set_selection_lock'), 'Change Camera Lock');
   assert.equal(describeHistoryAction('scene.camera.set_guide_visibility', { camera: { name: 'Camera.001' }, visible: false }), 'Hide Camera Guide · Camera.001');
   assert.equal(describeHistoryAction('scene.camera.set_guide_visibility', { camera: { name: 'Camera.001' }, visible: true }), 'Show Camera Guide · Camera.001');
   assert.equal(describeHistoryAction('modifier.add', { type: 'mirror' }), 'Add Mirror Modifier');
