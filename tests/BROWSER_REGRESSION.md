@@ -13,12 +13,20 @@ This is a manual acceptance run for the deployed Bl3nd app. It checks the real b
 
 ## Build under test
 
-Current candidate baseline is v0.1.139. v0.1.139 recalculates selected-object bounding outlines only after scene transforms instead of on every rendered frame; v0.1.138 fixes selection-safe Base Color and keeps the grid visible from all camera angles. v0.1.136 adds object-level PBR material controls with snapshot/Undo/Redo persistence. v0.1.137 adds neutral studio lighting, sRGB material color handling and no tone mapping. v0.1.138 restores the grid from all camera angles and replaces selection-driven emissive tinting with separate object outlines. The owner reports v0.1.135 probably worked but was unsure which focused checks to run. The current browser acceptance steps are listed at the top of this file. Earlier operator, renderer, modifier and input checks below are historical acceptance records; unresolved items are called out in the matching release sections and in the root HANDOFF.md. This document also retains historical v0.1.78 update-delivery and Mirror regression instructions.
+Current candidate baseline is v0.1.140. v0.1.140 uses adaptive grid density: 2-unit spacing above the XY work plane and 10-unit spacing below it, retaining visibility and the same world extent. v0.1.139 recalculates selected-object bounding outlines only after scene transforms instead of on every rendered frame; v0.1.138 fixes selection-safe Base Color and keeps the grid visible from all camera angles. v0.1.136 adds object-level PBR material controls with snapshot/Undo/Redo persistence. v0.1.137 adds neutral studio lighting, sRGB material color handling and no tone mapping. v0.1.138 restores the grid from all camera angles and replaces selection-driven emissive tinting with separate object outlines. The owner reports v0.1.135 probably worked but was unsure which focused checks to run. The current browser acceptance steps are listed at the top of this file. Earlier operator, renderer, modifier and input checks below are historical acceptance records; unresolved items are called out in the matching release sections and in the root HANDOFF.md. This document also retains historical v0.1.78 update-delivery and Mirror regression instructions.
 
 Open the deployed app only after the latest Pages workflow succeeds:
 
 `https://n0nam3-bot.github.io/Bl3nd/`
 
+
+### v0.1.140 — adaptive underside grid density
+
+1. On PC, delete all scene objects and orbit until the camera is below the XY work plane looking upward. Confirm the grid remains visible but is visibly coarser (10-unit spacing) and camera orbit is smoother. This isolates grid cost from mesh rendering.
+2. Keep the camera below the plane and orbit through several angles, including nearly face-on and oblique views. Confirm the coarse grid remains stable and does not flicker or disappear.
+3. Orbit back above the XY plane. Confirm the detailed 2-unit grid returns after crossing the small hysteresis band. Orbit around the plane a few times and confirm the detail does not rapidly flicker.
+4. Repeat with one dense selected mesh and multiple objects. Confirm the same underside responsiveness, selection outline tracking, and grid visibility.
+5. Repeat the above/below transition on Android Chrome. Scene geometry, Base Color, Undo/Redo and refresh behavior must remain unchanged.
 
 ### v0.1.139 — event-driven selection outline updates
 

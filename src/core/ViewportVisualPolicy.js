@@ -5,3 +5,21 @@ export const VIEWPORT_STUDIO_LIGHTING = Object.freeze({
   fill: Object.freeze({ color: 0xffffff, intensity: 0.15 })
 });
 
+
+
+/**
+ * Use a much lighter grid while the camera is below the work plane. Looking
+ * upward makes the full floor grid dominate the viewport; switching to the
+ * coarser grid keeps the floor reference visible without drawing every cell.
+ * Hysteresis prevents detail from flickering when the camera crosses the plane.
+ */
+export function chooseGroundGridDetail(cameraZ, gridZ = 0, currentDetail = null, hysteresis = 0.15) {
+  if (!Number.isFinite(cameraZ) || !Number.isFinite(gridZ) || !Number.isFinite(hysteresis) || hysteresis < 0) {
+    return currentDetail === 'coarse' ? 'coarse' : 'fine';
+  }
+  if (currentDetail !== 'fine' && currentDetail !== 'coarse') {
+    return cameraZ < gridZ ? 'coarse' : 'fine';
+  }
+  if (currentDetail === 'coarse') return cameraZ > gridZ + hysteresis ? 'fine' : 'coarse';
+  return cameraZ < gridZ - hysteresis ? 'coarse' : 'fine';
+}

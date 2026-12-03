@@ -183,18 +183,42 @@ export class Viewport {
     const hemi = new THREE.HemisphereLight(lighting.hemisphere.skyColor, lighting.hemisphere.groundColor, lighting.hemisphere.intensity); hemi.position.set(0,0,1); this.scene.add(hemi);
     const key = new THREE.DirectionalLight(lighting.key.color, lighting.key.intensity); key.position.set(6,-5,9); key.castShadow = true; key.shadow.mapSize.set(1024,1024); this.scene.add(key);
     const fill = new THREE.DirectionalLight(lighting.fill.color, lighting.fill.intensity); fill.position.set(-7,4,5); this.scene.add(fill);
-    // Keep the floor reference visible from both sides. A smaller world extent
-    // retains the same 2-unit spacing with half the line count.
-    this.grid = new THREE.GridHelper(100, 50, 0x6d7785, 0x424a56);
-    this.grid.rotation.x = Math.PI / 2;
-    this.grid.position.z = -0.002;
-    this.grid.frustumCulled = false;
-    for (const material of Array.isArray(this.grid.material) ? this.grid.material : [this.grid.material]) {
-      material.depthWrite = false;
-      material.toneMapped = false;
-    }
-    this.scene.add(this.grid);
+    // Keep the work-plane reference visible from both sides, but use a coarse
+    // underside grid so the floor does not dominate the viewport when viewed
+    // from below. Both LODs cover the same world area; only line density changes.
+    const configureGrid = grid => {
+      grid.rotation.x = Math.PI / 2;
+      grid.position.z = -0.002;
+      grid.frustumCulled = true;
+      for (const material of Array.isArray(grid.material) ? grid.material : [grid.material]) {
+        material.depthWrite = false;
+        material.toneMapped = false;
+      }
+      return grid;
+    };
+    this.gridFine = configureGrid(new THREE.GridHelper(100, 50, 0x6d7785, 0x424a56));
+    this.gridCoarse = configureGrid(new THREE.GridHelper(100, 10, 0x7f8b9b, 0x515c6b));
+    this.gridFine.name = 'XY Work Grid · Fine';
+    this.gridCoarse.name = 'XY Work Grid · Coarse';
+    this.grid = this.gridFine;
+    this.gridDetail = null;
+    this.scene.add(this.gridFine, this.gridCoarse);
+    this.updateGroundGridDetail(true);
     this.axes = new THREE.AxesHelper(2.5); this.scene.add(this.axes);
+  }
+
+  updateGroundGridDetail(force = false) {
+    if (!this.camera || !this.gridFine || !this.gridCoarse) return false;
+    const next = chooseGroundGridDetail(
+      this.camera.position.z,
+      this.gridFine.position.z,
+      this.gridDetail
+    );
+    if (!force && next === this.gridDetail) return false;
+    this.gridDetail = next;
+    this.gridFine.visible = next === 'fine';
+    this.gridCoarse.visible = next === 'coarse';
+    return true;
   }
 
   invalidateSelectionOutlines() {
@@ -801,6 +825,7 @@ export class Viewport {
     if (!this.running) return;
     requestAnimationFrame(this.animate);
     this.controls.update();
+    this.updateGroundGridDetail();
     if (this.selectionOutlinesDirty) this.updateSelectionOutlines();
     this.renderer.render(this.scene,this.camera);
   };

@@ -257,3 +257,8 @@ The XY floor grid remains visible from both above and below. It uses a 100-unit 
 ## Viewport outline performance (v0.1.139)
 
 Selected-object bounding outlines are now recomputed only after a scene selection/transform change, not on every animation frame. Camera orbit does not alter their world-space bounds, so the viewport avoids repeatedly traversing selected object geometry while navigating. Modal G/R/S previews and numeric position/rotation/scale controls explicitly invalidate the outline bounds so feedback continues to track moving objects. The floor grid remains visible from both sides.
+
+
+## Adaptive underside grid (v0.1.140)
+
+The viewport keeps a grid visible from both sides of the XY work plane, but it no longer draws the full fine grid when the camera is underneath. Above the plane it uses 2-unit spacing; below it switches to 10-unit spacing across the same 100-unit extent. A small hysteresis band avoids rapid switching near the plane. This is intended to reduce line rendering and rasterization work in the underside view without hiding the grid.
