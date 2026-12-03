@@ -12,7 +12,7 @@ test('camera object settings have an independent perspective-camera default', ()
   const second = normalizeCameraObjectSettings();
   assert.deepEqual(first, {
     id: '', name: 'Camera', position: [7, -9, 7], rotation: [0, 0, 0],
-    fov: 48, near: 0.05, far: 2000
+    fov: 48, near: 0.05, far: 2000, selectionLocked: false
   });
   first.position[0] = 99;
   assert.deepEqual(second.position, [7, -9, 7]);
@@ -25,14 +25,14 @@ test('camera object settings normalize vectors and clamp perspective projection 
     fov: 200, near: -1, far: 0
   }), {
     id: '', name: 'Capture  Camera', position: [-1000000, 2.5, 7], rotation: [0, 1, -2],
-    fov: 120, near: 0.001, far: 2000
+    fov: 120, near: 0.001, far: 2000, selectionLocked: false
   });
 });
 
 test('camera object partial settings preserve all omitted values', () => {
   const prior = normalizeCameraObjectSettings({
     id: 'camera-2', name: 'Portrait', position: [1, 2, 3], rotation: [0.1, 0.2, 0.3],
-    fov: 35, near: 0.1, far: 800
+    fov: 35, near: 0.1, far: 800, selectionLocked: false
   });
   assert.deepEqual(normalizeCameraObjectSettings({ fov: 70 }, prior), {
     ...prior, fov: 70
@@ -60,9 +60,27 @@ test('live perspective cameras serialize to detached scene-camera settings', () 
   const saved = serializeCameraObject(camera);
   assert.deepEqual(saved, {
     id: 'camera-004', name: 'Render Camera', position: [2, -4, 8],
-    rotation: [0.1, 0.2, 0.3], fov: 62, near: 0.1, far: 900
+    rotation: [0.1, 0.2, 0.3], fov: 62, near: 0.1, far: 900, selectionLocked: false
   });
   saved.position[0] = 99;
   assert.deepEqual(camera.position.toArray(), [2, -4, 8]);
   assert.equal(serializeCameraObject({ isPerspectiveCamera: false }), null);
+});
+
+
+test('camera selection locks are normalized and included in persistent camera snapshots', () => {
+  const locked = normalizeCameraObjectSettings({ id: 'camera-008', selectionLocked: true });
+  const unlocked = normalizeCameraObjectSettings({ id: 'camera-008', selectionLocked: false });
+  assert.equal(locked.selectionLocked, true);
+  assert.equal(unlocked.selectionLocked, false);
+  assert.equal(sameCameraObjectSettings(locked, unlocked), false);
+  const camera = {
+    isPerspectiveCamera: true,
+    userData: { bl3ndCameraId: 'camera-008', selectionLocked: true },
+    name: 'Locked Camera',
+    position: { toArray: () => [1, 2, 3] },
+    rotation: { toArray: () => [0, 0, 0, 'XYZ'] },
+    fov: 48, near: 0.05, far: 2000
+  };
+  assert.equal(serializeCameraObject(camera).selectionLocked, true);
 });

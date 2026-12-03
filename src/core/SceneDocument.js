@@ -143,6 +143,7 @@ export class SceneDocument {
     camera.rotation.order = 'XYZ';
     camera.rotation.set(...settings.rotation);
     camera.userData.bl3ndCameraId = settings.id;
+    camera.userData.selectionLocked = settings.selectionLocked === true;
     camera.updateProjectionMatrix();
     const helper = new THREE.CameraHelper(camera);
     helper.name = `${camera.name} Frustum`;

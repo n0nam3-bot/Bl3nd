@@ -1273,6 +1273,7 @@ function registerCommands() {
     return camera;
   });
   commandBus.register('scene.camera.select', ({ camera } = {}) => {
+    if (camera?.userData?.selectionLocked === true) return false;
     const selected = sceneDocument.setActiveCamera(camera);
     if (!selected) return false;
     refresh();
@@ -1283,11 +1284,48 @@ function registerCommands() {
       notify('Finish the active operation before changing camera settings.', 'error');
       return false;
     }
+    if (camera?.userData?.selectionLocked === true && Object.keys(settings).some(key => key !== 'name')) {
+      notify('Unlock this camera before changing its transform or lens settings.', 'error');
+      refresh();
+      return false;
+    }
     const updated = sceneDocument.setCameraSettings(settings, camera);
     if (!updated) return false;
     camera.userData?.bl3ndCameraHelper?.update?.();
     refresh();
     return updated;
+  });
+  commandBus.register('scene.camera.rename', ({ camera = sceneDocument.activeCamera, name } = {}) => {
+    if (!sceneDocument.cameras.includes(camera)) return false;
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before renaming a camera.', 'error');
+      return false;
+    }
+    let requestedName = name;
+    if (requestedName === undefined) {
+      if (typeof globalThis.prompt !== 'function') return false;
+      try { requestedName = globalThis.prompt('Rename Camera', camera.name); }
+      catch { return false; }
+    }
+    if (requestedName === null || requestedName === undefined) return false;
+    const previousName = camera.name;
+    const updated = sceneDocument.setCameraSettings({ name: requestedName }, camera);
+    if (!updated) return false;
+    refresh();
+    notify(`Renamed ${previousName} to ${updated.name}.`, 'success');
+    return updated;
+  });
+  commandBus.register('scene.camera.set_selection_lock', ({ camera = sceneDocument.activeCamera, locked } = {}) => {
+    if (!sceneDocument.cameras.includes(camera) || typeof locked !== 'boolean') return false;
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before changing camera locks.', 'error');
+      return false;
+    }
+    if (camera.userData?.selectionLocked === locked) return false;
+    camera.userData.selectionLocked = locked;
+    refresh();
+    notify(locked ? `Locked ${camera.name}.` : `Unlocked ${camera.name}.`, 'success');
+    return true;
   });
   commandBus.register('scene.camera.remove', ({ camera = sceneDocument.activeCamera } = {}) => {
     if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
@@ -2519,6 +2557,7 @@ function refresh() {
   if (viewport.cameraView && !sceneDocument.cameras.includes(viewport.cameraView)) viewport.exitCameraView();
   const activeCamera = sceneDocument.activeCamera;
   const cameraSettings = sceneDocument.getCameraSettings(activeCamera);
+  const cameraLocked = activeCamera?.userData?.selectionLocked === true;
   const cameraName = $('#camera-name');
   if (cameraName) {
     if (document.activeElement !== cameraName) cameraName.value = cameraSettings?.name || '';
@@ -2532,12 +2571,12 @@ function refresh() {
       const raw = source[['x', 'y', 'z'].indexOf(axis)];
       input.value = (kind === 'rotation' ? THREE.MathUtils.radToDeg(raw) : raw).toFixed(2);
     }
-    input.disabled = !cameraSettings;
+    input.disabled = !cameraSettings || cameraLocked;
   }
   const cameraFov = $('#camera-fov');
   if (cameraFov) {
     if (document.activeElement !== cameraFov && cameraSettings) cameraFov.value = String(cameraSettings.fov);
-    cameraFov.disabled = !cameraSettings;
+    cameraFov.disabled = !cameraSettings || cameraLocked;
   }
   const cameraFovValue = $('#camera-fov-value');
   if (cameraFovValue) cameraFovValue.textContent = cameraSettings ? `${cameraSettings.fov.toFixed(0)}°` : '—';
@@ -3147,14 +3186,6 @@ $$('[data-proportional-falloff]').forEach(select=>select.addEventListener('chang
   run('transform.proportional_settings',{settings:{falloff:event.target.value}});
 }));
 $('#pivot-select').addEventListener('change',event=>run('pivot.set',{pivot:event.target.value}));
-$('#camera-add').addEventListener('click', () => {
-  const sourceView = viewport.camera;
-  run('scene.camera.add', { settings: {
-    position: sourceView.position.toArray(),
-    rotation: sourceView.rotation.toArray().slice(0, 3),
-    fov: sourceView.fov || viewport.perspectiveFov
-  } });
-});
 $('#camera-view').addEventListener('click', () => run('view.camera'));
 $('#camera-exit-view').addEventListener('click', () => run('view.camera.exit'));
 $('#camera-delete').addEventListener('click', async () => {

@@ -22,6 +22,8 @@ const LABELS = {
   'scene.set_lighting': 'Adjust Scene Lighting',
   'scene.camera.add': 'Add Camera',
   'scene.camera.set': 'Adjust Camera',
+  'scene.camera.rename': 'Rename Camera',
+  'scene.camera.set_selection_lock': 'Change Camera Lock',
   'scene.camera.remove': 'Delete Camera',
   'object.set_selection_lock': 'Change Object Lock',
   'object.lock_active': 'Lock Object',
@@ -65,6 +67,10 @@ export function describeHistoryAction(command, payload = {}) {
   if (key === 'object.rename') {
     const name = String(payload.name || '').trim();
     return name ? `Rename Object · ${name}` : withObjectContext('Rename Object', payload);
+  }
+  if (key === 'scene.camera.rename') {
+    const name = String(payload.name || payload.camera?.name || '').trim();
+    return name ? `Rename Camera · ${name}` : 'Rename Camera';
   }
   if (key === 'sculpt.stroke' || key === 'sculpt.voxel_remesh') {
     const objectName = String(payload.mesh?.name || payload.objectName || '').trim();

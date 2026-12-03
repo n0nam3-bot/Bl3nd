@@ -57,11 +57,15 @@ export class SceneExplorer {
     const cameraIndex = Number(button.dataset.cameraIndex);
     const scene = this.getDocument?.();
     if (!scene) return;
-    if (action === 'select-camera' || action === 'view-camera') {
+    if (['select-camera', 'view-camera', 'rename-camera', 'toggle-camera-lock'].includes(action)) {
       const camera = Number.isInteger(cameraIndex) ? scene.cameras?.[cameraIndex] : null;
       if (!camera) return;
-      if (action === 'select-camera') this.dispatch?.('scene.camera.select', { camera });
-      else this.dispatch?.('view.camera', { camera });
+      if (action === 'select-camera') {
+        if (camera.userData?.selectionLocked === true) return;
+        this.dispatch?.('scene.camera.select', { camera });
+      } else if (action === 'view-camera') this.dispatch?.('view.camera', { camera });
+      else if (action === 'rename-camera') this.dispatch?.('scene.camera.rename', { camera });
+      else this.dispatch?.('scene.camera.set_selection_lock', { camera, locked: camera.userData?.selectionLocked !== true });
       return;
     }
     const object = Number.isInteger(index) ? scene?.objects?.[index] : null;
@@ -285,21 +289,45 @@ export class SceneExplorer {
 
   makeCameraRow(row) {
     const wrap = document.createElement('div');
-    wrap.className = `scene-explorer-row scene-explorer-object-row scene-explorer-camera-row${row.active ? ' is-active' : ''}`;
+    wrap.className = `scene-explorer-row scene-explorer-object-row scene-explorer-camera-row${row.active ? ' is-active' : ''}${row.locked ? ' is-locked' : ''}`;
     const select = document.createElement('button');
     select.type = 'button';
-    select.className = `scene-explorer-select scene-explorer-object${row.active ? ' is-active is-selected' : ''}`;
+    select.className = `scene-explorer-select scene-explorer-object${row.active ? ' is-active is-selected' : ''}${row.locked ? ' is-locked' : ''}`;
     select.dataset.explorerAction = 'select-camera';
     select.dataset.cameraIndex = String(row.cameraIndex);
     select.setAttribute('role', 'treeitem');
     select.setAttribute('aria-selected', String(row.active));
-    select.setAttribute('aria-label', `${row.name}, camera object${row.active ? ', active' : ''}`);
+    select.disabled = row.locked === true;
+    select.setAttribute('aria-label', `${row.name}, camera object${row.active ? ', active' : ''}${row.locked ? ', selection locked; unlock it to select or edit' : ''}`);
     const icon = document.createElement('span'); icon.className = 'scene-explorer-icon'; icon.textContent = '◉';
     const details = document.createElement('span'); details.className = 'scene-explorer-object-details';
     const name = document.createElement('span'); name.className = 'scene-explorer-name'; name.textContent = row.name;
-    const meta = document.createElement('span'); meta.className = 'scene-explorer-meta'; meta.textContent = `CAMERA · ${row.fov.toFixed(0)}° FOV`;
+    const meta = document.createElement('span'); meta.className = 'scene-explorer-meta';
+    meta.textContent = `CAMERA · ${row.fov.toFixed(0)}° FOV${row.locked ? ' · LOCKED' : ''}`;
     details.append(name, meta);
     select.append(icon, details);
+
+    const rename = document.createElement('button');
+    rename.type = 'button';
+    rename.className = 'scene-explorer-rename';
+    rename.dataset.explorerAction = 'rename-camera';
+    rename.dataset.cameraIndex = String(row.cameraIndex);
+    rename.textContent = '✎';
+    rename.title = `Rename ${row.name}`;
+    rename.setAttribute('aria-label', `Rename ${row.name}`);
+
+    const lock = document.createElement('button');
+    lock.type = 'button';
+    lock.className = `scene-explorer-lock${row.locked ? ' is-locked' : ''}`;
+    lock.dataset.explorerAction = 'toggle-camera-lock';
+    lock.dataset.cameraIndex = String(row.cameraIndex);
+    lock.innerHTML = row.locked
+      ? '<svg class="scene-explorer-lock-icon" viewBox="0 0 18 18" aria-hidden="true" focusable="false"><path d="M5.25 7.7V5.45a3.75 3.75 0 0 1 7.5 0V7.7h-1.7V5.45a2.05 2.05 0 0 0-4.1 0V7.7Z" fill="currentColor"/><rect x="3.25" y="7.1" width="11.5" height="9.6" rx="1.9" fill="currentColor"/><circle cx="9" cy="11.25" r="1.05" fill="#1b2027"/><path d="M9 12.2v1.9" stroke="#1b2027" stroke-width="1.3" stroke-linecap="round"/></svg>'
+      : '<svg class="scene-explorer-lock-icon" viewBox="0 0 18 18" aria-hidden="true" focusable="false"><rect x="3.35" y="7.4" width="11.3" height="9" rx="1.9" fill="none" stroke="currentColor" stroke-width="1.55"/><path d="M5.4 7.6V5.35a3.2 3.2 0 0 1 6.4 0v.95" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/></svg>';
+    lock.title = `${row.locked ? 'Unlock selection' : 'Lock selection'} for ${row.name}`;
+    lock.setAttribute('aria-label', lock.title);
+    lock.setAttribute('aria-pressed', String(row.locked));
+
     const view = document.createElement('button');
     view.type = 'button';
     view.className = 'scene-explorer-camera-view';
@@ -308,7 +336,7 @@ export class SceneExplorer {
     view.textContent = 'View';
     view.title = `Look through ${row.name}`;
     view.setAttribute('aria-label', `View through ${row.name}`);
-    wrap.append(select, view);
+    wrap.append(select, rename, lock, view);
     return wrap;
   }
 

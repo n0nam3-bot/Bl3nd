@@ -8,6 +8,8 @@ test('history labels turn command IDs into human-readable modeling actions', () 
   assert.equal(describeHistoryAction('object.set_transform', { kind: 'position', axis: 'y' }), 'Set Position · Y');
   assert.equal(describeHistoryAction('object.set_material', { objectName: 'Cube' }), 'Adjust Material · Cube');
   assert.equal(describeHistoryAction('scene.set_lighting'), 'Adjust Scene Lighting');
+  assert.equal(describeHistoryAction('scene.camera.rename', { name: 'Portrait' }), 'Rename Camera · Portrait');
+  assert.equal(describeHistoryAction('scene.camera.set_selection_lock'), 'Change Camera Lock');
   assert.equal(describeHistoryAction('modifier.add', { type: 'mirror' }), 'Add Mirror Modifier');
   assert.equal(describeHistoryAction('sculpt.stroke'), 'Sculpt Stroke');
   assert.equal(describeHistoryAction('sculpt.stroke', { mesh: { name: 'Head' } }), 'Sculpt Stroke · Head');
