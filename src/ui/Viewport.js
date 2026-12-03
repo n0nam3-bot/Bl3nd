@@ -8,7 +8,7 @@ import { canStartModalTransformPointer, isTransformGizmoDrag, isTransformPointer
 import { orbitOffsetBySteps, rotateViewUpByHorizontalSteps } from '../core/ViewportNavigation.js';
 import { orthographicFrustum, orthographicViewHeight, perspectiveDistanceForViewHeight, perspectiveViewHeight } from '../core/CameraProjection.js';
 import { createRendererWithFallback } from '../core/RendererSelection.js';
-import { VIEWPORT_STUDIO_LIGHTING } from '../core/ViewportVisualPolicy.js';
+import { chooseGroundGridDetail, VIEWPORT_STUDIO_LIGHTING } from '../core/ViewportVisualPolicy.js';
 
 function configureRenderer(renderer, pixelRatio, { webgpu = false } = {}) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatio));

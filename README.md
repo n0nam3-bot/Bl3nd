@@ -262,3 +262,8 @@ Selected-object bounding outlines are now recomputed only after a scene selectio
 ## Adaptive underside grid (v0.1.140)
 
 The viewport keeps a grid visible from both sides of the XY work plane, but it no longer draws the full fine grid when the camera is underneath. Above the plane it uses 2-unit spacing; below it switches to 10-unit spacing across the same 100-unit extent. A small hysteresis band avoids rapid switching near the plane. This is intended to reduce line rendering and rasterization work in the underside view without hiding the grid.
+
+
+## Adaptive grid startup hotfix (v0.1.141)
+
+The adaptive underside grid calls `chooseGroundGridDetail` during viewport setup. This release adds the missing named import to `Viewport.js`, preventing the startup `ReferenceError` while preserving the v0.1.140 fine/coarse grid behavior. A source-integration regression now verifies that the function is both exported and imported by the viewport.
