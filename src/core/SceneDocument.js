@@ -6,6 +6,7 @@ import { separateSelectedFaces as buildSeparatedMeshes } from './MeshSeparation.
 import { makeUniqueObjectName } from './ObjectRename.js';
 import { yieldToMainThread } from './SnapshotStream.js';
 import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperatively } from './CooperativeRestore.js';
+import { applyMaterialSettings, inspectMaterialCapabilities, normalizeMaterialSettings, readMaterialSettings } from './MaterialSettings.js';
 
 const DEFAULT_MATERIAL = () => new THREE.MeshStandardMaterial({ color: 0xc8cbd0, roughness: 0.64, metalness: 0.08, flatShading: true, side: THREE.DoubleSide });
 
@@ -100,6 +101,27 @@ export class SceneDocument {
 
   getSelectedObjects() {
     return this.objects.filter(item => this.selectedObjects.has(item));
+  }
+
+  getMaterialSettings(mesh = this.activeObject) {
+    if (!mesh || !this.objects.includes(mesh)) return null;
+    return readMaterialSettings(mesh.material);
+  }
+
+  getMaterialCapabilities(mesh = this.activeObject) {
+    if (!mesh || !this.objects.includes(mesh)) return { slots: 0, color: false, pbr: false };
+    return inspectMaterialCapabilities(mesh.material);
+  }
+
+  setMaterialSettings(settings, mesh = this.activeObject) {
+    if (!mesh || !this.objects.includes(mesh)) return false;
+    const current = this.getMaterialSettings(mesh);
+    const next = normalizeMaterialSettings(settings, current);
+    if (next.color === current.color && next.roughness === current.roughness && next.metalness === current.metalness) return false;
+    const result = applyMaterialSettings(mesh.material, next, current);
+    if (!result.updated) return false;
+    mesh.userData.baseMaterialColor = result.settings.color;
+    return result.settings;
   }
 
   duplicateSelectedObjects() {
@@ -282,12 +304,14 @@ export class SceneDocument {
         copyRows(hem.positions), copyRows(hem.faces), copySet(hem.vertexSelection),
         copySet(hem.edgeSelection), copySet(hem.faceSelection)
       ]);
+      const materialSettings = this.getMaterialSettings(mesh);
       objects[index] = {
         name: mesh.name,
         positions,
         faces,
         position: mesh.position.toArray(), rotation: mesh.rotation.toArray(), scale: mesh.scale.toArray(),
-        color: mesh.material?.color?.getHex?.() ?? 0xc8cbd0,
+        color: materialSettings?.color ?? 0xc8cbd0,
+        materialSettings,
         modifiers: JSON.parse(JSON.stringify(mesh.userData.modifiers || [])),
         selection: { vertices, edges, faces: faceSelection },
         visible: mesh.visible,
@@ -355,10 +379,11 @@ export class SceneDocument {
           new THREE.Vector3(...buffers.boundingSphereCenter),
           buffers.boundingSphereRadius
         );
+        const materialSettings = normalizeMaterialSettings(item.materialSettings || { color: item.color });
         const material = new THREE.MeshStandardMaterial({
-          color: item.color ?? 0xc8cbd0,
-          roughness: 0.64,
-          metalness: 0.08,
+          color: materialSettings.color,
+          roughness: materialSettings.roughness,
+          metalness: materialSettings.metalness,
           flatShading: true,
           side: THREE.DoubleSide
         });
@@ -372,7 +397,7 @@ export class SceneDocument {
         mesh.receiveShadow = true;
         mesh.userData.hem = hem;
         mesh.userData.modifiers = item.modifiers || [];
-        mesh.userData.baseMaterialColor = item.color ?? 0xc8cbd0;
+        mesh.userData.baseMaterialColor = materialSettings.color;
         mesh.userData.selectionLocked = item.selectionLocked === true;
         stagedObjects.push(mesh);
         await yieldControl();

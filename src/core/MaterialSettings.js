@@ -1,0 +1,78 @@
+export const DEFAULT_MATERIAL_SETTINGS = Object.freeze({
+  color: 0xc8cbd0,
+  roughness: 0.64,
+  metalness: 0.08
+});
+
+const clamp01 = value => Math.min(1, Math.max(0, value));
+
+function parseColor(value) {
+  if (typeof value === 'string') {
+    const text = value.trim();
+    const match = text.match(/^#?([\da-f]{6})$/i) || text.match(/^0x([\da-f]{6})$/i);
+    if (!match) return null;
+    return Number.parseInt(match[1], 16);
+  }
+  if (!Number.isSafeInteger(value) || value < 0 || value > 0xffffff) return null;
+  return value;
+}
+
+function finiteOr(value, fallback) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
+}
+
+export function normalizeMaterialSettings(value = {}, fallback = DEFAULT_MATERIAL_SETTINGS) {
+  const source = value && typeof value === 'object' ? value : {};
+  const base = fallback && typeof fallback === 'object' ? fallback : DEFAULT_MATERIAL_SETTINGS;
+  return {
+    color: parseColor(source.color) ?? parseColor(base.color) ?? DEFAULT_MATERIAL_SETTINGS.color,
+    roughness: clamp01(finiteOr(source.roughness, finiteOr(base.roughness, DEFAULT_MATERIAL_SETTINGS.roughness))),
+    metalness: clamp01(finiteOr(source.metalness, finiteOr(base.metalness, DEFAULT_MATERIAL_SETTINGS.metalness)))
+  };
+}
+
+export function materialTargets(material) {
+  return (Array.isArray(material) ? material : [material]).filter(item => item && typeof item === 'object');
+}
+
+export function inspectMaterialCapabilities(material) {
+  const targets = materialTargets(material);
+  return {
+    slots: targets.length,
+    color: targets.length > 0 && targets.every(item => typeof item.color?.setHex === 'function'),
+    pbr: targets.length > 0 && targets.every(item =>
+      typeof item.color?.setHex === 'function' &&
+      typeof item.roughness === 'number' && typeof item.metalness === 'number'
+    )
+  };
+}
+
+export function readMaterialSettings(material, fallback = DEFAULT_MATERIAL_SETTINGS) {
+  const first = materialTargets(material)[0];
+  return normalizeMaterialSettings({
+    color: first?.color?.getHex?.(),
+    roughness: first?.roughness,
+    metalness: first?.metalness
+  }, fallback);
+}
+
+/** Apply one shared PBR control set to every material slot on an object. */
+export function applyMaterialSettings(material, value, fallback = DEFAULT_MATERIAL_SETTINGS) {
+  const targets = materialTargets(material);
+  const settings = normalizeMaterialSettings(value, fallback);
+  let updated = 0;
+  for (const item of targets) {
+    if (typeof item.color?.setHex !== 'function') continue;
+    item.color.setHex(settings.color);
+    if (typeof item.roughness === 'number') item.roughness = settings.roughness;
+    if (typeof item.metalness === 'number') item.metalness = settings.metalness;
+    item.needsUpdate = true;
+    updated++;
+  }
+  return { updated, settings };
+}
+
+export function materialColorInputValue(color) {
+  return `#${normalizeMaterialSettings({ color }).color.toString(16).padStart(6, '0')}`;
+}

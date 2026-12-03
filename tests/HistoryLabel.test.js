@@ -6,6 +6,7 @@ test('history labels turn command IDs into human-readable modeling actions', () 
   assert.equal(describeHistoryAction('object.add_primitive', { primitive: 'cube' }), 'Add Cube');
   assert.equal(describeHistoryAction('model.import', { file: { name: 'robot.glb' } }), 'Import Model · robot');
   assert.equal(describeHistoryAction('object.set_transform', { kind: 'position', axis: 'y' }), 'Set Position · Y');
+  assert.equal(describeHistoryAction('object.set_material', { objectName: 'Cube' }), 'Adjust Material · Cube');
   assert.equal(describeHistoryAction('modifier.add', { type: 'mirror' }), 'Add Mirror Modifier');
   assert.equal(describeHistoryAction('sculpt.stroke'), 'Sculpt Stroke');
   assert.equal(describeHistoryAction('sculpt.stroke', { mesh: { name: 'Head' } }), 'Sculpt Stroke · Head');

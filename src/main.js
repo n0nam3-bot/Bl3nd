@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { detectCapabilities } from './core/DeviceCapabilities.js';
+import { materialColorInputValue } from './core/MaterialSettings.js';
 import { CommandBus } from './core/CommandBus.js';
 import { SceneDocument } from './core/SceneDocument.js';
 import { SceneAutosave } from './core/SceneAutosave.js';
@@ -1283,6 +1284,16 @@ function registerCommands() {
     status(`Duplicating ${duplicates.length} object${duplicates.length === 1 ? '' : 's'} · drag to place · X/Y/Z constrain · Enter apply · Esc cancel`);
     return true;
   }, { recordUndo: false });
+  commandBus.register('object.set_material', ({ settings, object = sceneDocument.activeObject } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before changing material settings.', 'error');
+      return false;
+    }
+    const updated = sceneDocument.setMaterialSettings(settings, object);
+    if (!updated) return false;
+    refresh();
+    return true;
+  });
   commandBus.register('object.rename', ({ object = sceneDocument.activeObject, name } = {}) => {
     if (sceneDocument.mode !== 'object') return false;
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
@@ -2500,6 +2511,35 @@ function refresh() {
     input.value=mesh ? (kind==='rotation'?THREE.MathUtils.radToDeg(mesh.rotation[axis]):mesh[kind][axis]).toFixed(2) : '';
     input.disabled=!mesh;
   });
+  const materialSettings = sceneDocument.getMaterialSettings();
+  const materialCapabilities = sceneDocument.getMaterialCapabilities();
+  const hasMaterial = Boolean(materialSettings && materialCapabilities.color);
+  const materialColor = $('#material-color');
+  const materialRoughness = $('#material-roughness');
+  const materialMetalness = $('#material-metalness');
+  if (materialColor) {
+    if (document.activeElement !== materialColor && materialSettings) materialColor.value = materialColorInputValue(materialSettings.color);
+    materialColor.disabled = !hasMaterial;
+  }
+  if (materialRoughness) {
+    if (document.activeElement !== materialRoughness && materialSettings) materialRoughness.value = String(materialSettings.roughness);
+    materialRoughness.disabled = !hasMaterial || !materialCapabilities.pbr;
+  }
+  if (materialMetalness) {
+    if (document.activeElement !== materialMetalness && materialSettings) materialMetalness.value = String(materialSettings.metalness);
+    materialMetalness.disabled = !hasMaterial || !materialCapabilities.pbr;
+  }
+  if (materialSettings && materialCapabilities.pbr) {
+    $('#material-roughness-value').textContent = materialSettings.roughness.toFixed(2);
+    $('#material-metalness-value').textContent = materialSettings.metalness.toFixed(2);
+  } else {
+    $('#material-roughness-value').textContent = '—';
+    $('#material-metalness-value').textContent = '—';
+  }
+  const materialNote = $('#material-settings-note');
+  if (materialNote) materialNote.textContent = !hasMaterial
+    ? 'Select a mesh with an editable material to change its appearance.'
+    : `${materialCapabilities.slots > 1 ? `${materialCapabilities.slots} material slots · changes apply to all slots.` : 'Active object material.'} ${materialCapabilities.pbr ? 'Changes apply when a control is released.' : 'This material supports Base Color only.'}`;
   refreshCursor(); refreshModifiers(); sceneExplorer?.refresh(); ui?.refreshModal(); ui?.refreshSelectionTool(); refreshNumericReadouts();
 }
 
@@ -2978,6 +3018,28 @@ $$('[data-proportional-falloff]').forEach(select=>select.addEventListener('chang
   run('transform.proportional_settings',{settings:{falloff:event.target.value}});
 }));
 $('#pivot-select').addEventListener('change',event=>run('pivot.set',{pivot:event.target.value}));
+$$('[data-material-setting]').forEach(input=>{
+  input.addEventListener('input', event => {
+    const key = event.target.dataset.materialSetting;
+    const value = key === 'color' ? event.target.value : Number(event.target.value);
+    const output = key === 'roughness' ? $('#material-roughness-value') : key === 'metalness' ? $('#material-metalness-value') : null;
+    if (output && Number.isFinite(value)) output.textContent = value.toFixed(2);
+  });
+  input.addEventListener('change', async event => {
+    const key = event.target.dataset.materialSetting;
+    const current = sceneDocument.getMaterialSettings();
+    if (!current) { refresh(); return; }
+    current[key] = key === 'color' ? event.target.value : Number(event.target.value);
+    const changed = await run('object.set_material', { settings: current });
+    if (!changed) {
+      const restored = sceneDocument.getMaterialSettings();
+      if (restored) event.target.value = key === 'color'
+        ? materialColorInputValue(restored.color)
+        : String(restored[key]);
+      refresh();
+    }
+  });
+});
 $('#transform-snap-enabled').addEventListener('change',event=>run('transform.snap_settings',{settings:{enabled:event.target.checked}}));
 const mobileSnapInputRoles=[
   [$('#pad-transform-snap-global-step'),'global'],

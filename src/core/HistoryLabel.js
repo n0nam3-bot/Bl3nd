@@ -18,6 +18,7 @@ const LABELS = {
   'object.duplicate': 'Duplicate Objects',
   'object.rename': 'Rename Object',
   'object.set_transform': 'Set Object Transform',
+  'object.set_material': 'Adjust Material',
   'object.set_selection_lock': 'Change Object Lock',
   'object.lock_active': 'Lock Object',
   'object.unlock_all': 'Unlock All Objects',
@@ -78,7 +79,7 @@ export function describeHistoryAction(command, payload = {}) {
     return withObjectContext(`${verb} ${titleWords(payload.type || 'Modifier')} Modifier`, payload);
   }
   const label = LABELS[key] || titleWords(key);
-  return (key.startsWith('mesh.') || key.startsWith('modifier.') || key === 'object.delete' || key === 'object.set_selection_lock' || key === 'object.lock_active')
+  return (key.startsWith('mesh.') || key.startsWith('modifier.') || key === 'object.delete' || key === 'object.set_material' || key === 'object.set_selection_lock' || key === 'object.lock_active')
     ? withObjectContext(label, payload) : label;
 }
 

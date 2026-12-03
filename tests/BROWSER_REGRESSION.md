@@ -13,7 +13,7 @@ This is a manual acceptance run for the deployed Bl3nd app. It checks the real b
 
 ## Build under test
 
-Current deployed baseline at the start of the v0.1.135 increment was v0.1.134. The owner confirmed v0.1.134 Worker-backed History restore on both PC and mobile on 2026-11-30. v0.1.135 is the next candidate: it cooperatively hydrates half-edge topology and render buffers, stages every restored object off-scene, and commits the replacement collection in one synchronous swap. Live-device acceptance for v0.1.135 remains pending. Earlier operator, renderer, modifier and input checks below are historical acceptance records; unresolved items are called out in the matching release sections and in the root HANDOFF.md. This document also retains historical v0.1.78 update-delivery and Mirror regression instructions.
+Current deployed baseline is v0.1.136. The owner confirmed v0.1.134 Worker-backed History restore on both PC and mobile, and reports v0.1.135 probably worked but was unsure which focused checks to run. v0.1.136 adds object-level PBR material controls with snapshot/Undo/Redo persistence. The current browser acceptance steps are listed at the top of this file. Earlier operator, renderer, modifier and input checks below are historical acceptance records; unresolved items are called out in the matching release sections and in the root HANDOFF.md. This document also retains historical v0.1.78 update-delivery and Mirror regression instructions.
 
 Open the deployed app only after the latest Pages workflow succeeds:
 
@@ -1173,6 +1173,16 @@ History uses gzip-compressed OPFS snapshots when both CompressionStream and Deco
 2. Open History and jump to a distant earlier entry and a later Redo entry. Confirm the OPFS File is decoded in the module Worker, the viewport stays responsive during inflation/parse, and the same stored history chain remains available after another refresh.
 3. Repeat with the app offline after the release has been installed once. Confirm both worker modules are available from the versioned service-worker shell.
 4. In a test browser without module Worker support, confirm the legacy main-thread fallback still restores snapshots. A corrupt/truncated saved snapshot must reject restore and invalidate the broken chain rather than display partial scene data. The owner confirmed the v0.1.134 Worker restore works on PC and mobile on 2026-11-30.
+
+### v0.1.136 — object-level PBR material controls
+
+1. Select the starter cube in Object Mode and open **Scene → MATERIAL**. Change **Base Color** with the color picker. Confirm the viewport updates after the picker closes. Press Undo and Redo; the previous and new colors must return exactly.
+2. Move **Roughness** from near 0 to near 1, releasing the slider after each adjustment. Confirm specular highlights broaden as roughness increases. Move **Metalness** from 0 to 1 and confirm the material becomes more metallic. Each completed slider adjustment must create one readable **Adjust Material · Cube** History entry, not a stream of entries while dragging.
+3. Add a second primitive, select it and change its Base Color/Roughness/Metalness. Reselect the first object and confirm its values remain independent. Undo/Redo the second object's changes and confirm the correct target is restored.
+4. Refresh the page. Confirm local scene recovery preserves each object's color and PBR values. Use Undo/Redo and jump to earlier/later History rows; the exact material values for each restored step must match the row's scene state.
+5. On Android Chrome, open **More → Scene** and repeat the picker and both slider controls. Confirm the Scene panel scrolls normally, the controls have usable touch targets and the actionbar does not cover them. Change a slider, release it, then immediately Undo/Redo from the header.
+6. With no selected object, confirm material controls are disabled. If testing a color-only material, Base Color should remain available while Roughness and Metalness are disabled. For objects with multiple color-capable material slots, confirm one object-level edit applies the shared values to every slot.
+7. Confirm the Scene help hub describes the shared-slot scope and that ordinary transforms, mesh selection, modifiers and material changes continue to have separate Undo entries. Desktop Chrome/Edge and Android browser acceptance should be recorded independently.
 
 ### v0.1.135 — cooperative atomic SceneDocument restore
 1. On Android and desktop Chrome/Edge, create a multi-object scene with at least one dense mesh, edit it several times, refresh, and confirm the scene, transforms, modifiers, visibility, active object, multi-selection, Edit Mode selection sets and History CURRENT marker are restored exactly.

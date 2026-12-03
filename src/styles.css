@@ -411,3 +411,8 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
   .properties-panel #history-list .history-entry{min-height:66px;padding:10px 11px;scroll-margin-block:8px}
   .properties-panel #history-list .history-entry-title{font-size:13px;line-height:1.35;white-space:normal}
 }
+
+
+/* Compact object-level PBR material controls in the Scene properties tab. */
+.material-color-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:6px 0 12px;color:#aeb7c3;font-size:10px}.material-color-row input{width:58px;height:34px;padding:3px;background:#171a20;border:1px solid #3b414c;border-radius:6px}.material-color-row input:disabled,.material-range:disabled{opacity:.38;cursor:not-allowed}.material-range-control{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:12px 0 3px;color:#aeb7c3;font-size:10px}.material-range-control b{font:11px ui-monospace,SFMono-Regular,Consolas,monospace;color:#ffd0a7}.material-range{display:block;width:100%;margin:5px 0 12px;accent-color:var(--accent);touch-action:pan-y}.material-color-row input:focus-visible,.material-range:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:650px){.material-range{min-height:30px}.material-color-row input{width:64px;height:38px}}
