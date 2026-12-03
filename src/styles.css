@@ -124,9 +124,6 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .scene-explorer-object-row{min-height:44px}
 .scene-explorer-camera-row{min-height:42px}
 .scene-explorer-camera-row .scene-explorer-select{flex:1;width:auto;min-height:40px}
-.scene-explorer-camera-row.is-active .scene-explorer-camera-view{color:#ffd0a7;border-color:#76583f;background:#302820}
-.scene-explorer-camera-view{display:inline-flex;align-items:center;justify-content:center;width:48px;min-width:48px;height:32px;padding:0 5px;border:1px solid #4b5664;border-radius:6px;background:#242c36;color:#c9d5e2;font-size:9px;font-weight:750;touch-action:manipulation}
-.scene-explorer-camera-view:hover{background:#303945;border-color:#64758a;color:#fff}
 .scene-explorer-camera-delete{display:inline-flex;align-items:center;justify-content:center;width:30px;min-width:30px;height:32px;padding:0;border:1px solid transparent;border-radius:6px;background:transparent;color:#d59b9b;font-size:19px;font-weight:700;line-height:1;touch-action:manipulation}.scene-explorer-camera-delete:hover{background:#482b30;border-color:#80515a;color:#ffd0d0}
 .scene-explorer-expand{width:25px;min-width:25px;height:29px;padding:0;border:0;background:transparent;color:#aab5c3;font-size:17px;line-height:1}
 .scene-explorer-expand:hover{background:#303945;color:#fff}
@@ -146,6 +143,8 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .scene-explorer-object.is-locked .scene-explorer-icon{color:#a4adba}
 .scene-explorer-visibility{color:#d6b58f;font-size:15px}
 .scene-explorer-object-row.is-hidden .scene-explorer-visibility{color:#f0bd8f}
+.scene-explorer-camera-row.is-active .scene-explorer-visibility{color:#ffd0a7}
+.scene-explorer-camera-row.is-hidden .scene-explorer-select{opacity:.48}
 .scene-explorer-icon{color:#e5ad79;font-size:12px;flex:none}
 .scene-explorer-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .scene-explorer-object-details{display:flex;flex:1;flex-direction:column;justify-content:center;gap:2px;min-width:0}
@@ -176,7 +175,6 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
   .scene-explorer-object-row{min-height:48px}
   .scene-explorer-camera-row{min-height:48px}
   .scene-explorer-camera-row .scene-explorer-select{min-height:44px}
-  .scene-explorer-camera-view{width:52px;min-width:52px;height:36px;font-size:10px}
   .scene-explorer-expand{height:34px;width:29px;min-width:29px;font-size:19px}
   .scene-explorer-rename,.scene-explorer-visibility{width:38px;min-width:38px;height:36px;font-size:17px}
   .scene-explorer-lock{width:32px;min-width:32px;height:36px}

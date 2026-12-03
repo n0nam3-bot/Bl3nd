@@ -5,7 +5,8 @@ export const DEFAULT_CAMERA_OBJECT_SETTINGS = Object.freeze({
   fov: 48,
   near: 0.05,
   far: 2000,
-  selectionLocked: false
+  selectionLocked: false,
+  guideVisible: true
 });
 
 const clamp = (value, min, max, fallback) => {
@@ -40,7 +41,8 @@ export function normalizeCameraObjectSettings(settings = {}, fallback = DEFAULT_
     fov: clamp(settings.fov, 10, 120, base.fov),
     near,
     far,
-    selectionLocked: settings.selectionLocked === true
+    selectionLocked: settings.selectionLocked === true,
+    guideVisible: settings.guideVisible !== false
   };
 }
 
@@ -50,6 +52,7 @@ export function sameCameraObjectSettings(a, b) {
   const right = normalizeCameraObjectSettings(b);
   return left.id === right.id && left.name === right.name && left.fov === right.fov &&
     left.near === right.near && left.far === right.far && left.selectionLocked === right.selectionLocked &&
+    left.guideVisible === right.guideVisible &&
     left.position.every((value, index) => value === right.position[index]) &&
     left.rotation.every((value, index) => value === right.rotation[index]);
 }
@@ -65,6 +68,7 @@ export function serializeCameraObject(camera) {
     fov: camera.fov,
     near: camera.near,
     far: camera.far,
-    selectionLocked: camera.userData?.selectionLocked === true
+    selectionLocked: camera.userData?.selectionLocked === true,
+    guideVisible: camera.userData?.bl3ndCameraGuideVisible !== false
   });
 }

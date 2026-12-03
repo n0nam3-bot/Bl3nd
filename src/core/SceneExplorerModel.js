@@ -175,6 +175,7 @@ export function buildSceneExplorerRows({
       kind: 'camera', camera, cameraIndex, name,
       active: camera === activeCamera,
       locked: camera?.userData?.selectionLocked === true,
+      visible: camera?.userData?.bl3ndCameraGuideVisible !== false,
       fov: Number.isFinite(camera?.fov) ? camera.fov : 48
     });
   });

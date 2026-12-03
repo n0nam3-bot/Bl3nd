@@ -12,7 +12,7 @@ test('camera object settings have an independent perspective-camera default', ()
   const second = normalizeCameraObjectSettings();
   assert.deepEqual(first, {
     id: '', name: 'Camera', position: [7, -9, 7], rotation: [0, 0, 0],
-    fov: 48, near: 0.05, far: 2000, selectionLocked: false
+    fov: 48, near: 0.05, far: 2000, selectionLocked: false, guideVisible: true
   });
   first.position[0] = 99;
   assert.deepEqual(second.position, [7, -9, 7]);
@@ -25,7 +25,7 @@ test('camera object settings normalize vectors and clamp perspective projection 
     fov: 200, near: -1, far: 0
   }), {
     id: '', name: 'Capture  Camera', position: [-1000000, 2.5, 7], rotation: [0, 1, -2],
-    fov: 120, near: 0.001, far: 2000, selectionLocked: false
+    fov: 120, near: 0.001, far: 2000, selectionLocked: false, guideVisible: true
   });
 });
 
@@ -44,6 +44,7 @@ test('camera object settings equality compares values rather than array identity
   const b = normalizeCameraObjectSettings({ id: 'camera-1', position: [1, 2, 3] });
   assert.equal(sameCameraObjectSettings(a, b), true);
   assert.equal(sameCameraObjectSettings(a, { ...b, fov: 60 }), false);
+  assert.equal(sameCameraObjectSettings(a, { ...b, guideVisible: false }), false);
   assert.equal(sameCameraObjectSettings(null, b), false);
 });
 
@@ -57,10 +58,11 @@ test('live perspective cameras serialize to detached scene-camera settings', () 
     rotation: { toArray: () => [0.1, 0.2, 0.3, 'XYZ'] },
     fov: 62, near: 0.1, far: 900
   };
+  camera.userData.bl3ndCameraGuideVisible = false;
   const saved = serializeCameraObject(camera);
   assert.deepEqual(saved, {
     id: 'camera-004', name: 'Render Camera', position: [2, -4, 8],
-    rotation: [0.1, 0.2, 0.3], fov: 62, near: 0.1, far: 900, selectionLocked: false
+    rotation: [0.1, 0.2, 0.3], fov: 62, near: 0.1, far: 900, selectionLocked: false, guideVisible: false
   });
   saved.position[0] = 99;
   assert.deepEqual(camera.position.toArray(), [2, -4, 8]);
@@ -83,4 +85,5 @@ test('camera selection locks are normalized and included in persistent camera sn
     fov: 48, near: 0.05, far: 2000
   };
   assert.equal(serializeCameraObject(camera).selectionLocked, true);
+  assert.equal(serializeCameraObject(camera).guideVisible, true, 'legacy cameras without a guide flag default to visible');
 });

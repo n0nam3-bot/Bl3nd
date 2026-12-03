@@ -22,6 +22,7 @@ const LABELS = {
   'scene.set_lighting': 'Adjust Scene Lighting',
   'scene.camera.add': 'Add Camera',
   'scene.camera.set': 'Adjust Camera',
+  'scene.camera.set_guide_visibility': 'Change Camera Guide Visibility',
   'scene.camera.rename': 'Rename Camera',
   'scene.camera.set_selection_lock': 'Change Camera Lock',
   'scene.camera.remove': 'Delete Camera',
@@ -71,6 +72,11 @@ export function describeHistoryAction(command, payload = {}) {
   if (key === 'scene.camera.rename') {
     const name = String(payload.name || payload.camera?.name || '').trim();
     return name ? `Rename Camera · ${name}` : 'Rename Camera';
+  }
+  if (key === 'scene.camera.set_guide_visibility') {
+    const action = payload.visible === false ? 'Hide' : 'Show';
+    const name = String(payload.camera?.name || '').trim();
+    return name ? `${action} Camera Guide · ${name}` : `${action} Camera Guide`;
   }
   if (key === 'sculpt.stroke' || key === 'sculpt.voxel_remesh') {
     const objectName = String(payload.mesh?.name || payload.objectName || '').trim();

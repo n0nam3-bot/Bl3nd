@@ -57,14 +57,15 @@ export class SceneExplorer {
     const cameraIndex = Number(button.dataset.cameraIndex);
     const scene = this.getDocument?.();
     if (!scene) return;
-    if (['select-camera', 'view-camera', 'rename-camera', 'toggle-camera-lock', 'delete-camera'].includes(action)) {
+    if (['select-camera', 'toggle-camera-visibility', 'rename-camera', 'toggle-camera-lock', 'delete-camera'].includes(action)) {
       const camera = Number.isInteger(cameraIndex) ? scene.cameras?.[cameraIndex] : null;
       if (!camera) return;
       if (action === 'select-camera') {
         if (camera.userData?.selectionLocked === true) return;
         this.dispatch?.('scene.camera.select', { camera });
-      } else if (action === 'view-camera') this.dispatch?.('view.camera', { camera });
-      else if (action === 'rename-camera') this.dispatch?.('scene.camera.rename', { camera });
+      } else if (action === 'toggle-camera-visibility') {
+        this.dispatch?.('scene.camera.set_guide_visibility', { camera, visible: camera.userData?.bl3ndCameraGuideVisible === false });
+      } else if (action === 'rename-camera') this.dispatch?.('scene.camera.rename', { camera });
       else if (action === 'toggle-camera-lock') this.dispatch?.('scene.camera.set_selection_lock', { camera, locked: camera.userData?.selectionLocked !== true });
       else {
         let accepted = true;
@@ -183,7 +184,7 @@ export class SceneExplorer {
     }
     this.hint.textContent = scene.mode === 'edit'
       ? `Tap a Vertex, Edge or Face row to select it · ${scene.selectionMode} mode · Shift/Add toggles more`
-      : 'Tap a mesh or camera to select · camera rows also have View and Delete · pencil renames mesh/camera';
+      : 'Tap a mesh or camera to select · camera rows also have guide visibility and Delete · pencil renames mesh/camera';
 
     const rows = buildSceneExplorerRows({
       objects: scene.objects,
@@ -294,17 +295,19 @@ export class SceneExplorer {
   }
 
   makeCameraRow(row) {
+    const visible = row.visible !== false;
     const wrap = document.createElement('div');
-    wrap.className = `scene-explorer-row scene-explorer-object-row scene-explorer-camera-row${row.active ? ' is-active' : ''}${row.locked ? ' is-locked' : ''}`;
+    wrap.className = `scene-explorer-row scene-explorer-object-row scene-explorer-camera-row${row.active ? ' is-active' : ''}${row.locked ? ' is-locked' : ''}${visible ? '' : ' is-hidden'}`;
     const select = document.createElement('button');
     select.type = 'button';
-    select.className = `scene-explorer-select scene-explorer-object${row.active ? ' is-active is-selected' : ''}${row.locked ? ' is-locked' : ''}`;
+    select.className = `scene-explorer-select scene-explorer-object${row.active ? ' is-active is-selected' : ''}${row.locked ? ' is-locked' : ''}${visible ? '' : ' is-hidden'}`;
     select.dataset.explorerAction = 'select-camera';
     select.dataset.cameraIndex = String(row.cameraIndex);
     select.setAttribute('role', 'treeitem');
     select.setAttribute('aria-selected', String(row.active));
     select.disabled = row.locked === true;
-    select.setAttribute('aria-label', `${row.name}, camera object${row.active ? ', active' : ''}${row.locked ? ', selection locked; unlock it to select or edit' : ''}`);
+    select.title = row.name;
+    select.setAttribute('aria-label', `${row.name}, camera object${row.active ? ', active' : ''}${visible ? '' : ', camera guide hidden'}${row.locked ? ', selection locked; unlock it to select or edit' : ''}`);
     const icon = document.createElement('span'); icon.className = 'scene-explorer-icon'; icon.textContent = '◉';
     const details = document.createElement('span'); details.className = 'scene-explorer-object-details';
     const name = document.createElement('span'); name.className = 'scene-explorer-name'; name.textContent = row.name;
@@ -334,14 +337,15 @@ export class SceneExplorer {
     lock.setAttribute('aria-label', lock.title);
     lock.setAttribute('aria-pressed', String(row.locked));
 
-    const view = document.createElement('button');
-    view.type = 'button';
-    view.className = 'scene-explorer-camera-view';
-    view.dataset.explorerAction = 'view-camera';
-    view.dataset.cameraIndex = String(row.cameraIndex);
-    view.textContent = 'View';
-    view.title = `Look through ${row.name}`;
-    view.setAttribute('aria-label', `View through ${row.name}`);
+    const visibility = document.createElement('button');
+    visibility.type = 'button';
+    visibility.className = 'scene-explorer-visibility';
+    visibility.dataset.explorerAction = 'toggle-camera-visibility';
+    visibility.dataset.cameraIndex = String(row.cameraIndex);
+    visibility.textContent = visible ? '◉' : '○';
+    visibility.title = `${visible ? 'Hide' : 'Show'} ${row.name} camera guide`;
+    visibility.setAttribute('aria-label', visibility.title);
+    visibility.setAttribute('aria-pressed', String(!visible));
 
     const remove = document.createElement('button');
     remove.type = 'button';
@@ -352,7 +356,7 @@ export class SceneExplorer {
     remove.title = `Delete ${row.name}`;
     remove.setAttribute('aria-label', `Delete ${row.name}`);
 
-    wrap.append(select, rename, lock, view, remove);
+    wrap.append(select, rename, lock, visibility, remove);
     return wrap;
   }
 

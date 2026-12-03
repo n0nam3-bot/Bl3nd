@@ -1295,6 +1295,18 @@ function registerCommands() {
     refresh();
     return updated;
   });
+  commandBus.register('scene.camera.set_guide_visibility', ({ camera = sceneDocument.activeCamera, visible } = {}) => {
+    if (!sceneDocument.cameras.includes(camera) || typeof visible !== 'boolean') return false;
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before changing camera visibility.', 'error');
+      return false;
+    }
+    const updated = sceneDocument.setCameraSettings({ guideVisible: visible }, camera);
+    if (!updated) return false;
+    refresh();
+    status(`${visible ? 'Showing' : 'Hiding'} ${camera.name} camera guide`);
+    return updated;
+  });
   commandBus.register('scene.camera.rename', ({ camera = sceneDocument.activeCamera, name } = {}) => {
     if (!sceneDocument.cameras.includes(camera)) return false;
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {

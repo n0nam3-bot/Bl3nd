@@ -144,10 +144,12 @@ export class SceneDocument {
     camera.rotation.set(...settings.rotation);
     camera.userData.bl3ndCameraId = settings.id;
     camera.userData.selectionLocked = settings.selectionLocked === true;
+    camera.userData.bl3ndCameraGuideVisible = settings.guideVisible !== false;
     camera.updateProjectionMatrix();
     const helper = new THREE.CameraHelper(camera);
     helper.name = `${camera.name} Frustum`;
     helper.userData.bl3ndCameraHelper = true;
+    helper.visible = settings.guideVisible !== false;
     helper.material.depthWrite = false;
     camera.userData.bl3ndCameraHelper = helper;
     helper.update();
@@ -196,8 +198,13 @@ export class SceneDocument {
     camera.near = next.near;
     camera.far = next.far;
     camera.updateProjectionMatrix();
+    camera.userData.bl3ndCameraGuideVisible = next.guideVisible !== false;
     const helper = this.cameraHelpers.get(camera);
-    if (helper) { helper.update(); helper.name = `${camera.name} Frustum`; }
+    if (helper) {
+      helper.visible = next.guideVisible !== false;
+      helper.update();
+      helper.name = `${camera.name} Frustum`;
+    }
     return serializeCameraObject(camera);
   }
 

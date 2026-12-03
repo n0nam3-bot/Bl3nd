@@ -85,7 +85,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
     async match(key) { return cache.match(key); }
   };
   const self = {
-    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.148'),
+    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.149'),
     registration: { scope: 'https://example.test/Bl3nd/' },
     clients: { async claim() {} },
     addEventListener(type, listener) { listeners.set(type, listener); },
@@ -102,8 +102,8 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
 }
 
 test('app entry versions the worker URL and checks for updates on startup/foreground return', () => {
-  assert.match(entrySource, /<meta name="app-release" content="0\.1\.148">/);
-  assert.match(entrySource, /const APP_RELEASE = '0\.1\.148'/);
+  assert.match(entrySource, /<meta name="app-release" content="0\.1\.149">/);
+  assert.match(entrySource, /const APP_RELEASE = '0\.1\.149'/);
   assert.match(entrySource, /workerURL\.searchParams\.set\('v', APP_RELEASE\)/);
   assert.match(entrySource, /updateViaCache: 'none'/);
   assert.match(entrySource, /serviceWorkerRegistration\.update\(\)/);
@@ -187,8 +187,8 @@ test('v0.1.119 exposes object-local X/Y/Z Sculpt mirror symmetry controls and bo
   assert.match(sculptBrushSource, /expandSymmetricSamplePaths/);
   assert.match(sculptBrushSource, /mergeMirroredDabs/);
   assert.match(sculptBrushSource, /MAX_DABS \/ Math\.max\(1, paths\.length\)/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.148'/);
-  assert.match(workerSource, /0\.1\.148/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.149'/);
+  assert.match(workerSource, /0\.1\.149/);
 });
 
 test('v0.1.122 exposes six direct Sculpt brushes and routes them through the shared stroke pipeline', () => {
@@ -201,8 +201,8 @@ test('v0.1.122 exposes six direct Sculpt brushes and routes them through the sha
   assert.match(sculptBrushSource, /const signedDistance/);
   assert.match(mainSource, /function sculptBrushLabel/);
   assert.match(styleSource, /\.sculpt-brush-grid\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.148'/);
-  assert.match(workerSource, /0\.1\.148/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.149'/);
+  assert.match(workerSource, /0\.1\.149/);
 });
 
 test('v0.1.122 exposes safe background Voxel Remesh controls and preserves the undoable scene path', () => {
@@ -247,7 +247,7 @@ test('v0.1.124 adds localized worker-based sculpt detail with one atomic Undo st
   assert.match(sculptTopologyWorkerSource, /refineLocalizedTopology\(payload/);
   assert.match(workerSource, /src\/sculpt\/LocalizedTopology\.js/);
   assert.match(workerSource, /src\/workers\/sculpt-topology\.worker\.js/);
-  assert.match(workerSource, /0\.1\.148/);
+  assert.match(workerSource, /0\.1\.149/);
 });
 
 test('v0.1.126 exposes a direct mobile/desktop Sculpt Cancel that discards the preview or pending localized-detail worker', () => {
@@ -285,7 +285,7 @@ test('v0.1.127 live preview retains bounded scheduling and v0.1.128 adds conserv
   assert.match(localizedTopologySource, /MAX_COLLAPSE_CANDIDATES = 2048/);
   assert.match(mainSource, /allowEdgeCollapse: false/);
   assert.match(workerSource, /src\/sculpt\/LocalizedTopologyPreview\.js/);
-  assert.match(workerSource, /0\.1\.148/);
+  assert.match(workerSource, /0\.1\.149/);
 });
 
 test('v0.1.132 creates scene and history snapshots in bounded UI-yielding chunks', () => {
@@ -301,7 +301,7 @@ test('v0.1.132 creates scene and history snapshots in bounded UI-yielding chunks
   assert.match(undoManagerSource, /for await \(const chunk of snapshotJsonChunks\(snapshot\)\)/);
   assert.match(undoManagerSource, /compressor\.writable\.getWriter\(\)/);
   assert.match(workerSource, /src\/core\/SnapshotStream\.js/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.148'/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.149'/);
 });
 
 test('v0.1.134 decodes stored history snapshots in a dedicated worker', () => {
@@ -316,7 +316,7 @@ test('v0.1.134 decodes stored history snapshots in a dedicated worker', () => {
   assert.match(undoSnapshotWorkerSource, /decodeSnapshotFile\(file, \{ codec, rawBytes \}\)/);
   assert.match(workerSource, /\.\/src\/core\/SnapshotDecode\.js/);
   assert.match(workerSource, /\.\/src\/workers\/undo-snapshot\.worker\.js/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.148'/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.149'/);
 });
 
 test('v0.1.135 hydrates snapshots cooperatively and swaps a complete staged scene atomically', () => {
@@ -334,7 +334,7 @@ test('v0.1.135 hydrates snapshots cooperatively and swaps a complete staged scen
   assert.match(cooperativeRestoreSource, /export async function buildRestoredGeometryDataCooperatively/);
   assert.match(cooperativeRestoreSource, /await scheduler\.step\(\)/);
   assert.match(workerSource, /\.\/src\/core\/CooperativeRestore\.js/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.148'/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.149'/);
 });
 
 test('v0.1.136 exposes undoable PBR material settings and restores them with scene snapshots', () => {
@@ -369,8 +369,8 @@ test('v0.1.129 stores bounded compressed Undo/Redo history in OPFS and restores 
   assert.match(deviceCapabilitiesSource, /undoHistoryMaxBytes:/);
   assert.match(deviceCapabilitiesSource, /undoHistoryMaxMemoryBytes:/);
   assert.match(commandBusSource, /Undo step not retained \(device history limit\)/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.148'/);
-  assert.match(workerSource, /0\.1\.148/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.149'/);
+  assert.match(workerSource, /0\.1\.149/);
 });
 
 test('v0.1.130 exposes a persistent, selectable Undo/Redo timeline', async () => {
@@ -397,8 +397,8 @@ test('v0.1.130 exposes a persistent, selectable Undo/Redo timeline', async () =>
   assert.match(undoManagerSource, /createdAt: entry\.createdAt/);
   assert.match(commandBusSource, /describeHistoryAction\(name, \{ \.\.\.payload, objectName \}\)/);
   assert.match(workerSource, /src\/core\/HistoryLabel\.js/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.148'/);
-  assert.match(workerSource, /0\.1\.148/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.149'/);
+  assert.match(workerSource, /0\.1\.149/);
   assert.ok(historyLabelSource.includes('Sculpt Stroke'));
 });
 
@@ -411,8 +411,8 @@ test('v0.1.133 mobile History list clears the actionbar and has its own bounded 
   assert.match(styleSource, /#history-list \.history-entry\s*\{[^}]*min-height:66px/);
   assert.match(entrySource, /id=\"history-list\"/);
   assert.match(entrySource, /class=\"mobile-actionbar\"/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.148'/);
-  assert.match(workerSource, /0\.1\.148/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.149'/);
+  assert.match(workerSource, /0\.1\.149/);
 });
 
 test('latest repository release marker bypasses the app-shell cache', async () => {
@@ -510,7 +510,7 @@ test('new release derives fresh shell/runtime caches and bypasses HTTP cache for
   harness.listeners.get('install')({ waitUntil(promise) { installPromise = promise; } });
   await installPromise;
 
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.148'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.149'));
   assert.ok(harness.precacheRequests.length > 0);
   assert.ok(harness.precacheRequests.every(request => request.cache === 'reload'));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/index.html')));
@@ -550,7 +550,7 @@ test('page navigation bypasses HTTP cache, returns the network page and stores a
   assert.equal(harness.fetchCalls.length, 1);
   assert.equal(harness.fetchCalls[0].cache, 'no-store');
   assert.equal(response.body, 'fresh-page');
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.148'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.149'));
 });
 
 test('offline navigation keeps the last cached app page available', async () => {
@@ -797,8 +797,8 @@ test('v0.1.131 confirms before discarding the Redo branch and leaves non-undoabl
   assert.match(mainSource, /onBeforeCommand: \(\{ name, branchSensitive \}\) =>/);
   assert.match(historyBranchConfirmationSource, /permanently discard \$\{steps\} currently available in Redo/);
   assert.match(historyBranchConfirmationSource, /if \(typeof confirm !== 'function'\) return false/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.148'/);
-  assert.match(workerSource, /0\.1\.148/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.149'/);
+  assert.match(workerSource, /0\.1\.149/);
 });
 
 
@@ -864,8 +864,8 @@ test('v0.1.145 explains Key Light axes and uses the standard panel heading style
   assert.match(entrySource, /<small>DOWN \/ UP<\/small>/);
   assert.match(styleSource, /\.lighting-direction-grid label>span/);
   assert.match(styleSource, /\.lighting-direction-grid label>span>small/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.148'/);
-  assert.match(workerSource, /0\.1\.148/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.149'/);
+  assert.match(workerSource, /0\.1\.149/);
 });
 
 
@@ -905,8 +905,8 @@ test('v0.1.146 provides independent scene cameras with persistent settings and a
   assert.match(historyLabelSource, /'scene\.camera\.rename': 'Rename Camera'/);
   assert.match(historyLabelSource, /'scene\.camera\.set_selection_lock': 'Change Camera Lock'/);
   assert.match(historyLabelSource, /'scene\.camera\.remove': 'Delete Camera'/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.148'/);
-  assert.match(workerSource, /0\.1\.148/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.149'/);
+  assert.match(workerSource, /0\.1\.149/);
 });
 
 test('v0.1.148 exposes a confirmed per-camera Delete action in the Scene Explorer', async () => {
@@ -926,7 +926,29 @@ test('v0.1.148 exposes Camera as a directly clickable Add radial-wheel option on
   assert.match(mainSource, /const definition=PIE_MENU_DEFINITIONS\[kind\]/);
   assert.match(entrySource, /id="add-menu-btn"/);
   assert.match(entrySource, /id="mobile-add"/);
-  assert.match(entrySource, /APP_RELEASE = '0\.1\.148'/);
-  assert.match(workerSource, /0\.1\.148/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.149'/);
+  assert.match(workerSource, /0\.1\.149/);
 });
 
+
+
+test('v0.1.149 replaces the camera-row View button with persisted, undoable frustum-guide visibility', async () => {
+  const explorerSource = await readFile(new URL('../src/ui/SceneExplorer.js', import.meta.url), 'utf8');
+  const cameraObjectSource = await readFile(new URL('../src/core/CameraObject.js', import.meta.url), 'utf8');
+  const historySource = await readFile(new URL('../src/core/HistoryLabel.js', import.meta.url), 'utf8');
+  assert.match(explorerSource, /dataset\.explorerAction = 'toggle-camera-visibility'/);
+  assert.match(explorerSource, /scene\.camera\.set_guide_visibility/);
+  assert.match(explorerSource, /visibility\.textContent = visible \? '◉' : '○'/);
+  assert.match(explorerSource, /className = 'scene-explorer-visibility'/);
+  assert.doesNotMatch(explorerSource, /scene-explorer-camera-view|view-camera/);
+  assert.match(cameraObjectSource, /guideVisible: settings\.guideVisible !== false/);
+  assert.match(cameraObjectSource, /guideVisible: camera\.userData\?\.bl3ndCameraGuideVisible !== false/);
+  assert.match(sceneDocumentSource, /helper\.visible = settings\.guideVisible !== false/);
+  assert.match(sceneDocumentSource, /helper\.visible = next\.guideVisible !== false/);
+  assert.match(mainSource, /commandBus\.register\('scene\.camera\.set_guide_visibility'/);
+  assert.match(mainSource, /sceneDocument\.setCameraSettings\(\{ guideVisible: visible \}, camera\)/);
+  assert.match(historySource, /scene\.camera\.set_guide_visibility/);
+  assert.match(styleSource, /\.scene-explorer-camera-row\.is-hidden \.scene-explorer-select/);
+  assert.match(entrySource, /APP_RELEASE = '0\.1\.149'/);
+  assert.match(workerSource, /0\.1\.149/);
+});
