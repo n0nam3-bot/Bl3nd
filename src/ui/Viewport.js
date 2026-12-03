@@ -9,6 +9,7 @@ import { orbitOffsetBySteps, rotateViewUpByHorizontalSteps } from '../core/Viewp
 import { orthographicFrustum, orthographicViewHeight, perspectiveDistanceForViewHeight, perspectiveViewHeight } from '../core/CameraProjection.js';
 import { createRendererWithFallback } from '../core/RendererSelection.js';
 import { chooseGroundGridDetail, VIEWPORT_STUDIO_LIGHTING } from '../core/ViewportVisualPolicy.js';
+import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } from '../core/SceneLighting.js';
 
 function configureRenderer(renderer, pixelRatio, { webgpu = false } = {}) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatio));
