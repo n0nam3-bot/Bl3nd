@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17191e">
   <meta name="application-name" content="Bl3nd">
-  <meta name="app-release" content="0.1.143">
+  <meta name="app-release" content="0.1.144">
   <meta name="apple-mobile-web-app-title" content="Bl3nd">
   <meta name="description" content="Bl3nd is a mobile-first, browser-native 3D modeling workspace.">
   <title>Bl3nd — 3D Workspace</title>
@@ -26,7 +26,7 @@
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.143</small></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.144</small></div>
       <div class="top-actions">
         <button class="mode-pill active" id="object-mode-btn" title="Object Mode (Tab)">Object</button>
         <button class="mode-pill" id="edit-mode-btn" title="Edit Mode (Tab)">Edit</button>
@@ -195,7 +195,7 @@
             <div class="help-topic-list">
               <details class="help-topic"><summary>Transform snapping</summary><p class="panel-note">Only pointer-driven X/Y/Z constraints snap. Move uses world units, Rotate uses degrees, and Scale snaps by factor steps around 1.0. Typed values stay exact; free and plane movement are unchanged.</p></details>
               <details class="help-topic"><summary>Material controls</summary><p class="panel-note">Choose an object in Object Mode or Edit Mode, then adjust Base Color, Roughness and Metalness. Each completed control change is one undoable material update. On multi-material objects, the controls intentionally apply one shared value to every material slot. Material settings are saved with the scene and restored by Undo, Redo and local recovery.</p></details>
-              <details class="help-topic"><summary>Scene lighting</summary><p class="panel-note">Ambient controls the even hemisphere fill, Key Light controls the main directional light and its X/Y/Z fields change the direction it shines from. Fill Light softens dark areas. Changes are undoable and persist through refresh. Reset Studio Lighting restores the neutral viewport setup.</p></details>
+              <details class="help-topic"><summary>Scene lighting</summary><p class="panel-note">Ambient controls the even hemisphere fill, Key Light controls the main directional light, and Fill Light softens dark areas. Key Light X/Y/Z place it around the world origin: X is left/right, Y is front/back and Z is down/up. The light points toward (0, 0, 0); changing these values moves the light, not your model. Changes are undoable and persist through refresh. Reset Studio Lighting restores the neutral viewport setup.</p></details>
               <details class="help-topic"><summary>Separate Selection</summary><p class="panel-note">In Face Select, select one or more faces. In Vertex Select, select every vertex of each face you want to separate. In Edge Select, select every edge around each complete face boundary. Use the Edit Mesh → Separate Selection button, the mobile Separate action, or press P. Command Search is an optional alternative. Vertex/Edge selections infer complete polygon faces only: partial faces, partial edge paths, loose vertices/edges, extra unrelated elements, malformed topology and a selection covering the entire mesh are rejected without changing the source. The separated object and retained source receive independent copies of shared cut-boundary vertices. The new object is selected in Object Mode. Undo/Redo and local recovery are supported. Independent loose-vertex/edge separation is not included.</p></details>
               <details class="help-topic"><summary>Extrude &amp; Inset</summary><p class="panel-note">Switch to Face Select, then press E or I. Both support one connected planar region or multiple disconnected planar islands; every island must have one simple boundary and must not share vertices with another island. Each Extrude island follows its own face-region normal; Inset uses the same normalized amount relative to each island's shortest boundary edge. Connected non-planar groups, holes and shared-vertex islands reject without changing the mesh. Drag vertically or enter a value; Enter applies one undoable operation and Esc cancels.</p></details>
               <details class="help-topic"><summary>Loop Cut</summary><p class="panel-note">Select one edge in Edge Select, then press Ctrl+R. Drag horizontally to slide the preview; use the mouse wheel or +/- to add/remove up to 8 evenly spaced cuts. Type an offset from 0–1, use ←/→ to slide, Enter to apply or Esc to cancel.</p></details>
@@ -281,11 +281,12 @@
           <input id="lighting-key" class="material-range" type="range" min="0" max="2" step="0.01" value="0.45">
           <label class="material-range-control" for="lighting-fill">Fill Light <b id="lighting-fill-value">0.15</b></label>
           <input id="lighting-fill" class="material-range" type="range" min="0" max="2" step="0.01" value="0.15">
-          <div class="panel-subheading">KEY LIGHT DIRECTION</div>
+          <div class="panel-heading section-gap">KEY LIGHT DIRECTION</div>
+          <p class="panel-note">These coordinates place the Key Light around the world origin (0, 0, 0). The light shines toward that point. X moves it left/right, Y front/back, and Z down/up. Positive and negative values put it on opposite sides; your model does not move.</p>
           <div class="lighting-direction-grid">
-            <label>X<input id="lighting-key-x" type="number" min="-20" max="20" step="0.5" value="6"></label>
-            <label>Y<input id="lighting-key-y" type="number" min="-20" max="20" step="0.5" value="-5"></label>
-            <label>Z<input id="lighting-key-z" type="number" min="-20" max="20" step="0.5" value="9"></label>
+            <label><span>X <small>LEFT / RIGHT</small></span><input id="lighting-key-x" type="number" min="-20" max="20" step="0.5" value="6"></label>
+            <label><span>Y <small>FRONT / BACK</small></span><input id="lighting-key-y" type="number" min="-20" max="20" step="0.5" value="-5"></label>
+            <label><span>Z <small>DOWN / UP</small></span><input id="lighting-key-z" type="number" min="-20" max="20" step="0.5" value="9"></label>
           </div>
           <button id="lighting-reset" class="lighting-reset-button" type="button">Reset Studio Lighting</button>
 
@@ -373,8 +374,8 @@
         </section>
         <section class="panel-content" id="panel-system" hidden>
           <div class="panel-heading">VERSION</div>
-          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.143</b></div>
-          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.143</b></div>
+          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.144</b></div>
+          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.144</b></div>
           <div class="panel-heading section-gap">RUNTIME PROFILE</div>
           <div class="system-row"><span>Renderer</span><b id="renderer-profile">Detecting…</b></div>
           <div class="system-row"><span>Memory hint</span><b id="memory-profile">Unknown</b></div>
@@ -477,7 +478,7 @@
       if ('serviceWorker' in navigator) {
         // Bump this once per app release. The query string changes the worker script URL,
         // while updateViaCache:'none' prevents HTTP cache reuse for the worker and imports.
-        const APP_RELEASE = '0.1.143';
+        const APP_RELEASE = '0.1.144';
         const hadController = Boolean(navigator.serviceWorker.controller);
         let controllerReloaded = false;
         if (hadController) {

@@ -271,6 +271,11 @@ The adaptive underside grid calls `chooseGroundGridDetail` during viewport setup
 
 ## Scene lighting (v0.1.142)
 
-Open **Scene → SCENE LIGHTING** to adjust the viewport's three-light studio rig. **Ambient** changes the hemisphere fill, **Key Light** changes the main directional source, **Fill Light** softens shadowed areas, and the Key Light X/Y/Z fields change its direction relative to the scene. **Reset Studio Lighting** restores the neutral defaults. Each completed change is one normal Undo/Redo step and is included in scene snapshots and browser-local recovery. Older scene snapshots without lighting data use the neutral defaults.
+Open **Scene → SCENE LIGHTING** to adjust the viewport's three-light studio rig. **Ambient** changes the hemisphere fill, **Key Light** changes the main directional source, **Fill Light** softens shadowed areas, and the Key Light X/Y/Z fields place it around the world origin. X is left/right, Y is front/back and Z is down/up; positive and negative values select opposite sides. The light points toward (0, 0, 0), and changing these values moves the light, not your model. **Reset Studio Lighting** restores the neutral defaults. Each completed change is one normal Undo/Redo step and is included in scene snapshots and browser-local recovery. Older scene snapshots without lighting data use the neutral defaults.
 
 This is the first scene-level lighting editor, not a collection of independently placeable light objects. Per-light color, point/spot/area lights, light objects and final render settings remain future work.
+
+
+## Key Light direction controls (v0.1.144)
+
+The direction heading now uses the same panel-heading typography as the other Scene sections. Each coordinate is labeled with its axis meaning: X left/right, Y front/back, Z down/up. The values position the Key Light around world origin (0, 0, 0), which the directional light points toward; they do not move the modeled objects.
