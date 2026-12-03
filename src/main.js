@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { detectCapabilities } from './core/DeviceCapabilities.js';
 import { materialColorInputValue } from './core/MaterialSettings.js';
+import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLighting.js';
 import { CommandBus } from './core/CommandBus.js';
 import { SceneDocument } from './core/SceneDocument.js';
 import { SceneAutosave } from './core/SceneAutosave.js';
@@ -1284,6 +1285,17 @@ function registerCommands() {
     status(`Duplicating ${duplicates.length} object${duplicates.length === 1 ? '' : 's'} · drag to place · X/Y/Z constrain · Enter apply · Esc cancel`);
     return true;
   }, { recordUndo: false });
+  commandBus.register('scene.set_lighting', ({ settings } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the active operation before changing scene lighting.', 'error');
+      return false;
+    }
+    const updated = sceneDocument.setLightingSettings(settings);
+    if (!updated) return false;
+    viewport.setLightingSettings(updated);
+    refresh();
+    return true;
+  });
   commandBus.register('object.set_material', ({ settings, object = sceneDocument.activeObject } = {}) => {
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish or cancel the active operation before changing material settings.', 'error');
@@ -2441,6 +2453,23 @@ function refreshModifiers() {
 
 function refresh() {
   $('#pivot-select').value = ['median', 'bounds', 'individual', 'cursor'].includes(sceneDocument.pivot) ? sceneDocument.pivot : 'median';
+  const lightingSettings = sceneDocument.getLightingSettings();
+  viewport.setLightingSettings(lightingSettings);
+  const lightingControls = {
+    hemisphereIntensity: $('#lighting-hemisphere'), keyIntensity: $('#lighting-key'), fillIntensity: $('#lighting-fill'),
+    keyX: $('#lighting-key-x'), keyY: $('#lighting-key-y'), keyZ: $('#lighting-key-z')
+  };
+  const lightingValues = {
+    hemisphereIntensity: lightingSettings.hemisphereIntensity, keyIntensity: lightingSettings.keyIntensity,
+    fillIntensity: lightingSettings.fillIntensity, keyX: lightingSettings.keyPosition[0],
+    keyY: lightingSettings.keyPosition[1], keyZ: lightingSettings.keyPosition[2]
+  };
+  for (const [key, control] of Object.entries(lightingControls)) {
+    if (control && document.activeElement !== control) control.value = String(lightingValues[key]);
+  }
+  $('#lighting-hemisphere-value').textContent = lightingSettings.hemisphereIntensity.toFixed(2);
+  $('#lighting-key-value').textContent = lightingSettings.keyIntensity.toFixed(2);
+  $('#lighting-fill-value').textContent = lightingSettings.fillIntensity.toFixed(2);
   const proportionalEnabled = $('#proportional-editing-enabled');
   const proportionalRadius = $('#proportional-editing-radius');
   if (proportionalEnabled) { proportionalEnabled.checked = modalTransform.proportionalSettings.enabled; proportionalEnabled.disabled = sceneDocument.mode !== 'edit'; }
@@ -3019,6 +3048,40 @@ $$('[data-proportional-falloff]').forEach(select=>select.addEventListener('chang
   run('transform.proportional_settings',{settings:{falloff:event.target.value}});
 }));
 $('#pivot-select').addEventListener('change',event=>run('pivot.set',{pivot:event.target.value}));
+function readLightingControls() {
+  return normalizeSceneLighting({
+    hemisphereIntensity: Number($('#lighting-hemisphere').value),
+    keyIntensity: Number($('#lighting-key').value),
+    fillIntensity: Number($('#lighting-fill').value),
+    keyPosition: [Number($('#lighting-key-x').value), Number($('#lighting-key-y').value), Number($('#lighting-key-z').value)]
+  }, sceneDocument.getLightingSettings());
+}
+const lightingInputs = ['#lighting-hemisphere', '#lighting-key', '#lighting-fill', '#lighting-key-x', '#lighting-key-y', '#lighting-key-z'];
+function syncLightingInput(selector) {
+  const settings = sceneDocument.getLightingSettings();
+  const values = {
+    '#lighting-hemisphere': settings.hemisphereIntensity,
+    '#lighting-key': settings.keyIntensity,
+    '#lighting-fill': settings.fillIntensity,
+    '#lighting-key-x': settings.keyPosition[0],
+    '#lighting-key-y': settings.keyPosition[1],
+    '#lighting-key-z': settings.keyPosition[2]
+  };
+  const control = $(selector);
+  if (control) control.value = String(values[selector]);
+}
+for (const selector of lightingInputs) {
+  $(selector).addEventListener('change', async () => {
+    const accepted = await run('scene.set_lighting', { settings: readLightingControls() });
+    if (!accepted) refresh();
+    syncLightingInput(selector);
+  });
+}
+$('#lighting-reset').addEventListener('click', async () => {
+  const accepted = await run('scene.set_lighting', { settings: DEFAULT_SCENE_LIGHTING });
+  if (!accepted) refresh();
+});
+
 $$('[data-material-setting]').forEach(input=>{
   input.addEventListener('input', event => {
     const key = event.target.dataset.materialSetting;

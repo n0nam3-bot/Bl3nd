@@ -183,6 +183,8 @@ export class Viewport {
     const hemi = new THREE.HemisphereLight(lighting.hemisphere.skyColor, lighting.hemisphere.groundColor, lighting.hemisphere.intensity); hemi.position.set(0,0,1); this.scene.add(hemi);
     const key = new THREE.DirectionalLight(lighting.key.color, lighting.key.intensity); key.position.set(6,-5,9); key.castShadow = true; key.shadow.mapSize.set(1024,1024); this.scene.add(key);
     const fill = new THREE.DirectionalLight(lighting.fill.color, lighting.fill.intensity); fill.position.set(-7,4,5); this.scene.add(fill);
+    this.stageLights = { hemisphere: hemi, key, fill };
+    this.setLightingSettings(DEFAULT_SCENE_LIGHTING);
     // Keep the work-plane reference visible from both sides, but use a coarse
     // underside grid so the floor does not dominate the viewport when viewed
     // from below. Both LODs cover the same world area; only line density changes.
@@ -205,6 +207,20 @@ export class Viewport {
     this.scene.add(this.gridFine, this.gridCoarse);
     this.updateGroundGridDetail(true);
     this.axes = new THREE.AxesHelper(2.5); this.scene.add(this.axes);
+  }
+
+  setLightingSettings(settings) {
+    const normalized = normalizeSceneLighting(settings);
+    if (!this.stageLights) return normalized;
+    if (this.lightingSettings && sameSceneLighting(normalized, this.lightingSettings)) return normalized;
+    this.stageLights.hemisphere.intensity = normalized.hemisphereIntensity;
+    this.stageLights.key.intensity = normalized.keyIntensity;
+    this.stageLights.key.position.set(...normalized.keyPosition);
+    this.stageLights.fill.intensity = normalized.fillIntensity;
+    this.stageLights.key.updateMatrixWorld(true);
+    this.renderer.shadowMap && (this.renderer.shadowMap.needsUpdate = true);
+    this.lightingSettings = normalized;
+    return normalized;
   }
 
   updateGroundGridDetail(force = false) {

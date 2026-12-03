@@ -267,3 +267,10 @@ The viewport keeps a grid visible from both sides of the XY work plane, but it n
 ## Adaptive grid startup hotfix (v0.1.141)
 
 The adaptive underside grid calls `chooseGroundGridDetail` during viewport setup. This release adds the missing named import to `Viewport.js`, preventing the startup `ReferenceError` while preserving the v0.1.140 fine/coarse grid behavior. A source-integration regression now verifies that the function is both exported and imported by the viewport.
+
+
+## Scene lighting (v0.1.142)
+
+Open **Scene → SCENE LIGHTING** to adjust the viewport's three-light studio rig. **Ambient** changes the hemisphere fill, **Key Light** changes the main directional source, **Fill Light** softens shadowed areas, and the Key Light X/Y/Z fields change its direction relative to the scene. **Reset Studio Lighting** restores the neutral defaults. Each completed change is one normal Undo/Redo step and is included in scene snapshots and browser-local recovery. Older scene snapshots without lighting data use the neutral defaults.
+
+This is the first scene-level lighting editor, not a collection of independently placeable light objects. Per-light color, point/spot/area lights, light objects and final render settings remain future work.

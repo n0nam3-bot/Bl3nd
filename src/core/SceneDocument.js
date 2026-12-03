@@ -7,6 +7,7 @@ import { makeUniqueObjectName } from './ObjectRename.js';
 import { yieldToMainThread } from './SnapshotStream.js';
 import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperatively } from './CooperativeRestore.js';
 import { applyMaterialSettings, inspectMaterialCapabilities, normalizeMaterialSettings, readMaterialSettings } from './MaterialSettings.js';
+import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } from './SceneLighting.js';
 
 const DEFAULT_MATERIAL = () => new THREE.MeshStandardMaterial({ color: 0xc8cbd0, roughness: 0.64, metalness: 0.08, flatShading: true, side: THREE.DoubleSide });
 
@@ -15,7 +16,7 @@ export class SceneDocument {
     this.scene = scene;
     this.content = new THREE.Group(); this.content.name = 'Scene Objects'; this.scene.add(this.content);
     this.objects = []; this.activeObject = null; this.selectedObjects = new Set(); this.selectionHelpers = new Map(); this.cursor = new THREE.Vector3(0, 0, 0); this.mode = 'object';
-    this.pivot = 'median'; this.selectionMode = 'face'; this.nameCounter = 1; this.serializeQueue = Promise.resolve();
+    this.pivot = 'median'; this.selectionMode = 'face'; this.nameCounter = 1; this.lightingSettings = normalizeSceneLighting(DEFAULT_SCENE_LIGHTING); this.serializeQueue = Promise.resolve();
   }
 
   addPrimitive(type = 'cube', at = this.cursor) {
@@ -129,6 +130,17 @@ export class SceneDocument {
 
   getSelectedObjects() {
     return this.objects.filter(item => this.selectedObjects.has(item));
+  }
+
+  getLightingSettings() {
+    return normalizeSceneLighting(this.lightingSettings);
+  }
+
+  setLightingSettings(settings) {
+    const next = normalizeSceneLighting(settings, this.lightingSettings);
+    if (sameSceneLighting(next, this.lightingSettings)) return false;
+    this.lightingSettings = next;
+    return this.getLightingSettings();
   }
 
   getMaterialSettings(mesh = this.activeObject) {
@@ -357,6 +369,7 @@ export class SceneDocument {
       nameCounter: this.nameCounter,
       activeIndex: this.objects.indexOf(this.activeObject),
       selectedIndices,
+      lightingSettings: this.getLightingSettings(),
       objects
     };
   }
@@ -441,6 +454,7 @@ export class SceneDocument {
       const nextMode = data.mode === 'edit' ? 'edit' : 'object';
       const nextPivot = data.pivot || 'median';
       const nextNameCounter = data.nameCounter || 1;
+      const nextLightingSettings = normalizeSceneLighting(data.lightingSettings || DEFAULT_SCENE_LIGHTING);
       previousState = {
         objects: this.objects,
         activeObject: this.activeObject,
@@ -449,7 +463,8 @@ export class SceneDocument {
         mode: this.mode,
         pivot: this.pivot,
         selectionMode: this.selectionMode,
-        nameCounter: this.nameCounter
+        nameCounter: this.nameCounter,
+        lightingSettings: this.getLightingSettings()
       };
 
       // No await occurs during the swap. The browser can only paint the old or
@@ -466,6 +481,7 @@ export class SceneDocument {
       this.pivot = nextPivot;
       this.selectionMode = nextSelectionMode;
       this.nameCounter = nextNameCounter;
+      this.lightingSettings = nextLightingSettings;
       this.selectedObjects = new Set(restored.selectedObjects);
       this.activeObject = restored.activeObject;
       this.setActive(restored.activeObject, { preserveSelection: true });
@@ -486,6 +502,7 @@ export class SceneDocument {
         this.pivot = previousState.pivot;
         this.selectionMode = previousState.selectionMode;
         this.nameCounter = previousState.nameCounter;
+        this.lightingSettings = previousState.lightingSettings;
         this.syncObjectSelectionAppearance();
       }
       if (!committed) for (const mesh of stagedObjects) disposeObject(mesh);

@@ -19,6 +19,7 @@ const LABELS = {
   'object.rename': 'Rename Object',
   'object.set_transform': 'Set Object Transform',
   'object.set_material': 'Adjust Material',
+  'scene.set_lighting': 'Adjust Scene Lighting',
   'object.set_selection_lock': 'Change Object Lock',
   'object.lock_active': 'Lock Object',
   'object.unlock_all': 'Unlock All Objects',
