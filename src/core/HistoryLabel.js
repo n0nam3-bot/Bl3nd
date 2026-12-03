@@ -83,6 +83,11 @@ export function describeHistoryAction(command, payload = {}) {
     return name ? `${action} Camera Guide · ${name}` : `${action} Camera Guide`;
   }
   if (key === 'scene.light.add') return `Add ${titleWords(payload.type || 'Point')} Light`;
+  if (key === 'scene.light.set' && Object.prototype.hasOwnProperty.call(payload.settings || {}, 'castShadow')) {
+    const action = payload.settings.castShadow === true ? 'Enable' : 'Disable';
+    const name = String(payload.light?.name || '').trim();
+    return name ? `${action} Light Shadows · ${name}` : `${action} Light Shadows`;
+  }
   if (key === 'scene.light.rename') {
     const name = String(payload.name || payload.light?.name || '').trim();
     return name ? `Rename Light · ${name}` : 'Rename Light';

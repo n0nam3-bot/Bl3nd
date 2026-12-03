@@ -9,7 +9,7 @@ import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperativel
 import { applyMaterialSettings, inspectMaterialCapabilities, normalizeMaterialSettings, readMaterialSettings } from './MaterialSettings.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } from './SceneLighting.js';
 import { normalizeCameraObjectSettings, sameCameraObjectSettings, serializeCameraObject } from './CameraObject.js';
-import { normalizeSceneLightSettings, sameSceneLightSettings, serializeSceneLight } from './SceneLightObject.js';
+import { normalizeSceneLightSettings, resolveSceneLightShadowSettings, sameSceneLightSettings, serializeSceneLight } from './SceneLightObject.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 
 RectAreaLightUniformsLib.init();
@@ -98,6 +98,19 @@ function applySceneLightSettings(light, helper, target, settings) {
   light.color.set(settings.color);
   light.intensity = settings.intensity;
   light.visible = settings.visible !== false;
+  const shadow = resolveSceneLightShadowSettings(settings);
+  light.castShadow = shadow.enabled;
+  if (shadow.supported && light.shadow) {
+    light.shadow.mapSize.set(shadow.mapSize, shadow.mapSize);
+    light.shadow.bias = -0.0001;
+    light.shadow.normalBias = 0.02;
+    light.shadow.radius = settings.type === 'point' ? 1 : 2;
+    light.shadow.camera.near = shadow.near;
+    light.shadow.camera.far = shadow.far;
+    if (settings.type === 'spot') light.shadow.camera.fov = THREE.MathUtils.radToDeg(settings.angle * 2);
+    light.shadow.camera.updateProjectionMatrix();
+    light.shadow.needsUpdate = true;
+  }
   if (settings.type === 'point' || settings.type === 'spot') {
     light.distance = settings.distance;
     light.decay = settings.decay;
@@ -342,12 +355,10 @@ export class SceneDocument {
     let light;
     if (settings.type === 'spot') {
       light = new THREE.SpotLight(settings.color, settings.intensity, settings.distance, settings.angle, settings.penumbra, settings.decay);
-      light.castShadow = false;
     } else if (settings.type === 'area') {
       light = new THREE.RectAreaLight(settings.color, settings.intensity, settings.width, settings.height);
     } else {
       light = new THREE.PointLight(settings.color, settings.intensity, settings.distance, settings.decay);
-      light.castShadow = false;
     }
     light.userData.bl3ndLightId = settings.id;
     light.userData.bl3ndLightType = settings.type;

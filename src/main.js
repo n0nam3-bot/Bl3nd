@@ -2688,6 +2688,23 @@ function refresh() {
     lightIntensity.disabled = !lightSettings;
   }
   $('#light-intensity-value').textContent = lightSettings ? lightSettings.intensity.toFixed(1) : '—';
+  const lightShadowControl = $('#light-shadow-control');
+  const lightCastShadow = $('#light-cast-shadow');
+  const lightShadowNote = $('#light-shadow-note');
+  const supportsLightShadows = Boolean(lightSettings && lightSettings.type !== 'area');
+  if (lightShadowControl) lightShadowControl.hidden = !supportsLightShadows;
+  if (lightCastShadow) {
+    if (document.activeElement !== lightCastShadow) lightCastShadow.checked = lightSettings?.castShadow === true;
+    lightCastShadow.disabled = !supportsLightShadows;
+  }
+  if (lightShadowNote) {
+    lightShadowNote.hidden = !lightSettings;
+    lightShadowNote.textContent = !lightSettings ? '' : lightSettings.type === 'area'
+      ? 'Area lights do not support shadow maps in this first pass.'
+      : lightSettings.type === 'point'
+        ? 'Point shadows use a 256px six-face map. Shadows may reduce performance.'
+        : 'Spot shadows use a 512px cone map. Shadows may reduce performance.';
+  }
   for (const input of $$('[data-light-transform]')) {
     const kind = input.dataset.lightTransform;
     const axis = input.dataset.axis;
@@ -3364,6 +3381,7 @@ $('#light-name').addEventListener('change', event => {
 $('#light-color').addEventListener('change', event => run('scene.light.set', { settings: { color: event.target.value } }));
 $('#light-intensity').addEventListener('input', event => { $('#light-intensity-value').textContent = Number(event.target.value).toFixed(1); });
 $('#light-intensity').addEventListener('change', event => run('scene.light.set', { settings: { intensity: Number(event.target.value) } }));
+$('#light-cast-shadow').addEventListener('change', event => run('scene.light.set', { light: sceneDocument.activeLight, settings: { castShadow: event.target.checked } }));
 $$('[data-light-transform]').forEach(input => input.addEventListener('change', event => {
   const light = sceneDocument.activeLight;
   const current = sceneDocument.getLightSettings(light);

@@ -8,6 +8,7 @@ export const DEFAULT_SCENE_LIGHT_SETTINGS = Object.freeze({
   color: '#ffffff',
   intensity: 40,
   visible: true,
+  castShadow: false,
   distance: 0,
   decay: 2,
   angle: Math.PI / 6,
@@ -65,6 +66,7 @@ export function normalizeSceneLightSettings(settings = {}, fallback = DEFAULT_SC
     color: color(source.color, baseColor),
     intensity: number('intensity', 0, 5000, typeDefault.intensity),
     visible: source.visible === undefined ? base.visible !== false : source.visible !== false,
+    castShadow: type !== 'area' && (source.castShadow === undefined ? base.type === type && base.castShadow === true : source.castShadow === true),
     distance: number('distance', 0, 1000000, 0),
     decay: number('decay', 0.1, 4, 2),
     angle: number('angle', 0.01, Math.PI / 2, Math.PI / 6),
@@ -80,7 +82,7 @@ export function sameSceneLightSettings(left, right) {
   const a = normalizeSceneLightSettings(left);
   const b = normalizeSceneLightSettings(right);
   return a.id === b.id && a.type === b.type && a.name === b.name && a.color === b.color &&
-    a.intensity === b.intensity && a.visible === b.visible && a.distance === b.distance &&
+    a.intensity === b.intensity && a.visible === b.visible && a.castShadow === b.castShadow && a.distance === b.distance &&
     a.decay === b.decay && a.angle === b.angle && a.penumbra === b.penumbra &&
     a.width === b.width && a.height === b.height &&
     a.position.every((value, index) => value === b.position[index]) &&
@@ -101,6 +103,7 @@ export function serializeSceneLight(light) {
     color: `#${light.color?.getHexString?.() || 'ffffff'}`,
     intensity: light.intensity,
     visible: light.userData.bl3ndLightVisible !== false,
+    castShadow: light.castShadow === true,
     distance: light.distance,
     decay: light.decay,
     angle: light.angle,
@@ -108,4 +111,37 @@ export function serializeSceneLight(light) {
     width: light.width,
     height: light.height
   });
+}
+
+
+/**
+ * Keep independent-light shadow maps intentionally bounded for mobile and
+ * avoid claiming shadow support for RectAreaLight, which has no shadow camera.
+ */
+export function resolveSceneLightShadowSettings(settings = {}) {
+  const type = SCENE_LIGHT_TYPES.includes(settings?.type) ? settings.type : 'point';
+  if (type === 'area') {
+    return { supported: false, enabled: false, mapSize: 0, near: 0.1, far: 0 };
+  }
+  const requestedDistance = Number(settings?.distance);
+  const hasDistance = Number.isFinite(requestedDistance) && requestedDistance > 0;
+  const boundedFar = (maximum, fallback) => hasDistance
+    ? Math.min(maximum, Math.max(0.2, requestedDistance))
+    : fallback;
+  if (type === 'point') {
+    return {
+      supported: true,
+      enabled: settings?.castShadow === true,
+      mapSize: 256,
+      near: 0.1,
+      far: boundedFar(500, 500)
+    };
+  }
+  return {
+    supported: true,
+    enabled: settings?.castShadow === true,
+    mapSize: 512,
+    near: 0.1,
+    far: boundedFar(2000, 2000)
+  };
 }
