@@ -57,7 +57,7 @@ export class SceneExplorer {
     const cameraIndex = Number(button.dataset.cameraIndex);
     const scene = this.getDocument?.();
     if (!scene) return;
-    if (['select-camera', 'view-camera', 'rename-camera', 'toggle-camera-lock'].includes(action)) {
+    if (['select-camera', 'view-camera', 'rename-camera', 'toggle-camera-lock', 'delete-camera'].includes(action)) {
       const camera = Number.isInteger(cameraIndex) ? scene.cameras?.[cameraIndex] : null;
       if (!camera) return;
       if (action === 'select-camera') {
@@ -65,7 +65,13 @@ export class SceneExplorer {
         this.dispatch?.('scene.camera.select', { camera });
       } else if (action === 'view-camera') this.dispatch?.('view.camera', { camera });
       else if (action === 'rename-camera') this.dispatch?.('scene.camera.rename', { camera });
-      else this.dispatch?.('scene.camera.set_selection_lock', { camera, locked: camera.userData?.selectionLocked !== true });
+      else if (action === 'toggle-camera-lock') this.dispatch?.('scene.camera.set_selection_lock', { camera, locked: camera.userData?.selectionLocked !== true });
+      else {
+        let accepted = true;
+        try { accepted = typeof globalThis.confirm !== 'function' || globalThis.confirm(`Delete scene camera “${camera.name}”?`); }
+        catch { accepted = false; }
+        if (accepted) this.dispatch?.('scene.camera.remove', { camera });
+      }
       return;
     }
     const object = Number.isInteger(index) ? scene?.objects?.[index] : null;
@@ -177,7 +183,7 @@ export class SceneExplorer {
     }
     this.hint.textContent = scene.mode === 'edit'
       ? `Tap a Vertex, Edge or Face row to select it · ${scene.selectionMode} mode · Shift/Add toggles more`
-      : 'Tap an object to select · pencil renames · eye toggles visibility · expand for mesh elements';
+      : 'Tap a mesh or camera to select · camera rows also have View and Delete · pencil renames mesh/camera';
 
     const rows = buildSceneExplorerRows({
       objects: scene.objects,
@@ -336,7 +342,17 @@ export class SceneExplorer {
     view.textContent = 'View';
     view.title = `Look through ${row.name}`;
     view.setAttribute('aria-label', `View through ${row.name}`);
-    wrap.append(select, rename, lock, view);
+
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'scene-explorer-camera-delete';
+    remove.dataset.explorerAction = 'delete-camera';
+    remove.dataset.cameraIndex = String(row.cameraIndex);
+    remove.textContent = '×';
+    remove.title = `Delete ${row.name}`;
+    remove.setAttribute('aria-label', `Delete ${row.name}`);
+
+    wrap.append(select, rename, lock, view, remove);
     return wrap;
   }
 

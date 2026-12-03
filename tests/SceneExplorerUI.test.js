@@ -277,6 +277,47 @@ test('Scene Explorer camera Rename and Lock actions use camera-specific commands
   assert.equal(calls[1].payload.locked, true);
 });
 
+test('Scene Explorer camera row exposes direct Delete beside Select, Rename, Lock and View', () => {
+  const { explorer } = makeExplorer();
+  const row = withFakeDocument(() => explorer.makeCameraRow({
+    kind: 'camera', cameraIndex: 0, name: 'Camera.001', fov: 48, active: false, locked: false
+  }));
+  const actions = row.children.map(child => child.dataset.explorerAction);
+  assert.deepEqual(actions, ['select-camera', 'rename-camera', 'toggle-camera-lock', 'view-camera', 'delete-camera']);
+  const remove = row.children.find(child => child.dataset.explorerAction === 'delete-camera');
+  assert.equal(remove.textContent, '×');
+  assert.equal(remove.attributes['aria-label'], 'Delete Camera.001');
+  assert.equal(remove.disabled, undefined);
+});
+
+test('camera Delete confirms and removes the exact camera without requiring active selection', () => {
+  const { explorer, scene, calls } = makeExplorer();
+  const camera = scene.cameras[0];
+  scene.activeCamera = null;
+  const previousConfirm = globalThis.confirm;
+  globalThis.confirm = message => message.includes('Camera');
+  try { clickAction(explorer, 'delete-camera', { cameraIndex: '0' }); }
+  finally {
+    if (previousConfirm === undefined) delete globalThis.confirm;
+    else globalThis.confirm = previousConfirm;
+  }
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, 'scene.camera.remove');
+  assert.equal(calls[0].payload.camera, camera);
+});
+
+test('camera Delete cancellation does not dispatch removal', () => {
+  const { explorer, calls } = makeExplorer();
+  const previousConfirm = globalThis.confirm;
+  globalThis.confirm = () => false;
+  try { clickAction(explorer, 'delete-camera', { cameraIndex: '0' }); }
+  finally {
+    if (previousConfirm === undefined) delete globalThis.confirm;
+    else globalThis.confirm = previousConfirm;
+  }
+  assert.equal(calls.length, 0);
+});
+
 test('locked camera rows cannot be selected but can still be viewed and unlocked', () => {
   const { explorer, scene, calls } = makeExplorer();
   const camera = scene.cameras[0];
@@ -297,9 +338,11 @@ test('Scene Explorer locked camera row is disabled and uses the filled lock glyp
   const select = row.children.find(child => child.dataset.explorerAction === 'select-camera');
   const lock = row.children.find(child => child.dataset.explorerAction === 'toggle-camera-lock');
   const view = row.children.find(child => child.dataset.explorerAction === 'view-camera');
+  const remove = row.children.find(child => child.dataset.explorerAction === 'delete-camera');
   assert.equal(select.disabled, true);
   assert.match(select.attributes['aria-label'], /selection locked/);
   assert.equal(lock.attributes['aria-pressed'], 'true');
   assert.match(lock.innerHTML, /<rect[^>]+fill="currentColor"/);
   assert.equal(view.disabled, undefined);
+  assert.equal(remove.disabled, undefined, 'an explicit Delete action remains available on locked rows');
 });
