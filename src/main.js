@@ -331,7 +331,7 @@ $('#storage-profile').textContent = capabilities.storage ? 'OPFS available' : 'M
 
 let viewport;
 try {
-  viewport = await Viewport.create($('#viewport'), { pixelRatio: capabilities.pixelRatioCap, webgpuAvailable: capabilities.webgpu, webgl2Available: capabilities.webgl2, onStatus: status, onSelect: handleViewportSelection, onCursor: point => run('cursor.set', { point: point.toArray() }) });
+  viewport = await Viewport.create($('#viewport'), { pixelRatio: capabilities.pixelRatioCap, webgpuAvailable: capabilities.webgpu, webgl2Available: capabilities.webgl2, onStatus: status, onSelect: handleViewportSelection, onSelectLight: light => run('scene.light.select', { light }), onCursor: point => run('cursor.set', { point: point.toArray() }) });
   $('#renderer-profile').textContent = viewport.rendererLabel;
 } catch (error) {
   loading?.fail(error);
@@ -1083,6 +1083,10 @@ function assertStableModelForModifiers() {
 
 async function beginTransformModal(type, pointer, { beforeSnapshot = null, checkpoint = true, undoLabel = null } = {}) {
   transformSnapSettingsOpen = false;
+  if (viewport.cameraView) {
+    notify('Exit Camera View before starting a G/R/S transform.');
+    return false;
+  }
   if (loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
     notify('Apply or cancel the current modeling operation before starting a transform.');
     return false;
@@ -1091,7 +1095,7 @@ async function beginTransformModal(type, pointer, { beforeSnapshot = null, check
   const started = await modalTransform.begin(type, pointer || ui.pointerOrigin(), { beforeSnapshot, undoLabel });
   viewport.modalOperationActive = Boolean(started);
   document.body.classList.toggle('transform-modal-active', Boolean(started));
-  if (!started) notify('Select an object or mesh elements before transforming.');
+  if (!started) ui.refreshModal();
   else minimizeMobilePropertiesPanel();
   viewport.controls.enabled = !started;
   ui.refreshModal();
@@ -1274,6 +1278,7 @@ function registerCommands() {
     return camera;
   });
   commandBus.register('scene.camera.select', ({ camera } = {}) => {
+    if (sceneDocument.mode === 'edit') sceneDocument.setMode('object');
     const selected = sceneDocument.setActiveCamera(camera);
     if (!selected) return false;
     refresh();
@@ -1338,6 +1343,7 @@ function registerCommands() {
       notify('Finish the active operation before adding a light.', 'error');
       return false;
     }
+    if (sceneDocument.mode === 'edit') sceneDocument.setMode('object');
     const sourceView = viewport.camera;
     const light = sceneDocument.addLight({
       type,
@@ -1350,6 +1356,7 @@ function registerCommands() {
     return light;
   });
   commandBus.register('scene.light.select', ({ light } = {}) => {
+    if (sceneDocument.mode === 'edit') sceneDocument.setMode('object');
     const selected = sceneDocument.setActiveLight(light);
     if (!selected) return false;
     refresh();
@@ -2061,19 +2068,23 @@ function registerCommands() {
   commandBus.register('transform.modal_start', async ({ type, pointer }) =>
     beginTransformModal(type, pointer), { recordUndo: false });
   commandBus.register('transform.modal_confirm', async () => {
+    const targetKind = modalTransform.targetKind;
     const result = await modalTransform.commit();
     viewport.modalOperationActive = false;
     document.body.classList.remove('transform-modal-active');
     viewport.controls.enabled = true;
-    await reapplyActiveModifiers(); refresh();
+    if (targetKind !== 'light') await reapplyActiveModifiers();
+    refresh();
     return result;
   }, { recordUndo: false, branchSensitive: true });
   commandBus.register('transform.modal_cancel', async () => {
+    const targetKind = modalTransform.targetKind;
     const result = await modalTransform.cancel();
     viewport.modalOperationActive = false;
     document.body.classList.remove('transform-modal-active');
     viewport.controls.enabled = true;
-    await reapplyModifiers(); refresh();
+    if (targetKind !== 'light') await reapplyModifiers();
+    refresh();
     return result;
   }, { recordUndo: false });
   commandBus.register('transform.modal_update', ({ point }) => { modalTransform.pointerMove(point); }, { recordUndo: false });
@@ -2711,8 +2722,8 @@ function refresh() {
   $('#light-area-controls').hidden = !lightSettings || lightSettings.type !== 'area';
   const lightSettingsNote = $('#light-settings-note');
   if (lightSettingsNote) lightSettingsNote.textContent = !lightSettings
-    ? 'Select a Point, Spot or Area light in List to edit it. These lights are separate from the studio lighting controls below.'
-    : `${lightSettings.type.toUpperCase()} light · adjust its world position, direction, color and brightness here.`;
+    ? 'Select a Point, Spot or Area light in List, or tap its visible guide in the viewport. These lights are separate from the studio lighting controls below.'
+    : `${lightSettings.type.toUpperCase()} light · tap its viewport guide to select it; G moves, R rotates${lightSettings.type === 'area' ? ', S scales its rectangular size' : ''}.`;
   syncProjectionUI();
   $('#pivot-select').value = ['median', 'bounds', 'individual', 'cursor'].includes(sceneDocument.pivot) ? sceneDocument.pivot : 'median';
   const lightingSettings = sceneDocument.getLightingSettings();

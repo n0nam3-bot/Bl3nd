@@ -6,10 +6,11 @@ import { chooseSelectionViewDirection } from '../core/SelectionView.js';
 import { buildTransformGuideGeometry } from '../core/TransformGuideGeometry.js';
 import { canStartModalTransformPointer, isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGizmoHandle, resolveTransformGuidePointerEvents } from '../core/TransformGizmoInput.js';
 import { orbitOffsetBySteps, rotateViewUpByHorizontalSteps } from '../core/ViewportNavigation.js';
-import { orthographicFrustum, orthographicViewHeight, perspectiveDistanceForViewHeight, perspectiveViewHeight } from '../core/CameraProjection.js';
+import { cameraUnitsPerPixel, orthographicFrustum, orthographicViewHeight, perspectiveDistanceForViewHeight, perspectiveViewHeight } from '../core/CameraProjection.js';
 import { createRendererWithFallback } from '../core/RendererSelection.js';
 import { chooseGroundGridDetail, VIEWPORT_STUDIO_LIGHTING } from '../core/ViewportVisualPolicy.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } from '../core/SceneLighting.js';
+import { resolveViewportScenePick } from '../core/ViewportScenePick.js';
 
 function configureRenderer(renderer, pixelRatio, { webgpu = false } = {}) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatio));
@@ -64,8 +65,8 @@ export class Viewport {
     return new Viewport(container, { ...options, ...selection });
   }
 
-  constructor(container, { pixelRatio = 1.5, onSelect, onCursor, onStatus, onProjectionChange, renderer, backend = 'WebGL2', fallbackReason = null } = {}) {
-    this.container = container; this.onSelect = onSelect; this.onCursor = onCursor; this.onStatus = onStatus; this.onProjectionChange = onProjectionChange;
+  constructor(container, { pixelRatio = 1.5, onSelect, onSelectLight, onCursor, onStatus, onProjectionChange, renderer, backend = 'WebGL2', fallbackReason = null } = {}) {
+    this.container = container; this.onSelect = onSelect; this.onSelectLight = onSelectLight; this.onCursor = onCursor; this.onStatus = onStatus; this.onProjectionChange = onProjectionChange;
     this.perspectiveFov = 48;
     this.editOverlay = null;
     this.selectionTool = 'tap';
@@ -604,8 +605,47 @@ export class Viewport {
     this.onBeforePick?.({ x, y, event });
     this.pointer.copy(this.pointerToNdc(x,y)); this.raycaster.setFromCamera(this.pointer,this.camera);
     const pickableObjects = this.contentGroup.children.filter(object => object.visible !== false && object.userData?.selectionLocked !== true);
-    const hits = this.raycaster.intersectObjects(pickableObjects,true).filter(hit => hit.object.isMesh && hit.object.userData.hem);
-    this.onSelect?.(hits[0] || null, this.pointer, event);
+    const meshHit = this.raycaster.intersectObjects(pickableObjects,true)
+      .find(hit => hit.object?.isMesh && hit.object.userData?.hem) || null;
+
+    // Light guides live beside the mesh collection, so they can be selected
+    // without entering mesh selection counts or making the lights editable
+    // mesh objects. Test each visible guide at a screen-relative line radius.
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const pixelHeight = Math.max(1, rect.height || this.container.clientHeight || 1);
+    const lightGuides = this.scene.children.filter(child =>
+      child.userData?.bl3ndLightHelper === true && child.visible === true && child.userData?.bl3ndSceneLight
+    );
+    let lightHit = null;
+    for (const guide of lightGuides) {
+      const light = guide.userData.bl3ndSceneLight;
+      if (!light || light.visible === false) continue;
+      const position = light.getWorldPosition(new THREE.Vector3());
+      const distance = Math.max(0.01, this.camera.position.distanceTo(position));
+      const unitsPerPixel = cameraUnitsPerPixel({
+        projection: this.camera.isOrthographicCamera ? 'orthographic' : 'perspective',
+        distance,
+        fovDegrees: this.camera.fov || this.perspectiveFov,
+        top: this.camera.top,
+        bottom: this.camera.bottom,
+        zoom: this.camera.zoom || 1,
+        pixelHeight
+      });
+      this.raycaster.params.Line.threshold = Math.max(0.025, Math.min(0.45, (unitsPerPixel || 0.01) * 9));
+      const candidate = this.raycaster.intersectObject(guide, true)
+        .filter(hit => hit.object?.isLineSegments && hit.object.userData?.bl3ndSceneLight === light)
+        .sort((a, b) => a.distance - b.distance)[0];
+      if (candidate && (!lightHit || candidate.distance < lightHit.distance)) {
+        lightHit = { ...candidate, light };
+      }
+    }
+
+    const selected = resolveViewportScenePick({ meshHit, lightHit, occlusionSlack: 0.01 });
+    if (selected.kind === 'light') {
+      this.onSelectLight?.(selected.light, this.pointer, event);
+      return;
+    }
+    this.onSelect?.(selected.kind === 'mesh' ? selected.hit : null, this.pointer, event);
   }
 
   placeCursorFromPointer(x,y) {

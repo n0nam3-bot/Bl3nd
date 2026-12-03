@@ -70,10 +70,13 @@ function updateLightGuide(helper, light, settings) {
   material.toneMapped = false;
   const lines = new THREE.LineSegments(makeLightGuideGeometry(settings), material);
   lines.name = `${settings.name} Guide Shape`;
+  lines.userData.bl3ndSceneLight = light;
   lines.renderOrder = 1001;
   lines.frustumCulled = false;
   helper.add(lines);
   helper.name = `${settings.name} Guide`;
+  helper.userData.bl3ndLightHelper = true;
+  helper.userData.bl3ndSceneLight = light;
   helper.position.copy(light.position);
   helper.quaternion.copy(light.quaternion);
   helper.visible = settings.visible !== false;
@@ -121,6 +124,7 @@ export class SceneDocument {
     this.pivot = 'median'; this.selectionMode = 'face'; this.nameCounter = 1; this.lightingSettings = normalizeSceneLighting(DEFAULT_SCENE_LIGHTING);
     this.cameras = []; this.activeCamera = null; this.cameraHelpers = new Map(); this.cameraCounter = 1;
     this.lights = []; this.activeLight = null; this.lightHelpers = new Map(); this.lightTargets = new Map(); this.lightCounter = 1;
+    this.activeSelectionKind = 'mesh';
     this.serializeQueue = Promise.resolve();
   }
 
@@ -228,8 +232,10 @@ export class SceneDocument {
       });
       this.selectedObjects = new Set(next.selectedObjects);
       this.activeObject = next.activeObject;
+      this.activeSelectionKind = 'mesh';
     }
     this.syncObjectSelectionAppearance();
+    if (!preserveSelection) this.syncLightSelectionAppearance();
     return this.activeObject;
   }
 
@@ -271,6 +277,8 @@ export class SceneDocument {
     this.cameras.push(pair.camera);
     this.cameraHelpers.set(pair.camera, pair.helper);
     this.activeCamera = pair.camera;
+    this.activeSelectionKind = 'camera';
+    this.syncLightSelectionAppearance();
     const suffix = Number(id.match(/(\d+)$/)?.[1]);
     if (Number.isSafeInteger(suffix)) this.cameraCounter = Math.max(this.cameraCounter, suffix + 1);
     return pair.camera;
@@ -279,6 +287,8 @@ export class SceneDocument {
   setActiveCamera(camera) {
     if (!this.cameras.includes(camera)) return false;
     this.activeCamera = camera;
+    this.activeSelectionKind = 'camera';
+    this.syncLightSelectionAppearance();
     return camera;
   }
 
@@ -313,6 +323,7 @@ export class SceneDocument {
   removeCamera(camera = this.activeCamera) {
     const index = this.cameras.indexOf(camera);
     if (index < 0) return false;
+    const wasActive = camera === this.activeCamera;
     const helper = this.cameraHelpers.get(camera);
     this.scene.remove(camera);
     this.scene.remove(helper);
@@ -321,6 +332,8 @@ export class SceneDocument {
     this.cameraHelpers.delete(camera);
     this.cameras.splice(index, 1);
     this.activeCamera = this.cameras[Math.min(index, this.cameras.length - 1)] || null;
+    if (wasActive && this.activeSelectionKind === 'camera') this.activeSelectionKind = this.activeCamera ? 'camera' : 'mesh';
+    this.syncLightSelectionAppearance();
     return true;
   }
 
@@ -367,6 +380,8 @@ export class SceneDocument {
     this.lightHelpers.set(pair.light, pair.helper);
     if (pair.target) this.lightTargets.set(pair.light, pair.target);
     this.activeLight = pair.light;
+    this.activeSelectionKind = 'light';
+    this.syncLightSelectionAppearance();
     const suffix = Number(id.match(/(\d+)$/)?.[1]);
     if (Number.isSafeInteger(suffix)) this.lightCounter = Math.max(this.lightCounter, suffix + 1);
     return pair.light;
@@ -375,7 +390,44 @@ export class SceneDocument {
   setActiveLight(light) {
     if (!this.lights.includes(light)) return false;
     this.activeLight = light;
+    this.activeSelectionKind = 'light';
+    this.syncLightSelectionAppearance();
     return light;
+  }
+
+  syncLightSelectionAppearance() {
+    for (const light of this.lights) {
+      const helper = this.lightHelpers.get(light);
+      const selected = this.activeSelectionKind === 'light' && light === this.activeLight;
+      for (const child of helper?.children || []) {
+        const materials = Array.isArray(child.material) ? child.material : [child.material];
+        for (const material of materials) {
+          if (!material?.color) continue;
+          material.color.setHex(selected ? 0xffb04a : 0x9aa8b8);
+          material.opacity = selected ? 1 : 0.58;
+          material.needsUpdate = true;
+        }
+      }
+    }
+  }
+
+  /** Keep a live light guide and Spot target aligned during modal G/R/S previews. */
+  syncLightTransform(light, { rebuildGuide = false } = {}) {
+    if (!this.lights.includes(light)) return false;
+    const helper = this.lightHelpers.get(light);
+    const target = this.lightTargets.get(light);
+    if (rebuildGuide) {
+      const settings = serializeSceneLight(light);
+      updateLightGuide(helper, light, settings);
+      this.syncLightSelectionAppearance();
+    } else if (helper) {
+      light.updateMatrixWorld(true);
+      helper.position.copy(light.position);
+      helper.quaternion.copy(light.quaternion);
+      helper.updateMatrixWorld(true);
+    }
+    updateSpotTarget(light, target, serializeSceneLight(light));
+    return true;
   }
 
   getLightSettings(light = this.activeLight) {
@@ -392,6 +444,7 @@ export class SceneDocument {
     const target = this.lightTargets.get(light);
     applySceneLightSettings(light, helper, target, next);
     light.userData.bl3ndLightVisible = next.visible !== false;
+    this.syncLightSelectionAppearance();
     return serializeSceneLight(light);
   }
 
@@ -410,6 +463,8 @@ export class SceneDocument {
     this.lightTargets.delete(light);
     this.lights.splice(index, 1);
     this.activeLight = this.lights[Math.min(index, this.lights.length - 1)] || null;
+    if (this.activeSelectionKind === 'light' && light !== this.activeLight) this.activeSelectionKind = this.activeLight ? 'light' : 'mesh';
+    this.syncLightSelectionAppearance();
     return true;
   }
 
@@ -560,6 +615,7 @@ export class SceneDocument {
     this.objects = this.objects.filter(item => !targets.includes(item));
     const nextActive = this.objects.at(-1) || null;
     this.selectedObjects = new Set(nextActive ? [nextActive] : []);
+    this.activeSelectionKind = 'mesh';
     this.setActive(nextActive, { preserveSelection: true });
     return true;
   }
@@ -567,8 +623,13 @@ export class SceneDocument {
   setMode(mode) {
     this.mode = mode === 'edit' ? 'edit' : 'object';
     // The current editing foundation operates on one active mesh. Collapse an
-    // Object Mode multi-selection to that mesh before entering Edit Mode.
-    if (this.mode === 'edit' && this.activeObject) this.selectedObjects = new Set([this.activeObject]);
+    // Object Mode multi-selection to that mesh before entering Edit Mode. A
+    // light/camera may remain active in List, but Edit Mode always targets mesh data.
+    if (this.mode === 'edit') {
+      if (this.activeObject) this.selectedObjects = new Set([this.activeObject]);
+      this.activeSelectionKind = 'mesh';
+      this.syncLightSelectionAppearance();
+    }
     this.syncObjectSelectionAppearance();
   }
 
@@ -650,6 +711,7 @@ export class SceneDocument {
       nameCounter: this.nameCounter,
       activeIndex: this.objects.indexOf(this.activeObject),
       selectedIndices,
+      activeSelectionKind: this.activeSelectionKind,
       lightingSettings: this.getLightingSettings(),
       cameras: this.cameras.map(camera => serializeCameraObject(camera)),
       activeCameraIndex: this.cameras.indexOf(this.activeCamera),
@@ -776,7 +838,8 @@ export class SceneDocument {
         activeLight: this.activeLight,
         lightHelpers: this.lightHelpers,
         lightTargets: this.lightTargets,
-        lightCounter: this.lightCounter
+        lightCounter: this.lightCounter,
+        activeSelectionKind: this.activeSelectionKind
       };
 
       // No await occurs during the swap. The browser can only paint the old or
@@ -823,7 +886,16 @@ export class SceneDocument {
       this.lightingSettings = nextLightingSettings;
       this.selectedObjects = new Set(restored.selectedObjects);
       this.activeObject = restored.activeObject;
+      const requestedSelectionKind = ['mesh', 'camera', 'light'].includes(data.activeSelectionKind)
+        ? data.activeSelectionKind
+        : 'mesh';
+      this.activeSelectionKind = requestedSelectionKind === 'light' && this.activeLight
+        ? 'light'
+        : requestedSelectionKind === 'camera' && this.activeCamera
+          ? 'camera'
+          : 'mesh';
       this.setActive(restored.activeObject, { preserveSelection: true });
+      this.syncLightSelectionAppearance();
       if (this.mode === 'edit' && !this.activeObject) this.mode = 'object';
       committed = true;
 
@@ -863,6 +935,7 @@ export class SceneDocument {
         this.lightHelpers = previousState.lightHelpers;
         this.lightTargets = previousState.lightTargets;
         this.lightCounter = previousState.lightCounter;
+        this.activeSelectionKind = previousState.activeSelectionKind;
         this.activeObject = previousState.activeObject;
         this.selectedObjects = previousState.selectedObjects;
         this.cursor.copy(previousState.cursor);
@@ -872,6 +945,7 @@ export class SceneDocument {
         this.nameCounter = previousState.nameCounter;
         this.lightingSettings = previousState.lightingSettings;
         this.syncObjectSelectionAppearance();
+        this.syncLightSelectionAppearance();
       }
       if (!committed) {
         for (const mesh of stagedObjects) disposeObject(mesh);

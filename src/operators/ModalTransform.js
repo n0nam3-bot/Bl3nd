@@ -4,6 +4,7 @@ import { groupSelectedTransformVertices, resolveObjectTransformPivot, resolveTra
 import { getTransformSnapStep, normalizeTransformSnapSettings, resolveMoveSnapAmount, resolveRotateSnapDegrees, resolveScaleSnapFactor } from '../core/TransformSnap.js';
 import { buildProportionalInfluence, normalizeProportionalSettings } from '../core/ProportionalEditing.js';
 import { cameraUnitsPerPixel } from '../core/CameraProjection.js';
+import { resolveSceneTransformTarget } from '../core/SceneTransformTarget.js';
 
 const AXES = {
   x: new THREE.Vector3(1, 0, 0),
@@ -36,6 +37,8 @@ export class ModalTransform {
     this.before = null;
     this.undoLabel = null;
     this.object = null;
+    this.targetKind = 'mesh';
+    this.originalLightSettings = null;
     this.original = null;
     this.objectTransforms = [];
     this.objectPivotWorlds = [];
@@ -57,7 +60,11 @@ export class ModalTransform {
   }
 
   async begin(type, pointer = null, { beforeSnapshot = null, undoLabel = null } = {}) {
-    if (!['move', 'rotate', 'scale'].includes(type) || !this.document.activeObject) return false;
+    const target = resolveSceneTransformTarget(this.document, type);
+    if (target.kind === 'unsupported' || target.kind === 'none') {
+      this.status?.(target.reason || 'Select a mesh or light before transforming.');
+      return false;
+    }
     if (this.active) await this.cancel();
 
     this.before = beforeSnapshot || await this.document.serialize();
@@ -66,7 +73,11 @@ export class ModalTransform {
     this.axis = null;
     this.planeNormal = null;
     this.numeric = '';
-    this.object = this.document.activeObject;
+    this.targetKind = target.kind;
+    this.object = target.object;
+    this.originalLightSettings = target.kind === 'light'
+      ? this.document.getLightSettings(target.object)
+      : null;
     this.objectTransforms = [];
     this.objectPivotWorlds = [];
     this.object.updateWorldMatrix(true, false);
@@ -111,7 +122,9 @@ export class ModalTransform {
       this.transformGroups = [];
       this.individualPivotWorlds = [];
       const selected = this.document.getSelectedObjects?.() || [...(this.document.selectedObjects || [])];
-      const targets = selected.filter(item => this.document.objects?.includes(item));
+      const targets = this.targetKind === 'light'
+        ? [this.object]
+        : selected.filter(item => this.document.objects?.includes(item));
       if (!targets.includes(this.object)) targets.push(this.object);
       this.objectTransforms = targets.map(object => {
         object.updateWorldMatrix(true, false);
@@ -139,7 +152,9 @@ export class ModalTransform {
           : names.length <= 2
             ? names.join(' + ')
             : `${names.slice(0, 2).join(' + ')} +${targets.length - 2}`;
-        this.undoLabel = (summary ? `${action} · ${summary}` : action).slice(0, 120);
+        this.undoLabel = (this.targetKind === 'light'
+          ? `${action} Light · ${summary || 'Scene Light'}`
+          : summary ? `${action} · ${summary}` : action).slice(0, 120);
       }
       this.original = activeTransform;
       this.startWorldQuaternion.copy(activeTransform.worldQuaternion);
@@ -179,7 +194,8 @@ export class ModalTransform {
     const proportionalNote = this.document.mode === 'edit' && this.proportionalSettings.enabled
       ? ` · PROP ${this.proportionalSettings.falloff.toUpperCase()} ${this.proportionalSettings.radius.toFixed(2)} · ${this.proportionalInfluencedCount} influenced`
       : '';
-    this.status?.(`${type.toUpperCase()} · ${this.orientation.toUpperCase()} orientation${objectCountNote}${individualNote}${proportionalNote} · drag in the current view · X/Y/Z axis · Shift+axis plane · numeric value · Enter apply · Esc cancel`);
+    const targetNote = this.targetKind === 'light' ? ` · LIGHT · ${this.object.name || 'Scene Light'}` : '';
+    this.status?.(`${type.toUpperCase()}${targetNote} · ${this.orientation.toUpperCase()} orientation${objectCountNote}${individualNote}${proportionalNote} · drag in the current view · X/Y/Z axis · Shift+axis plane · numeric value · Enter apply · Esc cancel`);
     this.onChange?.();
     return true;
   }
@@ -501,6 +517,7 @@ export class ModalTransform {
       const delta = this.getMoveWorldDelta(numeric);
       for (const item of this.objectTransforms) {
         this.setObjectWorldPosition(item.worldPosition.clone().add(delta), item.object);
+        if (this.targetKind === 'light') this.document.syncLightTransform(item.object);
       }
       return;
     }
@@ -513,11 +530,26 @@ export class ModalTransform {
         const pivot = this.document.pivot === 'individual' ? item.worldPosition : this.worldPivot;
         const offset = item.worldPosition.clone().sub(pivot).applyQuaternion(delta);
         this.setObjectWorldPosition(pivot.clone().add(offset), item.object);
+        if (this.targetKind === 'light') this.document.syncLightTransform(item.object);
       }
       return;
     }
 
     const factor = this.scaleFactor(numeric);
+    if (this.targetKind === 'light') {
+      const light = this.object;
+      const original = this.originalLightSettings;
+      if (!light || !original || original.type !== 'area') return;
+      const widthAffected = !this.axis && !this.planeNormal || this.axis === 'x' || this.planeNormal === 'y' || this.planeNormal === 'z';
+      const heightAffected = !this.axis && !this.planeNormal || this.axis === 'y' || this.planeNormal === 'x' || this.planeNormal === 'z';
+      light.width = widthAffected ? Math.max(0.01, original.width * factor) : original.width;
+      light.height = heightAffected ? Math.max(0.01, original.height * factor) : original.height;
+      const pivot = this.document.pivot === 'individual' ? this.objectTransforms[0].worldPosition : this.worldPivot;
+      const offset = this.objectTransforms[0].worldPosition.clone().sub(pivot);
+      this.setObjectWorldPosition(pivot.clone().add(this.scaleWorldOffset(offset, factor)), light);
+      this.document.syncLightTransform(light, { rebuildGuide: true });
+      return;
+    }
     for (const item of this.objectTransforms) {
       item.object.scale.copy(item.scale);
       if (this.axis) item.object.scale[this.axis] = item.scale[this.axis] * factor;
@@ -534,6 +566,10 @@ export class ModalTransform {
 
   setAxis(axis, plane = false, pointer = null) {
     if (!this.active || !AXES[axis]) return;
+    if (this.targetKind === 'light' && this.type === 'scale' && axis === 'z') {
+      this.status?.('Area Light scale uses X/Y for Width/Height; Z has no area dimension.');
+      return;
+    }
     if (plane) { this.axis = null; this.planeNormal = axis; }
     else { this.axis = axis; this.planeNormal = null; }
     if (pointer && Number.isFinite(Number(pointer.x)) && Number.isFinite(Number(pointer.y))) {
@@ -726,6 +762,8 @@ export class ModalTransform {
     this.before = null;
     this.undoLabel = null;
     this.object = null;
+    this.targetKind = 'mesh';
+    this.originalLightSettings = null;
     this.original = null;
     this.objectTransforms = [];
     this.objectPivotWorlds = [];
