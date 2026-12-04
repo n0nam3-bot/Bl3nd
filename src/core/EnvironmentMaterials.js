@@ -238,7 +238,7 @@ function makeTexture(THREE, data, colorSpace = null) {
   return texture;
 }
 
-function getTextureSet(THREE, patternValue) {
+export function getEnvironmentTextureSet(THREE, patternValue) {
   const pattern = normalizeEnvironmentPattern(patternValue);
   let cache = textureCache.get(THREE);
   if (!cache) { cache = new Map(); textureCache.set(THREE, cache); }
@@ -254,7 +254,7 @@ function getTextureSet(THREE, patternValue) {
 }
 
 export function applyEnvironmentTextureSet(THREE, material, patternValue) {
-  const set = getTextureSet(THREE, patternValue);
+  const set = getEnvironmentTextureSet(THREE, patternValue);
   const targets = Array.isArray(material) ? material : [material];
   for (const target of targets) {
     if (!target) continue;
@@ -267,7 +267,7 @@ export function applyEnvironmentTextureSet(THREE, material, patternValue) {
 }
 
 export function createEnvironmentMaterial(THREE, pattern, settings = {}) {
-  const textures = getTextureSet(THREE, pattern);
+  const textures = getEnvironmentTextureSet(THREE, pattern);
   const material = new THREE.MeshStandardMaterial({
     color: settings.color ?? 0xffffff,
     roughness: settings.roughness ?? 0.88,

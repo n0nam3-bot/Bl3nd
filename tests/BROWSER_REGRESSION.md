@@ -1468,3 +1468,21 @@ Texture Scale remains object-level because the generated geometry currently owns
 3. Change a slot value, confirm the Local Save status returns to normal, then Undo/Redo. Refresh and confirm the scene and selected-slot values restore.
 4. Open older v0.1.164 scene data or recover an older saved scene without `materialSlotSettings`; confirm it restores using the prior shared material defaults.
 
+
+
+## v0.1.167 — bounded local Base Color image textures
+
+### Android Chrome / WebGPU
+1. Add Ground, Water, Wall, Platform, Pillar and a tree. Select each in List, open Scene → Material and confirm **Import Base Color Image** is enabled only where UV coordinates exist. A plain primitive without UVs should show the explanation and keep image import disabled.
+2. Import one PNG, JPEG and WebP image into separate test objects. Confirm each is resized locally to at most 512 px on its longest side; the UI shows the sanitized filename and resulting dimensions. The selected material slot should show the imported image over its existing color map while keeping generated normal/roughness detail active.
+3. On a tree, select Bark, Foliage and Foliage Accent in turn. Import a different image into one slot and confirm sibling slots remain unchanged. Change Texture Scale and confirm the imported map repeats with the shared object UV scale.
+4. Clear the selected slot's image. Confirm it returns to its generated procedural map (for environment materials) or solid fallback without changing the slot color/PBR values.
+5. Import an image, then Undo and Redo. Duplicate the object, refresh and reload. Confirm image assignment and slot independence survive all operations and local recovery. Separate a selected face region where supported and confirm the separated object retains the material image.
+6. Reject SVG/GIF/animated formats, a file over 8 MB, decoded images over 16 megapixels, invalid image data and any processed result over 680 KB. Confirm rejection leaves the previous map and scene unchanged. Add images until the 4 MiB per-scene data cap is reached; further imports must reject without changing existing slots.
+7. Use the app offline after one successful load. Confirm the image helper is served from the v0.1.167 shell and the saved local image remains visible after reload. No image is transmitted to a remote service.
+
+### Desktop Chrome / Edge
+Repeat image import, resize, per-slot isolation, clear, Undo/Redo and reload. Confirm malformed/unsupported inputs are rejected, browser memory remains bounded and WebGL2 fallback continues to render the texture.
+
+### Scope boundary
+This first pass imports a single local Base Color image per material slot. It does not import normal, roughness, metallic or height maps; does not expose alpha blending; does not add UV unwrap/paint tools; and does not change GLB export fidelity. Generated normal/roughness maps remain active beneath the imported color map.

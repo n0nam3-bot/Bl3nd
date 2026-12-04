@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { detectCapabilities } from './core/DeviceCapabilities.js';
 import { materialColorInputValue } from './core/MaterialSettings.js';
+import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLighting.js';
 import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
 import { isGroundObject, normalizeGroundSurfacePreset, readGroundSize } from './core/GroundObject.js';
@@ -1587,6 +1588,20 @@ function registerCommands() {
     refresh();
     return true;
   });
+  commandBus.register('object.set_material_image', async ({ imageRecord = null, slotIndex = 0, object = sceneDocument.activeObject } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before changing a material image.', 'error');
+      return false;
+    }
+    const updated = await sceneDocument.setMaterialImageTexture(imageRecord, slotIndex, object);
+    if (!updated) {
+      notify('The image was not applied. Check the image limits and selected material slot.', 'error');
+      refresh();
+      return false;
+    }
+    refresh();
+    return true;
+  });
   commandBus.register('object.rename', ({ object = sceneDocument.activeObject, name } = {}) => {
     if (sceneDocument.mode !== 'object') return false;
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
@@ -3044,7 +3059,18 @@ function refresh() {
   }
   const materialSettings = sceneDocument.getMaterialSettings(materialMesh, activeMaterialSlotIndex);
   const materialCapabilities = sceneDocument.getMaterialCapabilities(materialMesh, activeMaterialSlotIndex);
+  const materialImage = sceneDocument.getMaterialImageTexture(materialMesh, activeMaterialSlotIndex);
   const hasMaterial = Boolean(materialSettings && materialCapabilities.color);
+  const imageImportButton = $('#material-image-import');
+  const imageClearButton = $('#material-image-clear');
+  if (imageImportButton) imageImportButton.disabled = !hasMaterial || !materialCapabilities.imageTexture;
+  if (imageClearButton) imageClearButton.disabled = !materialImage;
+  const imageStatus = $('#material-image-status');
+  if (imageStatus) imageStatus.textContent = materialImage
+    ? `Base Color image: ${materialImage.name} · ${materialImage.width} × ${materialImage.height}`
+    : materialCapabilities.imageTexture
+      ? 'No image assigned. The generated or solid material color remains active.'
+      : 'This mesh has no UV coordinates for image placement.';
   const materialColor = $('#material-color');
   const materialRoughness = $('#material-roughness');
   const materialMetalness = $('#material-metalness');
@@ -3082,7 +3108,7 @@ function refresh() {
   const materialNote = $('#material-settings-note');
   if (materialNote) materialNote.textContent = !hasMaterial
     ? 'Select a mesh with an editable material to change its appearance.'
-    : `${materialCapabilities.slots > 1 ? `${materialSlotLabels[activeMaterialSlotIndex]} · editing this slot only.` : 'Active object material.'} ${materialCapabilities.pbr ? 'Base Color, Roughness, Metalness and Detail Strength affect only this slot.' : 'This material supports Base Color only.'}${materialCapabilities.texture ? ' Texture Scale changes UV repetition across the whole object.' : ''}`;
+    : `${materialCapabilities.slots > 1 ? `${materialSlotLabels[activeMaterialSlotIndex]} · editing this slot only.` : 'Active object material.'} ${materialCapabilities.pbr ? 'Base Color, Roughness, Metalness and Detail Strength affect only this slot.' : 'This material supports Base Color only.'}${materialCapabilities.texture ? ' Texture Scale changes UV repetition across the whole object.' : ''}${materialCapabilities.imageTexture ? ' Import Base Color Image replaces only this slot’s color map; the generated normal/roughness detail stays in place.' : ''}`;
   refreshCursor(); refreshModifiers(); sceneExplorer?.refresh(); ui?.refreshModal(); ui?.refreshSelectionTool(); refreshNumericReadouts();
 }
 
@@ -3695,6 +3721,26 @@ $('#material-slot').addEventListener('change', event => {
   const next = Number(event.target.value);
   activeMaterialSlotIndex = Number.isInteger(next) && next >= 0 ? next : 0;
   refresh();
+});
+$('#material-image-import').addEventListener('click', () => {
+  const picker = $('#material-image-file');
+  if (!picker?.disabled) { picker.value = ''; picker.click(); }
+});
+$('#material-image-file').addEventListener('change', async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  try {
+    const imageRecord = await prepareMaterialImageFile(file);
+    const accepted = await run('object.set_material_image', { imageRecord, slotIndex: activeMaterialSlotIndex });
+    if (accepted) status(`Imported ${imageRecord.name} · resized to ${imageRecord.width} × ${imageRecord.height}`);
+  } catch (error) {
+    notify(error?.message || 'The selected image could not be imported.', 'error');
+  } finally {
+    event.target.value = '';
+  }
+});
+$('#material-image-clear').addEventListener('click', async () => {
+  await run('object.set_material_image', { imageRecord: null, slotIndex: activeMaterialSlotIndex });
 });
 $$('[data-material-setting]').forEach(input=>{
   input.addEventListener('input', event => {

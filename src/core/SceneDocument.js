@@ -7,6 +7,7 @@ import { makeUniqueObjectName } from './ObjectRename.js';
 import { yieldToMainThread } from './SnapshotStream.js';
 import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperatively } from './CooperativeRestore.js';
 import { applyMaterialSettings, applyMaterialSlotSettings, inspectMaterialCapabilities, materialTargets, normalizeMaterialSettings, readMaterialSlotSettings, readMaterialSlotSettingsList } from './MaterialSettings.js';
+import { applyMaterialImageTexture, getMaterialImageTextureRecords, materialImageRecordBytes, normalizeMaterialImageRecord, MATERIAL_IMAGE_LIMITS } from './MaterialImageTexture.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } from './SceneLighting.js';
 import { normalizeCameraObjectSettings, sameCameraObjectSettings, serializeCameraObject } from './CameraObject.js';
 import { normalizeSceneLightSettings, resolveSceneLightShadowSettings, sameSceneLightSettings, serializeSceneLight } from './SceneLightObject.js';
@@ -15,7 +16,7 @@ import { GROUND_CONTACT_OFFSET, GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, getG
 import { WATER_DEFAULT_SIZE, WATER_MATERIAL_COLOR, getWaterPlacement, isWaterObject, normalizeWaterSize, readWaterSize, resizeWaterObject } from './WaterObject.js';
 import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKind, isStructureObject, readStructureDimensions, resizeStructureObject } from './StructureObject.js';
 import { TREE_DEFAULTS, normalizeTreeKind, isTreeObject, createTreeGeometry, createTreeMaterials, applyTreeMaterialGroups, readTreeMaterialColors } from './TreeObject.js';
-import { createEnvironmentMaterial, applyEnvironmentTextureSet, normalizeEnvironmentPattern, normalizeEnvironmentTextureScale, applyEnvironmentUVs } from './EnvironmentMaterials.js';
+import { createEnvironmentMaterial, applyEnvironmentTextureSet, getEnvironmentTextureSet, normalizeEnvironmentPattern, normalizeEnvironmentTextureScale, applyEnvironmentUVs } from './EnvironmentMaterials.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -660,13 +661,52 @@ export class SceneDocument {
   }
 
   getMaterialCapabilities(mesh = this.activeObject, slotIndex = 0) {
-    if (!mesh || !this.objects.includes(mesh)) return { slots: 0, color: false, pbr: false, texture: false };
+    if (!mesh || !this.objects.includes(mesh)) return { slots: 0, color: false, pbr: false, texture: false, imageTexture: false };
     const targets = materialTargets(mesh.material);
     const index = Number.isInteger(slotIndex) && slotIndex >= 0 && slotIndex < targets.length ? slotIndex : 0;
     const target = targets[index];
     const capabilities = inspectMaterialCapabilities(target);
     return { ...capabilities, slots: targets.length, texture: Boolean(mesh.userData.bl3ndSurfacePattern)
-      && Boolean(target?.normalMap && target?.normalScale) };
+      && Boolean(target?.normalMap && target?.normalScale), imageTexture: Boolean(mesh.geometry?.getAttribute?.('uv')) };
+  }
+
+  getMaterialImageTexture(mesh = this.activeObject, slotIndex = 0) {
+    if (!mesh || !this.objects.includes(mesh)) return null;
+    return getMaterialImageTextureRecords(mesh.material)[slotIndex] || null;
+  }
+
+  getMaterialImageFallbackMap(mesh, slotIndex) {
+    let pattern = null;
+    if (isTreeObject(mesh)) pattern = slotIndex === 0 ? 'bark' : 'foliage';
+    else if (mesh.userData.bl3ndEnvironmentType === 'ground') pattern = mesh.userData.bl3ndGroundSurfacePattern || 'soil';
+    else if (mesh.userData.bl3ndEnvironmentType === 'water') pattern = 'water';
+    else if (mesh.userData.bl3ndSurfacePattern) pattern = mesh.userData.bl3ndSurfacePattern;
+    return pattern ? getEnvironmentTextureSet(THREE, pattern).map : null;
+  }
+
+  async setMaterialImageTexture(imageRecord, slotIndex, mesh = this.activeObject) {
+    if (!mesh || !this.objects.includes(mesh) || !mesh.geometry?.getAttribute?.('uv')) return false;
+    const targets = materialTargets(mesh.material);
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= targets.length) return false;
+    const image = imageRecord == null ? null : normalizeMaterialImageRecord(imageRecord);
+    if (imageRecord != null && !image) return false;
+    const current = getMaterialImageTextureRecords(mesh.material)[slotIndex] || null;
+    if (JSON.stringify(current) === JSON.stringify(image)) return false;
+    if (image) {
+      let usedBytes = 0;
+      for (const object of this.objects) {
+        const records = getMaterialImageTextureRecords(object.material);
+        records.forEach((record, index) => {
+          if (object === mesh && index === slotIndex) return;
+          usedBytes += materialImageRecordBytes(record);
+        });
+      }
+      if (usedBytes + materialImageRecordBytes(image) > MATERIAL_IMAGE_LIMITS.maxSceneBytes) return false;
+    }
+    const fallbackMap = this.getMaterialImageFallbackMap(mesh, slotIndex);
+    const applied = await applyMaterialImageTexture(THREE, mesh.material, slotIndex, image, fallbackMap);
+    this.syncObjectSelectionAppearance();
+    return applied;
   }
 
   setMaterialSettings(settings, mesh = this.activeObject) {
@@ -988,6 +1028,7 @@ export class SceneDocument {
         color: materialSettings?.color ?? 0xc8cbd0,
         materialSettings,
         materialSlotSettings: readMaterialSlotSettingsList(mesh.material),
+        materialImageTextures: getMaterialImageTextureRecords(mesh.material),
         modifiers: JSON.parse(JSON.stringify(mesh.userData.modifiers || [])),
         selection: { vertices, edges, faces: faceSelection },
         visible: mesh.visible,
@@ -1112,6 +1153,20 @@ export class SceneDocument {
           item.materialSlotSettings.forEach((slotSettings, slotIndex) => {
             applyMaterialSlotSettings(material, slotIndex, slotSettings, materialSettings);
           });
+        }
+        if (Array.isArray(item.materialImageTextures)) {
+          for (let slotIndex = 0; slotIndex < item.materialImageTextures.length; slotIndex++) {
+            const imageRecord = normalizeMaterialImageRecord(item.materialImageTextures[slotIndex]);
+            if (!imageRecord) continue;
+            let fallbackPattern = null;
+            if (restoredTreeKind) fallbackPattern = slotIndex === 0 ? 'bark' : 'foliage';
+            else if (item.environmentType === 'ground') fallbackPattern = item.groundSurfacePattern || 'soil';
+            else if (item.environmentType === 'water') fallbackPattern = 'water';
+            else if (item.environmentType === 'structure') fallbackPattern = item.structureKind === 'platform' ? 'wood' : item.structureKind === 'wall' ? 'masonry' : 'stone';
+            const fallbackMap = fallbackPattern ? getEnvironmentTextureSet(THREE, fallbackPattern).map : null;
+            await applyMaterialImageTexture(THREE, material, slotIndex, imageRecord, fallbackMap, true);
+            checkAbort();
+          }
         }
         const mesh = new THREE.Mesh(geometry, material);
         mesh.name = item.name || 'Mesh';
