@@ -3194,16 +3194,24 @@ function refresh() {
     ? `Planar projection · ${uvSettings.vertices.toLocaleString()} UV vertices`
     : uvSettings.mapping === 'box'
       ? `Box projection · per-face seams · ${uvSettings.vertices.toLocaleString()} UV vertices`
-      : uvSettings.hasUV
-        ? `Generated environment UVs · ${uvSettings.vertices.toLocaleString()} UV vertices`
-        : 'No UV map yet. Generate a planar or box projection to place images on this mesh.';
+      : uvSettings.mapping === 'cylinder'
+        ? `Cylinder projection · side strip + cap islands · ${uvSettings.vertices.toLocaleString()} UV vertices`
+        : uvSettings.mapping === 'sphere'
+          ? `Sphere projection · longitude/latitude seams · ${uvSettings.vertices.toLocaleString()} UV vertices`
+          : uvSettings.hasUV
+            ? `Generated environment UVs · ${uvSettings.vertices.toLocaleString()} UV vertices`
+            : 'No UV map yet. Generate Planar, Box, Cylinder or Sphere UVs to place images on this mesh.';
   const uvGenerate = $('#uv-generate-planar');
   const uvGenerateBox = $('#uv-generate-box');
+  const uvGenerateCylinder = $('#uv-generate-cylinder');
+  const uvGenerateSphere = $('#uv-generate-sphere');
   const uvResetMapping = $('#uv-reset-mapping');
   const uvResetTransform = $('#uv-reset-transform');
   if (uvGenerate) uvGenerate.disabled = !materialMesh || uvSettings.mapping === 'planar';
   if (uvGenerateBox) uvGenerateBox.disabled = !materialMesh || uvSettings.mapping === 'box';
-  if (uvResetMapping) uvResetMapping.disabled = !materialMesh || !['planar', 'box'].includes(uvSettings.mapping);
+  if (uvGenerateCylinder) uvGenerateCylinder.disabled = !materialMesh || uvSettings.mapping === 'cylinder';
+  if (uvGenerateSphere) uvGenerateSphere.disabled = !materialMesh || uvSettings.mapping === 'sphere';
+  if (uvResetMapping) uvResetMapping.disabled = !materialMesh || !['planar', 'box', 'cylinder', 'sphere'].includes(uvSettings.mapping);
   if (uvResetTransform) uvResetTransform.disabled = !uvSettings.hasUV || isDefaultUVTransform(uvSettings.transform);
   $$('[data-uv-setting]').forEach(input => {
     const key = input.dataset.uvSetting;
@@ -3856,6 +3864,12 @@ $('#uv-generate-planar').addEventListener('click', async () => {
 });
 $('#uv-generate-box').addEventListener('click', async () => {
   await run('object.set_uv_mapping', { mapping: 'box' });
+});
+$('#uv-generate-cylinder').addEventListener('click', async () => {
+  await run('object.set_uv_mapping', { mapping: 'cylinder' });
+});
+$('#uv-generate-sphere').addEventListener('click', async () => {
+  await run('object.set_uv_mapping', { mapping: 'sphere' });
 });
 $('#uv-reset-mapping').addEventListener('click', async () => {
   await run('object.set_uv_mapping', { mapping: 'generated' });

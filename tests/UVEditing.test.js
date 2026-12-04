@@ -8,16 +8,21 @@ const [scene, main, html, worker, labels, handoff, regression] = await Promise.a
   read('../sw.js'), read('../src/core/HistoryLabel.js'), read('../HANDOFF.md'), read('./BROWSER_REGRESSION.md')
 ]);
 
-test('SceneDocument supports generated, planar and box UV mapping with reversible per-object transforms', () => {
+test('SceneDocument supports generated, planar, box, cylinder and sphere UV mapping with reversible per-object transforms', () => {
   assert.match(scene, /getUVEditorSettings\(mesh = this\.activeObject\)/);
   assert.match(scene, /setUVMapping\(mapping, mesh = this\.activeObject\)/);
   assert.match(scene, /setUVTransform\(settings, mesh = this\.activeObject\)/);
-  assert.match(scene, /uvMapping: \['planar', 'box'\]\.includes\(mesh\.userData\.bl3ndUVMapping\)/);
-  assert.match(scene, /uvBounds: mesh\.userData\.bl3ndUVMapping === 'box' \? normalizeBoxUVBounds/);
+  assert.match(scene, /uvMapping: \['planar', 'box', 'cylinder', 'sphere'\]\.includes\(mesh\.userData\.bl3ndUVMapping\)/);
+  assert.match(scene, /mesh\.userData\.bl3ndUVMapping === 'cylinder' \? normalizeCylinderUVBounds/);
+  assert.match(scene, /mesh\.userData\.bl3ndUVMapping === 'sphere' \? normalizeSphereUVBounds/);
   assert.match(scene, /applyPlanarUVs\(THREE, geometry, buffers\.positions, item\.uvBounds\)/);
-  assert.match(scene, /applyBoxUVs\(THREE, geometry, buffers\.positions, buffers\.indices, item\.uvBounds\)/);
+  assert.match(scene, /applyBoxUVs : uvMapping === 'cylinder' \? applyCylinderUVs : applySphereUVs/);
+  assert.match(scene, /applyCylinderUVs/);
+  assert.match(scene, /applySphereUVs/);
   assert.match(scene, /applyUVTransform\(geometry, restoredUVTransform\)/);
   assert.match(scene, /normalizeBoxUVBounds\(mesh\.userData\.bl3ndUVBounds\)/);
+  assert.match(scene, /calculateCylinderUVBounds/);
+  assert.match(scene, /calculateSphereUVBounds/);
   assert.match(scene, /uv\?\.count \? Math\.floor\(uv\.count \/ 3\)/);
 });
 
@@ -29,29 +34,35 @@ test('UV projection frame and transforms survive edit rebuild, duplication, Sepa
   assert.match(scene, /uvTransform: source\.userData\.bl3ndUVTransform \|\| null/);
   assert.match(scene, /duplicate\.userData\.bl3ndUVMapping = source\.userData\.bl3ndUVMapping/);
   assert.match(scene, /duplicate\.userData\.bl3ndUVBounds = source\.userData\.bl3ndUVMapping === 'box'/);
+  assert.match(scene, /source\.userData\.bl3ndUVMapping === 'cylinder' \? normalizeCylinderUVBounds/);
   assert.match(scene, /separated\.userData\.bl3ndUVMapping = source\.userData\.bl3ndUVMapping/);
   assert.match(scene, /separated\.userData\.bl3ndUVBounds = source\.userData\.bl3ndUVMapping === 'box'/);
+  assert.match(scene, /source\.userData\.bl3ndUVMapping === 'sphere' \? normalizeSphereUVBounds/);
   assert.match(scene, /duplicateUVTransform = normalizeUVTransform\(source\.userData\.bl3ndUVTransform\)/);
   assert.match(scene, /separatedUVTransform = normalizeUVTransform\(source\.userData\.bl3ndUVTransform\)/);
   assert.match(scene, /mesh\.userData\.bl3ndUVMapping = item\.uvMapping/);
   assert.match(scene, /mesh\.userData\.bl3ndUVTransform = restoredUVTransformSettings/);
   assert.match(scene, /normalizePlanarUVBounds/);
   assert.match(scene, /normalizeBoxUVBounds/);
-  assert.match(scene, /const expanded = applyBoxUVs/);
+  assert.match(scene, /const apply = item\.uvMapping === 'box' \? applyBoxUVs/);
 });
 
 test('UV tools have direct Scene controls, preview drawing, undoable commands and offline coverage', () => {
-  for (const id of ['uv-preview', 'uv-generate-planar', 'uv-generate-box', 'uv-reset-mapping', 'uv-reset-transform', 'uv-scale-u', 'uv-scale-v', 'uv-offset-u', 'uv-offset-v', 'uv-rotation']) assert.ok(html.includes(`id="${id}"`), id);
+  for (const id of ['uv-preview', 'uv-generate-planar', 'uv-generate-box', 'uv-generate-cylinder', 'uv-generate-sphere', 'uv-reset-mapping', 'uv-reset-transform', 'uv-scale-u', 'uv-scale-v', 'uv-offset-u', 'uv-offset-v', 'uv-rotation']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(main, /commandBus\.register\('object\.set_uv_mapping'/);
   assert.match(main, /commandBus\.register\('object\.set_uv_transform'/);
   assert.match(main, /run\('object\.set_uv_transform'/);
   assert.match(main, /run\('object\.set_uv_mapping', \{ mapping: 'box' \}\)/);
+  assert.match(main, /run\('object\.set_uv_mapping', \{ mapping: 'cylinder' \}\)/);
+  assert.match(main, /run\('object\.set_uv_mapping', \{ mapping: 'sphere' \}\)/);
   assert.match(main, /buildUVPreviewSegments\(geometry, 3500\)/);
   assert.match(labels, /'object\.set_uv_mapping': 'Change UV Mapping'/);
   assert.match(labels, /'object\.set_uv_transform': 'Adjust UV Coordinates'/);
   assert.match(worker, /\.\/src\/core\/UVMapping\.js/);
-  assert.match(handoff, /Box projection/);
-  assert.match(regression, /Box UV|box projection/i);
+  assert.match(handoff, /Cylinder projection/);
+  assert.match(handoff, /Sphere projection/);
+  assert.match(regression, /Cylinder UV|cylinder projection/i);
+  assert.match(regression, /Sphere UV|sphere projection/i);
 });
 
 test('material channel controls read hasMaterial only after it is initialized', () => {

@@ -17,7 +17,7 @@ import { WATER_DEFAULT_SIZE, WATER_MATERIAL_COLOR, getWaterPlacement, isWaterObj
 import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKind, isStructureObject, readStructureDimensions, resizeStructureObject } from './StructureObject.js';
 import { TREE_DEFAULTS, normalizeTreeKind, isTreeObject, createTreeGeometry, createTreeMaterials, applyTreeMaterialGroups, readTreeMaterialColors } from './TreeObject.js';
 import { createEnvironmentMaterial, applyEnvironmentTextureSet, getEnvironmentTextureSet, normalizeEnvironmentPattern, normalizeEnvironmentTextureScale, applyEnvironmentUVs } from './EnvironmentMaterials.js';
-import { applyBoxUVs, applyPlanarUVs, applyUVTransform, calculateBoxUVBounds, calculatePlanarUVBounds, normalizeBoxUVBounds, normalizePlanarUVBounds, normalizeUVMapping, normalizeUVTransform, isDefaultUVTransform } from './UVMapping.js';
+import { applyBoxUVs, applyCylinderUVs, applyPlanarUVs, applySphereUVs, applyUVTransform, calculateBoxUVBounds, calculateCylinderUVBounds, calculatePlanarUVBounds, calculateSphereUVBounds, normalizeBoxUVBounds, normalizeCylinderUVBounds, normalizePlanarUVBounds, normalizeSphereUVBounds, normalizeUVMapping, normalizeUVTransform, isDefaultUVTransform } from './UVMapping.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -327,8 +327,9 @@ export class SceneDocument {
     }
     let normalsPreservedBySeamSplit = false;
     if (uvMapping === 'planar') applyPlanarUVs(THREE, geometry, data.positions, uvBounds);
-    else if (uvMapping === 'box') {
-      const expanded = applyBoxUVs(THREE, geometry, data.positions, data.indices, uvBounds);
+    else if (['box', 'cylinder', 'sphere'].includes(uvMapping)) {
+      const apply = uvMapping === 'box' ? applyBoxUVs : uvMapping === 'cylinder' ? applyCylinderUVs : applySphereUVs;
+      const expanded = apply(THREE, geometry, data.positions, data.indices, uvBounds);
       if (expanded) {
         geometry.dispose();
         geometry = expanded;
@@ -683,6 +684,12 @@ export class SceneDocument {
     } else if (next === 'box') {
       mesh.userData.bl3ndUVMapping = 'box';
       mesh.userData.bl3ndUVBounds = calculateBoxUVBounds(mesh.userData.hem.positions.flat());
+    } else if (next === 'cylinder') {
+      mesh.userData.bl3ndUVMapping = 'cylinder';
+      mesh.userData.bl3ndUVBounds = calculateCylinderUVBounds(mesh.userData.hem.positions.flat());
+    } else if (next === 'sphere') {
+      mesh.userData.bl3ndUVMapping = 'sphere';
+      mesh.userData.bl3ndUVBounds = calculateSphereUVBounds(mesh.userData.hem.positions.flat());
     } else {
       delete mesh.userData.bl3ndUVMapping;
       delete mesh.userData.bl3ndUVBounds;
@@ -888,11 +895,12 @@ export class SceneDocument {
       duplicate.scale.copy(source.scale);
       duplicate.visible = true;
       duplicate.userData.bl3ndTextureScale = normalizeEnvironmentTextureScale(source.userData.bl3ndTextureScale, 1);
-      if (source.userData.bl3ndUVMapping === 'planar' || source.userData.bl3ndUVMapping === 'box') {
+      if (['planar', 'box', 'cylinder', 'sphere'].includes(source.userData.bl3ndUVMapping)) {
         duplicate.userData.bl3ndUVMapping = source.userData.bl3ndUVMapping;
-        duplicate.userData.bl3ndUVBounds = source.userData.bl3ndUVMapping === 'box'
-          ? normalizeBoxUVBounds(source.userData.bl3ndUVBounds)
-          : normalizePlanarUVBounds(source.userData.bl3ndUVBounds);
+        duplicate.userData.bl3ndUVBounds = source.userData.bl3ndUVMapping === 'box' ? normalizeBoxUVBounds(source.userData.bl3ndUVBounds)
+          : source.userData.bl3ndUVMapping === 'cylinder' ? normalizeCylinderUVBounds(source.userData.bl3ndUVBounds)
+            : source.userData.bl3ndUVMapping === 'sphere' ? normalizeSphereUVBounds(source.userData.bl3ndUVBounds)
+              : normalizePlanarUVBounds(source.userData.bl3ndUVBounds);
       }
       const duplicateUVTransform = normalizeUVTransform(source.userData.bl3ndUVTransform);
       if (!isDefaultUVTransform(duplicateUVTransform)) duplicate.userData.bl3ndUVTransform = duplicateUVTransform;
@@ -983,11 +991,12 @@ export class SceneDocument {
       (Array.isArray(material) ? material[0]?.color?.getHex?.() : material?.color?.getHex?.()) ?? 0xc8cbd0;
     separated.userData.selectionLocked = false;
     separated.userData.bl3ndTextureScale = normalizeEnvironmentTextureScale(source.userData.bl3ndTextureScale, 1);
-    if (source.userData.bl3ndUVMapping === 'planar' || source.userData.bl3ndUVMapping === 'box') {
+    if (['planar', 'box', 'cylinder', 'sphere'].includes(source.userData.bl3ndUVMapping)) {
       separated.userData.bl3ndUVMapping = source.userData.bl3ndUVMapping;
-      separated.userData.bl3ndUVBounds = source.userData.bl3ndUVMapping === 'box'
-        ? normalizeBoxUVBounds(source.userData.bl3ndUVBounds)
-        : normalizePlanarUVBounds(source.userData.bl3ndUVBounds);
+      separated.userData.bl3ndUVBounds = source.userData.bl3ndUVMapping === 'box' ? normalizeBoxUVBounds(source.userData.bl3ndUVBounds)
+        : source.userData.bl3ndUVMapping === 'cylinder' ? normalizeCylinderUVBounds(source.userData.bl3ndUVBounds)
+          : source.userData.bl3ndUVMapping === 'sphere' ? normalizeSphereUVBounds(source.userData.bl3ndUVBounds)
+            : normalizePlanarUVBounds(source.userData.bl3ndUVBounds);
     }
     const separatedUVTransform = normalizeUVTransform(source.userData.bl3ndUVTransform);
     if (!isDefaultUVTransform(separatedUVTransform)) separated.userData.bl3ndUVTransform = separatedUVTransform;
@@ -1112,9 +1121,11 @@ export class SceneDocument {
           roughness: getMaterialImageTextureRecords(mesh.material, 'roughness'),
           metalness: getMaterialImageTextureRecords(mesh.material, 'metalness')
         },
-        uvMapping: ['planar', 'box'].includes(mesh.userData.bl3ndUVMapping) ? mesh.userData.bl3ndUVMapping : null,
+        uvMapping: ['planar', 'box', 'cylinder', 'sphere'].includes(mesh.userData.bl3ndUVMapping) ? mesh.userData.bl3ndUVMapping : null,
         uvBounds: mesh.userData.bl3ndUVMapping === 'box' ? normalizeBoxUVBounds(mesh.userData.bl3ndUVBounds)
-          : mesh.userData.bl3ndUVMapping === 'planar' ? normalizePlanarUVBounds(mesh.userData.bl3ndUVBounds) : null,
+          : mesh.userData.bl3ndUVMapping === 'cylinder' ? normalizeCylinderUVBounds(mesh.userData.bl3ndUVBounds)
+            : mesh.userData.bl3ndUVMapping === 'sphere' ? normalizeSphereUVBounds(mesh.userData.bl3ndUVBounds)
+              : mesh.userData.bl3ndUVMapping === 'planar' ? normalizePlanarUVBounds(mesh.userData.bl3ndUVBounds) : null,
         uvTransform: normalizeUVTransform(mesh.userData.bl3ndUVTransform),
         modifiers: JSON.parse(JSON.stringify(mesh.userData.modifiers || [])),
         selection: { vertices, edges, faces: faceSelection },
@@ -1213,8 +1224,9 @@ export class SceneDocument {
           applyEnvironmentUVs(THREE, geometry, buffers.positions, { pattern: restoredSurfacePattern, kind: 'surface', scale: materialSettings.textureScale });
         }
         if (item.uvMapping === 'planar') applyPlanarUVs(THREE, geometry, buffers.positions, item.uvBounds);
-        else if (item.uvMapping === 'box') {
-          const expanded = applyBoxUVs(THREE, geometry, buffers.positions, buffers.indices, item.uvBounds);
+        else if (['box', 'cylinder', 'sphere'].includes(item.uvMapping)) {
+          const apply = item.uvMapping === 'box' ? applyBoxUVs : item.uvMapping === 'cylinder' ? applyCylinderUVs : applySphereUVs;
+          const expanded = apply(THREE, geometry, buffers.positions, buffers.indices, item.uvBounds);
           if (expanded) { geometry.dispose(); geometry = expanded; }
         }
         const restoredUVTransform = normalizeUVTransform(item.uvTransform);
@@ -1315,11 +1327,12 @@ export class SceneDocument {
         mesh.userData.modifiers = item.modifiers || [];
         mesh.userData.baseMaterialColor = materialSettings.color;
         mesh.userData.bl3ndTextureScale = normalizeEnvironmentTextureScale(materialSettings.textureScale, 1);
-        if (item.uvMapping === 'planar' || item.uvMapping === 'box') {
+        if (['planar', 'box', 'cylinder', 'sphere'].includes(item.uvMapping)) {
           mesh.userData.bl3ndUVMapping = item.uvMapping;
-          mesh.userData.bl3ndUVBounds = item.uvMapping === 'box'
-            ? normalizeBoxUVBounds(item.uvBounds)
-            : normalizePlanarUVBounds(item.uvBounds);
+          mesh.userData.bl3ndUVBounds = item.uvMapping === 'box' ? normalizeBoxUVBounds(item.uvBounds)
+            : item.uvMapping === 'cylinder' ? normalizeCylinderUVBounds(item.uvBounds)
+              : item.uvMapping === 'sphere' ? normalizeSphereUVBounds(item.uvBounds)
+                : normalizePlanarUVBounds(item.uvBounds);
         }
         const restoredUVTransformSettings = normalizeUVTransform(item.uvTransform);
         if (!isDefaultUVTransform(restoredUVTransformSettings)) mesh.userData.bl3ndUVTransform = restoredUVTransformSettings;

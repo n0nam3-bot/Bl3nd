@@ -15,7 +15,7 @@ export const UV_TRANSFORM_LIMITS = Object.freeze({
   rotationMax: 180
 });
 
-export const UV_MAPPING_TYPES = Object.freeze(['generated', 'planar', 'box']);
+export const UV_MAPPING_TYPES = Object.freeze(['generated', 'planar', 'box', 'cylinder', 'sphere']);
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const finite = (value, fallback) => Number.isFinite(Number(value)) ? Number(value) : fallback;
@@ -119,6 +119,38 @@ export function normalizeBoxUVBounds(value, fallback = null) {
   return bounds;
 }
 
+/** Cylinder bounds retain the local-space axial choice across rebuilds and separation. */
+export function calculateCylinderUVBounds(positions) {
+  const bounds = calculateBoxUVBounds(positions);
+  if (!bounds) return null;
+  const extents = ['z', 'y', 'x'].map(axis => ({ axis, extent: bounds[`${axis}Max`] - bounds[`${axis}Min`] }));
+  extents.sort((a, b) => b.extent - a.extent || ['z', 'y', 'x'].indexOf(a.axis) - ['z', 'y', 'x'].indexOf(b.axis));
+  return { ...bounds, axis: extents[0].axis };
+}
+
+export function normalizeCylinderUVBounds(value, fallback = null) {
+  const candidate = value && typeof value === 'object' ? value : fallback;
+  const bounds = normalizeBoxUVBounds(candidate);
+  if (!bounds) return null;
+  const axis = ['x', 'y', 'z'].includes(candidate.axis) ? candidate.axis : calculateCylinderUVBoundsFromBounds(bounds).axis;
+  return { ...bounds, axis };
+}
+
+function calculateCylinderUVBoundsFromBounds(bounds) {
+  const extents = ['z', 'y', 'x'].map(axis => ({ axis, extent: bounds[`${axis}Max`] - bounds[`${axis}Min`] }));
+  extents.sort((a, b) => b.extent - a.extent || ['z', 'y', 'x'].indexOf(a.axis) - ['z', 'y', 'x'].indexOf(b.axis));
+  return { axis: extents[0].axis };
+}
+
+/** Spherical projection uses a retained local-space bounding box to keep its center stable. */
+export function calculateSphereUVBounds(positions) {
+  return calculateBoxUVBounds(positions);
+}
+
+export function normalizeSphereUVBounds(value, fallback = null) {
+  return normalizeBoxUVBounds(value, fallback);
+}
+
 /**
  * Build a cube-net layout with one UV island per dominant face direction.
  * UVs are emitted per triangle corner because adjacent faces need distinct seam coordinates.
@@ -177,19 +209,16 @@ export function calculateBoxUVs(positions, indices, boundsValue = null, padding 
   return output;
 }
 
-/** Split only vertices whose UV coordinates diverge at a face seam; keep triangle indices intact. */
-export function applyBoxUVs(THREE, geometry, positions, indices, boundsValue = null) {
+/** Split only vertices whose UV coordinates diverge at seams; preserve indexed triangles and groups. */
+function applyCornerUVs(THREE, geometry, positions, indices, uvs) {
   if (!THREE?.BufferGeometry || !THREE?.BufferAttribute || !geometry?.setAttribute || !geometry?.setIndex) return null;
-  const uvs = calculateBoxUVs(positions, indices, boundsValue);
-  if (!uvs) return null;
-
   const indexValues = indices?.array || indices;
   const positionAttribute = geometry.getAttribute?.('position');
   const positionValues = positions?.array || positions;
   const geometryIndex = geometry.getIndex?.() || geometry.index;
   const geometryIndexValues = geometryIndex?.array || geometryIndex;
-  if (!positionAttribute?.array || positionAttribute.itemSize !== 3 || positionAttribute.count * 3 !== positionValues?.length) return null;
-  if (!geometryIndexValues || geometryIndexValues.length !== indexValues.length) return null;
+  if (!uvs || !positionAttribute?.array || positionAttribute.itemSize !== 3 || positionAttribute.count * 3 !== positionValues?.length) return null;
+  if (!indexValues || !geometryIndexValues || geometryIndexValues.length !== indexValues.length || uvs.length !== indexValues.length * 2) return null;
   if (indexValues.some((index, offset) => !Number.isInteger(Number(index)) || Number(index) < 0 || Number(index) >= positionAttribute.count || Number(geometryIndexValues[offset]) !== Number(index))) return null;
   if (Object.values(geometry.morphAttributes || {}).some(attributes => attributes?.length)) return null;
   geometry.computeVertexNormals?.();
@@ -202,7 +231,8 @@ export function applyBoxUVs(THREE, geometry, positions, indices, boundsValue = n
   const splitUVs = [];
   for (let corner = 0; corner < indexValues.length; corner++) {
     const sourceVertex = Number(indexValues[corner]);
-    const u = uvs[corner * 2], v = uvs[corner * 2 + 1];
+    const u = Number(uvs[corner * 2]), v = Number(uvs[corner * 2 + 1]);
+    if (!Number.isFinite(u) || !Number.isFinite(v)) return null;
     const key = `${sourceVertex}:${u}:${v}`;
     let targetVertex = vertexByCorner.get(key);
     if (targetVertex === undefined) {
@@ -221,9 +251,7 @@ export function applyBoxUVs(THREE, geometry, positions, indices, boundsValue = n
     for (let vertex = 0; vertex < sourceVertices.length; vertex++) {
       const sourceOffset = sourceVertices[vertex] * itemSize;
       const targetOffset = vertex * itemSize;
-      for (let component = 0; component < itemSize; component++) {
-        output[targetOffset + component] = array[sourceOffset + component];
-      }
+      for (let component = 0; component < itemSize; component++) output[targetOffset + component] = array[sourceOffset + component];
     }
     split.setAttribute(name, new THREE.BufferAttribute(output, itemSize, normalized));
   }
@@ -234,6 +262,126 @@ export function applyBoxUVs(THREE, geometry, positions, indices, boundsValue = n
   split.name = geometry.name || '';
   split.userData = { ...(geometry.userData || {}) };
   return split;
+}
+
+export function applyBoxUVs(THREE, geometry, positions, indices, boundsValue = null) {
+  return applyCornerUVs(THREE, geometry, positions, indices, calculateBoxUVs(positions, indices, boundsValue));
+}
+
+/**
+ * Cylindrical unwrap: one rectangular side strip plus two small circular cap islands.
+ * The angular seam is split per triangle, without flattening all mesh attributes.
+ */
+export function calculateCylinderUVs(positions, indices, boundsValue = null, padding = 0.0125) {
+  const values = positions?.array || positions;
+  const indexValues = indices?.array || indices;
+  if (!values || values.length < 9 || values.length % 3 !== 0 || !indexValues || indexValues.length < 3 || indexValues.length % 3 !== 0) return null;
+  const bounds = normalizeCylinderUVBounds(boundsValue, calculateCylinderUVBounds(values));
+  if (!bounds) return null;
+  const axis = bounds.axis;
+  const axes = axis === 'x' ? ['y', 'z'] : axis === 'y' ? ['x', 'z'] : ['x', 'y'];
+  const axisIndex = axis === 'x' ? 0 : axis === 'y' ? 1 : 2;
+  const radialIndices = axes.map(item => item === 'x' ? 0 : item === 'y' ? 1 : 2);
+  const center = key => (bounds[`${key}Min`] + bounds[`${key}Max`]) * 0.5;
+  const extent = key => Math.max(1e-8, bounds[`${key}Max`] - bounds[`${key}Min`]);
+  const centerA = center(axes[0]), centerB = center(axes[1]);
+  const extentA = extent(axes[0]), extentB = extent(axes[1]);
+  const axialMin = bounds[`${axis}Min`], axialExtent = extent(axis);
+  const safePadding = clamp(finite(padding, 0.0125), 0, 0.08);
+  const output = new Float32Array(indexValues.length * 2);
+  const centerForCap = sign => sign > 0 ? [0.25, 0.82] : [0.75, 0.18];
+  for (let triangle = 0; triangle < indexValues.length / 3; triangle++) {
+    const ids = [0, 1, 2].map(corner => Number(indexValues[triangle * 3 + corner]));
+    if (ids.some(id => !Number.isInteger(id) || id < 0 || id * 3 + 2 >= values.length)) return null;
+    const offsets = ids.map(id => id * 3);
+    const a = offsets[0], b = offsets[1], c = offsets[2];
+    const ab = [values[b]-values[a], values[b+1]-values[a+1], values[b+2]-values[a+2]];
+    const ac = [values[c]-values[a], values[c+1]-values[a+1], values[c+2]-values[a+2]];
+    const normal = [ab[1]*ac[2]-ab[2]*ac[1], ab[2]*ac[0]-ab[0]*ac[2], ab[0]*ac[1]-ab[1]*ac[0]];
+    const normalLength = Math.hypot(...normal);
+    const isCap = normalLength > 1e-10 && Math.abs(normal[axisIndex]) / normalLength >= 0.72;
+    if (isCap) {
+      const [capU, capV] = centerForCap(normal[axisIndex] >= 0 ? 1 : -1);
+      const radiusU = 0.145 * (1 - safePadding * 2);
+      const radiusV = 0.145 * (1 - safePadding * 2);
+      for (let corner = 0; corner < 3; corner++) {
+        const offset = offsets[corner];
+        const u = (values[offset + radialIndices[0]] - centerA) / extentA;
+        const v = (values[offset + radialIndices[1]] - centerB) / extentB;
+        const out = (triangle * 3 + corner) * 2;
+        output[out] = capU + u * 2 * radiusU;
+        output[out + 1] = capV - v * 2 * radiusV;
+      }
+      continue;
+    }
+    const angles = offsets.map(offset => Math.atan2(
+      (values[offset + radialIndices[1]] - centerB) / extentB,
+      (values[offset + radialIndices[0]] - centerA) / extentA
+    ) / (Math.PI * 2) + 0.5);
+    const minU = Math.min(...angles), maxU = Math.max(...angles);
+    if (maxU - minU > 0.5) {
+      for (let corner = 0; corner < 3; corner++) if (angles[corner] < 0.5) angles[corner] += 1;
+    }
+    for (let corner = 0; corner < 3; corner++) {
+      const offset = offsets[corner];
+      const out = (triangle * 3 + corner) * 2;
+      output[out] = safePadding + angles[corner] * (1 - safePadding * 2);
+      const axial = clamp((values[offset + axisIndex] - axialMin) / axialExtent, 0, 1);
+      output[out + 1] = 0.28 + safePadding + axial * (0.44 - safePadding * 2);
+    }
+  }
+  return output;
+}
+
+export function applyCylinderUVs(THREE, geometry, positions, indices, boundsValue = null) {
+  return applyCornerUVs(THREE, geometry, positions, indices, calculateCylinderUVs(positions, indices, boundsValue));
+}
+
+/**
+ * Spherical longitude/latitude projection with a per-triangle longitude seam and stable pole UVs.
+ * The sphere is oriented around local Z, matching the application's Z-up modeling convention.
+ */
+export function calculateSphereUVs(positions, indices, boundsValue = null, padding = 0.0125) {
+  const values = positions?.array || positions;
+  const indexValues = indices?.array || indices;
+  if (!values || values.length < 9 || values.length % 3 !== 0 || !indexValues || indexValues.length < 3 || indexValues.length % 3 !== 0) return null;
+  const bounds = normalizeSphereUVBounds(boundsValue, calculateSphereUVBounds(values));
+  if (!bounds) return null;
+  const center = ['x','y','z'].map(axis => (bounds[`${axis}Min`] + bounds[`${axis}Max`]) * 0.5);
+  const radius = Math.max(...['x','y','z'].map(axis => bounds[`${axis}Max`] - bounds[`${axis}Min`])) * 0.5;
+  if (!Number.isFinite(radius) || radius < 1e-8) return null;
+  const safePadding = clamp(finite(padding, 0.0125), 0, 0.08);
+  const output = new Float32Array(indexValues.length * 2);
+  for (let triangle = 0; triangle < indexValues.length / 3; triangle++) {
+    const ids = [0, 1, 2].map(corner => Number(indexValues[triangle * 3 + corner]));
+    if (ids.some(id => !Number.isInteger(id) || id < 0 || id * 3 + 2 >= values.length)) return null;
+    const offsets = ids.map(id => id * 3);
+    const radial = offsets.map(offset => Math.hypot(values[offset] - center[0], values[offset + 1] - center[1]));
+    const longitude = offsets.map((offset, corner) => {
+      if (radial[corner] <= radius * 1e-7) return null;
+      return Math.atan2(values[offset + 1] - center[1], values[offset] - center[0]) / (Math.PI * 2) + 0.5;
+    });
+    const validLongitude = longitude.filter(value => value !== null);
+    if (!validLongitude.length) return null;
+    if (Math.max(...validLongitude) - Math.min(...validLongitude) > 0.5) {
+      for (let corner = 0; corner < 3; corner++) if (longitude[corner] !== null && longitude[corner] < 0.5) longitude[corner] += 1;
+    }
+    const adjustedLongitudes = longitude.filter(value => value !== null);
+    const poleU = adjustedLongitudes.reduce((sum, value) => sum + value, 0) / adjustedLongitudes.length;
+    for (let corner = 0; corner < 3; corner++) {
+      const offset = offsets[corner];
+      const z = clamp((values[offset + 2] - center[2]) / radius, -1, 1);
+      const out = (triangle * 3 + corner) * 2;
+      const u = longitude[corner] ?? poleU;
+      output[out] = safePadding + u * (1 - safePadding * 2);
+      output[out + 1] = safePadding + (Math.acos(z) / Math.PI) * (1 - safePadding * 2);
+    }
+  }
+  return output;
+}
+
+export function applySphereUVs(THREE, geometry, positions, indices, boundsValue = null) {
+  return applyCornerUVs(THREE, geometry, positions, indices, calculateSphereUVs(positions, indices, boundsValue));
 }
 
 /** Apply a reversible object-level UV transform around the center of the 0–1 tile. */

@@ -12,6 +12,14 @@ import {
   normalizeBoxUVBounds,
   calculateBoxUVs,
   applyBoxUVs,
+  calculateCylinderUVBounds,
+  normalizeCylinderUVBounds,
+  calculateCylinderUVs,
+  applyCylinderUVs,
+  calculateSphereUVBounds,
+  normalizeSphereUVBounds,
+  calculateSphereUVs,
+  applySphereUVs,
   applyUVTransform,
   buildUVPreviewSegments
 } from '../src/core/UVMapping.js';
@@ -165,6 +173,82 @@ test('applyBoxUVs splits only seam vertices while preserving indexed triangle or
     const target = splitIndices[corner] * 3;
     assert.deepEqual([...splitPositions.slice(target, target + 3)], [...cubePositions.slice(source, source + 3)]);
   }
+});
+
+const cylinderAngles = [-Math.PI + 0.08, -Math.PI / 2, 0, Math.PI / 2, Math.PI - 0.08];
+const cylinderPositions = new Float32Array([
+  ...cylinderAngles.flatMap(angle => [Math.cos(angle), Math.sin(angle), -1]),
+  ...cylinderAngles.flatMap(angle => [Math.cos(angle), Math.sin(angle), 1]),
+  0,0,1, 0,0,-1
+]);
+const cylinderIndices = new Uint32Array([
+  0,5,9,       // side triangle crossing the longitude seam
+  10,9,5,      // +Z cap
+  11,0,4       // -Z cap
+]);
+
+test('cylinder bounds retain a Z-up axis and the unwrap keeps side seams continuous', () => {
+  const bounds = calculateCylinderUVBounds(cylinderPositions);
+  assert.equal(bounds.axis, 'z', 'equal dimensions prefer the app Z-up axis');
+  assert.deepEqual(normalizeCylinderUVBounds(bounds), bounds);
+  const uvs = calculateCylinderUVs(cylinderPositions, cylinderIndices, bounds);
+  assert.ok(uvs instanceof Float32Array);
+  assert.equal(uvs.length, cylinderIndices.length * 2);
+  const seamU = [uvs[0], uvs[2], uvs[4]];
+  assert.ok(Math.max(...seamU) - Math.min(...seamU) < 0.06, `seam triangle remains narrow: ${seamU}`);
+  const sideV = [uvs[1], uvs[3], uvs[5]];
+  assert.ok(Math.min(...sideV) >= 0.27 && Math.max(...sideV) <= 0.73);
+  const topCenter = [uvs[6], uvs[7]];
+  const bottomCenter = [uvs[12], uvs[13]];
+  assert.ok(Math.abs(topCenter[0] - 0.25) < 0.001 && Math.abs(topCenter[1] - 0.82) < 1e-5);
+  assert.ok(Math.abs(bottomCenter[0] - 0.75) < 0.001 && Math.abs(bottomCenter[1] - 0.18) < 1e-5);
+  assert.equal(normalizeCylinderUVBounds({ ...bounds, axis: 'bad' }).axis, 'z');
+});
+
+test('applyCylinderUVs preserves indexed geometry, split attributes and material groups', () => {
+  const geometry = new Geometry();
+  geometry.setAttribute('position', new Attribute(cylinderPositions, 3));
+  geometry.setIndex(new Attribute(cylinderIndices, 1));
+  geometry.groups = [{ start: 0, count: 3, materialIndex: 1 }, { start: 3, count: 6, materialIndex: 0 }];
+  const expanded = applyCylinderUVs(THREE, geometry, cylinderPositions, cylinderIndices);
+  assert.ok(expanded);
+  assert.equal(expanded.getIndex().count, cylinderIndices.length);
+  assert.equal(expanded.getAttribute('uv').count, expanded.getAttribute('position').count);
+  assert.deepEqual(expanded.groups, geometry.groups);
+  assert.equal(buildUVPreviewSegments(expanded).triangles, 3);
+});
+
+const spherePositions = new Float32Array([
+  -1,-0.04,0,  -1,0.04,0,  0,1,0,  1,0,0,  0,-1,0,  0,0,1,  0,0,-1
+]);
+const sphereIndices = new Uint32Array([0,1,5, 2,3,5, 0,5,6, 4,0,6]);
+
+test('sphere longitude/latitude projection splits the seam and gives poles local triangle UVs', () => {
+  const bounds = calculateSphereUVBounds(spherePositions);
+  assert.deepEqual(normalizeSphereUVBounds(bounds), bounds);
+  const uvs = calculateSphereUVs(spherePositions, sphereIndices, bounds);
+  assert.ok(uvs instanceof Float32Array);
+  assert.equal(uvs.length, sphereIndices.length * 2);
+  const seamTriangleU = [uvs[0], uvs[2], uvs[4]];
+  assert.ok(Math.max(...seamTriangleU) - Math.min(...seamTriangleU) < 0.03, `longitude seam stays continuous: ${seamTriangleU}`);
+  assert.ok(uvs.every(Number.isFinite));
+  for (let i = 1; i < uvs.length; i += 2) assert.ok(uvs[i] >= 0 && uvs[i] <= 1);
+  assert.equal(calculateSphereUVs(spherePositions, new Uint32Array([0,1,999])), null);
+  assert.equal(normalizeSphereUVBounds({ xMin: 1, xMax: -1, yMin: -1, yMax: 1, zMin: -1, zMax: 1 }), null);
+});
+
+test('applySphereUVs retains indexed triangles and material groups after seam duplication', () => {
+  const geometry = new Geometry();
+  geometry.setAttribute('position', new Attribute(spherePositions, 3));
+  geometry.setIndex(new Attribute(sphereIndices, 1));
+  geometry.groups = [{ start: 0, count: 6, materialIndex: 0 }, { start: 6, count: 6, materialIndex: 1 }];
+  const expanded = applySphereUVs(THREE, geometry, spherePositions, sphereIndices);
+  assert.ok(expanded);
+  assert.equal(expanded.getIndex().count, sphereIndices.length);
+  assert.ok(expanded.getAttribute('position').count >= spherePositions.length / 3);
+  assert.equal(expanded.getAttribute('uv').count, expanded.getAttribute('position').count);
+  assert.deepEqual(expanded.groups, geometry.groups);
+  assert.equal(buildUVPreviewSegments(expanded).triangles, sphereIndices.length / 3);
 });
 
 test('UV transforms apply scale, offset and rotation about the tile center', () => {
