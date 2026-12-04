@@ -479,7 +479,26 @@ export function readUVCornerCoordinates(geometry) {
  * Detect UV islands by shared mesh edges whose endpoint UVs also match.
  * A geometric edge with different endpoint UVs is therefore a cut seam.
  */
-export function buildUVIslands(geometry, maxTriangles = 25000) {
+function positionKeyAt(position, vertex) {
+  const values = position?.array;
+  const itemSize = position?.itemSize;
+  if (!values || itemSize !== 3 || !Number.isInteger(vertex) || vertex < 0 || vertex * 3 + 2 >= values.length) return null;
+  const coordinates = [values[vertex * 3], values[vertex * 3 + 1], values[vertex * 3 + 2]].map(Number);
+  if (!coordinates.every(Number.isFinite)) return null;
+  return coordinates.map(value => Math.round(value * 100000)).join(',');
+}
+
+function seamPositionEdgeKey(first, second) {
+  if (!first || !second) return null;
+  return first < second ? `${first}~${second}` : `${second}~${first}`;
+}
+
+/**
+ * Detect UV islands by shared geometric edges whose endpoint UVs match.
+ * Explicit seam edges break connectivity even before their UV corners are separated.
+ * seamEdges contains pairs of local-space XYZ endpoint arrays from the source HalfEdge mesh.
+ */
+export function buildUVIslands(geometry, maxTriangles = 25000, seamEdges = []) {
   const uv = geometry?.getAttribute?.('uv');
   const position = geometry?.getAttribute?.('position');
   const index = geometry?.getIndex?.() || geometry?.index;
@@ -491,6 +510,16 @@ export function buildUVIslands(geometry, maxTriangles = 25000) {
   const limit = Math.max(1, Math.floor(finite(maxTriangles, 25000)));
   if (triangleCount > limit) return { islands: [], triangleCount, truncated: true };
   const positions = position?.array;
+  const seamKeys = new Set();
+  if (Array.isArray(seamEdges)) {
+    for (const pair of seamEdges) {
+      if (!Array.isArray(pair) || pair.length !== 2) continue;
+      const endpointKey = point => Array.isArray(point) && point.length >= 3 && point.slice(0, 3).every(value => Number.isFinite(Number(value)))
+        ? point.slice(0, 3).map(value => Math.round(Number(value) * 100000)).join(',') : null;
+      const key = seamPositionEdgeKey(endpointKey(pair[0]), endpointKey(pair[1]));
+      if (key) seamKeys.add(key);
+    }
+  }
   const vertexKey = vertex => {
     const px = positions && position.itemSize === 3 ? positions[vertex * 3] : 0;
     const py = positions && position.itemSize === 3 ? positions[vertex * 3 + 1] : 0;
@@ -523,6 +552,9 @@ export function buildUVIslands(geometry, maxTriangles = 25000) {
     const keys = ids.map(vertexKey);
     if (keys.some(key => key === null)) continue;
     for (let edge = 0; edge < 3; edge++) {
+      const firstVertex = ids[edge], secondVertex = ids[(edge + 1) % 3];
+      const geometricKey = seamPositionEdgeKey(positionKeyAt(position, firstVertex), positionKeyAt(position, secondVertex));
+      if (geometricKey && seamKeys.has(geometricKey)) continue;
       const a = keys[edge], b = keys[(edge + 1) % 3];
       const key = a < b ? `${a}~${b}` : `${b}~${a}`;
       const adjacent = edges.get(key);

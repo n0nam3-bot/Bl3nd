@@ -1,3 +1,22 @@
+# Bl3nd Desktop / Mobile Browser Regression
+
+## Current candidate acceptance — v0.1.175 manual UV seam workflow
+
+### Android Chrome / WebGPU
+1. Select a UV-mapped cube or multi-sided mesh, enter Edit Mode and switch to **Edge Select**. Select one or more surface edges in the viewport or Scene List. Confirm **Mark Selected Edges as Seams** becomes enabled only when edge selection is active.
+2. Mark the selected edges. Confirm the UV seam count increases, the corresponding UV edge appears cyan/dashed in the UV preview, and the action is one Undo/Redo history item. Change selection and confirm marked seam edges remain recorded.
+3. Select previously marked edges and use **Clear Selected Seams**. Confirm only those selected marks are removed, the status count updates, and Undo restores them.
+4. Mark a path across a cube (enough edges to open its closed surface), then use **Cut & Pack Marked Seams**. Confirm the seam boundaries split connected UV islands and the new islands are packed into the 0–1 tile. Check overlap diagnostics after packing. Geometry, vertex count, face count and Half-Edge selection data must not change.
+5. Undo/Redo the cut-and-pack and mark/unmark operations. Duplicate the mesh and confirm the seam set follows the duplicate independently. Refresh/reload and confirm marked seams and the custom packed layout restore.
+6. Perform a topology-changing action such as Separate Selection on a test mesh. Confirm stale seam IDs are discarded rather than reassigned to unrelated edges. A topology change that preserves the exact source signature may retain the seam set.
+7. Confirm seam controls are disabled for modifier-evaluated previews, Object Mode edge states, non-Edge selection modes and meshes with no UV layer. Existing Planar/Box/Cylinder/Sphere mapping, image maps and island transforms must remain available.
+
+### Desktop Chrome / Edge
+Repeat the complete mark/unmark/cut/pack, cyan preview, Undo/Redo, duplicate, local-recovery and stale-topology checks. Verify the selected edge path is the one stored and no browser pointer/OrbitControls interaction is intercepted by the UV-panel buttons.
+
+### Scope boundary
+Manual seams currently control island connectivity and deterministic packing of the active UV projection; they do not calculate an angle-aware geodesic flattening, minimize stretch, or infer an optimal seam path. Seam state is stored as source Half-Edge endpoint pairs plus a topology signature and is discarded when that topology no longer matches. A future Smart UV Unwrap can build on these persistent cut boundaries.
+
 ### v0.1.172 — cylinder and sphere UV projections
 
 #### Android Chrome / WebGPU

@@ -83,10 +83,10 @@ test('UV islands can be selected, dragged, packed and committed as reversible co
   assert.match(scene, /uvCornerSignature: mesh\.userData\.bl3ndUVCornerSignature/);
   assert.match(scene, /applyUVCornerOverrides\(THREE, geometry/);
   assert.match(scene, /retargetUVCornerTransform\(mesh\.userData\.bl3ndUVCornerOverrides/);
-  assert.match(scene, /bl3ndUVCornerSignature !== getUVCornerTopologySignature/);
+  assert.match(scene, /bl3ndUVCornerSignature !== topologySignature/);
   assert.match(scene, /duplicate\.userData\.bl3ndUVCornerOverrides = \[\.\.\.source\.userData\.bl3ndUVCornerOverrides\]/);
   assert.match(main, /commandBus\.register\('object\.set_uv_corner_overrides'/);
-  assert.match(main, /buildUVIslands\(geometry, 25000\)/);
+  assert.match(main, /buildUVIslands\(geometry, 25000, seamCoordinates\)/);
   assert.match(main, /findUVIslandAtPoint\(geometry, state\.islands/);
   assert.match(main, /translateUVIslandCorners\(drag\.corners, drag\.island/);
   assert.match(main, /packUVIslands\(corners, state\.islands\)/);
@@ -106,4 +106,25 @@ test('UV islands can be selected, dragged, packed and committed as reversible co
   assert.match(handoff, /UV island detection/);
   assert.match(handoff, /supports direct tap\/click selection/);
   assert.match(regression, /v0\.1\.174|Apply Island Transform/);
+});
+
+
+test('manual UV seams use selected Half-Edge edge IDs, persist by topology signature and cut UV islands without changing mesh topology', () => {
+  assert.match(scene, /setUVSeams\(edgePairs, action = 'mark', mesh = this\.activeObject\)/);
+  assert.match(scene, /normalizeUVSeamEdges\(edgePairs, hem\)/);
+  assert.match(scene, /bl3ndUVSeamEdges/);
+  assert.match(scene, /bl3ndUVSeamSignature/);
+  assert.match(scene, /uvSeams: mesh\.userData\.bl3ndUVSeamEdges/);
+  assert.match(scene, /uvSeamSignature: mesh\.userData\.bl3ndUVSeamSignature/);
+  assert.match(scene, /restoredUVSeams = item\.uvSeamSignature === restoredUVCornerSignature/);
+  assert.match(scene, /duplicate\.userData\.bl3ndUVSeamEdges = normalizeUVSeamEdges/);
+  assert.match(scene, /delete mesh\.userData\.bl3ndUVSeamEdges/);
+  assert.match(main, /commandBus\.register\('object\.set_uv_seams'/);
+  assert.match(main, /sceneDocument\.mode !== 'edit'/);
+  assert.match(main, /buildUVIslands\(geometry, 25000, seamCoordinates\)/);
+  for (const id of ['uv-seam-status', 'uv-mark-seams', 'uv-clear-seams', 'uv-cut-pack-seams']) assert.ok(html.includes(`id="${id}"`), id);
+  assert.match(main, /findUVSeamSegments\(geometry, currentCorners, seamCoordinates\)/);
+  assert.match(labels, /'object\.set_uv_seams': 'Edit UV Seams'/);
+  assert.match(handoff, /manual edge seam|Mark Selected Edges as Seams/i);
+  assert.match(regression, /manual UV seams|Mark Selected Edges as Seams/i);
 });

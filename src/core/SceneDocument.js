@@ -39,6 +39,30 @@ function getUVCornerTopologySignature(hem) {
   return uvCornerTopologySignature(buffers.positions, buffers.indices);
 }
 
+function uvSeamEdgeKey(a, b) {
+  const first = Math.min(a, b), second = Math.max(a, b);
+  return `${first}:${second}`;
+}
+
+function normalizeUVSeamEdges(value, hem) {
+  if (!Array.isArray(value) || !hem?.edges?.length) return [];
+  const valid = new Set(hem.edges.map(edge => uvSeamEdgeKey(edge.vertices[0], edge.vertices[1])));
+  const seen = new Set();
+  const result = [];
+  for (const pair of value) {
+    if (!Array.isArray(pair) || pair.length !== 2) continue;
+    const a = Number(pair[0]), b = Number(pair[1]);
+    if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0 || a >= hem.positions.length || b >= hem.positions.length || a === b) continue;
+    const first = Math.min(a, b), second = Math.max(a, b);
+    const key = uvSeamEdgeKey(first, second);
+    if (!valid.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    result.push([first, second]);
+  }
+  result.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return result;
+}
+
 
 function makeLightGuideGeometry(settings) {
   const positions = [];
@@ -364,9 +388,15 @@ export class SceneDocument {
 
   updateMesh(mesh = this.activeObject) {
     if (!mesh?.userData?.hem) return;
-    if (mesh.userData.bl3ndUVCornerOverrides && mesh.userData.bl3ndUVCornerSignature !== getUVCornerTopologySignature(mesh.userData.hem)) {
+    const topologySignature = (mesh.userData.bl3ndUVCornerOverrides || mesh.userData.bl3ndUVSeamEdges)
+      ? getUVCornerTopologySignature(mesh.userData.hem) : null;
+    if (mesh.userData.bl3ndUVCornerOverrides && mesh.userData.bl3ndUVCornerSignature !== topologySignature) {
       delete mesh.userData.bl3ndUVCornerOverrides;
       delete mesh.userData.bl3ndUVCornerSignature;
+    }
+    if (mesh.userData.bl3ndUVSeamEdges && mesh.userData.bl3ndUVSeamSignature !== topologySignature) {
+      delete mesh.userData.bl3ndUVSeamEdges;
+      delete mesh.userData.bl3ndUVSeamSignature;
     }
     const previous = mesh.geometry; mesh.geometry = this.geometryFromHem(mesh.userData.hem, {
       treeKind: isTreeObject(mesh) ? mesh.userData.bl3ndTreeKind : null,
@@ -686,7 +716,7 @@ export class SceneDocument {
   }
 
   getUVEditorSettings(mesh = this.activeObject) {
-    if (!mesh || !this.objects.includes(mesh)) return { mapping: 'none', hasUV: false, transform: normalizeUVTransform(), vertices: 0, triangles: 0 };
+    if (!mesh || !this.objects.includes(mesh)) return { mapping: 'none', hasUV: false, transform: normalizeUVTransform(), vertices: 0, triangles: 0, seamCount: 0, selectedEdgeCount: 0, edgeSelectionReady: false, canEditIslands: false };
     const uv = mesh.geometry?.getAttribute?.('uv');
     const index = mesh.geometry?.getIndex?.();
     return {
@@ -696,6 +726,9 @@ export class SceneDocument {
       vertices: uv?.count || 0,
       triangles: index?.count ? Math.floor(index.count / 3) : uv?.count ? Math.floor(uv.count / 3) : 0,
       hasIslandEdits: Array.isArray(mesh.userData.bl3ndUVCornerOverrides) && mesh.userData.bl3ndUVCornerOverrides.length > 0,
+      seamCount: Array.isArray(mesh.userData.bl3ndUVSeamEdges) ? mesh.userData.bl3ndUVSeamEdges.length : 0,
+      selectedEdgeCount: mesh.userData.hem?.edgeSelection?.size || 0,
+      edgeSelectionReady: this.mode === 'edit' && mesh.userData.hem?.selectionMode === 'edge',
       canEditIslands: !mesh.userData.evaluatedGeometry
     };
   }
@@ -755,6 +788,36 @@ export class SceneDocument {
       mesh.userData.bl3ndUVCornerSignature = uvCornerTopologySignature(buffers.positions, buffers.indices);
     }
     this.updateMesh(mesh);
+    return this.getUVEditorSettings(mesh);
+  }
+
+  setUVSeams(edgePairs, action = 'mark', mesh = this.activeObject) {
+    if (!mesh || !this.objects.includes(mesh) || !mesh.userData?.hem || mesh.userData.evaluatedGeometry || !mesh.geometry?.getAttribute?.('uv')) return false;
+    if (!['mark', 'unmark', 'clear'].includes(action)) return false;
+    const hem = mesh.userData.hem;
+    const topologySignature = getUVCornerTopologySignature(hem);
+    const currentIsValid = mesh.userData.bl3ndUVSeamSignature === topologySignature;
+    const current = currentIsValid ? normalizeUVSeamEdges(mesh.userData.bl3ndUVSeamEdges, hem) : [];
+    const next = new Map(current.map(pair => [uvSeamEdgeKey(pair[0], pair[1]), pair]));
+    if (action === 'clear') next.clear();
+    else {
+      const requested = normalizeUVSeamEdges(edgePairs, hem);
+      if (!requested.length) return false;
+      for (const pair of requested) {
+        const key = uvSeamEdgeKey(pair[0], pair[1]);
+        if (action === 'mark') next.set(key, pair);
+        else next.delete(key);
+      }
+    }
+    const normalized = [...next.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    if (normalized.length === current.length && normalized.every((pair, index) => pair[0] === current[index][0] && pair[1] === current[index][1])) return false;
+    if (normalized.length) {
+      mesh.userData.bl3ndUVSeamEdges = normalized;
+      mesh.userData.bl3ndUVSeamSignature = topologySignature;
+    } else {
+      delete mesh.userData.bl3ndUVSeamEdges;
+      delete mesh.userData.bl3ndUVSeamSignature;
+    }
     return this.getUVEditorSettings(mesh);
   }
 
@@ -954,9 +1017,15 @@ export class SceneDocument {
       }
       const duplicateUVTransform = normalizeUVTransform(source.userData.bl3ndUVTransform);
       if (!isDefaultUVTransform(duplicateUVTransform)) duplicate.userData.bl3ndUVTransform = duplicateUVTransform;
-      if (source.userData.bl3ndUVCornerOverrides && source.userData.bl3ndUVCornerSignature === getUVCornerTopologySignature(hem)) {
+      const hasUVTopologyAnnotations = Boolean(source.userData.bl3ndUVCornerOverrides || source.userData.bl3ndUVSeamEdges);
+      const duplicateTopologySignature = hasUVTopologyAnnotations ? getUVCornerTopologySignature(hem) : null;
+      if (source.userData.bl3ndUVCornerOverrides && source.userData.bl3ndUVCornerSignature === duplicateTopologySignature) {
         duplicate.userData.bl3ndUVCornerOverrides = [...source.userData.bl3ndUVCornerOverrides];
         duplicate.userData.bl3ndUVCornerSignature = source.userData.bl3ndUVCornerSignature;
+      }
+      if (source.userData.bl3ndUVSeamEdges && source.userData.bl3ndUVSeamSignature === duplicateTopologySignature) {
+        duplicate.userData.bl3ndUVSeamEdges = normalizeUVSeamEdges(source.userData.bl3ndUVSeamEdges, hem);
+        duplicate.userData.bl3ndUVSeamSignature = duplicateTopologySignature;
       }
       duplicate.castShadow = source.castShadow;
       duplicate.receiveShadow = source.receiveShadow;
@@ -1183,6 +1252,8 @@ export class SceneDocument {
         uvTransform: normalizeUVTransform(mesh.userData.bl3ndUVTransform),
         uvCornerOverrides: mesh.userData.bl3ndUVCornerOverrides ? [...mesh.userData.bl3ndUVCornerOverrides] : null,
         uvCornerSignature: mesh.userData.bl3ndUVCornerSignature || null,
+        uvSeams: mesh.userData.bl3ndUVSeamEdges ? mesh.userData.bl3ndUVSeamEdges.map(pair => [...pair]) : null,
+        uvSeamSignature: mesh.userData.bl3ndUVSeamSignature || null,
         modifiers: JSON.parse(JSON.stringify(mesh.userData.modifiers || [])),
         selection: { vertices, edges, faces: faceSelection },
         visible: mesh.visible,
@@ -1290,6 +1361,8 @@ export class SceneDocument {
         const restoredUVCornerSignature = uvCornerTopologySignature(buffers.positions, buffers.indices);
         const restoredUVCornerOverrides = item.uvCornerSignature === restoredUVCornerSignature
           ? normalizeUVCornerOverrides(item.uvCornerOverrides, buffers.indices.length * 2) : null;
+        const restoredUVSeams = item.uvSeamSignature === restoredUVCornerSignature
+          ? normalizeUVSeamEdges(item.uvSeams, hem) : null;
         if (restoredUVCornerOverrides && geometry.getAttribute('uv')) {
           const expanded = applyUVCornerOverrides(THREE, geometry, restoredUVCornerOverrides);
           if (expanded) { geometry.dispose(); geometry = expanded; }
@@ -1402,6 +1475,10 @@ export class SceneDocument {
         if (restoredUVCornerOverrides) {
           mesh.userData.bl3ndUVCornerOverrides = Array.from(restoredUVCornerOverrides);
           mesh.userData.bl3ndUVCornerSignature = restoredUVCornerSignature;
+        }
+        if (restoredUVSeams?.length) {
+          mesh.userData.bl3ndUVSeamEdges = restoredUVSeams;
+          mesh.userData.bl3ndUVSeamSignature = restoredUVCornerSignature;
         }
         mesh.userData.selectionLocked = item.selectionLocked === true;
         stagedObjects.push(mesh);

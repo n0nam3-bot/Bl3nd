@@ -11,6 +11,16 @@ Bl3nd is a zero-build, mobile-first browser 3D modeling foundation. The app runs
 
 The application displays staged startup progress and keeps the exact startup error visible if initialization fails. The progress percentage represents completed initialization phases, not downloaded-byte progress.
 
+
+## v0.1.175 manual UV seams
+
+Open **Scene → Material → UV Editor** and select a UV-mapped mesh. To mark a seam, enter **Edit Mode**, switch to **Edge Select**, select one or more mesh edges, then press **Mark Selected Edges as Seams**. Marked edges appear cyan/dashed in the UV preview and are stored as source Half-Edge endpoint pairs with a topology signature. **Clear Selected Seams** removes only marks on currently selected edges.
+
+**Cut & Pack Marked Seams** treats the marked geometric edges as UV island boundaries and packs the resulting charts into the 0–1 tile. It changes UV corner coordinates only; it does not change vertices, faces or Half-Edge connectivity. Mark/unmark, cut/pack and prior island edits use CommandBus snapshots for Undo/Redo and local recovery. Seam sets are copied to duplicates and discarded when the source topology signature no longer matches, preventing stale edge IDs from being attached to different topology.
+
+This is a manual seam and island-connectivity foundation, not a Smart UV Unwrap algorithm. It does not calculate angle-aware geodesic flattening or minimize stretch; for a closed surface, mark enough edges to open the shape before cutting and packing. Existing Planar, Box, Cylinder and Sphere projections remain available.
+
+
 ## v0.1.174 per-island transforms and overlap diagnostics
 
 Scene → Material → UV Editor now lets you select an island, uniformly scale it from 0.1× to 4× and rotate it from −180° to 180° around that island's own UV bounds center. **Apply Island Transform** commits the operation as one Undo/Redo step; the other islands are left unchanged. Existing drag movement, padded packing and Reset Island Edits remain available.

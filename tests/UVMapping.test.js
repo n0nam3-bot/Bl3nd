@@ -271,6 +271,25 @@ test('UV transforms apply scale, offset and rotation about the tile center', () 
   assert.equal(applyUVTransform(new Geometry(), {}), false);
 });
 
+test('explicit UV seams split islands by geometric edge without changing UV coordinates', () => {
+  const geometry = new Geometry();
+  geometry.setAttribute('position', new Attribute(new Float32Array([
+    0,0,0, 1,0,0, 1,1,0, 0,1,0
+  ]), 3));
+  geometry.setAttribute('uv', new Attribute(new Float32Array([0,0, 1,0, 1,1, 0,1])));
+  geometry.setIndex({ array: new Uint32Array([0,1,2, 0,2,3]), count: 6 });
+  const joined = buildUVIslands(geometry);
+  assert.equal(joined.islands.length, 1);
+  const split = buildUVIslands(geometry, 25000, [[[0,0,0], [1,1,0]]]);
+  assert.equal(split.islands.length, 2);
+  assert.deepEqual(split.islands.map(island => island.triangleIndices), [[0], [1]]);
+  const reversePair = buildUVIslands(geometry, 25000, [[[1,1,0], [0,0,0]]]);
+  assert.equal(reversePair.islands.length, 2, 'seam endpoint order must not matter');
+  const boundaryOnly = buildUVIslands(geometry, 25000, [[[0,0,0], [1,0,0]]]);
+  assert.equal(boundaryOnly.islands.length, 1, 'a marked boundary edge with no adjacent face must not create a phantom island');
+  assert.deepEqual([...geometry.getAttribute('uv').array], [0,0, 1,0, 1,1, 0,1], 'island detection must remain read-only');
+});
+
 test('UV preview segments honor geometry indices and enforce a sample cap', () => {
   const geometry = new Geometry();
   geometry.setAttribute('uv', new Attribute(new Float32Array([0,0, 1,0, 0,1, 1,1])));

@@ -352,6 +352,7 @@ let activeMaterialImageChannel = 'color';
 let uvPreviewOwner = null;
 let uvPreviewSelectedIsland = -1;
 let uvPreviewGeometryCache = null;
+let uvPreviewSeamCacheKey = null;
 let uvPreviewIslandCache = null;
 let uvPreviewOverlapCache = null;
 let uvPreviewDrag = null;
@@ -1640,6 +1641,20 @@ function registerCommands() {
     refresh();
     return true;
   });
+  commandBus.register('object.set_uv_seams', ({ edgePairs = [], action = 'mark', object = sceneDocument.activeObject } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before editing UV seams.', 'error');
+      return false;
+    }
+    if (object !== sceneDocument.activeObject || sceneDocument.mode !== 'edit' || object?.userData?.hem?.selectionMode !== 'edge') {
+      notify('Select mesh edges in Edit Mode before changing UV seams.', 'error');
+      return false;
+    }
+    const updated = sceneDocument.setUVSeams(edgePairs, action, object);
+    if (!updated) return false;
+    refresh();
+    return true;
+  });
   commandBus.register('object.rename', ({ object = sceneDocument.activeObject, name } = {}) => {
     if (sceneDocument.mode !== 'object') return false;
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
@@ -2798,6 +2813,54 @@ function refreshModifiers() {
   syncModifierBusyControls();
 }
 
+function getUVSeamCoordinates(mesh) {
+  const positions = mesh?.userData?.hem?.positions;
+  const seams = mesh?.userData?.bl3ndUVSeamEdges;
+  if (!Array.isArray(positions) || !Array.isArray(seams)) return [];
+  return seams.map(pair => {
+    if (!Array.isArray(pair) || pair.length !== 2) return null;
+    const first = positions[pair[0]], second = positions[pair[1]];
+    if (!first || !second || first.length < 3 || second.length < 3) return null;
+    const coordinates = [first.slice(0, 3), second.slice(0, 3)];
+    return coordinates.every(point => point.every(Number.isFinite)) ? coordinates : null;
+  }).filter(Boolean);
+}
+
+function getSelectedUVSeamEdges(mesh = sceneDocument.activeObject) {
+  const hem = mesh?.userData?.hem;
+  if (!hem?.edgeSelection?.size) return [];
+  return [...hem.edgeSelection].map(id => hem.edges[id]?.vertices ? [...hem.edges[id].vertices] : null).filter(Boolean);
+}
+
+function uvSeamCoordinateKey(first, second) {
+  const key = point => point.slice(0, 3).map(value => Math.round(Number(value) * 100000)).join(',');
+  const a = key(first), b = key(second);
+  return a < b ? `${a}~${b}` : `${b}~${a}`;
+}
+
+function findUVSeamSegments(geometry, cornerUVs, seamCoordinates) {
+  const position = geometry?.getAttribute?.('position');
+  const index = geometry?.getIndex?.() || geometry?.index;
+  const indices = index?.array || index;
+  if (!position?.array || position.itemSize !== 3 || !indices?.length || !cornerUVs || !seamCoordinates?.length) return [];
+  const seamKeys = new Set(seamCoordinates.map(pair => uvSeamCoordinateKey(pair[0], pair[1])));
+  const segments = [];
+  const keyAt = vertex => [0, 1, 2].map(axis => Math.round(position.array[vertex * 3 + axis] * 100000)).join(',');
+  for (let triangle = 0; triangle < indices.length / 3; triangle++) {
+    const ids = [0, 1, 2].map(corner => Number(indices[triangle * 3 + corner]));
+    if (ids.some(id => !Number.isInteger(id) || id < 0 || id >= position.count)) continue;
+    for (let edge = 0; edge < 3; edge++) {
+      const firstCorner = edge, secondCorner = (edge + 1) % 3;
+      const firstKey = keyAt(ids[firstCorner]), secondKey = keyAt(ids[secondCorner]);
+      const key = firstKey < secondKey ? `${firstKey}~${secondKey}` : `${secondKey}~${firstKey}`;
+      if (!seamKeys.has(key)) continue;
+      const a = (triangle * 3 + firstCorner) * 2, b = (triangle * 3 + secondCorner) * 2;
+      segments.push([cornerUVs[a], cornerUVs[a + 1], cornerUVs[b], cornerUVs[b + 1]]);
+    }
+  }
+  return segments;
+}
+
 function refreshUVPreview(cornerOverrides = null) {
   const canvas = $('#uv-preview');
   if (!canvas) return;
@@ -2836,9 +2899,19 @@ function refreshUVPreview(cornerOverrides = null) {
     uvPreviewIslandCache = null;
     uvPreviewOverlapCache = null;
   }
-  if (geometry !== uvPreviewGeometryCache) {
+  const seamCoordinates = getUVSeamCoordinates(owner);
+  const seamCacheKey = (owner?.userData?.bl3ndUVSeamEdges || []).map(pair => `${pair[0]}:${pair[1]}`).join('|');
+  if (geometry !== uvPreviewGeometryCache || seamCacheKey !== uvPreviewSeamCacheKey) {
+    if (seamCacheKey !== uvPreviewSeamCacheKey) {
+      uvPreviewSelectedIsland = -1;
+      $('#uv-island-scale') && ($('#uv-island-scale').value = '1');
+      $('#uv-island-scale-value') && ($('#uv-island-scale-value').textContent = '1.00×');
+      $('#uv-island-rotation') && ($('#uv-island-rotation').value = '0');
+      $('#uv-island-rotation-value') && ($('#uv-island-rotation-value').textContent = '0°');
+    }
     uvPreviewGeometryCache = geometry;
-    uvPreviewIslandCache = buildUVIslands(geometry, 25000);
+    uvPreviewSeamCacheKey = seamCacheKey;
+    uvPreviewIslandCache = buildUVIslands(geometry, 25000, seamCoordinates);
     uvPreviewOverlapCache = uvPreviewIslandCache?.truncated
       ? null
       : analyzeUVOverlaps(geometry, uvPreviewIslandCache?.islands || [], { maxTriangles: 6000, maxComparisons: 120000 });
@@ -2882,6 +2955,19 @@ function refreshUVPreview(cornerOverrides = null) {
     context.lineWidth = 0.8;
     context.stroke();
   }
+  if (currentCorners && seamCoordinates.length) {
+    const markedSegments = findUVSeamSegments(geometry, currentCorners, seamCoordinates);
+    context.beginPath();
+    for (const segment of markedSegments) {
+      context.moveTo(x(segment[0]), y(segment[1]));
+      context.lineTo(x(segment[2]), y(segment[3]));
+    }
+    context.strokeStyle = '#53d7ed';
+    context.lineWidth = 2.2;
+    context.setLineDash([4, 2]);
+    context.stroke();
+    context.setLineDash([]);
+  }
   context.restore();
   context.restore();
   const status = $('#uv-preview-status');
@@ -2919,6 +3005,25 @@ function refreshUVPreview(cornerOverrides = null) {
   if (packButton) packButton.disabled = !owner || islandEditBlocked || !islands.length || islands.length > 4096 || Boolean(uvPreviewIslandCache?.truncated);
   const resetButton = $('#uv-reset-island-edits');
   if (resetButton) resetButton.disabled = !owner?.userData?.bl3ndUVCornerOverrides || islandEditBlocked;
+  const seamStatus = $('#uv-seam-status');
+  const selectedSeams = getSelectedUVSeamEdges(owner);
+  const seamKeys = new Set((owner?.userData?.bl3ndUVSeamEdges || []).map(pair => `${Math.min(pair[0], pair[1])}:${Math.max(pair[0], pair[1])}`));
+  const selectedMarkedSeams = selectedSeams.filter(pair => seamKeys.has(`${Math.min(pair[0], pair[1])}:${Math.max(pair[0], pair[1])}`));
+  const seamEditingAvailable = Boolean(owner && uvSettingsForSeams(owner) && !islandEditBlocked && owner.userData?.hem);
+  const canMarkSeams = seamEditingAvailable && sceneDocument.mode === 'edit' && owner.userData.hem.selectionMode === 'edge' && selectedSeams.length > 0;
+  const markSeamsButton = $('#uv-mark-seams');
+  const clearSeamsButton = $('#uv-clear-seams');
+  const cutSeamsButton = $('#uv-cut-pack-seams');
+  if (markSeamsButton) markSeamsButton.disabled = !canMarkSeams;
+  if (clearSeamsButton) clearSeamsButton.disabled = !canMarkSeams || selectedMarkedSeams.length === 0;
+  if (cutSeamsButton) cutSeamsButton.disabled = !seamEditingAvailable || seamCoordinates.length === 0 || !islands.length || islands.length > 4096 || Boolean(uvPreviewIslandCache?.truncated);
+  if (seamStatus) seamStatus.textContent = !owner
+    ? 'Select a mesh to mark UV seams.'
+    : `${seamCoordinates.length} seam edge(s) marked · ${selectedSeams.length} edge(s) selected${canMarkSeams ? ' · mark or clear the selected edges, then cut & pack' : ' · use Edit Mode → Edge Select to mark seams'}.`;
+}
+
+function uvSettingsForSeams(owner) {
+  return Boolean(owner?.geometry?.getAttribute?.('uv') && owner?.userData?.hem && !owner.userData.evaluatedGeometry);
 }
 
 function uvPreviewPoint(event) {
@@ -4076,6 +4181,33 @@ $('#uv-pack-islands').addEventListener('click', async () => {
 });
 $('#uv-reset-island-edits').addEventListener('click', async () => {
   await run('object.set_uv_corner_overrides', { cornerUVs: null });
+});
+
+$('#uv-mark-seams').addEventListener('click', async () => {
+  const object = sceneDocument.activeObject;
+  const edgePairs = getSelectedUVSeamEdges(object);
+  if (!edgePairs.length || sceneDocument.mode !== 'edit' || object?.userData?.hem?.selectionMode !== 'edge') return;
+  await run('object.set_uv_seams', { action: 'mark', edgePairs, object });
+});
+$('#uv-clear-seams').addEventListener('click', async () => {
+  const object = sceneDocument.activeObject;
+  const marked = new Set((object?.userData?.bl3ndUVSeamEdges || []).map(pair => `${Math.min(pair[0], pair[1])}:${Math.max(pair[0], pair[1])}`));
+  const edgePairs = getSelectedUVSeamEdges(object).filter(pair => marked.has(`${Math.min(pair[0], pair[1])}:${Math.max(pair[0], pair[1])}`));
+  if (!edgePairs.length || sceneDocument.mode !== 'edit' || object?.userData?.hem?.selectionMode !== 'edge') return;
+  await run('object.set_uv_seams', { action: 'unmark', edgePairs, object });
+});
+$('#uv-cut-pack-seams').addEventListener('click', async () => {
+  const object = sceneDocument.activeObject;
+  const state = uvPreviewIslandCache;
+  const geometry = object?.geometry;
+  if (!object || !geometry || !state?.islands?.length || !object.userData?.bl3ndUVSeamEdges?.length || state.truncated || state.islands.length > 4096 || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
+  const corners = readUVCornerCoordinates(geometry);
+  const packed = packUVIslands(corners, state.islands);
+  if (!packed) {
+    notify('Marked seams could not be packed into the 0–1 tile. Reduce the number of islands or reset the mapping.', 'error');
+    return;
+  }
+  await run('object.set_uv_corner_overrides', { cornerUVs: Array.from(packed), object });
 });
 
 $('#uv-generate-planar').addEventListener('click', async () => {
