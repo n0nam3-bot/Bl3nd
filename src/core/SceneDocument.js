@@ -6,7 +6,7 @@ import { separateSelectedFaces as buildSeparatedMeshes } from './MeshSeparation.
 import { makeUniqueObjectName } from './ObjectRename.js';
 import { yieldToMainThread } from './SnapshotStream.js';
 import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperatively } from './CooperativeRestore.js';
-import { applyMaterialSettings, applyMaterialSlotSettings, inspectMaterialCapabilities, materialTargets, normalizeMaterialSettings, readMaterialSlotSettingsList } from './MaterialSettings.js';
+import { applyMaterialSettings, applyMaterialSlotSettings, inspectMaterialCapabilities, materialTargets, normalizeMaterialSettings, readMaterialSlotSettings, readMaterialSlotSettingsList } from './MaterialSettings.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } from './SceneLighting.js';
 import { normalizeCameraObjectSettings, sameCameraObjectSettings, serializeCameraObject } from './CameraObject.js';
 import { normalizeSceneLightSettings, resolveSceneLightShadowSettings, sameSceneLightSettings, serializeSceneLight } from './SceneLightObject.js';

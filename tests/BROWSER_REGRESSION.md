@@ -1460,3 +1460,11 @@ Repeat all slot-selection, material isolation, shared Texture Scale, Undo/Redo, 
 
 ### Scope boundary
 Texture Scale remains object-level because the generated geometry currently owns one shared UV attribute. Independent UV repeat per slot, image texture import, texture painting, node graphs and photorealistic material layers are not included. The next realism-focused increments should prioritize bounded image maps, higher-resolution layered patterns, physically coherent roughness/normal/color response and better environment lighting/reflections without exhausting phone memory.
+
+## v0.1.166 — Material Slot startup/import hotfix
+
+1. Load the app after the v0.1.166 Pages deployment and confirm the workspace initializes without `readMaterialSlotSettings is not defined` or a Local Save Error. Open Scene → Material on a regular mesh and on a three-slot tree.
+2. Confirm the Material Slot selector can be opened and switched between Bark, Foliage and Foliage Accent. Each slot should display its own Base Color, Roughness, Metalness and Detail Strength without changing sibling slots.
+3. Change a slot value, confirm the Local Save status returns to normal, then Undo/Redo. Refresh and confirm the scene and selected-slot values restore.
+4. Open older v0.1.164 scene data or recover an older saved scene without `materialSlotSettings`; confirm it restores using the prior shared material defaults.
+

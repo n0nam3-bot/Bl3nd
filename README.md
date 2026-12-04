@@ -77,7 +77,7 @@ After a History Undo/Redo or direct timeline jump has decoded its snapshot, Bl3n
 This is cooperative main-thread work, not another Worker. Individual face triangulation is still synchronous within a face, so a single extremely large n-gon can remain a long task; structured-clone delivery and inactive-object disk offload are also not eliminated. v0.1.134 Worker-based OPFS snapshot decoding was confirmed by the owner on PC and mobile on 2026-11-30. The new v0.1.135 restore staging still needs live-device acceptance.
 
 
-## Object PBR and environment texture controls (v0.1.136–v0.1.165)
+## Object PBR and environment texture controls (v0.1.136–v0.1.166)
 
 Open the **Scene** properties tab and select a mesh. The **Material** section exposes **Base Color**, **Roughness** and **Metalness**. Objects with multiple materials show a **Material Slot** selector; on trees, choose **Bark**, **Foliage** or **Foliage Accent**. These four settings plus **Detail Strength** affect only the selected slot. **Texture Scale** (0.25–8×) remains object-wide because the mesh shares one UV layer; generated environment surfaces (Ground, Water, Wall, Platform, Pillar and Trees) also expose it. Texture Scale rebuilds the object's generated UV attributes to change pattern repetition; Detail Strength scales that slot's normal-map relief. Each completed adjustment is one Undo/Redo step. The controls are available in the Scene tab on desktop and phones.
 

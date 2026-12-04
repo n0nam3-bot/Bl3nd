@@ -8,6 +8,15 @@ const [scene, main, html, labels, handoff] = await Promise.all([
   read('../src/core/HistoryLabel.js'), read('../HANDOFF.md')
 ]);
 
+test('SceneDocument imports every material-slot helper it calls', () => {
+  const imports = scene.match(/^import \{([^}]+)\} from ['\"]\.\/MaterialSettings\.js['\"];$/m);
+  assert.ok(imports, 'SceneDocument must import its material settings helpers');
+  const names = new Set(imports[1].split(',').map(name => name.trim()));
+  for (const required of ['applyMaterialSettings', 'applyMaterialSlotSettings', 'inspectMaterialCapabilities', 'materialTargets', 'normalizeMaterialSettings', 'readMaterialSlotSettings', 'readMaterialSlotSettingsList']) {
+    assert.ok(names.has(required), `Missing MaterialSettings import: ${required}`);
+  }
+});
+
 test('SceneDocument names tree slots and reads one selected slot at a time', () => {
   assert.match(scene, /getMaterialSlotLabels\(mesh = this\.activeObject\)/);
   assert.match(scene, /return \['Bark', 'Foliage', 'Foliage Accent'\]\.slice/);
