@@ -1281,6 +1281,14 @@ function registerCommands() {
     status(`Ground size · ${updated.size.toFixed(0)} × ${updated.size.toFixed(0)} units`);
     return updated;
   });
+  commandBus.register('object.set_ground_surface_preset', ({ object = sceneDocument.activeObject, preset } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
+    const updated = sceneDocument.setGroundSurfacePreset(preset, object);
+    if (!updated) return false;
+    refresh();
+    status(`Ground surface · ${updated.preset[0].toUpperCase()}${updated.preset.slice(1)}`);
+    return updated;
+  });
   commandBus.register('scene.camera.add', ({ settings = {} } = {}) => {
     if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish the active operation before adding a camera.', 'error');
@@ -2776,9 +2784,14 @@ function refresh() {
   }
   const activeGround = sceneDocument.activeSelectionKind === 'mesh' && isGroundObject(sceneDocument.activeObject) ? sceneDocument.activeObject : null;
   const groundSettings = $('#ground-settings');
+  const groundSurfacePreset = $('#ground-surface-preset');
   const groundSize = $('#ground-size');
   const groundSizeValue = $('#ground-size-value');
   if (groundSettings) groundSettings.hidden = !activeGround;
+  if (groundSurfacePreset) {
+    if (document.activeElement !== groundSurfacePreset && activeGround) groundSurfacePreset.value = sceneDocument.getGroundSurfacePreset(activeGround) || 'neutral';
+    groundSurfacePreset.disabled = !activeGround;
+  }
   if (groundSize) {
     if (document.activeElement !== groundSize && activeGround) groundSize.value = String(Math.round(readGroundSize(activeGround)));
     groundSize.disabled = !activeGround;
@@ -3444,6 +3457,7 @@ $('#light-shadow-bias').addEventListener('change', event => run('scene.light.set
 $('#light-shadow-normal-bias').addEventListener('change', event => run('scene.light.set', { light: sceneDocument.activeLight, settings: { shadowNormalBias: Number(event.target.value) } }));
 $('#light-shadow-radius').addEventListener('change', event => run('scene.light.set', { light: sceneDocument.activeLight, settings: { shadowRadius: Number(event.target.value) } }));
 $('#ground-size').addEventListener('change', event => run('object.set_ground_size', { object: sceneDocument.activeObject, size: Number(event.target.value) }));
+$('#ground-surface-preset').addEventListener('change', event => run('object.set_ground_surface_preset', { object: sceneDocument.activeObject, preset: event.target.value }));
 $$('[data-light-transform]').forEach(input => input.addEventListener('change', event => {
   const light = sceneDocument.activeLight;
   const current = sceneDocument.getLightSettings(light);

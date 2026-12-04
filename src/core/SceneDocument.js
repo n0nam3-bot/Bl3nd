@@ -11,7 +11,7 @@ import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } fro
 import { normalizeCameraObjectSettings, sameCameraObjectSettings, serializeCameraObject } from './CameraObject.js';
 import { normalizeSceneLightSettings, resolveSceneLightShadowSettings, sameSceneLightSettings, serializeSceneLight } from './SceneLightObject.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import { GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, getGroundPlacement, isGroundObject, normalizeGroundSize, readGroundSize, resizeGroundObject } from './GroundObject.js';
+import { GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, getGroundPlacement, getGroundSurfacePreset as resolveGroundSurfacePreset, inferGroundSurfacePreset, isGroundObject, normalizeGroundSize, normalizeGroundSurfacePreset, readGroundSize, resizeGroundObject } from './GroundObject.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -170,6 +170,7 @@ export class SceneDocument {
     ground.receiveShadow = true;
     ground.userData.bl3ndEnvironmentType = 'ground';
     ground.userData.bl3ndGroundBaseSize = groundSize;
+    ground.userData.bl3ndGroundSurfacePreset = 'neutral';
     return ground;
   }
 
@@ -179,6 +180,27 @@ export class SceneDocument {
     if (!result) return false;
     this.syncObjectSelectionAppearance();
     return { size: readGroundSize(ground) };
+  }
+
+  getGroundSurfacePreset(ground = this.activeObject) {
+    if (!this.objects.includes(ground) || !isGroundObject(ground)) return null;
+    return normalizeGroundSurfacePreset(ground.userData.bl3ndGroundSurfacePreset);
+  }
+
+  setGroundSurfacePreset(presetId, ground = this.activeObject) {
+    if (!this.objects.includes(ground) || !isGroundObject(ground)) return false;
+    const preset = resolveGroundSurfacePreset(presetId);
+    if (!preset) return false;
+    const current = this.getGroundSurfacePreset(ground);
+    const currentMaterial = this.getMaterialSettings(ground);
+    const matches = currentMaterial && currentMaterial.color === preset.color &&
+      currentMaterial.roughness === preset.roughness && currentMaterial.metalness === preset.metalness;
+    if (current === preset.id && matches) return false;
+    const result = applyMaterialSettings(ground.material, preset, currentMaterial);
+    if (!result.updated) return false;
+    ground.userData.baseMaterialColor = result.settings.color;
+    ground.userData.bl3ndGroundSurfacePreset = preset.id;
+    return { preset: preset.id, settings: result.settings };
   }
 
   addMeshFromGeometry(geometry, name = 'Mesh', at = this.cursor, material = null) {
@@ -536,6 +558,7 @@ export class SceneDocument {
     const result = applyMaterialSettings(mesh.material, next, current);
     if (!result.updated) return false;
     mesh.userData.baseMaterialColor = result.settings.color;
+    if (isGroundObject(mesh)) mesh.userData.bl3ndGroundSurfacePreset = 'custom';
     return result.settings;
   }
 
@@ -570,6 +593,7 @@ export class SceneDocument {
       if (source.userData.bl3ndEnvironmentType === 'ground') {
         duplicate.userData.bl3ndEnvironmentType = 'ground';
         duplicate.userData.bl3ndGroundBaseSize = Number(source.userData.bl3ndGroundBaseSize) || GROUND_DEFAULT_SIZE;
+        duplicate.userData.bl3ndGroundSurfacePreset = normalizeGroundSurfacePreset(source.userData.bl3ndGroundSurfacePreset);
       }
       duplicate.frustumCulled = source.frustumCulled;
       duplicate.renderOrder = source.renderOrder;
@@ -743,6 +767,7 @@ export class SceneDocument {
         receiveShadow: mesh.receiveShadow !== false,
         environmentType: mesh.userData.bl3ndEnvironmentType || null,
         groundBaseSize: mesh.userData.bl3ndEnvironmentType === 'ground' ? (Number(mesh.userData.bl3ndGroundBaseSize) || GROUND_DEFAULT_SIZE) : null,
+        groundSurfacePreset: mesh.userData.bl3ndEnvironmentType === 'ground' ? normalizeGroundSurfacePreset(mesh.userData.bl3ndGroundSurfacePreset) : null,
         selectionLocked: mesh.userData.selectionLocked === true
       };
       if (shouldYield()) await yieldControl();
@@ -837,6 +862,7 @@ export class SceneDocument {
         if (item.environmentType === 'ground') {
           mesh.userData.bl3ndEnvironmentType = 'ground';
           mesh.userData.bl3ndGroundBaseSize = normalizeGroundSize(item.groundBaseSize);
+          mesh.userData.bl3ndGroundSurfacePreset = inferGroundSurfacePreset(item.groundSurfacePreset, materialSettings);
           mesh.castShadow = false;
           mesh.receiveShadow = true;
         }

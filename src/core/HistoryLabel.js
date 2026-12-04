@@ -73,6 +73,10 @@ export function describeHistoryAction(command, payload = {}) {
     const name = String(payload.name || '').trim();
     return name ? `Rename Object · ${name}` : withObjectContext('Rename Object', payload);
   }
+  if (key === 'object.set_ground_surface_preset') {
+    const preset = titleWords(payload.preset || 'surface');
+    return withObjectContext(`Set Ground Surface · ${preset}`, payload);
+  }
   if (key === 'scene.camera.rename') {
     const name = String(payload.name || payload.camera?.name || '').trim();
     return name ? `Rename Camera · ${name}` : 'Rename Camera';

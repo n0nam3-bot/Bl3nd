@@ -1345,3 +1345,13 @@ History uses gzip-compressed OPFS snapshots when both CompressionStream and Deco
 
 Acceptance distinction: a cast shadow is confirmed only when a projected occlusion shape is visible on Ground and disappears when Cast Shadows is disabled. Surface brightness changes caused by moving a light do not count.
 
+
+## v0.1.156 — Ground surface presets
+
+1. Add a Ground using **Add → Surface → Ground**, select it in Scene List and open Scene settings. Confirm **GROUND SETTINGS → Surface Preset** is shown only for Ground and lists Neutral, Grass, Sand, Concrete, Asphalt and Snow.
+2. Switch through each preset. Confirm the ground visibly changes base color and keeps a matte/rough appearance. These presets are intentionally PBR base-color/roughness values, not detailed image textures or procedural terrain.
+3. Select Grass, then use the shared Material → Base Color, Roughness or Metalness control to make a manual edit. Confirm the Ground preset selector changes to **Custom**. Choose another preset and confirm it replaces the custom material values. Undo/Redo each completed preset and material change; the color, roughness/metalness and selector state must follow the restored scene.
+4. Duplicate a Ground with a non-neutral preset. Confirm the duplicate starts with the same preset and remains independently editable. Reload after changing a preset and confirm the selected preset/custom identity and material values restore together. Test a legacy Ground scene with no preset ID: its saved built-in PBR values should infer the matching preset, while non-matching values should display Custom.
+5. Reconfirm the existing Point/Spot shadow path: enable Cast Shadows and confirm the blocked-light shape remains projected on Ground. Disable Cast Shadows and check that the shape disappears while ordinary illumination remains. The owner has confirmed visible projected shadows on Ground; cross-device backend comparison and this explicit toggle-off comparison remain open.
+
+Scope: this increment does not add image textures, terrain detail, water, structures, trees, reflections or fluid simulation. Those remain separate roadmap features.

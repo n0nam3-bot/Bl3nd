@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
   GROUND_DEFAULT_SIZE, GROUND_MIN_SIZE, GROUND_MAX_SIZE, GROUND_CONTACT_OFFSET,
-  normalizeGroundSize, getGroundPlacement, isGroundObject, readGroundSize, resizeGroundObject
+  GROUND_SURFACE_PRESETS, normalizeGroundSize, normalizeGroundSurfacePreset, inferGroundSurfacePreset, getGroundSurfacePreset,
+  getGroundPlacement, isGroundObject, readGroundSize, resizeGroundObject
 } from '../src/core/GroundObject.js';
 
 const sceneSource = await readFile(new URL('../src/core/SceneDocument.js', import.meta.url), 'utf8');
@@ -62,6 +63,23 @@ test('Ground resize enforces minimum/maximum and refuses regular meshes', () => 
   assert.equal(resizeGroundObject({ scale: { x: 1, y: 1 }, userData: {} }, 60), false);
 });
 
+test('Ground surface presets are bounded PBR values and unknown records remain backward-compatible', () => {
+  assert.deepEqual(Object.keys(GROUND_SURFACE_PRESETS), ['neutral', 'grass', 'sand', 'concrete', 'asphalt', 'snow']);
+  for (const [id, preset] of Object.entries(GROUND_SURFACE_PRESETS)) {
+    assert.equal(normalizeGroundSurfacePreset(id), id);
+    assert.equal(getGroundSurfacePreset(id).id, id);
+    assert.ok(Number.isInteger(preset.color) && preset.color >= 0 && preset.color <= 0xffffff);
+    assert.ok(preset.roughness >= 0 && preset.roughness <= 1);
+    assert.ok(preset.metalness >= 0 && preset.metalness <= 1);
+  }
+  assert.equal(normalizeGroundSurfacePreset('custom'), 'custom');
+  assert.equal(normalizeGroundSurfacePreset('unknown'), 'neutral');
+  assert.equal(getGroundSurfacePreset('custom'), null);
+  assert.equal(inferGroundSurfacePreset(undefined, GROUND_SURFACE_PRESETS.grass), 'grass');
+  assert.equal(inferGroundSurfacePreset(undefined, { color: 0x123456, roughness: 0.5, metalness: 0.2 }), 'custom');
+  assert.equal(inferGroundSurfacePreset('custom', GROUND_SURFACE_PRESETS.grass), 'custom');
+});
+
 test('SceneDocument creates Ground as an ordinary editable, shadow-receiving mesh', () => {
   assert.match(sceneSource, /addGround\(\{[\s\S]{0,130}this\.setMode\('object'\)/);
   assert.match(sceneSource, /new THREE\.PlaneGeometry\(groundSize, groundSize, 1, 1\)/);
@@ -70,7 +88,9 @@ test('SceneDocument creates Ground as an ordinary editable, shadow-receiving mes
   assert.match(sceneSource, /ground\.receiveShadow = true/);
   assert.match(sceneSource, /ground\.userData\.bl3ndEnvironmentType = 'ground'/);
   assert.match(sceneSource, /ground\.userData\.bl3ndGroundBaseSize = groundSize/);
+  assert.match(sceneSource, /ground\.userData\.bl3ndGroundSurfacePreset = 'neutral'/);
   assert.match(sceneSource, /setGroundSize\(ground = this\.activeObject/);
+  assert.match(sceneSource, /setGroundSurfacePreset\(presetId, ground = this\.activeObject\)/);
   assert.match(sceneSource, /this\.syncObjectSelectionAppearance\(\);\s*return \{ size: readGroundSize\(ground\) \}/);
 });
 
@@ -79,18 +99,27 @@ test('Ground shadow flags and environment metadata survive SceneDocument snapsho
   assert.match(sceneSource, /receiveShadow: mesh\.receiveShadow !== false/);
   assert.match(sceneSource, /environmentType: mesh\.userData\.bl3ndEnvironmentType \|\| null/);
   assert.match(sceneSource, /groundBaseSize: mesh\.userData\.bl3ndEnvironmentType === 'ground'/);
+  assert.match(sceneSource, /groundSurfacePreset: mesh\.userData\.bl3ndEnvironmentType === 'ground'/);
   assert.match(sceneSource, /if \(item\.environmentType === 'ground'\)/);
+  assert.match(sceneSource, /bl3ndGroundSurfacePreset = inferGroundSurfacePreset\(item\.groundSurfacePreset, materialSettings\)/);
   assert.match(sceneSource, /mesh\.castShadow = false;\s*mesh\.receiveShadow = true;/);
   assert.match(sceneSource, /duplicate\.userData\.bl3ndEnvironmentType = 'ground'/);
+  assert.match(sceneSource, /duplicate\.userData\.bl3ndGroundSurfacePreset = normalizeGroundSurfacePreset\(source\.userData\.bl3ndGroundSurfacePreset\)/);
 });
 
 test('Ground can be created and resized through undoable UI commands and is only shown for an active Ground', () => {
   assert.match(mainSource, /commandBus\.register\('scene\.ground\.add'/);
   assert.match(mainSource, /commandBus\.register\('object\.set_ground_size'/);
+  assert.match(mainSource, /commandBus\.register\('object\.set_ground_surface_preset'/);
   assert.match(mainSource, /isGroundObject\(sceneDocument\.activeObject\)/);
   assert.match(mainSource, /#ground-size'\)\.addEventListener\('change'/);
+  assert.match(mainSource, /#ground-surface-preset'\)\.addEventListener\('change'/);
   assert.match(indexSource, /Add → Surface → Ground/);
   assert.match(indexSource, /id="ground-size"[^>]+min="4"[^>]+max="200"/);
+  assert.match(indexSource, /id="ground-surface-preset"/);
+  for (const preset of ['neutral', 'grass', 'sand', 'concrete', 'asphalt', 'snow']) {
+    assert.match(indexSource, new RegExp(`<option value="${preset}"`));
+  }
   assert.match(indexSource, /id="ground-settings" hidden/);
 });
 
