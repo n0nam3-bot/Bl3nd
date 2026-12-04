@@ -8,7 +8,7 @@ import { canStartModalTransformPointer, isTransformGizmoDrag, isTransformPointer
 import { orbitOffsetBySteps, rotateViewUpByHorizontalSteps } from '../core/ViewportNavigation.js';
 import { cameraUnitsPerPixel, orthographicFrustum, orthographicViewHeight, perspectiveDistanceForViewHeight, perspectiveViewHeight } from '../core/CameraProjection.js';
 import { createRendererWithFallback } from '../core/RendererSelection.js';
-import { chooseGroundGridDetail, VIEWPORT_STUDIO_LIGHTING } from '../core/ViewportVisualPolicy.js';
+import { chooseGroundGridDetail, STUDIO_KEY_CASTS_SHADOWS, VIEWPORT_STUDIO_LIGHTING } from '../core/ViewportVisualPolicy.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } from '../core/SceneLighting.js';
 import { resolveViewportScenePick } from '../core/ViewportScenePick.js';
 
@@ -186,7 +186,7 @@ export class Viewport {
   setupStage() {
     const lighting = VIEWPORT_STUDIO_LIGHTING;
     const hemi = new THREE.HemisphereLight(lighting.hemisphere.skyColor, lighting.hemisphere.groundColor, lighting.hemisphere.intensity); hemi.position.set(0,0,1); this.scene.add(hemi);
-    const key = new THREE.DirectionalLight(lighting.key.color, lighting.key.intensity); key.position.set(6,-5,9); key.castShadow = true; key.shadow.mapSize.set(1024,1024); this.scene.add(key);
+    const key = new THREE.DirectionalLight(lighting.key.color, lighting.key.intensity); key.position.set(6,-5,9); key.castShadow = STUDIO_KEY_CASTS_SHADOWS; this.scene.add(key);
     const fill = new THREE.DirectionalLight(lighting.fill.color, lighting.fill.intensity); fill.position.set(-7,4,5); this.scene.add(fill);
     this.stageLights = { hemisphere: hemi, key, fill };
     this.setLightingSettings(DEFAULT_SCENE_LIGHTING);

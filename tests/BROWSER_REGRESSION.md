@@ -1,10 +1,18 @@
+### v0.1.159 — single-source viewport shadows
+
+1. Use one Point or Spot light with Cast Shadows enabled, a cube/Structure as the occluder, and Ground or Water as the receiver. Confirm there is one projected shadow silhouette from that enabled scene light, not an extra offset duplicate from the studio rig.
+2. Change Scene → SCENE LIGHTING Key intensity and X/Y/Z direction. Confirm studio illumination/highlights still change but no second studio-key shadow appears or moves.
+3. Turn the Point/Spot Cast Shadows control off. Its projected shadow should disappear while the studio rig and scene light still illuminate surfaces normally.
+4. Enable two separate Point/Spot shadow casters intentionally. Their different shadow contributions are expected; the fix only removes the always-on studio Key Light as an extra source.
+5. Repeat on the owner-tested browser, Android WebGPU and desktop WebGL2 where available. Check Ground, Water and Structure receivers, reload/recovery and the active Renderer label.
+
 ### v0.1.154 — adjustable independent-light shadow quality
 
 1. Select a Point light and confirm the Shadow Quality preset plus Bias, Normal Bias and Softness Radius controls appear beneath Cast Shadows. Repeat with Spot. Confirm Area has neither the Cast Shadows nor advanced shadow controls and retains its unsupported explanation.
 2. Choose Low, Standard and High. On PC confirm Point maps resolve to 128/256/512px and Spot to 256/512/1024px. On Mobile confirm High is clearly reported as capped to 256px Point / 512px Spot while the saved selection remains High. No requested preset may exceed these limits.
 3. Change Bias, Normal Bias and Radius through their slider limits. Confirm clamping to Bias −0.01…0.01, Normal Bias 0…0.2 and Radius 0…8, values update on release, and each completed setting change is one readable History action. Undo/Redo and refresh/local recovery must restore each value and quality selection exactly.
 4. Change quality and artifact controls while Cast Shadows is off, then enable/disable casting. Confirm controls do not alter light color/intensity or studio Ambient/Key/Fill settings. Verify the selected quality/resolution note matches the effective device cap.
-5. **Visual shadow acceptance is not possible from the current default viewport alone.** The grid is not a floor/receiver, and a darker lit face only confirms lighting/shading changed. Do not mark shadow casting visually verified until a separate Plane/Ground or another receiving surface is present. When that environment feature is added, repeat cast-on/cast-off, light movement/rotation, contact artifact, acne and softness checks using both WebGPU and WebGL2.
+5. The Ground receiver is now available through Add → Surface → Ground, and the owner has confirmed a projected Point/Spot shadow there. Continue with cast-on/cast-off, light movement/rotation, contact artifact, acne and softness checks using Ground or Water on both WebGPU and WebGL2.
 6. Test Point and Spot at each permitted quality on Android and desktop. Observe frame time and memory, especially Point's six-face map. Confirm the mobile cap prevents High from raising the map budget. Area remains non-shadow-casting regardless of imported settings.
 
 ### v0.1.153 — Point/Spot independent-light shadows
@@ -14,7 +22,7 @@
 3. Confirm Point uses the bounded 256px six-face map and Spot uses a bounded 512px cone map. Do not enable many Point shadow maps at once on a low-memory phone; note any frame-rate drop, device heating or renderer fallback.
 4. Undo/Redo each toggle and refresh the scene. Confirm `castShadow` state persists and restores with the light; older Point/Spot records without the field remain shadows-off. Confirm disabling shadows does not alter light color, intensity, Distance, Decay, Spot Angle or Soft Edge.
 5. Select an Area light. Confirm the Cast Shadows checkbox is absent and the note says Area shadow maps are unavailable in this first pass. A legacy/imported record requesting Area shadows must restore as non-shadow-casting.
-6. Repeat Point/Spot tests using WebGL2 fallback where available. Confirm startup, light illumination, mesh rendering, studio shadows and ordinary mesh editing remain functional. Test Camera View, Undo branch confirmation, and local recovery after changing the shadow setting.
+6. Repeat Point/Spot tests using WebGL2 fallback where available. Confirm startup, light illumination, mesh rendering, studio illumination and ordinary mesh editing remain functional. Test Camera View, Undo branch confirmation, and local recovery after changing the shadow setting.
 
 ### v0.1.153 — first-pass shadow limits
 
@@ -115,7 +123,7 @@ Current candidate baseline is v0.1.154. It adds adjustable Point/Spot independen
 ### v0.1.142 — scene lighting controls
 
 1. Open **Scene → SCENE LIGHTING**. Move Ambient, Key Light and Fill Light sliders. Confirm the viewport updates and the readouts match the controls.
-2. Change Key Light X/Y/Z direction values separately. Confirm highlights and shadow direction shift while mesh transforms and topology remain unchanged.
+2. Change Key Light X/Y/Z direction values separately. Confirm surface illumination/highlights shift while mesh transforms and topology remain unchanged; the studio Key Light no longer adds a cast shadow.
 3. Use Undo after a lighting change and confirm the previous lighting returns; Redo must restore the changed setup. Confirm each completed adjustment creates one readable History entry.
 4. Select Reset Studio Lighting. Confirm the neutral default appearance returns in one Undo step.
 5. Refresh the page and confirm the latest lighting values are restored. Jump to older/newer History states and confirm the corresponding lighting values follow the restored scene.

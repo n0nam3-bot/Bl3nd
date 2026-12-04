@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chooseGroundGridDetail, VIEWPORT_STUDIO_LIGHTING } from '../src/core/ViewportVisualPolicy.js';
+import { chooseGroundGridDetail, STUDIO_KEY_CASTS_SHADOWS, VIEWPORT_STUDIO_LIGHTING } from '../src/core/ViewportVisualPolicy.js';
+
+test('studio Key Light illuminates but does not cast a duplicate viewport shadow', () => {
+  assert.equal(STUDIO_KEY_CASTS_SHADOWS, false);
+});
 
 test('viewport studio lighting uses neutral white and gray sources', () => {
   assert.equal(VIEWPORT_STUDIO_LIGHTING.hemisphere.skyColor, 0xffffff);

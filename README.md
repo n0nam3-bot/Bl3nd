@@ -307,17 +307,21 @@ Use the desktop Add button or mobile Add action, then tap **Camera** in the radi
 
 
 
+## Single-source viewport shadows (v0.1.159)
+
+The always-on studio Hemisphere/Key/Fill rig continues to provide neutral illumination, but its Directional Key Light no longer casts a shadow. Point and Spot scene lights are the only viewport preview shadow casters. This avoids seeing two offset silhouettes on Ground or Water when the studio Key Light and a scene light both shadow the same object. Studio Key Light intensity and direction still change surface brightness/highlights; they do not add a second cast shadow. If two Point/Spot lights are both enabled to cast shadows, each can still contribute its own physically distinct shadow. Area lights remain unsupported for shadow casting.
+
 ## Editable Ground shadow receiver (v0.1.155)
 
 Open **Add → Surface → Ground** to create a 20 × 20 unit matte floor beneath the 3D Cursor. Ground is a normal editable mesh object with one quad, not a viewport-grid decoration. It receives shadows, does not need to cast them, and uses the same Scene List selection, rename, visibility, delete, G/R/S transforms, material controls, snapshots, Undo/Redo and browser-local recovery as other mesh objects. Select Ground in List to change its square footprint from 4 to 200 units; the control is shown only while a Ground object is active.
 
-To check independent-light shadow casting, select a Point or Spot light, enable **Cast Shadows**, and position/aim it so the starter cube blocks the light onto Ground. Disable Cast Shadows to compare: the dark cast shape should disappear while ordinary light shading remains. The viewport XY grid is still only a guide and is not a receiver. The first Ground implementation is deliberately limited to one flat quad; terrain, additional floor surfaces, water, walls/structures, trees and final rendering are later environment/rendering work. Actual shadow appearance must still be confirmed in a browser on the chosen WebGPU/WebGL2 backend.
+To check independent-light shadow casting, select a Point or Spot light, enable **Cast Shadows**, and position/aim it so the starter cube blocks the light onto Ground. Disable Cast Shadows to compare: the dark cast shape should disappear while ordinary light shading remains. The viewport XY grid is still only a guide and is not a receiver. The owner has confirmed an actual projected Point/Spot shadow on Ground in their tested browser; Android WebGPU/desktop WebGL2 parity, Cast Shadows ON/OFF comparison and artifact/performance checks remain open. The first Ground implementation is deliberately limited to one flat quad; terrain, additional floor surfaces, trees and final rendering are later environment/rendering work.
 
 ## Adjustable independent-light shadow quality (v0.1.154)
 
 Select a Point or Spot light in Scene and use **Shadow Quality** to choose Low, Standard or High. Point uses 128/256/512px cube-face maps and Spot uses 256/512/1024px cone maps. Mobile devices are capped at the Standard map size even when High is selected; the requested quality remains saved so it can take effect on a PC later. PC can use the High tier. These are preview budgets, not final-render settings.
 
-The **Bias**, **Normal Bias** and **Softness Radius** sliders tune common shadow artifacts within bounded safe ranges. Each completed change is one Undo/Redo and local-recovery step. The settings are retained per light. Shadows remain off by default, and Area lights remain unsupported. v0.1.155 adds an editable Ground receiver; the viewport grid itself still does not receive shadows. Browser visual confirmation is pending.
+The **Bias**, **Normal Bias** and **Softness Radius** sliders tune common shadow artifacts within bounded safe ranges. Each completed change is one Undo/Redo and local-recovery step. The settings are retained per light. Shadows remain off by default, and Area lights remain unsupported. v0.1.155 adds an editable Ground receiver; the viewport grid itself still does not receive shadows. The owner has since confirmed visible projected shadowing on Ground in their tested browser; Android WebGPU/desktop WebGL2 parity and artifact/performance checks remain pending.
 
 ## Independent light shadows (v0.1.153)
 

@@ -1,3 +1,10 @@
+/**
+ * The studio Key Light is a fill/shape illumination source, not a scene shadow
+ * caster. Point/Spot scene lights own the preview shadow path so one object does
+ * not receive a second offset silhouette from the always-on studio rig.
+ */
+export const STUDIO_KEY_CASTS_SHADOWS = false;
+
 /** Neutral, compact studio lighting keeps material hues close to their sRGB Base Color. */
 export const VIEWPORT_STUDIO_LIGHTING = Object.freeze({
   hemisphere: Object.freeze({ skyColor: 0xffffff, groundColor: 0x888888, intensity: 0.65 }),
