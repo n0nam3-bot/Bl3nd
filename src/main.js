@@ -3128,6 +3128,7 @@ function refresh() {
   }
   const materialSettings = sceneDocument.getMaterialSettings(materialMesh, activeMaterialSlotIndex);
   const materialCapabilities = sceneDocument.getMaterialCapabilities(materialMesh, activeMaterialSlotIndex);
+  const hasMaterial = Boolean(materialSettings && materialCapabilities.color);
   const imageChannelLabels = { color: 'Base Color', normal: 'Normal', roughness: 'Roughness', metalness: 'Metallic' };
   const imageChannelLabel = imageChannelLabels[activeMaterialImageChannel] || imageChannelLabels.color;
   const imageChannelSelect = $('#material-image-channel');
@@ -3136,7 +3137,6 @@ function refresh() {
     if (document.activeElement !== imageChannelSelect) imageChannelSelect.value = activeMaterialImageChannel;
   }
   const materialImage = sceneDocument.getMaterialImageTexture(materialMesh, activeMaterialSlotIndex, activeMaterialImageChannel);
-  const hasMaterial = Boolean(materialSettings && materialCapabilities.color);
   const imageImportButton = $('#material-image-import');
   const imageClearButton = $('#material-image-clear');
   if (imageImportButton) {

@@ -443,6 +443,14 @@ Status meanings: **Working** = implemented end-to-end in the current foundation;
 
 ## Changelog
 
+### 2026-12-04 — `bl3nd-v0.1.171-material-panel-startup-hotfix-delta.zip` — v0.1.171
+
+- Fixed a startup-blocking temporal-dead-zone error in the Scene → Material update path. The Image Map selector read `hasMaterial` before its `const` initialization; the derived capability flag is now declared before the first control reads it.
+- Added a regression assertion that enforces declaration-before-use and advanced `APP_RELEASE`, the service-worker fallback cache version and root `version.json` to v0.1.171 so already-cached v0.1.170 clients receive the repair.
+- No scene model, UV mapping, image import, material behavior, external API, AI service, dependency, workflow, secret, backend or external configuration changes.
+- Validation is limited to the focused local UV/material-panel tests and static syntax/release checks; full-repository and live-device acceptance remain pending.
+
+
 ### 2026-12-04 — `bl3nd-v0.1.170-box-uv-layout-delta.zip` — v0.1.170
 
 - Added **Generate Box UVs** to Scene → Material → UV Editor. Triangles use their dominant local-space normal to project into the six face squares of a cross-shaped cube net. UVs are emitted per triangle corner, creating independent seam coordinates at adjacent face boundaries without changing the Half-Edge topology.

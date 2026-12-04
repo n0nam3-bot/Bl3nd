@@ -1,3 +1,11 @@
+### v0.1.171 — material panel initialization hotfix
+
+1. Open the deployed app in a fresh tab after the v0.1.171 service worker takes control. Confirm startup completes and the starter scene is usable; the status area must not report `hasMaterial` or another initialization exception.
+2. Open Scene → Material with no mesh selected. Confirm all material/image controls render disabled with the selection hint, without throwing.
+3. Add/select a mesh. Confirm Base Color, Roughness, Metalness, Detail Strength, Image Map selector, Import Image and Clear Image controls update normally. Switch all four image channels; controls must remain available according to the active material's capabilities.
+4. Change selection between a mesh, camera/light and empty scene state. Confirm the panel refresh does not throw and existing scene content/history remain intact.
+5. Repeat after a page refresh and with the browser offline after the new app shell has been installed.
+
 ### v0.1.160 — low-poly tree objects
 
 1. From Add → Surface → Trees, add Pine, Oak and Cluster one at a time. Confirm each creates a distinct low-poly silhouette, is selected as a normal mesh object, and rests on the Ground plane at the 3D Cursor. Check the tree can be framed without hiding its canopy or trunk.

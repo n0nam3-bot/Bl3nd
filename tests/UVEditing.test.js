@@ -53,3 +53,14 @@ test('UV tools have direct Scene controls, preview drawing, undoable commands an
   assert.match(handoff, /Box projection/);
   assert.match(regression, /Box UV|box projection/i);
 });
+
+test('material channel controls read hasMaterial only after it is initialized', () => {
+  const materialPanelStart = main.indexOf('const materialSettings = sceneDocument.getMaterialSettings');
+  assert.notEqual(materialPanelStart, -1, 'material panel update block exists');
+  const firstRead = main.indexOf('imageChannelSelect.disabled = !hasMaterial', materialPanelStart);
+  const declaration = main.indexOf('const hasMaterial = Boolean(materialSettings && materialCapabilities.color);', materialPanelStart);
+  assert.notEqual(firstRead, -1, 'Image Map selector is wired');
+  assert.notEqual(declaration, -1, 'hasMaterial is initialized');
+  assert.ok(declaration < firstRead, 'hasMaterial must be initialized before its first UI read');
+  assert.equal(main.indexOf('const hasMaterial = Boolean(materialSettings && materialCapabilities.color);', declaration + 1), -1, 'hasMaterial has one declaration in this update block');
+});

@@ -11,6 +11,10 @@ Bl3nd is a zero-build, mobile-first browser 3D modeling foundation. The app runs
 
 The application displays staged startup progress and keeps the exact startup error visible if initialization fails. The progress percentage represents completed initialization phases, not downloaded-byte progress.
 
+## v0.1.171 startup hotfix
+
+Fixes the Scene → Material panel startup failure introduced with the multi-channel Image Map controls. The `hasMaterial` capability flag is now initialized before the Image Map selector reads it, so the workspace can initialize normally whether or not a mesh/material is selected. No scene data or image-map behavior is changed.
+
 The application does not require a build command. Open the GitHub Pages URL after the deployment workflow completes.
 
 
@@ -77,7 +81,7 @@ After a History Undo/Redo or direct timeline jump has decoded its snapshot, Bl3n
 This is cooperative main-thread work, not another Worker. Individual face triangulation is still synchronous within a face, so a single extremely large n-gon can remain a long task; structured-clone delivery and inactive-object disk offload are also not eliminated. v0.1.134 Worker-based OPFS snapshot decoding was confirmed by the owner on PC and mobile on 2026-11-30. The new v0.1.135 restore staging still needs live-device acceptance.
 
 
-## Object PBR, environment textures and UV editor (v0.1.136–v0.1.170)
+## Object PBR, environment textures and UV editor (v0.1.136–v0.1.171)
 
 Open the **Scene** properties tab and select a mesh. The **Material** section exposes **Base Color**, **Roughness** and **Metalness**. Objects with multiple materials show a **Material Slot** selector; on trees, choose **Bark**, **Foliage** or **Foliage Accent**. These four settings plus **Detail Strength** affect only the selected slot. **Texture Scale** (0.25–8×) remains object-wide because the mesh shares one UV layer; generated environment surfaces (Ground, Water, Wall, Platform, Pillar and Trees) also expose it. Texture Scale rebuilds the object's generated UV attributes to change pattern repetition; Detail Strength scales that slot's normal-map relief. Each completed adjustment is one Undo/Redo step. The controls are available in the Scene tab on desktop and phones.
 
