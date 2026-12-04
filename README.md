@@ -307,15 +307,21 @@ Use the desktop Add button or mobile Add action, then tap **Camera** in the radi
 
 
 
+## Low-poly tree objects (v0.1.160)
+
+Open **Add → Surface → Trees** and choose **Pine**, **Oak** or **Cluster**. Each choice creates one separate editable mesh at the 3D Cursor, with a deliberately small low-poly trunk/canopy composition and a source budget capped at 192 vertices / 96 triangles. Trees cast and receive shadows and reuse the standard Scene List, rename, visibility, lock, delete, G/R/S transform, material, duplicate, snapshot, Undo/Redo and browser-local recovery paths. Tree kind is retained through duplication and scene restore.
+
+This first increment is intentionally manual placement of a few tree forms, not a scatter brush or procedural vegetation system. The trunk and canopy are separate connected components in one mesh and share its material. Animated foliage, wind, detailed bark/leaf textures, dense instancing and platform-wide performance acceptance remain future work.
+
 ## Single-source viewport shadows (v0.1.159)
 
-The always-on studio Hemisphere/Key/Fill rig continues to provide neutral illumination, but its Directional Key Light no longer casts a shadow. Point and Spot scene lights are the only viewport preview shadow casters. This avoids seeing two offset silhouettes on Ground or Water when the studio Key Light and a scene light both shadow the same object. Studio Key Light intensity and direction still change surface brightness/highlights; they do not add a second cast shadow. If two Point/Spot lights are both enabled to cast shadows, each can still contribute its own physically distinct shadow. Area lights remain unsupported for shadow casting.
+The always-on studio Hemisphere/Key/Fill rig continues to provide neutral illumination, but its Directional Key Light no longer casts a shadow. Point and Spot scene lights are the only viewport preview shadow casters. This avoids seeing two offset silhouettes on Ground or Water when the studio Key Light and a scene light both shadow the same object. Studio Key Light intensity and direction still change surface brightness/highlights; they do not add a second cast shadow. The owner confirmed the v0.1.159 correction removed the duplicate/offset silhouette in the tested browser. If two Point/Spot lights are both enabled to cast shadows, each can still contribute its own distinct shadow. Android WebGPU/desktop WebGL2 parity, Cast Shadows ON/OFF, artifacts and performance remain separate checks. Area lights remain unsupported for shadow casting.
 
 ## Editable Ground shadow receiver (v0.1.155)
 
 Open **Add → Surface → Ground** to create a 20 × 20 unit matte floor beneath the 3D Cursor. Ground is a normal editable mesh object with one quad, not a viewport-grid decoration. It receives shadows, does not need to cast them, and uses the same Scene List selection, rename, visibility, delete, G/R/S transforms, material controls, snapshots, Undo/Redo and browser-local recovery as other mesh objects. Select Ground in List to change its square footprint from 4 to 200 units; the control is shown only while a Ground object is active.
 
-To check independent-light shadow casting, select a Point or Spot light, enable **Cast Shadows**, and position/aim it so the starter cube blocks the light onto Ground. Disable Cast Shadows to compare: the dark cast shape should disappear while ordinary light shading remains. The viewport XY grid is still only a guide and is not a receiver. The owner has confirmed an actual projected Point/Spot shadow on Ground in their tested browser; Android WebGPU/desktop WebGL2 parity, Cast Shadows ON/OFF comparison and artifact/performance checks remain open. The first Ground implementation is deliberately limited to one flat quad; terrain, additional floor surfaces, trees and final rendering are later environment/rendering work.
+To check independent-light shadow casting, select a Point or Spot light, enable **Cast Shadows**, and position/aim it so the starter cube blocks the light onto Ground. Disable Cast Shadows to compare: the dark cast shape should disappear while ordinary light shading remains. The viewport XY grid is still only a guide and is not a receiver. The owner has confirmed an actual projected Point/Spot shadow on Ground in their tested browser; Android WebGPU/desktop WebGL2 parity, Cast Shadows ON/OFF comparison and artifact/performance checks remain open. The first Ground implementation is deliberately limited to one flat quad; terrain, additional floor surfaces, denser vegetation/scattering and final rendering are later environment/rendering work.
 
 ## Adjustable independent-light shadow quality (v0.1.154)
 

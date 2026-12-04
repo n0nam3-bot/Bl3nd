@@ -1320,6 +1320,17 @@ function registerCommands() {
     status(`Added ${structure.name} · editable ${kind} blockout`);
     return structure;
   });
+  commandBus.register('scene.tree.add', ({ kind = 'pine' } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the active operation before adding a tree.', 'error');
+      return false;
+    }
+    const tree = sceneDocument.addTree(kind);
+    refresh();
+    viewport.frame(tree);
+    status(`Added ${tree.name} · low-poly editable tree`);
+    return tree;
+  });
   commandBus.register('object.set_structure_dimensions', ({ object = sceneDocument.activeObject, dimensions } = {}) => {
     if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
     const updated = sceneDocument.setStructureDimensions(object, dimensions);
@@ -3004,10 +3015,13 @@ const PIE_MENU_DEFINITIONS = {
     ['Camera','add_camera',3], ['Surface','add_surface_menu',4], ['Edit Mode','toggle_mode',5], ['3D Cursor','cursor_center',6], ['Light','add_light_menu',7]
   ] },
   'surface-types': { title: 'SURFACE', entries: [
-    ['Plane','add_plane',0], ['Water','add_water',2], ['Ground','add_ground',4], ['Structure','add_structure_menu',6]
+    ['Plane','add_plane',0], ['Water','add_water',2], ['Ground','add_ground',4], ['Structure','add_structure_menu',6], ['Trees','add_tree_menu',7]
   ] },
   'structure-types': { title: 'STRUCTURE', entries: [
     ['Wall','add_structure_wall',0], ['Platform','add_structure_platform',2], ['Pillar','add_structure_pillar',4]
+  ] },
+  'tree-types': { title: 'TREES', entries: [
+    ['Pine','add_tree_pine',0], ['Oak','add_tree_oak',2], ['Cluster','add_tree_cluster',4]
   ] },
   'light-types': { title: 'LIGHT', entries: [
     ['Point','add_light_point',0], ['Spot','add_light_spot',2], ['Area','add_light_area',4]
@@ -3656,15 +3670,17 @@ $('#pie-menu').addEventListener('click',async event=>{
   const command=button.dataset.command;
   if(command==='select_tools'){ui.openPie('selection-tools');return;}
   if(command==='selection_actions'){ui.openPie('selection-actions');return;}
-  if(command==='pie_back'){ui.openPie(radialPieMenu.kind==='structure-types'?'surface-types':(['light-types','surface-types'].includes(radialPieMenu.kind)?'add':'selection'));return;}
+  if(command==='pie_back'){ui.openPie(['structure-types','tree-types'].includes(radialPieMenu.kind)?'surface-types':(['light-types','surface-types'].includes(radialPieMenu.kind)?'add':'selection'));return;}
   if(command==='add_light_menu'){ui.openPie('light-types');return;}
   if(command==='add_surface_menu'){ui.openPie('surface-types');return;}
   if(command==='add_structure_menu'){ui.openPie('structure-types');return;}
+  if(command==='add_tree_menu'){ui.openPie('tree-types');return;}
   ui.closePie();
   if(command==='add_camera') await run('scene.camera.add');
   else if(command==='add_ground') await run('scene.ground.add');
   else if(command==='add_water') await run('scene.water.add');
   else if(command.startsWith('add_structure_')) await run('scene.structure.add',{kind:command.slice('add_structure_'.length)});
+  else if(command.startsWith('add_tree_')) await run('scene.tree.add',{kind:command.slice('add_tree_'.length)});
   else if(command.startsWith('add_light_')) await run('scene.light.add',{type:command.slice('add_light_'.length)});
   else if(command.startsWith('add_')) await run('object.add_primitive',{primitive:command.slice(4)});
   else if(command==='toggle_mode') await run('mode.toggle_edit');

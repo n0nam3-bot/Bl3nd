@@ -4,6 +4,9 @@ export const COMMAND_SEARCH_ITEMS = Object.freeze([
   { id:'add-cylinder', label:'Add Cylinder', category:'Add', description:'Create a cylinder at the 3D cursor.', keywords:'primitive mesh object', scope:'any', command:'object.add_primitive', payload:{ primitive:'cylinder' } },
   { id:'add-plane', label:'Add Plane', category:'Add', description:'Create a plane at the 3D cursor.', keywords:'primitive mesh object surface', scope:'any', command:'object.add_primitive', payload:{ primitive:'plane' } },
   { id:'add-camera', label:'Add Camera', category:'Add', description:'Create an independent scene camera at the current viewport view.', keywords:'camera object view projection fov', scope:'any', command:'scene.camera.add' },
+  { id:'add-pine-tree', label:'Add Pine Tree', category:'Add', description:'Create a low-poly editable pine tree at the 3D cursor.', keywords:'vegetation foliage conifer evergreen tree', scope:'any', command:'scene.tree.add', payload:{ kind:'pine' } },
+  { id:'add-oak-tree', label:'Add Oak Tree', category:'Add', description:'Create a low-poly editable broad-canopy oak tree at the 3D cursor.', keywords:'vegetation foliage deciduous tree', scope:'any', command:'scene.tree.add', payload:{ kind:'oak' } },
+  { id:'add-cluster-tree', label:'Add Cluster Tree', category:'Add', description:'Create a low-poly editable clustered-canopy tree at the 3D cursor.', keywords:'vegetation foliage canopy tree', scope:'any', command:'scene.tree.add', payload:{ kind:'cluster' } },
   { id:'view-camera', label:'Camera View', category:'View', description:'Look through the active scene camera.', keywords:'camera view lens perspective', scope:'any', command:'view.camera' },
 
   { id:'mode-edit', label:'Switch to Edit Mode', category:'Mode', description:'Edit the active mesh topology.', keywords:'tab modeling vertices edges faces mesh', scope:'object', command:'mode.set', payload:{ mode:'edit' } },

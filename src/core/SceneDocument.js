@@ -14,6 +14,7 @@ import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUnifo
 import { GROUND_CONTACT_OFFSET, GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, getGroundPlacement, getGroundSurfacePreset, inferGroundSurfacePreset, isGroundObject, normalizeGroundSize, normalizeGroundSurfacePreset, readGroundSize, resizeGroundObject } from './GroundObject.js';
 import { WATER_DEFAULT_SIZE, WATER_MATERIAL_COLOR, getWaterPlacement, isWaterObject, normalizeWaterSize, readWaterSize, resizeWaterObject } from './WaterObject.js';
 import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKind, isStructureObject, readStructureDimensions, resizeStructureObject } from './StructureObject.js';
+import { TREE_DEFAULTS, normalizeTreeKind, isTreeObject, createTreeGeometry } from './TreeObject.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -251,6 +252,28 @@ export class SceneDocument {
     if (!result) return false;
     this.syncObjectSelectionAppearance();
     return result;
+  }
+
+  addTree(kind = 'pine', { at = this.cursor } = {}) {
+    if (this.mode !== 'object') this.setMode('object');
+    const treeKind = normalizeTreeKind(kind);
+    const definition = TREE_DEFAULTS[treeKind];
+    const geometry = createTreeGeometry(THREE, treeKind);
+    const cursor = at?.toArray?.() || at || [0, 0, 0];
+    const x = Number.isFinite(Number(cursor[0])) ? Number(cursor[0]) : 0;
+    const y = Number.isFinite(Number(cursor[1])) ? Number(cursor[1]) : 0;
+    const cursorZ = Number.isFinite(Number(cursor[2])) ? Number(cursor[2]) : 0;
+    const position = new THREE.Vector3(x, y, cursorZ - GROUND_CONTACT_OFFSET);
+    const material = new THREE.MeshStandardMaterial({
+      color: definition.color, roughness: 0.88, metalness: 0, flatShading: true, side: THREE.DoubleSide
+    });
+    const name = makeUniqueObjectName(definition.label, [...this.objects, ...this.cameras, ...this.lights]);
+    const tree = this.addMeshFromGeometry(geometry, name, position, material);
+    tree.userData.bl3ndEnvironmentType = 'tree';
+    tree.userData.bl3ndTreeKind = treeKind;
+    tree.castShadow = true;
+    tree.receiveShadow = true;
+    return tree;
   }
 
   addMeshFromGeometry(geometry, name = 'Mesh', at = this.cursor, material = null) {
@@ -657,6 +680,12 @@ export class SceneDocument {
         duplicate.castShadow = true;
         duplicate.receiveShadow = true;
       }
+      else if (isTreeObject(source)) {
+        duplicate.userData.bl3ndEnvironmentType = 'tree';
+        duplicate.userData.bl3ndTreeKind = source.userData.bl3ndTreeKind;
+        duplicate.castShadow = true;
+        duplicate.receiveShadow = true;
+      }
       duplicate.frustumCulled = source.frustumCulled;
       duplicate.renderOrder = source.renderOrder;
       const modifiers = source.userData.modifiers || [];
@@ -833,6 +862,7 @@ export class SceneDocument {
         waterBaseSize: mesh.userData.bl3ndEnvironmentType === 'water' ? (Number(mesh.userData.bl3ndWaterBaseSize) || WATER_DEFAULT_SIZE) : null,
         structureKind: isStructureObject(mesh) ? mesh.userData.bl3ndStructureKind : null,
         structureBaseDimensions: isStructureObject(mesh) ? { ...mesh.userData.bl3ndStructureBaseDimensions } : null,
+        treeKind: isTreeObject(mesh) ? mesh.userData.bl3ndTreeKind : null,
         selectionLocked: mesh.userData.selectionLocked === true
       };
       if (shouldYield()) await yieldControl();
@@ -940,6 +970,12 @@ export class SceneDocument {
           mesh.userData.bl3ndEnvironmentType = 'structure';
           mesh.userData.bl3ndStructureKind = normalizeStructureKind(item.structureKind);
           mesh.userData.bl3ndStructureBaseDimensions = normalizeStructureDimensions(item.structureKind, item.structureBaseDimensions);
+          mesh.castShadow = item.castShadow !== false;
+          mesh.receiveShadow = item.receiveShadow !== false;
+        }
+        else if (item.environmentType === 'tree' && Object.prototype.hasOwnProperty.call(TREE_DEFAULTS, item.treeKind)) {
+          mesh.userData.bl3ndEnvironmentType = 'tree';
+          mesh.userData.bl3ndTreeKind = normalizeTreeKind(item.treeKind);
           mesh.castShadow = item.castShadow !== false;
           mesh.receiveShadow = item.receiveShadow !== false;
         }

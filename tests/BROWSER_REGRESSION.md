@@ -1,3 +1,12 @@
+### v0.1.160 — low-poly tree objects
+
+1. From Add → Surface → Trees, add Pine, Oak and Cluster one at a time. Confirm each creates a distinct low-poly silhouette, is selected as a normal mesh object, and rests on the Ground plane at the 3D Cursor. Check the tree can be framed without hiding its canopy or trunk.
+2. Enter Edit Mode on each tree. Confirm the trunk and foliage remain separate editable components in one mesh, with valid selectable vertices/edges/faces. Check each generated form stays within the code-enforced 192-vertex / 96-triangle source-geometry budget.
+3. Verify ordinary object workflows: List rename, hide/show, lock/unlock, G/R/S, material edits, duplicate, confirmed delete, Undo/Redo and reload recovery. Duplicates and restored scenes must retain the original tree kind and material.
+4. Add several individual trees and move them apart. Confirm there is no auto-scatter, background generation or unexpected geometry growth. Check the trees cast shadows onto Ground/Water and receive lighting/shadows as normal meshes.
+5. Confirm older scenes without tree metadata still restore unchanged. Test Android WebGPU and desktop WebGL2 separately; do not claim cross-device acceptance from the automated geometry tests.
+6. Recheck the v0.1.159 single-source shadow correction: the studio Directional Key Light must illuminate without adding a second offset silhouette. Compare independent Point/Spot Cast Shadows ON/OFF; keep device parity, artifacts and performance as separate checks.
+
 ### v0.1.159 — single-source viewport shadows
 
 1. Use one Point or Spot light with Cast Shadows enabled, a cube/Structure as the occluder, and Ground or Water as the receiver. Confirm there is one projected shadow silhouette from that enabled scene light, not an extra offset duplicate from the studio rig.

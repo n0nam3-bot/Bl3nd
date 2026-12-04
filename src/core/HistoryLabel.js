@@ -34,6 +34,7 @@ const LABELS = {
   'object.set_water_size': 'Resize Water Surface',
   'object.set_ground_surface_preset': 'Set Ground Surface Preset',
   'scene.structure.add': 'Add Blockout Structure',
+  'scene.tree.add': 'Add Tree',
   'object.set_structure_dimensions': 'Adjust Structure Dimensions',
   'object.set_selection_lock': 'Change Object Lock',
   'object.lock_active': 'Lock Object',
@@ -119,6 +120,10 @@ export function describeHistoryAction(command, payload = {}) {
   if (key === 'scene.structure.add') {
     const kind = titleWords(payload.kind || 'wall');
     return `Add ${kind}`;
+  }
+  if (key === 'scene.tree.add') {
+    const kind = titleWords(payload.kind || 'pine');
+    return `Add ${kind} Tree`;
   }
   if (key === 'object.set_ground_surface_preset') {
     const preset = titleWords(payload.preset || 'neutral');
