@@ -1427,3 +1427,19 @@ Repeat the same silhouette, branch visibility, material-color, Edit Mode rebuild
 
 ### Scope boundary
 Cluster now has an explicit tapered central foliage leader and Y-shaped trunk supports. It is still a low-poly, manually placed editable mesh; natural bark variation, leaf-level geometry, wind, animation, scatter/instancing and LOD remain later work.
+
+
+## v0.1.164 — procedural environment texture scale and strength
+
+### Android Chrome / WebGPU
+1. Add Ground and select Grass. In Scene → Material, confirm Texture Scale (0.25–8×) and Detail Strength (0–2) are enabled. Set Texture Scale near 0.5, 1, 2 and 8; confirm the pattern becomes progressively more/less tightly repeated without changing the Ground dimensions. Set Detail Strength to 0 and then 2; confirm the fine surface relief visibly flattens and strengthens. The exact shading response depends on view/light direction.
+2. Repeat on Sand, Concrete, Asphalt, Snow, Water, Wall, Platform, Pillar, Pine, Oak and Cluster. Ordinary primitive meshes without generated environment maps should have these two controls disabled. Tree scale/strength must affect bark and both foliage slots while Bark/Foliage color controls remain independent.
+3. Change Texture Scale and Detail Strength separately. Confirm each completed release creates one readable Material History entry, Undo/Redo restores the prior values, and adjusting texture controls alone does not change a Ground preset to Custom. A manual Base Color/Roughness change should retain the generated detail map and set Ground's preset to Custom as before.
+4. Duplicate a tuned surface and confirm the duplicate begins with the same scale, strength and normal relief, then can be tuned independently. On an editable textured mesh, use Separate Selection and confirm both resulting objects preserve the source UV repeat scale and material detail.
+5. Refresh and confirm every generated surface restores scale, normal strength, color, roughness, type and pattern. Restore an older scene without `textureScale`/`detailStrength`; both should safely default to 1. Confirm local recovery and Undo/Redo remain usable.
+
+### Desktop Chrome / Edge
+Repeat the control, visual, Undo/Redo, duplicate, separation and reload checks. Inspect for excessive tiling/moiré at 8× and weak/over-strong relief at the range endpoints. Compare WebGPU and WebGL2 where available; the automated checks do not establish renderer parity or live performance.
+
+### Scope boundary
+These controls tune the existing locally generated 128×128 maps by rebuilding UV attributes and scaling per-material normal response. They do not provide independent per-slot editing, image import, custom UV unwrap/editing, texture painting, animated water or vegetation scattering.

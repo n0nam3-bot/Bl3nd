@@ -150,7 +150,7 @@ test('SceneDocument places trees on the Ground contact plane and stores their tr
   assert.match(sceneSource, /geometryFromHem\(hem, \{ treeKind, surfacePattern, inheritActive: false \}\)/);
   assert.match(sceneSource, /if \(inheritActive && !treeKind && isTreeObject\(this\.activeObject\)\)/);
   assert.match(sceneSource, /applyTreeMaterialGroups\(geometry, buffers\.positions, buffers\.indices, restoredTreeKind\)/);
-  assert.match(sceneSource, /applyEnvironmentUVs\(THREE, geometry, buffers\.positions, \{ pattern: 'bark', kind: 'tree' \}\)/);
+  assert.match(sceneSource, /applyEnvironmentUVs\(THREE, geometry, buffers\.positions, \{ pattern: 'bark', kind: 'tree', scale: materialSettings\.textureScale \}\)/);
   assert.match(sceneSource, /createTreeMaterials\(THREE, treeKind\)/);
   assert.match(sceneSource, /geometryFromHem\(hem, \{ treeKind, surfacePattern, inheritActive: false \}\)/);
   assert.match(sceneSource, /if \(inheritActive && !treeKind && isTreeObject\(this\.activeObject\)\)/);
@@ -184,14 +184,16 @@ test('Add wheel and Command Search expose all tree forms as direct actions', () 
 test('trees have nested Scene help, readable History labels and service-worker precache coverage', () => {
   assert.match(htmlSource, /<summary>Low-poly trees<\/summary>/);
   assert.match(htmlSource, /Tree Appearance/);
-  assert.match(htmlSource, /only Roughness and Metalness remain shared across their three slots/);
+  assert.match(mainSource, /Roughness, Metalness, Texture Scale and Detail Strength apply across all tree slots/);
+  assert.match(htmlSource, /id="material-texture-scale"/);
+  assert.match(htmlSource, /id="material-detail-strength"/);
   assert.match(htmlSource, /Add → Surface → Trees/);
   assert.match(historySource, /'scene\.tree\.add': 'Add Tree'/);
   assert.match(historySource, /Add \$\{kind\} Tree/);
   assert.match(historySource, /Set Tree/);
   assert.match(workerSource, /\.\/src\/core\/TreeObject\.js/);
-  assert.match(workerSource, /0\.1\.163/);
-  assert.match(handoffSource, /## Next Roadmap Step\nNext: build a reusable environment material authoring layer/);
+  assert.match(workerSource, /0\.1\.164/);
+  assert.match(handoffSource, /## Next Roadmap Step\nNext: implement a safe per-surface material-slot editor/);
   assert.match(handoffSource, /owner confirms \(2026-12-03\) this removed the duplicate\/offset silhouette/);
 });
 
@@ -239,12 +241,13 @@ test('tree materials expose separate bark and foliage colors with distinct maps'
   const mock = {
     RepeatWrapping: 1000, LinearFilter: 1001, LinearMipmapLinearFilter: 1002, RGBAFormat: 1023, SRGBColorSpace: 'srgb', DoubleSide: 2,
     DataTexture: class { constructor(data, width, height) { this.image = { data, width, height }; } },
-    MeshStandardMaterial: class { constructor(settings) { Object.assign(this, settings); this.color = { value: settings.color, getHex() { return this.value; }, setHex(value) { this.value = value; } }; } }
+    MeshStandardMaterial: class { constructor(settings) { Object.assign(this, settings); this.color = { value: settings.color, getHex() { return this.value; }, setHex(value) { this.value = value; } }; this.normalScale = { x: 1, y: 1, set(x, y) { this.x = x; this.y = y; } }; } }
   };
-  const materials = createTreeMaterials(mock, 'oak');
+  const materials = createTreeMaterials(mock, 'oak', {}, { detailStrength: 1.6 });
   assert.equal(materials.length, 3);
   assert.notEqual(materials[0].color.value, materials[1].color.value);
   assert.notEqual(materials[0].map, materials[1].map);
+  assert.ok(materials.every(material => material.normalScale.x === 1.6 && material.normalScale.y === 1.6));
   const colors = readTreeMaterialColors({ userData: { bl3ndEnvironmentType: 'tree', bl3ndTreeKind: 'oak' }, material: materials });
   assert.equal(colors.bark, TREE_DEFAULTS.oak.barkColor);
   assert.equal(colors.foliage, TREE_DEFAULTS.oak.foliageColor);

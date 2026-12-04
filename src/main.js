@@ -3005,6 +3005,8 @@ function refresh() {
   const materialColor = $('#material-color');
   const materialRoughness = $('#material-roughness');
   const materialMetalness = $('#material-metalness');
+  const materialTextureScale = $('#material-texture-scale');
+  const materialDetailStrength = $('#material-detail-strength');
   if (materialColor) {
     if (document.activeElement !== materialColor && materialSettings) materialColor.value = materialColorInputValue(materialSettings.color);
     materialColor.disabled = !hasMaterial || isTreeObject(sceneDocument.activeObject);
@@ -3017,6 +3019,14 @@ function refresh() {
     if (document.activeElement !== materialMetalness && materialSettings) materialMetalness.value = String(materialSettings.metalness);
     materialMetalness.disabled = !hasMaterial || !materialCapabilities.pbr;
   }
+  if (materialTextureScale) {
+    if (document.activeElement !== materialTextureScale && materialSettings) materialTextureScale.value = String(materialSettings.textureScale);
+    materialTextureScale.disabled = !hasMaterial || !materialCapabilities.texture;
+  }
+  if (materialDetailStrength) {
+    if (document.activeElement !== materialDetailStrength && materialSettings) materialDetailStrength.value = String(materialSettings.detailStrength);
+    materialDetailStrength.disabled = !hasMaterial || !materialCapabilities.texture;
+  }
   if (materialSettings && materialCapabilities.pbr) {
     $('#material-roughness-value').textContent = materialSettings.roughness.toFixed(2);
     $('#material-metalness-value').textContent = materialSettings.metalness.toFixed(2);
@@ -3024,12 +3034,14 @@ function refresh() {
     $('#material-roughness-value').textContent = '—';
     $('#material-metalness-value').textContent = '—';
   }
+  $('#material-texture-scale-value').textContent = materialSettings && materialCapabilities.texture ? `${materialSettings.textureScale.toFixed(2)}×` : '—';
+  $('#material-detail-strength-value').textContent = materialSettings && materialCapabilities.texture ? materialSettings.detailStrength.toFixed(2) : '—';
   const materialNote = $('#material-settings-note');
   if (materialNote) materialNote.textContent = !hasMaterial
     ? 'Select a mesh with an editable material to change its appearance.'
     : isTreeObject(sceneDocument.activeObject)
-      ? 'Trees keep Bark and Foliage colors separate in Tree Settings. Roughness and Metalness below apply to every tree material.'
-      : `${materialCapabilities.slots > 1 ? `${materialCapabilities.slots} material slots · changes apply to all slots.` : 'Active object material.'} ${materialCapabilities.pbr ? 'Changes apply when a control is released.' : 'This material supports Base Color only.'}`;
+      ? 'Trees keep Bark and Foliage colors separate in Tree Settings. Roughness, Metalness, Texture Scale and Detail Strength apply across all tree slots.'
+      : `${materialCapabilities.slots > 1 ? `${materialCapabilities.slots} material slots · shared controls apply to all slots.` : 'Active object material.'} ${materialCapabilities.pbr ? 'Changes apply when a control is released.' : 'This material supports Base Color only.'}${materialCapabilities.texture ? ' Texture Scale and Detail Strength adjust its generated procedural detail.' : ''}`;
   refreshCursor(); refreshModifiers(); sceneExplorer?.refresh(); ui?.refreshModal(); ui?.refreshSelectionTool(); refreshNumericReadouts();
 }
 
@@ -3642,8 +3654,14 @@ $$('[data-material-setting]').forEach(input=>{
   input.addEventListener('input', event => {
     const key = event.target.dataset.materialSetting;
     const value = key === 'color' ? event.target.value : Number(event.target.value);
-    const output = key === 'roughness' ? $('#material-roughness-value') : key === 'metalness' ? $('#material-metalness-value') : null;
-    if (output && Number.isFinite(value)) output.textContent = value.toFixed(2);
+    const outputs = {
+      roughness: $('#material-roughness-value'),
+      metalness: $('#material-metalness-value'),
+      textureScale: $('#material-texture-scale-value'),
+      detailStrength: $('#material-detail-strength-value')
+    };
+    const output = outputs[key];
+    if (output && Number.isFinite(value)) output.textContent = key === 'textureScale' ? `${value.toFixed(2)}×` : value.toFixed(2);
   });
   input.addEventListener('change', async event => {
     const key = event.target.dataset.materialSetting;

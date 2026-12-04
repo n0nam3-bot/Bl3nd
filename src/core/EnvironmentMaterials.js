@@ -5,6 +5,14 @@ const TEXTURE_PATTERNS = new Set([
 ]);
 const textureCache = new WeakMap();
 
+
+export function normalizeEnvironmentTextureScale(value, fallback = 1) {
+  const candidate = Number(value);
+  const defaultValue = Number.isFinite(Number(fallback)) ? Number(fallback) : 1;
+  const normalized = Number.isFinite(candidate) ? candidate : defaultValue;
+  return Math.round(Math.min(8, Math.max(0.25, normalized)) * 100) / 100;
+}
+
 export function normalizeEnvironmentPattern(value, fallback = 'soil') {
   const key = String(value || '').trim().toLowerCase();
   if (key === 'neutral') return 'soil';
@@ -184,10 +192,11 @@ export function buildEnvironmentTexturePixels(patternValue, size = TEXTURE_SIZE)
 }
 
 /** Assign repeatable UVs for environment surfaces and the low-poly tree maps. */
-export function applyEnvironmentUVs(THREE, geometry, positions, { pattern = 'soil', kind = 'surface' } = {}) {
+export function applyEnvironmentUVs(THREE, geometry, positions, { pattern = 'soil', kind = 'surface', scale = 1 } = {}) {
   const values = positions?.array || positions;
   if (!THREE?.Float32BufferAttribute || !geometry?.setAttribute || !values || values.length % 3 !== 0) return false;
   const uvs = new Float32Array(values.length / 3 * 2);
+  const uvScale = normalizeEnvironmentTextureScale(scale);
   for (let index = 0; index < values.length / 3; index++) {
     const x = Number(values[index * 3]) || 0;
     const y = Number(values[index * 3 + 1]) || 0;
@@ -210,8 +219,8 @@ export function applyEnvironmentUVs(THREE, geometry, positions, { pattern = 'soi
       u = (x + y) / 2.2;
       v = z / 2.2;
     }
-    uvs[index * 2] = u;
-    uvs[index * 2 + 1] = v;
+    uvs[index * 2] = u * uvScale;
+    uvs[index * 2 + 1] = v * uvScale;
   }
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   return true;
@@ -259,7 +268,7 @@ export function applyEnvironmentTextureSet(THREE, material, patternValue) {
 
 export function createEnvironmentMaterial(THREE, pattern, settings = {}) {
   const textures = getTextureSet(THREE, pattern);
-  return new THREE.MeshStandardMaterial({
+  const material = new THREE.MeshStandardMaterial({
     color: settings.color ?? 0xffffff,
     roughness: settings.roughness ?? 0.88,
     metalness: settings.metalness ?? 0,
@@ -269,4 +278,7 @@ export function createEnvironmentMaterial(THREE, pattern, settings = {}) {
     flatShading: settings.flatShading ?? true,
     side: THREE.DoubleSide
   });
+  const detailStrength = Math.min(2, Math.max(0, Number.isFinite(Number(settings.detailStrength)) ? Number(settings.detailStrength) : 1));
+  material.normalScale?.set?.(detailStrength, detailStrength);
+  return material;
 }

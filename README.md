@@ -18,19 +18,19 @@ The application does not require a build command. Open the GitHub Pages URL afte
 
 Use **Add → Surface → Ground** for a matte shadow receiver or **Add → Surface → Water** for a separate glossy blue-green water-like surface. Both are ordinary editable scene objects with their own bounded square Size control (4–200 units), List management, transforms, visibility, material editing, duplication, Undo/Redo and local scene recovery. Water receives shadows and is intentionally only a starter PBR surface; it does not simulate waves, refraction, realistic environment reflections, shorelines or fluid motion.
 
-Ground's Neutral, Grass, Sand, Concrete, Asphalt and Snow presets are lightweight **Base Color/Roughness presets only**. They are not detailed textures: no grass blades, sand grain, concrete mottling, asphalt aggregate or snow displacement is generated yet. Procedural/image surface textures and UV controls are future material-system work. A projected Point/Spot shadow has been visually confirmed by the owner on Ground; Android WebGPU/desktop WebGL2 parity and shadow toggle-off/artifact/performance checks remain separate acceptance items.
+Ground's Neutral, Grass, Sand, Concrete, Asphalt and Snow presets use locally generated tileable color, normal and roughness maps. Grass has fine blade-like relief, Sand has ripples/grain, Concrete has mottling/cracks, Asphalt has aggregate and Snow has crystalline grain. The Scene → Material controls now expose Texture Scale (0.25–8×) and Detail Strength (0–2) for generated environment materials. A projected Point/Spot shadow has been visually confirmed by the owner on Ground; Android WebGPU/desktop WebGL2 parity and shadow toggle-off/artifact/performance checks remain separate acceptance items.
 
 ## Blockout structures (v0.1.158)
 
 Open **Add → Surface → Structure** to create a Wall, Platform or Pillar at the 3D Cursor. These are ordinary editable box meshes positioned to rest on the Ground plane. They cast and receive shadows and remain independent scene objects with List selection/rename/visibility/delete, duplication, G/R/S transforms, editable PBR materials, snapshots, Undo/Redo and local recovery. Select a structure to adjust its local Width (X), Depth (Y) and Height (Z) from 0.25 to 50 units. The first increment is intentionally blockout geometry; doors, windows, stairs, custom wall profiles and architectural detailing are not included.
 
-Water remains a static glossy PBR surface: the owner confirms that it receives projected shadows and shows lighting highlights, but animated waves, physical reflections/refraction and fluid behavior are not implemented. Ground Grass/Sand/Concrete/Asphalt/Snow are Base Color/Roughness presets, not detailed textures; procedural/image textures and UV mapping remain future material-system work.
+Water remains a static glossy PBR surface: the owner confirms that it receives projected shadows and shows lighting highlights, but animated waves, physical reflections/refraction and fluid behavior are not implemented. Ground Grass/Sand/Concrete/Asphalt/Snow use first-pass procedural patterns; texture authoring, image import and UV editing remain future material-system work.
 
 ## Blockout structures (v0.1.158)
 
 Open **Add → Surface → Structure** to create a Wall, Platform or Pillar at the 3D Cursor. These are ordinary editable box meshes positioned to rest on the Ground plane. They cast and receive shadows and remain independent scene objects with List selection/rename/visibility/delete, duplication, G/R/S transforms, editable PBR materials, snapshots, Undo/Redo and local recovery. Select a structure to adjust its local Width (X), Depth (Y) and Height (Z) from 0.25 to 50 units. The first increment is deliberately blockout geometry; doors, windows, stairs, custom wall profiles and architectural detailing are not included.
 
-The owner confirms Water displays cast shadows and glossy lighting highlights in their tested browser. It remains a static PBR surface without animated waves, physical reflections/refraction or fluid behavior. Ground Grass/Sand/Concrete/Asphalt/Snow are Base Color/Roughness presets, not detailed textures; procedural/image textures and UV mapping remain future material-system work.
+The owner confirms Water displays cast shadows and glossy lighting highlights in their tested browser. It remains a static PBR surface without animated waves, physical reflections/refraction or fluid behavior. Ground Grass/Sand/Concrete/Asphalt/Snow use first-pass procedural patterns; texture authoring, image import and UV editing remain future material-system work.
 
 ## Workspace help, values and reset
 
@@ -77,11 +77,11 @@ After a History Undo/Redo or direct timeline jump has decoded its snapshot, Bl3n
 This is cooperative main-thread work, not another Worker. Individual face triangulation is still synchronous within a face, so a single extremely large n-gon can remain a long task; structured-clone delivery and inactive-object disk offload are also not eliminated. v0.1.134 Worker-based OPFS snapshot decoding was confirmed by the owner on PC and mobile on 2026-11-30. The new v0.1.135 restore staging still needs live-device acceptance.
 
 
-## Object PBR material controls (v0.1.136)
+## Object PBR and environment texture controls (v0.1.136–v0.1.164)
 
-Open the **Scene** properties tab and select a mesh. The **Material** section exposes **Base Color**, **Roughness** and **Metalness** for its material. Color uses the browser color picker; the two PBR values range from 0 to 1. Range values update when the control is released, and each completed change is one Undo/Redo step. On objects with multiple material slots, this first material-editing increment applies the same three values to every slot so the object has one consistent PBR control set. The controls are also available on phones in the Scene tab.
+Open the **Scene** properties tab and select a mesh. The **Material** section exposes **Base Color**, **Roughness** and **Metalness** for the selected mesh. Generated environment surfaces (Ground, Water, Wall, Platform, Pillar and Trees) also expose **Texture Scale** (0.25–8×) and **Detail Strength** (0–2). Texture Scale rebuilds the object's generated UV attributes to change pattern repetition; Detail Strength scales the normal-map relief. Every completed adjustment is one Undo/Redo step. These controls are available in the Scene tab on desktop and phones. Current Material controls apply shared values across an object's supported material slots; Trees retain separate Bark/Foliage color controls.
 
-Material values are included in scene snapshots, History, Undo/Redo and local scene recovery. Legacy snapshots that contain only the older object color field keep that color and receive the existing default roughness/metalness. This is a starter PBR workflow, not yet a node-based material editor: texture maps, UV authoring, transparency controls, emissive settings and advanced shader graphs are not included.
+Material values, Texture Scale and Detail Strength are included in scene snapshots, History, Undo/Redo, duplication and local scene recovery. Older snapshots default generated-texture scale and strength to 1. This remains a starter material workflow: independent per-slot editing, image texture import, a UV editor, transparency, emissive settings and node graphs are not included.
 
 ## Undo/Redo history timeline (v0.1.130)
 
@@ -309,9 +309,9 @@ Use the desktop Add button or mobile Add action, then tap **Camera** in the radi
 
 ## Low-poly tree objects (v0.1.160)
 
-Open **Add → Surface → Trees** and choose **Pine**, **Oak** or **Cluster**. Each choice creates one separate editable mesh at the 3D Cursor, with a deliberately small low-poly trunk/canopy composition and a source budget capped at 192 vertices / 96 triangles. Trees cast and receive shadows and reuse the standard Scene List, rename, visibility, lock, delete, G/R/S transform, material, duplicate, snapshot, Undo/Redo and browser-local recovery paths. Tree kind is retained through duplication and scene restore.
+Open **Add → Surface → Trees** and choose **Pine**, **Oak** or **Cluster**. Each choice creates one separate editable mesh at the 3D Cursor, with a deliberately small low-poly trunk/canopy composition and a source budget capped at 192 vertices / 96 triangles. Trees cast and receive shadows and reuse the standard Scene List, rename, visibility, lock, delete, G/R/S transform, material, duplicate, snapshot, Undo/Redo and browser-local recovery paths. Tree kind is retained through duplication and scene restore; Bark, Foliage and foliage-accent slots remain separately colored, with shared PBR/Texture Scale/Detail Strength controls.
 
-This first increment is intentionally manual placement of a few tree forms, not a scatter brush or procedural vegetation system. The trunk and canopy are separate connected components in one mesh and share its material. Animated foliage, wind, detailed bark/leaf textures, dense instancing and platform-wide performance acceptance remain future work.
+This first increment is intentionally manual placement of a few tree forms, not a scatter brush or procedural vegetation system. The trunk/branch structure and canopy are independent topology components inside one editable mesh. Bark and foliage use separate generated material slots and UV projections. Texture Scale and Detail Strength are shared across the tree's three slots; the Bark/Foliage color controls remain independent. Animated foliage, wind, dense instancing and platform-wide performance acceptance remain future work.
 
 ## Single-source viewport shadows (v0.1.159)
 

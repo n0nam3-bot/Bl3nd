@@ -1,10 +1,13 @@
 export const DEFAULT_MATERIAL_SETTINGS = Object.freeze({
   color: 0xc8cbd0,
   roughness: 0.64,
-  metalness: 0.08
+  metalness: 0.08,
+  textureScale: 1,
+  detailStrength: 1
 });
 
 const clamp01 = value => Math.min(1, Math.max(0, value));
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const MATERIAL_COLOR_SPACE = 'srgb';
 
 function parseColor(value) {
@@ -29,7 +32,9 @@ export function normalizeMaterialSettings(value = {}, fallback = DEFAULT_MATERIA
   return {
     color: parseColor(source.color) ?? parseColor(base.color) ?? DEFAULT_MATERIAL_SETTINGS.color,
     roughness: clamp01(finiteOr(source.roughness, finiteOr(base.roughness, DEFAULT_MATERIAL_SETTINGS.roughness))),
-    metalness: clamp01(finiteOr(source.metalness, finiteOr(base.metalness, DEFAULT_MATERIAL_SETTINGS.metalness)))
+    metalness: clamp01(finiteOr(source.metalness, finiteOr(base.metalness, DEFAULT_MATERIAL_SETTINGS.metalness))),
+    textureScale: clamp(finiteOr(source.textureScale, finiteOr(base.textureScale, DEFAULT_MATERIAL_SETTINGS.textureScale)), 0.25, 8),
+    detailStrength: clamp(finiteOr(source.detailStrength, finiteOr(base.detailStrength, DEFAULT_MATERIAL_SETTINGS.detailStrength)), 0, 2)
   };
 }
 
@@ -54,7 +59,8 @@ export function readMaterialSettings(material, fallback = DEFAULT_MATERIAL_SETTI
   return normalizeMaterialSettings({
     color: first?.color?.getHex?.(MATERIAL_COLOR_SPACE),
     roughness: first?.roughness,
-    metalness: first?.metalness
+    metalness: first?.metalness,
+    detailStrength: first?.normalScale?.x
   }, fallback);
 }
 
@@ -68,6 +74,11 @@ export function applyMaterialSettings(material, value, fallback = DEFAULT_MATERI
     item.color.setHex(settings.color, MATERIAL_COLOR_SPACE);
     if (typeof item.roughness === 'number') item.roughness = settings.roughness;
     if (typeof item.metalness === 'number') item.metalness = settings.metalness;
+    if (item.normalScale?.set) item.normalScale.set(settings.detailStrength, settings.detailStrength);
+    else if (item.normalScale && typeof item.normalScale === 'object') {
+      item.normalScale.x = settings.detailStrength;
+      item.normalScale.y = settings.detailStrength;
+    }
     item.needsUpdate = true;
     updated++;
   }

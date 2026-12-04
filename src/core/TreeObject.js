@@ -88,9 +88,9 @@ export function createTreeMaterials(THREE, value = 'pine', colors = {}, pbr = {}
   const roughness = Number.isFinite(Number(pbr.roughness)) ? Math.min(1, Math.max(0, Number(pbr.roughness))) : 0.88;
   const metalness = Number.isFinite(Number(pbr.metalness)) ? Math.min(1, Math.max(0, Number(pbr.metalness))) : 0;
   return [
-    createEnvironmentMaterial(THREE, 'bark', { color: bark, roughness, metalness }),
-    createEnvironmentMaterial(THREE, 'foliage', { color: foliage, roughness, metalness, flatShading: true }),
-    createEnvironmentMaterial(THREE, 'foliage', { color: lightenHex(foliage, 0.2), roughness: Math.max(0.5, roughness - 0.08), metalness, flatShading: true })
+    createEnvironmentMaterial(THREE, 'bark', { color: bark, roughness, metalness, detailStrength: pbr.detailStrength }),
+    createEnvironmentMaterial(THREE, 'foliage', { color: foliage, roughness, metalness, detailStrength: pbr.detailStrength, flatShading: true }),
+    createEnvironmentMaterial(THREE, 'foliage', { color: lightenHex(foliage, 0.2), roughness: Math.max(0.5, roughness - 0.08), metalness, detailStrength: pbr.detailStrength, flatShading: true })
   ];
 }
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyEnvironmentUVs, buildEnvironmentTexturePixels, normalizeEnvironmentPattern } from '../src/core/EnvironmentMaterials.js';
+import { applyEnvironmentUVs, buildEnvironmentTexturePixels, normalizeEnvironmentPattern, normalizeEnvironmentTextureScale, createEnvironmentMaterial } from '../src/core/EnvironmentMaterials.js';
 
 test('environment patterns are allow-listed and invalid IDs fall back safely', () => {
   assert.equal(normalizeEnvironmentPattern('Grass'), 'grass');
@@ -57,4 +57,49 @@ test('procedural maps keep opposing texture borders close enough for repeat wrap
     }
     assert.ok(difference / 64 < 90, `${pattern} pattern has a hard horizontal seam`);
   }
+});
+
+
+test('environment texture scale normalizes to a bounded quarter-to-eight repeat multiplier', () => {
+  assert.equal(normalizeEnvironmentTextureScale(2.5), 2.5);
+  assert.equal(normalizeEnvironmentTextureScale(0), 0.25);
+  assert.equal(normalizeEnvironmentTextureScale(99), 8);
+  assert.equal(normalizeEnvironmentTextureScale('bad'), 1);
+  assert.equal(normalizeEnvironmentTextureScale('bad', 3), 3);
+});
+
+test('UV texture scale changes repeat density without mutating shared texture state', () => {
+  class Attribute { constructor(array, itemSize) { this.array = array; this.itemSize = itemSize; this.count = array.length / itemSize; } }
+  const makeGeometry = () => ({ setAttribute(name, attribute) { this[name] = attribute; } });
+  const THREE = { Float32BufferAttribute: Attribute };
+  const positions = new Float32Array([0,0,0, 4,0,0, 0,4,0]);
+  const normal = makeGeometry(), doubled = makeGeometry();
+  applyEnvironmentUVs(THREE, normal, positions, { pattern: 'grass' });
+  applyEnvironmentUVs(THREE, doubled, positions, { pattern: 'grass', scale: 2 });
+  assert.deepEqual([...normal.uv.array], [0,0, 1,0, 0,1]);
+  assert.deepEqual([...doubled.uv.array], [0,0, 2,0, 0,2]);
+});
+
+
+test('procedural material creation applies a bounded normal-detail strength', () => {
+  class DataTexture {
+    constructor(data, width, height) { this.image = { data, width, height }; }
+  }
+  class Material {
+    constructor(settings) {
+      Object.assign(this, settings);
+      this.normalScale = { x: 1, y: 1, set(x, y) { this.x = x; this.y = y; } };
+    }
+  }
+  const THREE = {
+    RepeatWrapping: 1000, LinearFilter: 1001, LinearMipmapLinearFilter: 1002,
+    RGBAFormat: 1023, SRGBColorSpace: 'srgb', DoubleSide: 2,
+    DataTexture, MeshStandardMaterial: Material
+  };
+  const material = createEnvironmentMaterial(THREE, 'grass', { detailStrength: 1.75 });
+  assert.equal(material.normalScale.x, 1.75);
+  assert.equal(material.normalScale.y, 1.75);
+  const flat = createEnvironmentMaterial(THREE, 'grass', { detailStrength: -4 });
+  assert.equal(flat.normalScale.x, 0);
+  assert.equal(flat.normalScale.y, 0);
 });
