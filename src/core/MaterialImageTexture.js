@@ -4,15 +4,36 @@ export const MATERIAL_IMAGE_LIMITS = Object.freeze({
   maxDimension: 512,
   maxDataUrlCharacters: 680_000,
   maxSceneBytes: 4 * 1024 * 1024,
-  quality: 0.78
+  quality: 0.78,
+  dataQuality: 0.95
 });
 
+export const MATERIAL_IMAGE_CHANNELS = Object.freeze(['color', 'normal', 'roughness', 'metalness']);
+export const MATERIAL_IMAGE_CHANNEL_LABELS = Object.freeze({
+  color: 'Base Color',
+  normal: 'Normal',
+  roughness: 'Roughness',
+  metalness: 'Metallic'
+});
+
+const CHANNEL_MAP_PROPERTIES = Object.freeze({
+  color: 'map',
+  normal: 'normalMap',
+  roughness: 'roughnessMap',
+  metalness: 'metalnessMap'
+});
 const ALLOWED_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const DATA_URL_PATTERN = /^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/]+={0,2}$/i;
 
 function safeName(value) {
   const name = String(value || 'texture').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim();
   return (name || 'texture').slice(0, 80);
+}
+
+export function normalizeMaterialImageChannel(value, fallback = 'color') {
+  const key = String(value || '').trim().toLowerCase();
+  if (MATERIAL_IMAGE_CHANNELS.includes(key)) return key;
+  return MATERIAL_IMAGE_CHANNELS.includes(fallback) ? fallback : null;
 }
 
 export function normalizeMaterialImageRecord(value) {
@@ -38,12 +59,14 @@ export function validateMaterialImageFile(file) {
 
 /** Decode and downsample an image locally before storing it in a scene snapshot. */
 export async function prepareMaterialImageFile(file, {
+  channel = 'color',
   createImageBitmapFn = globalThis.createImageBitmap,
   createCanvasFn = () => globalThis.document?.createElement?.('canvas')
 } = {}) {
   const validation = validateMaterialImageFile(file);
   if (!validation.valid) throw new TypeError(validation.reason);
   if (typeof createImageBitmapFn !== 'function') throw new Error('This browser cannot decode local images safely.');
+  const materialChannel = normalizeMaterialImageChannel(channel);
   const bitmap = await createImageBitmapFn(file);
   let canvas = null;
   try {
@@ -67,7 +90,9 @@ export async function prepareMaterialImageFile(file, {
     context.imageSmoothingQuality = 'high';
     context.clearRect(0, 0, width, height);
     context.drawImage(bitmap, 0, 0, width, height);
-    const dataUrl = canvas.toDataURL('image/webp', MATERIAL_IMAGE_LIMITS.quality);
+    // Non-color maps keep more source precision and are loaded without sRGB conversion.
+    const quality = materialChannel === 'color' ? MATERIAL_IMAGE_LIMITS.quality : MATERIAL_IMAGE_LIMITS.dataQuality;
+    const dataUrl = canvas.toDataURL('image/webp', quality);
     const record = normalizeMaterialImageRecord({ dataUrl, width, height, name: file.name });
     if (!record) throw new RangeError('The resized image could not be stored within the safe 512 px / 680 KB limit. Try a simpler or smaller image.');
     return record;
@@ -82,48 +107,84 @@ export function materialImageRecordBytes(record) {
   return normalized ? Math.ceil(normalized.dataUrl.length * 0.75) : 0;
 }
 
-export function getMaterialImageTextureRecords(material) {
+/** Read the records for one channel while retaining compatibility with the old color-only field. */
+export function getMaterialImageTextureRecords(material, channel = 'color') {
+  const key = normalizeMaterialImageChannel(channel, null);
+  if (!key) return [];
   const targets = (Array.isArray(material) ? material : [material]).filter(item => item && typeof item === 'object');
-  return targets.map(target => normalizeMaterialImageRecord(target.userData?.bl3ndImageTexture));
+  return targets.map(target => {
+    const channelRecords = target.userData?.bl3ndImageTextures;
+    const saved = channelRecords && Object.prototype.hasOwnProperty.call(channelRecords, key)
+      ? channelRecords[key]
+      : key === 'color' ? target.userData?.bl3ndImageTexture : null;
+    return normalizeMaterialImageRecord(saved);
+  });
 }
 
-export async function loadMaterialImageTexture(THREE, record) {
+export async function loadMaterialImageTexture(THREE, record, channel = 'color') {
+  const key = normalizeMaterialImageChannel(channel, null);
+  if (!key) throw new TypeError('The requested material image channel is not supported.');
   const normalized = normalizeMaterialImageRecord(record);
   if (!normalized) throw new TypeError('The saved material image is invalid or exceeds the safe limits.');
   if (typeof THREE?.TextureLoader !== 'function') throw new Error('Three.js image texture loading is unavailable.');
   const texture = await new THREE.TextureLoader().loadAsync(normalized.dataUrl);
-  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.colorSpace = key === 'color' ? THREE.SRGBColorSpace : (THREE.NoColorSpace ?? '');
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.generateMipmaps = true;
   texture.minFilter = THREE.LinearMipmapLinearFilter || THREE.LinearFilter;
   texture.magFilter = THREE.LinearFilter;
+  texture.userData ||= {};
+  texture.userData.bl3ndImageChannel = key;
   texture.needsUpdate = true;
   return texture;
 }
 
-/** Restore or clear exactly one slot. Failed reloads retain the local record and the generated fallback map. */
-export async function applyMaterialImageTexture(THREE, material, slotIndex, record, fallbackMap = null, retainRecordOnFailure = false) {
+/** Restore or clear exactly one slot/channel. Failed reloads retain the local record and generated fallback. */
+export async function applyMaterialImageTexture(
+  THREE, material, slotIndex, record, fallbackMap = null, retainRecordOnFailure = false, channel = 'color'
+) {
+  const key = normalizeMaterialImageChannel(channel, null);
+  const property = key ? CHANNEL_MAP_PROPERTIES[key] : null;
   const targets = (Array.isArray(material) ? material : [material]).filter(item => item && typeof item === 'object');
   const target = Number.isInteger(slotIndex) && slotIndex >= 0 ? targets[slotIndex] : null;
-  if (!target || typeof target.color?.setHex !== 'function') return false;
+  if (!target || !property || !(property in target) || typeof target.color?.setHex !== 'function') return false;
+
   target.userData ||= {};
+  target.userData.bl3ndImageTextures ||= {};
+  const previousTexture = target[property];
+  const disposePrevious = () => {
+    if (previousTexture?.userData?.bl3ndImageChannel === key) previousTexture.dispose?.();
+  };
+
   if (record == null) {
-    delete target.userData.bl3ndImageTexture;
-    target.map = fallbackMap || null;
+    delete target.userData.bl3ndImageTextures[key];
+    if (key === 'color') delete target.userData.bl3ndImageTexture;
+    if (!Object.keys(target.userData.bl3ndImageTextures).length) delete target.userData.bl3ndImageTextures;
+    target[property] = fallbackMap || null;
+    disposePrevious();
     target.needsUpdate = true;
     return true;
   }
+
   const normalized = normalizeMaterialImageRecord(record);
   if (!normalized) return false;
-  target.userData.bl3ndImageTexture = normalized;
+  target.userData.bl3ndImageTextures[key] = normalized;
+  if (key === 'color') target.userData.bl3ndImageTexture = normalized;
   try {
-    target.map = await loadMaterialImageTexture(THREE, normalized);
+    const texture = await loadMaterialImageTexture(THREE, normalized, key);
+    target[property] = texture;
+    disposePrevious();
     target.needsUpdate = true;
     return true;
   } catch {
-    target.map = fallbackMap || target.map || null;
-    if (!retainRecordOnFailure) delete target.userData.bl3ndImageTexture;
+    target[property] = fallbackMap || previousTexture || null;
+    if (fallbackMap) disposePrevious();
+    if (!retainRecordOnFailure) {
+      delete target.userData.bl3ndImageTextures[key];
+      if (key === 'color') delete target.userData.bl3ndImageTexture;
+      if (!Object.keys(target.userData.bl3ndImageTextures).length) delete target.userData.bl3ndImageTextures;
+    }
     target.needsUpdate = true;
     return false;
   }

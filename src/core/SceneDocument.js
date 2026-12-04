@@ -7,7 +7,7 @@ import { makeUniqueObjectName } from './ObjectRename.js';
 import { yieldToMainThread } from './SnapshotStream.js';
 import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperatively } from './CooperativeRestore.js';
 import { applyMaterialSettings, applyMaterialSlotSettings, inspectMaterialCapabilities, materialTargets, normalizeMaterialSettings, readMaterialSlotSettings, readMaterialSlotSettingsList } from './MaterialSettings.js';
-import { applyMaterialImageTexture, getMaterialImageTextureRecords, materialImageRecordBytes, normalizeMaterialImageRecord, MATERIAL_IMAGE_LIMITS } from './MaterialImageTexture.js';
+import { applyMaterialImageTexture, getMaterialImageTextureRecords, materialImageRecordBytes, normalizeMaterialImageRecord, normalizeMaterialImageChannel, MATERIAL_IMAGE_CHANNELS, MATERIAL_IMAGE_LIMITS } from './MaterialImageTexture.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } from './SceneLighting.js';
 import { normalizeCameraObjectSettings, sameCameraObjectSettings, serializeCameraObject } from './CameraObject.js';
 import { normalizeSceneLightSettings, resolveSceneLightShadowSettings, sameSceneLightSettings, serializeSceneLight } from './SceneLightObject.js';
@@ -715,41 +715,45 @@ export class SceneDocument {
       && Boolean(target?.normalMap && target?.normalScale), imageTexture: Boolean(mesh.geometry?.getAttribute?.('uv')) };
   }
 
-  getMaterialImageTexture(mesh = this.activeObject, slotIndex = 0) {
+  getMaterialImageTexture(mesh = this.activeObject, slotIndex = 0, channel = 'color') {
     if (!mesh || !this.objects.includes(mesh)) return null;
-    return getMaterialImageTextureRecords(mesh.material)[slotIndex] || null;
+    return getMaterialImageTextureRecords(mesh.material, channel)[slotIndex] || null;
   }
 
-  getMaterialImageFallbackMap(mesh, slotIndex) {
+  getMaterialImageFallbackMap(mesh, slotIndex, channel = 'color') {
     let pattern = null;
     if (isTreeObject(mesh)) pattern = slotIndex === 0 ? 'bark' : 'foliage';
     else if (mesh.userData.bl3ndEnvironmentType === 'ground') pattern = mesh.userData.bl3ndGroundSurfacePattern || 'soil';
     else if (mesh.userData.bl3ndEnvironmentType === 'water') pattern = 'water';
     else if (mesh.userData.bl3ndSurfacePattern) pattern = mesh.userData.bl3ndSurfacePattern;
-    return pattern ? getEnvironmentTextureSet(THREE, pattern).map : null;
+    const property = ({ color: 'map', normal: 'normalMap', roughness: 'roughnessMap', metalness: 'metalnessMap' })[normalizeMaterialImageChannel(channel, null)];
+    return pattern && property ? (getEnvironmentTextureSet(THREE, pattern)[property] || null) : null;
   }
 
-  async setMaterialImageTexture(imageRecord, slotIndex, mesh = this.activeObject) {
-    if (!mesh || !this.objects.includes(mesh) || !mesh.geometry?.getAttribute?.('uv')) return false;
+  async setMaterialImageTexture(imageRecord, slotIndex, mesh = this.activeObject, channel = 'color') {
+    const materialChannel = normalizeMaterialImageChannel(channel, null);
+    if (!materialChannel || !mesh || !this.objects.includes(mesh) || !mesh.geometry?.getAttribute?.('uv')) return false;
     const targets = materialTargets(mesh.material);
     if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= targets.length) return false;
     const image = imageRecord == null ? null : normalizeMaterialImageRecord(imageRecord);
     if (imageRecord != null && !image) return false;
-    const current = getMaterialImageTextureRecords(mesh.material)[slotIndex] || null;
+    const current = getMaterialImageTextureRecords(mesh.material, materialChannel)[slotIndex] || null;
     if (JSON.stringify(current) === JSON.stringify(image)) return false;
     if (image) {
       let usedBytes = 0;
       for (const object of this.objects) {
-        const records = getMaterialImageTextureRecords(object.material);
-        records.forEach((record, index) => {
-          if (object === mesh && index === slotIndex) return;
-          usedBytes += materialImageRecordBytes(record);
-        });
+        for (const imageChannel of MATERIAL_IMAGE_CHANNELS) {
+          const records = getMaterialImageTextureRecords(object.material, imageChannel);
+          records.forEach((record, index) => {
+            if (object === mesh && index === slotIndex && imageChannel === materialChannel) return;
+            usedBytes += materialImageRecordBytes(record);
+          });
+        }
       }
       if (usedBytes + materialImageRecordBytes(image) > MATERIAL_IMAGE_LIMITS.maxSceneBytes) return false;
     }
-    const fallbackMap = this.getMaterialImageFallbackMap(mesh, slotIndex);
-    const applied = await applyMaterialImageTexture(THREE, mesh.material, slotIndex, image, fallbackMap);
+    const fallbackMap = this.getMaterialImageFallbackMap(mesh, slotIndex, materialChannel);
+    const applied = await applyMaterialImageTexture(THREE, mesh.material, slotIndex, image, fallbackMap, false, materialChannel);
     this.syncObjectSelectionAppearance();
     return applied;
   }
@@ -1085,7 +1089,12 @@ export class SceneDocument {
         color: materialSettings?.color ?? 0xc8cbd0,
         materialSettings,
         materialSlotSettings: readMaterialSlotSettingsList(mesh.material),
-        materialImageTextures: getMaterialImageTextureRecords(mesh.material),
+        materialImageTextures: getMaterialImageTextureRecords(mesh.material, 'color'),
+        materialImageTextureChannels: {
+          normal: getMaterialImageTextureRecords(mesh.material, 'normal'),
+          roughness: getMaterialImageTextureRecords(mesh.material, 'roughness'),
+          metalness: getMaterialImageTextureRecords(mesh.material, 'metalness')
+        },
         uvMapping: mesh.userData.bl3ndUVMapping === 'planar' ? 'planar' : null,
         uvBounds: mesh.userData.bl3ndUVMapping === 'planar' ? normalizePlanarUVBounds(mesh.userData.bl3ndUVBounds) : null,
         uvTransform: normalizeUVTransform(mesh.userData.bl3ndUVTransform),
@@ -1217,17 +1226,25 @@ export class SceneDocument {
             applyMaterialSlotSettings(material, slotIndex, slotSettings, materialSettings);
           });
         }
-        if (Array.isArray(item.materialImageTextures)) {
-          for (let slotIndex = 0; slotIndex < item.materialImageTextures.length; slotIndex++) {
-            const imageRecord = normalizeMaterialImageRecord(item.materialImageTextures[slotIndex]);
+        const savedImageChannels = {
+          color: Array.isArray(item.materialImageTextures) ? item.materialImageTextures : [],
+          ...(item.materialImageTextureChannels && typeof item.materialImageTextureChannels === 'object' ? item.materialImageTextureChannels : {})
+        };
+        let fallbackPattern = null;
+        if (restoredTreeKind) fallbackPattern = 'bark';
+        else if (item.environmentType === 'ground') fallbackPattern = item.groundSurfacePattern || 'soil';
+        else if (item.environmentType === 'water') fallbackPattern = 'water';
+        else if (item.environmentType === 'structure') fallbackPattern = item.structureKind === 'platform' ? 'wood' : item.structureKind === 'wall' ? 'masonry' : 'stone';
+        for (const imageChannel of MATERIAL_IMAGE_CHANNELS) {
+          const records = Array.isArray(savedImageChannels[imageChannel]) ? savedImageChannels[imageChannel] : [];
+          for (let slotIndex = 0; slotIndex < records.length; slotIndex++) {
+            const imageRecord = normalizeMaterialImageRecord(records[slotIndex]);
             if (!imageRecord) continue;
-            let fallbackPattern = null;
-            if (restoredTreeKind) fallbackPattern = slotIndex === 0 ? 'bark' : 'foliage';
-            else if (item.environmentType === 'ground') fallbackPattern = item.groundSurfacePattern || 'soil';
-            else if (item.environmentType === 'water') fallbackPattern = 'water';
-            else if (item.environmentType === 'structure') fallbackPattern = item.structureKind === 'platform' ? 'wood' : item.structureKind === 'wall' ? 'masonry' : 'stone';
-            const fallbackMap = fallbackPattern ? getEnvironmentTextureSet(THREE, fallbackPattern).map : null;
-            await applyMaterialImageTexture(THREE, material, slotIndex, imageRecord, fallbackMap, true);
+            const slotFallbackPattern = restoredTreeKind ? (slotIndex === 0 ? 'bark' : 'foliage') : fallbackPattern;
+            const textureSet = slotFallbackPattern ? getEnvironmentTextureSet(THREE, slotFallbackPattern) : null;
+            const property = ({ color: 'map', normal: 'normalMap', roughness: 'roughnessMap', metalness: 'metalnessMap' })[imageChannel];
+            const fallbackMap = textureSet?.[property] || null;
+            await applyMaterialImageTexture(THREE, material, slotIndex, imageRecord, fallbackMap, true, imageChannel);
             checkAbort();
           }
         }

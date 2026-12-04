@@ -123,6 +123,11 @@ export function describeHistoryAction(command, payload = {}) {
     const action = key === 'sculpt.stroke' ? 'Sculpt Stroke' : 'Voxel Remesh';
     return objectName ? `${action} · ${objectName}` : action;
   }
+  if (key === 'object.set_material_image') {
+    const channelLabels = { color: 'Base Color', normal: 'Normal', roughness: 'Roughness', metalness: 'Metallic' };
+    const channel = channelLabels[payload.channel] || channelLabels.color;
+    return withObjectContext(`Set ${channel} Image`, payload);
+  }
   if (key === 'scene.structure.add') {
     const kind = titleWords(payload.kind || 'wall');
     return `Add ${kind}`;

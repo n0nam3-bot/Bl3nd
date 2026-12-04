@@ -1488,6 +1488,23 @@ Repeat image import, resize, per-slot isolation, clear, Undo/Redo and reload. Co
 This first pass imports a single local Base Color image per material slot. It does not import normal, roughness, metallic or height maps; does not expose alpha blending; does not add UV unwrap/paint tools; and does not change GLB export fidelity. Generated normal/roughness maps remain active beneath the imported color map.
 
 
+## v0.1.169 — per-slot multi-channel material images
+
+### Android Chrome / WebGPU
+1. Select a UV-mapped mesh, open Scene → Material, select a Material Slot where available, then choose Base Color, Normal, Roughness or Metallic from Image Map.
+2. Import different PNG/JPEG/WebP images into each channel. Confirm only the selected map changes, Base Color loads in sRGB and Normal/Roughness/Metallic load as linear data without sRGB conversion.
+3. Clear each channel independently. Confirm clearing one map does not remove another channel or change the slot's Base Color, Roughness, Metalness or Detail Strength values. Generated environment maps should return where that channel has a generated fallback.
+4. On a multi-slot tree, assign distinct maps to Bark, Foliage and Foliage Accent. Confirm channel/slot isolation. Undo/Redo each import and clear, then refresh/reload and confirm every map remains on the correct slot.
+5. Duplicate an object and use Separate Selection where supported. Confirm image maps persist. Verify the 4 MiB scene image budget counts all channels across all slots and rejects an over-budget import without replacing existing maps.
+6. Confirm the 8 MB source, 16 MP decoded, 512 px longest-edge, 680 KB stored-map and PNG/JPEG/WebP limits remain enforced. Data maps use the higher-quality local WebP encode. SVG and animated files remain rejected.
+7. Load the app offline after an online load; confirm all imported maps continue to render and are not sent to a remote service.
+
+### Desktop Chrome / Edge
+Repeat channel imports, channel/slot isolation, clearing, Undo/Redo, duplication, Separate Selection and reload. Confirm WebGL2 renders all maps and the selector remains usable.
+
+### Scope boundary
+This adds local per-slot Base Color, Normal, Roughness and Metallic maps on existing UVs. Alpha blending, height/displacement maps, material nodes, seam-aware UV unwrap and GLB material-map round-trip guarantees remain outside this increment.
+
 ## v0.1.168 — UV inspection and planar mapping
 
 ### Android Chrome / WebGPU

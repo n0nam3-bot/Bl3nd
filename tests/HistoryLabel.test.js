@@ -51,3 +51,11 @@ test('light shadow tuning actions receive distinct readable history labels', () 
   assert.equal(describeHistoryAction('scene.light.set', { light, settings: { shadowNormalBias: 0.04 } }), 'Adjust Shadow Normal Bias · Key Spot');
   assert.equal(describeHistoryAction('scene.light.set', { light, settings: { shadowRadius: 3 } }), 'Adjust Shadow Radius · Key Spot');
 });
+
+
+test('material image History labels distinguish the selected map channel', () => {
+  assert.equal(describeHistoryAction('object.set_material_image', { channel: 'color', objectName: 'Ground' }), 'Set Base Color Image · Ground');
+  assert.equal(describeHistoryAction('object.set_material_image', { channel: 'normal' }), 'Set Normal Image');
+  assert.equal(describeHistoryAction('object.set_material_image', { channel: 'roughness' }), 'Set Roughness Image');
+  assert.equal(describeHistoryAction('object.set_material_image', { channel: 'metalness' }), 'Set Metallic Image');
+});
