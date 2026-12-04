@@ -1346,12 +1346,10 @@ History uses gzip-compressed OPFS snapshots when both CompressionStream and Deco
 Acceptance distinction: a cast shadow is confirmed only when a projected occlusion shape is visible on Ground and disappears when Cast Shadows is disabled. Surface brightness changes caused by moving a light do not count.
 
 
-## v0.1.156 — Ground surface presets
 
-1. Add a Ground using **Add → Surface → Ground**, select it in Scene List and open Scene settings. Confirm **GROUND SETTINGS → Surface Preset** is shown only for Ground and lists Neutral, Grass, Sand, Concrete, Asphalt and Snow.
-2. Switch through each preset. Confirm the ground visibly changes base color and keeps a matte/rough appearance. These presets are intentionally PBR base-color/roughness values, not detailed image textures or procedural terrain.
-3. Select Grass, then use the shared Material → Base Color, Roughness or Metalness control to make a manual edit. Confirm the Ground preset selector changes to **Custom**. Choose another preset and confirm it replaces the custom material values. Undo/Redo each completed preset and material change; the color, roughness/metalness and selector state must follow the restored scene.
-4. Duplicate a Ground with a non-neutral preset. Confirm the duplicate starts with the same preset and remains independently editable. Reload after changing a preset and confirm the selected preset/custom identity and material values restore together. Test a legacy Ground scene with no preset ID: its saved built-in PBR values should infer the matching preset, while non-matching values should display Custom.
-5. Reconfirm the existing Point/Spot shadow path: enable Cast Shadows and confirm the blocked-light shape remains projected on Ground. Disable Cast Shadows and check that the shape disappears while ordinary illumination remains. The owner has confirmed visible projected shadows on Ground; cross-device backend comparison and this explicit toggle-off comparison remain open.
-
-Scope: this increment does not add image textures, terrain detail, water, structures, trees, reflections or fluid simulation. Those remain separate roadmap features.
+## v0.1.157 — editable Water environment surface
+1. Open Add → Surface → Water. Confirm a separate glossy blue-green plane appears near the 3D Cursor and is selected in Object Mode. Add Ground too and verify both surfaces remain separate scene objects; there should be no accidental merge or shared transforms.
+2. Select Water in List and change its Size from the Scene Water Settings control at the lower and upper bounds (4 and 200). Confirm the square footprint changes without changing its Z scale or XY aspect ratio. Also test G/R/S, material controls, hide/show, rename, duplicate and delete.
+3. Confirm Water receives a Point/Spot cast shadow on the tested browser when enabled. The surface remains a simple PBR material: do not expect animated waves, refraction, environment reflections, shorelines or fluid dynamics.
+4. Undo/Redo Water creation and resize; refresh with Water present and confirm its type, size, transform, material and visibility recover. Restore an older v0.1.156 scene without Water metadata and confirm Ground and regular mesh objects remain unchanged.
+5. Confirm the v0.1.156 Ground presets remain Base Color/Roughness looks only. Grass/Sand/Concrete/Asphalt/Snow do not yet add image/procedural texture detail. Cross-device WebGPU/WebGL2 acceptance remains separate.

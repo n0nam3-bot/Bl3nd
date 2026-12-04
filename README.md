@@ -13,6 +13,13 @@ The application displays staged startup progress and keeps the exact startup err
 
 The application does not require a build command. Open the GitHub Pages URL after the deployment workflow completes.
 
+
+## Environment surfaces (v0.1.155–v0.1.157)
+
+Use **Add → Surface → Ground** for a matte shadow receiver or **Add → Surface → Water** for a separate glossy blue-green water-like surface. Both are ordinary editable scene objects with their own bounded square Size control (4–200 units), List management, transforms, visibility, material editing, duplication, Undo/Redo and local scene recovery. Water receives shadows and is intentionally only a starter PBR surface; it does not simulate waves, refraction, realistic environment reflections, shorelines or fluid motion.
+
+Ground's Neutral, Grass, Sand, Concrete, Asphalt and Snow presets are lightweight **Base Color/Roughness presets only**. They are not detailed textures: no grass blades, sand grain, concrete mottling, asphalt aggregate or snow displacement is generated yet. Procedural/image surface textures and UV controls are future material-system work. A projected Point/Spot shadow has been visually confirmed by the owner on Ground; Android WebGPU/desktop WebGL2 parity and shadow toggle-off/artifact/performance checks remain separate acceptance items.
+
 ## Workspace help, values and reset
 
 - **Reset Workspace:** use the ↺ button in the header or open System → Workspace → Reset to default workspace. It restores the default view, Scene Explorer state, panel, Object Mode, Select tool, Face selection, Median pivot, 3D cursor origin, solid shading and default snapping/proportional preferences. It intentionally keeps the current model, objects and modifiers.
@@ -288,17 +295,11 @@ Use the desktop Add button or mobile Add action, then tap **Camera** in the radi
 
 
 
-## Ground surface presets (v0.1.156)
-
-Select a Ground object in List to find **Ground Settings → Surface Preset**. Choose Neutral, Grass, Sand, Concrete, Asphalt or Snow for a quick PBR base-color/roughness setup. These are lightweight material presets rather than image textures; use the shared Base Color, Roughness and Metalness controls below to customize further. A manual material adjustment changes the preset indicator to **Custom**. The selected preset/custom state and the material values are preserved by scene snapshots, duplication, Undo/Redo and local recovery.
-
-The owner confirms that an independent Point/Spot light now produces a visible projected shadow on Ground. Full Android WebGPU and desktop WebGL2 parity, shadow-toggle disappearance, artifact quality and performance still need separate checks. Water, structures and trees are not part of this increment.
-
 ## Editable Ground shadow receiver (v0.1.155)
 
 Open **Add → Surface → Ground** to create a 20 × 20 unit matte floor beneath the 3D Cursor. Ground is a normal editable mesh object with one quad, not a viewport-grid decoration. It receives shadows, does not need to cast them, and uses the same Scene List selection, rename, visibility, delete, G/R/S transforms, material controls, snapshots, Undo/Redo and browser-local recovery as other mesh objects. Select Ground in List to change its square footprint from 4 to 200 units; the control is shown only while a Ground object is active.
 
-To check independent-light shadow casting, select a Point or Spot light, enable **Cast Shadows**, and position/aim it so the starter cube blocks the light onto Ground. Disable Cast Shadows to compare: the dark cast shape should disappear while ordinary light shading remains. The viewport XY grid is still only a guide and is not a receiver. The first Ground implementation is deliberately limited to one flat quad; terrain, additional floor surfaces, water, walls/structures, trees and final rendering are later environment/rendering work. The owner confirms a projected Point/Spot shadow is visible on Ground. Disabling the toggle, cross-backend parity and quality/performance still need separate browser checks.
+To check independent-light shadow casting, select a Point or Spot light, enable **Cast Shadows**, and position/aim it so the starter cube blocks the light onto Ground. Disable Cast Shadows to compare: the dark cast shape should disappear while ordinary light shading remains. The viewport XY grid is still only a guide and is not a receiver. The first Ground implementation is deliberately limited to one flat quad; terrain, additional floor surfaces, water, walls/structures, trees and final rendering are later environment/rendering work. Actual shadow appearance must still be confirmed in a browser on the chosen WebGPU/WebGL2 backend.
 
 ## Adjustable independent-light shadow quality (v0.1.154)
 

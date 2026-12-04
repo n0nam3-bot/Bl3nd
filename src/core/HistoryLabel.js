@@ -30,6 +30,8 @@ const LABELS = {
   'scene.camera.set_guide_visibility': 'Change Camera Guide Visibility',
   'scene.camera.rename': 'Rename Camera',
   'scene.camera.remove': 'Delete Camera',
+  'scene.water.add': 'Add Water Surface',
+  'object.set_water_size': 'Resize Water Surface',
   'object.set_selection_lock': 'Change Object Lock',
   'object.lock_active': 'Lock Object',
   'object.unlock_all': 'Unlock All Objects',
@@ -72,10 +74,6 @@ export function describeHistoryAction(command, payload = {}) {
   if (key === 'object.rename') {
     const name = String(payload.name || '').trim();
     return name ? `Rename Object · ${name}` : withObjectContext('Rename Object', payload);
-  }
-  if (key === 'object.set_ground_surface_preset') {
-    const preset = titleWords(payload.preset || 'surface');
-    return withObjectContext(`Set Ground Surface · ${preset}`, payload);
   }
   if (key === 'scene.camera.rename') {
     const name = String(payload.name || payload.camera?.name || '').trim();

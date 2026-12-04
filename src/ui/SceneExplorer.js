@@ -199,7 +199,7 @@ export class SceneExplorer {
     }
     this.hint.textContent = scene.mode === 'edit'
       ? `Tap a Vertex, Edge or Face row to select it · ${scene.selectionMode} mode · Shift/Add toggles more`
-      : 'Tap a mesh or Ground, camera or light to select · eye/circle controls manage visibility or Camera View · pencil renames';
+      : 'Tap a mesh, Ground or Water, camera or light to select · eye/circle controls manage visibility or Camera View · pencil renames';
 
     const rows = buildSceneExplorerRows({
       objects: scene.objects,
@@ -233,7 +233,7 @@ export class SceneExplorer {
     if (!rows.length) {
       const empty = document.createElement('div');
       empty.className = 'scene-explorer-empty';
-      empty.textContent = this.query ? 'No matching objects or mesh elements.' : 'No scene items yet. Use Add to create a mesh, Ground, camera or light.';
+      empty.textContent = this.query ? 'No matching objects or mesh elements.' : 'No scene items yet. Use Add to create a mesh, Ground, Water, camera or light.';
       fragment.append(empty);
     }
 
