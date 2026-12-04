@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { detectCapabilities } from './core/DeviceCapabilities.js';
 import { materialColorInputValue } from './core/MaterialSettings.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLighting.js';
+import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
 import { CommandBus } from './core/CommandBus.js';
 import { SceneDocument } from './core/SceneDocument.js';
 import { SceneAutosave } from './core/SceneAutosave.js';
@@ -337,7 +338,7 @@ try {
   loading?.fail(error);
   throw error;
 }
-const sceneDocument = new SceneDocument(viewport.scene);
+const sceneDocument = new SceneDocument(viewport.scene, { deviceTier: capabilities.tier });
 viewport.setContent(sceneDocument.content);
 let sculptModeEnabled = false;
 let sculptSession = null;
@@ -2690,20 +2691,44 @@ function refresh() {
   $('#light-intensity-value').textContent = lightSettings ? lightSettings.intensity.toFixed(1) : '—';
   const lightShadowControl = $('#light-shadow-control');
   const lightCastShadow = $('#light-cast-shadow');
+  const lightShadowAdvanced = $('#light-shadow-advanced');
   const lightShadowNote = $('#light-shadow-note');
   const supportsLightShadows = Boolean(lightSettings && lightSettings.type !== 'area');
+  const shadowSettings = supportsLightShadows ? resolveSceneLightShadowSettings(lightSettings, { deviceTier: capabilities.tier }) : null;
   if (lightShadowControl) lightShadowControl.hidden = !supportsLightShadows;
   if (lightCastShadow) {
     if (document.activeElement !== lightCastShadow) lightCastShadow.checked = lightSettings?.castShadow === true;
     lightCastShadow.disabled = !supportsLightShadows;
   }
+  if (lightShadowAdvanced) lightShadowAdvanced.hidden = !supportsLightShadows;
+  const shadowQuality = $('#light-shadow-quality');
+  if (shadowQuality) {
+    if (document.activeElement !== shadowQuality && lightSettings) shadowQuality.value = lightSettings.shadowQuality;
+    shadowQuality.disabled = !supportsLightShadows;
+  }
+  for (const [selector, value] of [
+    ['#light-shadow-bias', lightSettings?.shadowBias],
+    ['#light-shadow-normal-bias', lightSettings?.shadowNormalBias],
+    ['#light-shadow-radius', lightSettings?.shadowRadius]
+  ]) {
+    const control = $(selector);
+    if (control) {
+      if (document.activeElement !== control && value !== undefined) control.value = String(value);
+      control.disabled = !supportsLightShadows;
+    }
+  }
+  $('#light-shadow-bias-value').textContent = lightSettings ? lightSettings.shadowBias.toFixed(4) : '—';
+  $('#light-shadow-normal-bias-value').textContent = lightSettings ? lightSettings.shadowNormalBias.toFixed(3) : '—';
+  $('#light-shadow-radius-value').textContent = lightSettings ? lightSettings.shadowRadius.toFixed(1) : '—';
   if (lightShadowNote) {
     lightShadowNote.hidden = !lightSettings;
-    lightShadowNote.textContent = !lightSettings ? '' : lightSettings.type === 'area'
-      ? 'Area lights do not support shadow maps in this first pass.'
-      : lightSettings.type === 'point'
-        ? 'Point shadows use a 256px six-face map. Shadows may reduce performance.'
-        : 'Spot shadows use a 512px cone map. Shadows may reduce performance.';
+    if (!lightSettings) lightShadowNote.textContent = '';
+    else if (lightSettings.type === 'area') lightShadowNote.textContent = 'Area lights do not support shadow maps in this first pass.';
+    else {
+      const faces = lightSettings.type === 'point' ? 'six cube faces' : 'one cone map';
+      const cap = shadowSettings.qualityCapped ? ` High is capped at ${shadowSettings.mapSize}px on this device.` : '';
+      lightShadowNote.textContent = `${shadowSettings.quality.toUpperCase()} · ${shadowSettings.mapSize}px · ${faces}.${cap} Shadow controls add GPU cost only while Cast Shadows is on. A receiving floor or surface is still needed to visually confirm a cast shadow.`;
+    }
   }
   for (const input of $$('[data-light-transform]')) {
     const kind = input.dataset.lightTransform;
@@ -3382,6 +3407,10 @@ $('#light-color').addEventListener('change', event => run('scene.light.set', { s
 $('#light-intensity').addEventListener('input', event => { $('#light-intensity-value').textContent = Number(event.target.value).toFixed(1); });
 $('#light-intensity').addEventListener('change', event => run('scene.light.set', { settings: { intensity: Number(event.target.value) } }));
 $('#light-cast-shadow').addEventListener('change', event => run('scene.light.set', { light: sceneDocument.activeLight, settings: { castShadow: event.target.checked } }));
+$('#light-shadow-quality').addEventListener('change', event => run('scene.light.set', { light: sceneDocument.activeLight, settings: { shadowQuality: event.target.value } }));
+$('#light-shadow-bias').addEventListener('change', event => run('scene.light.set', { light: sceneDocument.activeLight, settings: { shadowBias: Number(event.target.value) } }));
+$('#light-shadow-normal-bias').addEventListener('change', event => run('scene.light.set', { light: sceneDocument.activeLight, settings: { shadowNormalBias: Number(event.target.value) } }));
+$('#light-shadow-radius').addEventListener('change', event => run('scene.light.set', { light: sceneDocument.activeLight, settings: { shadowRadius: Number(event.target.value) } }));
 $$('[data-light-transform]').forEach(input => input.addEventListener('change', event => {
   const light = sceneDocument.activeLight;
   const current = sceneDocument.getLightSettings(light);

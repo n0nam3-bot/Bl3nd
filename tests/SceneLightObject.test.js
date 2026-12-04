@@ -67,18 +67,51 @@ test('light equality compares actual normalized values', () => {
 
 test('live light serialization validates the light type and detaches vectors', () => {
   const light = {
-    userData: { bl3ndLightId: 'light-001', bl3ndLightType: 'point', bl3ndLightVisible: false },
+    userData: { bl3ndLightId: 'light-001', bl3ndLightType: 'point', bl3ndLightVisible: false, bl3ndShadowQuality: 'high' },
     name: 'Fill', position: { toArray: () => [1, 2, 3] }, rotation: { toArray: () => [0.1, 0.2, 0.3, 1] },
-    color: { getHexString: () => 'abcdef' }, intensity: 12, castShadow: true, distance: 7, decay: 1.5
+    color: { getHexString: () => 'abcdef' }, intensity: 12, castShadow: true, shadow: { bias: -0.002, normalBias: 0.035, radius: 4.5 }, distance: 7, decay: 1.5
   };
   const result = serializeSceneLight(light);
   assert.equal(result.id, 'light-001');
   assert.equal(result.type, 'point');
   assert.equal(result.visible, false);
   assert.equal(result.castShadow, true);
+  assert.equal(result.shadowQuality, 'high');
+  assert.equal(result.shadowBias, -0.002);
+  assert.equal(result.shadowNormalBias, 0.035);
+  assert.equal(result.shadowRadius, 4.5);
   assert.equal(result.color, '#abcdef');
   assert.deepEqual(result.position, [1, 2, 3]);
   assert.equal(serializeSceneLight({ userData: { bl3ndLightId: 'bad', bl3ndLightType: 'camera' } }), null);
 });
 
 assert.equal(normalizeSceneLightSettings().color, DEFAULT_SCENE_LIGHT_SETTINGS.color);
+
+test('shadow quality and artifact controls normalize with conservative type defaults', () => {
+  const point = normalizeSceneLightSettings({ type: 'point' });
+  const spot = normalizeSceneLightSettings({ type: 'spot' });
+  assert.equal(point.shadowQuality, 'standard');
+  assert.equal(point.shadowBias, -0.0001);
+  assert.equal(point.shadowNormalBias, 0.02);
+  assert.equal(point.shadowRadius, 1);
+  assert.equal(spot.shadowRadius, 2);
+});
+
+test('shadow controls clamp to safe ranges and reject invalid quality names', () => {
+  const result = normalizeSceneLightSettings({
+    type: 'spot', shadowQuality: 'ultra', shadowBias: -5,
+    shadowNormalBias: 3, shadowRadius: 99
+  });
+  assert.equal(result.shadowQuality, 'standard');
+  assert.equal(result.shadowBias, -0.01);
+  assert.equal(result.shadowNormalBias, 0.2);
+  assert.equal(result.shadowRadius, 8);
+});
+
+test('shadow setting differences participate in light equality and remain persistent values', () => {
+  const base = normalizeSceneLightSettings({ type: 'spot', shadowQuality: 'standard' });
+  assert.equal(sameSceneLightSettings(base, { ...base, shadowQuality: 'high' }), false);
+  assert.equal(sameSceneLightSettings(base, { ...base, shadowBias: 0.001 }), false);
+  assert.equal(sameSceneLightSettings(base, { ...base, shadowNormalBias: 0.04 }), false);
+  assert.equal(sameSceneLightSettings(base, { ...base, shadowRadius: 3 }), false);
+});

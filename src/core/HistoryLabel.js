@@ -88,6 +88,15 @@ export function describeHistoryAction(command, payload = {}) {
     const name = String(payload.light?.name || '').trim();
     return name ? `${action} Light Shadows · ${name}` : `${action} Light Shadows`;
   }
+  if (key === 'scene.light.set') {
+    const settings = payload.settings || {};
+    const settingName = Object.keys(settings).find(name => ['shadowQuality', 'shadowBias', 'shadowNormalBias', 'shadowRadius'].includes(name));
+    if (settingName) {
+      const labels = { shadowQuality: 'Shadow Quality', shadowBias: 'Shadow Bias', shadowNormalBias: 'Shadow Normal Bias', shadowRadius: 'Shadow Radius' };
+      const name = String(payload.light?.name || '').trim();
+      return name ? `Adjust ${labels[settingName]} · ${name}` : `Adjust ${labels[settingName]}`;
+    }
+  }
   if (key === 'scene.light.rename') {
     const name = String(payload.name || payload.light?.name || '').trim();
     return name ? `Rename Light · ${name}` : 'Rename Light';

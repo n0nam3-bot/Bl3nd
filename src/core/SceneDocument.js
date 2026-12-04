@@ -90,7 +90,7 @@ function updateSpotTarget(light, target, settings) {
   target.updateMatrixWorld(true);
 }
 
-function applySceneLightSettings(light, helper, target, settings) {
+function applySceneLightSettings(light, helper, target, settings, deviceTier = 'Mobile') {
   light.name = settings.name;
   light.position.fromArray(settings.position);
   light.rotation.order = 'XYZ';
@@ -98,13 +98,14 @@ function applySceneLightSettings(light, helper, target, settings) {
   light.color.set(settings.color);
   light.intensity = settings.intensity;
   light.visible = settings.visible !== false;
-  const shadow = resolveSceneLightShadowSettings(settings);
+  const shadow = resolveSceneLightShadowSettings(settings, { deviceTier });
   light.castShadow = shadow.enabled;
   if (shadow.supported && light.shadow) {
     light.shadow.mapSize.set(shadow.mapSize, shadow.mapSize);
-    light.shadow.bias = -0.0001;
-    light.shadow.normalBias = 0.02;
-    light.shadow.radius = settings.type === 'point' ? 1 : 2;
+    light.userData.bl3ndShadowQuality = settings.shadowQuality;
+    light.shadow.bias = shadow.bias;
+    light.shadow.normalBias = shadow.normalBias;
+    light.shadow.radius = shadow.radius;
     light.shadow.camera.near = shadow.near;
     light.shadow.camera.far = shadow.far;
     if (settings.type === 'spot') light.shadow.camera.fov = THREE.MathUtils.radToDeg(settings.angle * 2);
@@ -130,8 +131,9 @@ function applySceneLightSettings(light, helper, target, settings) {
 
 
 export class SceneDocument {
-  constructor(scene) {
+  constructor(scene, { deviceTier = 'Mobile' } = {}) {
     this.scene = scene;
+    this.shadowDeviceTier = String(deviceTier).toLowerCase() === 'pc' ? 'PC' : 'Mobile';
     this.content = new THREE.Group(); this.content.name = 'Scene Objects'; this.scene.add(this.content);
     this.objects = []; this.activeObject = null; this.selectedObjects = new Set(); this.selectionHelpers = new Map(); this.cursor = new THREE.Vector3(0, 0, 0); this.mode = 'object';
     this.pivot = 'median'; this.selectionMode = 'face'; this.nameCounter = 1; this.lightingSettings = normalizeSceneLighting(DEFAULT_SCENE_LIGHTING);
@@ -371,7 +373,7 @@ export class SceneDocument {
       target.name = `${settings.name} Target`;
       light.target = target;
     }
-    applySceneLightSettings(light, helper, target, settings);
+    applySceneLightSettings(light, helper, target, settings, this.shadowDeviceTier);
     return { light, helper, target };
   }
 
@@ -453,7 +455,7 @@ export class SceneDocument {
     if (sameSceneLightSettings(current, next)) return false;
     const helper = this.lightHelpers.get(light);
     const target = this.lightTargets.get(light);
-    applySceneLightSettings(light, helper, target, next);
+    applySceneLightSettings(light, helper, target, next, this.shadowDeviceTier);
     light.userData.bl3ndLightVisible = next.visible !== false;
     this.syncLightSelectionAppearance();
     return serializeSceneLight(light);

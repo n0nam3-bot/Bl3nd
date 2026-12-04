@@ -1,4 +1,5 @@
 export const SCENE_LIGHT_TYPES = Object.freeze(['point', 'spot', 'area']);
+export const SCENE_LIGHT_SHADOW_QUALITIES = Object.freeze(['low', 'standard', 'high']);
 
 export const DEFAULT_SCENE_LIGHT_SETTINGS = Object.freeze({
   type: 'point',
@@ -9,6 +10,10 @@ export const DEFAULT_SCENE_LIGHT_SETTINGS = Object.freeze({
   intensity: 40,
   visible: true,
   castShadow: false,
+  shadowQuality: 'standard',
+  shadowBias: -0.0001,
+  shadowNormalBias: 0.02,
+  shadowRadius: 1,
   distance: 0,
   decay: 2,
   angle: Math.PI / 6,
@@ -67,6 +72,12 @@ export function normalizeSceneLightSettings(settings = {}, fallback = DEFAULT_SC
     intensity: number('intensity', 0, 5000, typeDefault.intensity),
     visible: source.visible === undefined ? base.visible !== false : source.visible !== false,
     castShadow: type !== 'area' && (source.castShadow === undefined ? base.type === type && base.castShadow === true : source.castShadow === true),
+    shadowQuality: SCENE_LIGHT_SHADOW_QUALITIES.includes(source.shadowQuality)
+      ? source.shadowQuality
+      : (base.type === type && SCENE_LIGHT_SHADOW_QUALITIES.includes(base.shadowQuality) ? base.shadowQuality : 'standard'),
+    shadowBias: clamp(source.shadowBias, -0.01, 0.01, clamp(base.type === type ? base.shadowBias : undefined, -0.01, 0.01, -0.0001)),
+    shadowNormalBias: clamp(source.shadowNormalBias, 0, 0.2, clamp(base.type === type ? base.shadowNormalBias : undefined, 0, 0.2, 0.02)),
+    shadowRadius: clamp(source.shadowRadius, 0, 8, clamp(base.type === type ? base.shadowRadius : undefined, 0, 8, type === 'point' ? 1 : 2)),
     distance: number('distance', 0, 1000000, 0),
     decay: number('decay', 0.1, 4, 2),
     angle: number('angle', 0.01, Math.PI / 2, Math.PI / 6),
@@ -82,7 +93,9 @@ export function sameSceneLightSettings(left, right) {
   const a = normalizeSceneLightSettings(left);
   const b = normalizeSceneLightSettings(right);
   return a.id === b.id && a.type === b.type && a.name === b.name && a.color === b.color &&
-    a.intensity === b.intensity && a.visible === b.visible && a.castShadow === b.castShadow && a.distance === b.distance &&
+    a.intensity === b.intensity && a.visible === b.visible && a.castShadow === b.castShadow &&
+    a.shadowQuality === b.shadowQuality && a.shadowBias === b.shadowBias &&
+    a.shadowNormalBias === b.shadowNormalBias && a.shadowRadius === b.shadowRadius && a.distance === b.distance &&
     a.decay === b.decay && a.angle === b.angle && a.penumbra === b.penumbra &&
     a.width === b.width && a.height === b.height &&
     a.position.every((value, index) => value === b.position[index]) &&
@@ -104,6 +117,10 @@ export function serializeSceneLight(light) {
     intensity: light.intensity,
     visible: light.userData.bl3ndLightVisible !== false,
     castShadow: light.castShadow === true,
+    shadowQuality: light.userData.bl3ndShadowQuality || 'standard',
+    shadowBias: light.shadow?.bias,
+    shadowNormalBias: light.shadow?.normalBias,
+    shadowRadius: light.shadow?.radius,
     distance: light.distance,
     decay: light.decay,
     angle: light.angle,
@@ -115,10 +132,10 @@ export function serializeSceneLight(light) {
 
 
 /**
- * Keep independent-light shadow maps intentionally bounded for mobile and
- * avoid claiming shadow support for RectAreaLight, which has no shadow camera.
+ * Resolve a bounded preview shadow budget. Point maps render six cube faces,
+ * so mobile devices are capped one tier lower than PC for both light types.
  */
-export function resolveSceneLightShadowSettings(settings = {}) {
+export function resolveSceneLightShadowSettings(settings = {}, { deviceTier = 'Mobile' } = {}) {
   const type = SCENE_LIGHT_TYPES.includes(settings?.type) ? settings.type : 'point';
   if (type === 'area') {
     return { supported: false, enabled: false, mapSize: 0, near: 0.1, far: 0 };
@@ -128,20 +145,27 @@ export function resolveSceneLightShadowSettings(settings = {}) {
   const boundedFar = (maximum, fallback) => hasDistance
     ? Math.min(maximum, Math.max(0.2, requestedDistance))
     : fallback;
-  if (type === 'point') {
-    return {
-      supported: true,
-      enabled: settings?.castShadow === true,
-      mapSize: 256,
-      near: 0.1,
-      far: boundedFar(500, 500)
-    };
-  }
+  const quality = SCENE_LIGHT_SHADOW_QUALITIES.includes(settings?.shadowQuality)
+    ? settings.shadowQuality : 'standard';
+  const tierIndex = SCENE_LIGHT_SHADOW_QUALITIES.indexOf(quality);
+  const pointSizes = [128, 256, 512];
+  const spotSizes = [256, 512, 1024];
+  const requestedMapSize = (type === 'point' ? pointSizes : spotSizes)[tierIndex];
+  const isPC = String(deviceTier).toLowerCase() === 'pc';
+  const maximumMapSize = type === 'point' ? (isPC ? 512 : 256) : (isPC ? 1024 : 512);
+  const mapSize = Math.min(requestedMapSize, maximumMapSize);
+  const defaultRadius = type === 'point' ? 1 : 2;
   return {
     supported: true,
     enabled: settings?.castShadow === true,
-    mapSize: 512,
+    quality,
+    requestedMapSize,
+    mapSize,
+    qualityCapped: mapSize < requestedMapSize,
     near: 0.1,
-    far: boundedFar(2000, 2000)
+    far: boundedFar(type === 'point' ? 500 : 2000, type === 'point' ? 500 : 2000),
+    bias: clamp(settings?.shadowBias, -0.01, 0.01, -0.0001),
+    normalBias: clamp(settings?.shadowNormalBias, 0, 0.2, 0.02),
+    radius: clamp(settings?.shadowRadius, 0, 8, defaultRadius)
   };
 }

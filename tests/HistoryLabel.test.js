@@ -31,3 +31,12 @@ test('saved labels from earlier app versions are formatted without changing thei
   assert.equal(formatHistoryLabel('sculpt.stroke'), 'Sculpt Stroke');
   assert.equal(formatHistoryLabel('move transform'), 'Move Transform');
 });
+
+
+test('light shadow tuning actions receive distinct readable history labels', () => {
+  const light = { name: 'Key Spot' };
+  assert.equal(describeHistoryAction('scene.light.set', { light, settings: { shadowQuality: 'high' } }), 'Adjust Shadow Quality · Key Spot');
+  assert.equal(describeHistoryAction('scene.light.set', { light, settings: { shadowBias: -0.001 } }), 'Adjust Shadow Bias · Key Spot');
+  assert.equal(describeHistoryAction('scene.light.set', { light, settings: { shadowNormalBias: 0.04 } }), 'Adjust Shadow Normal Bias · Key Spot');
+  assert.equal(describeHistoryAction('scene.light.set', { light, settings: { shadowRadius: 3 } }), 'Adjust Shadow Radius · Key Spot');
+});
