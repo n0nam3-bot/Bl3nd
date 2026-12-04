@@ -14,7 +14,8 @@ import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUnifo
 import { GROUND_CONTACT_OFFSET, GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, getGroundPlacement, getGroundSurfacePreset, inferGroundSurfacePreset, isGroundObject, normalizeGroundSize, normalizeGroundSurfacePreset, readGroundSize, resizeGroundObject } from './GroundObject.js';
 import { WATER_DEFAULT_SIZE, WATER_MATERIAL_COLOR, getWaterPlacement, isWaterObject, normalizeWaterSize, readWaterSize, resizeWaterObject } from './WaterObject.js';
 import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKind, isStructureObject, readStructureDimensions, resizeStructureObject } from './StructureObject.js';
-import { TREE_DEFAULTS, normalizeTreeKind, isTreeObject, createTreeGeometry } from './TreeObject.js';
+import { TREE_DEFAULTS, normalizeTreeKind, isTreeObject, createTreeGeometry, createTreeMaterials, applyTreeMaterialGroups, readTreeMaterialColors } from './TreeObject.js';
+import { createEnvironmentMaterial, applyEnvironmentTextureSet, normalizeEnvironmentPattern, applyEnvironmentUVs } from './EnvironmentMaterials.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -163,9 +164,10 @@ export class SceneDocument {
     if (this.mode !== 'object') this.setMode('object');
     const groundSize = normalizeGroundSize(size);
     const geometry = new THREE.PlaneGeometry(groundSize, groundSize, 1, 1);
+    geometry.userData.bl3ndSurfacePattern = 'soil';
     const position = new THREE.Vector3(...getGroundPlacement(at?.toArray?.() || at));
-    const material = new THREE.MeshStandardMaterial({
-      color: GROUND_MATERIAL_COLOR, roughness: 0.96, metalness: 0, flatShading: true, side: THREE.DoubleSide
+    const material = createEnvironmentMaterial(THREE, 'soil', {
+      color: GROUND_MATERIAL_COLOR, roughness: 0.96, metalness: 0, flatShading: true
     });
     const name = makeUniqueObjectName('Ground', [...this.objects, ...this.cameras, ...this.lights]);
     const ground = this.addMeshFromGeometry(geometry, name, position, material);
@@ -174,6 +176,8 @@ export class SceneDocument {
     ground.userData.bl3ndEnvironmentType = 'ground';
     ground.userData.bl3ndGroundBaseSize = groundSize;
     ground.userData.bl3ndGroundSurfacePreset = 'neutral';
+    ground.userData.bl3ndGroundSurfacePattern = 'soil';
+    ground.userData.bl3ndSurfacePattern = 'soil';
     return ground;
   }
 
@@ -192,6 +196,10 @@ export class SceneDocument {
     const updated = this.setMaterialSettings({ color: preset.color, roughness: preset.roughness, metalness: preset.metalness }, ground);
     if (!updated && ground.userData.bl3ndGroundSurfacePreset === preset.id) return false;
     ground.userData.bl3ndGroundSurfacePreset = preset.id;
+    ground.userData.bl3ndGroundSurfacePattern = preset.id === 'custom'
+      ? normalizeEnvironmentPattern(ground.userData.bl3ndGroundSurfacePattern, 'soil') : normalizeEnvironmentPattern(preset.id, 'soil');
+    ground.userData.bl3ndSurfacePattern = ground.userData.bl3ndGroundSurfacePattern;
+    applyEnvironmentTextureSet(THREE, ground.material, ground.userData.bl3ndSurfacePattern);
     this.syncObjectSelectionAppearance();
     return { id: preset.id, ...preset };
   }
@@ -200,9 +208,10 @@ export class SceneDocument {
     if (this.mode !== 'object') this.setMode('object');
     const waterSize = normalizeWaterSize(size);
     const geometry = new THREE.PlaneGeometry(waterSize, waterSize, 1, 1);
+    geometry.userData.bl3ndSurfacePattern = 'water';
     const position = new THREE.Vector3(...getWaterPlacement(at?.toArray?.() || at));
-    const material = new THREE.MeshStandardMaterial({
-      color: WATER_MATERIAL_COLOR, roughness: 0.24, metalness: 0.08, flatShading: false, side: THREE.DoubleSide
+    const material = createEnvironmentMaterial(THREE, 'water', {
+      color: WATER_MATERIAL_COLOR, roughness: 0.24, metalness: 0.08, flatShading: false
     });
     const name = makeUniqueObjectName('Water', [...this.objects, ...this.cameras, ...this.lights]);
     const water = this.addMeshFromGeometry(geometry, name, position, material);
@@ -210,6 +219,7 @@ export class SceneDocument {
     water.receiveShadow = true;
     water.userData.bl3ndEnvironmentType = 'water';
     water.userData.bl3ndWaterBaseSize = waterSize;
+    water.userData.bl3ndSurfacePattern = 'water';
     return water;
   }
 
@@ -234,13 +244,17 @@ export class SceneDocument {
     const cursorZ = Number.isFinite(Number(cursor[2])) ? Number(cursor[2]) : 0;
     const baseZ = cursorZ - GROUND_CONTACT_OFFSET;
     const position = new THREE.Vector3(x, y, baseZ + values.height / 2);
-    const material = new THREE.MeshStandardMaterial({ color: 0x92979d, roughness: 0.86, metalness: 0.02, flatShading: true, side: THREE.DoubleSide });
+    const surface = structureKind === 'platform' ? 'wood' : structureKind === 'wall' ? 'masonry' : 'stone';
+    const color = structureKind === 'platform' ? 0x8a6744 : structureKind === 'wall' ? 0x9a9487 : 0x888b8c;
+    geometry.userData.bl3ndSurfacePattern = surface;
+    const material = createEnvironmentMaterial(THREE, surface, { color, roughness: 0.88, metalness: 0.01, flatShading: true });
     const title = STRUCTURE_DEFAULTS[structureKind].label;
     const name = makeUniqueObjectName(title, [...this.objects, ...this.cameras, ...this.lights]);
     const structure = this.addMeshFromGeometry(geometry, name, position, material);
     structure.userData.bl3ndEnvironmentType = 'structure';
     structure.userData.bl3ndStructureKind = structureKind;
     structure.userData.bl3ndStructureBaseDimensions = { ...values };
+    structure.userData.bl3ndSurfacePattern = surface;
     structure.castShadow = true;
     structure.receiveShadow = true;
     return structure;
@@ -264,13 +278,12 @@ export class SceneDocument {
     const y = Number.isFinite(Number(cursor[1])) ? Number(cursor[1]) : 0;
     const cursorZ = Number.isFinite(Number(cursor[2])) ? Number(cursor[2]) : 0;
     const position = new THREE.Vector3(x, y, cursorZ - GROUND_CONTACT_OFFSET);
-    const material = new THREE.MeshStandardMaterial({
-      color: definition.color, roughness: 0.88, metalness: 0, flatShading: true, side: THREE.DoubleSide
-    });
+    const material = createTreeMaterials(THREE, treeKind);
     const name = makeUniqueObjectName(definition.label, [...this.objects, ...this.cameras, ...this.lights]);
     const tree = this.addMeshFromGeometry(geometry, name, position, material);
     tree.userData.bl3ndEnvironmentType = 'tree';
     tree.userData.bl3ndTreeKind = treeKind;
+    tree.userData.bl3ndSurfacePattern = 'bark';
     tree.castShadow = true;
     tree.receiveShadow = true;
     return tree;
@@ -279,7 +292,9 @@ export class SceneDocument {
   addMeshFromGeometry(geometry, name = 'Mesh', at = this.cursor, material = null) {
     const hem = HalfEdgeMesh.fromBufferGeometry(geometry);
     hem.setSelectionMode(this.selectionMode);
-    const renderGeometry = this.geometryFromHem(hem);
+    const treeKind = geometry.userData?.bl3ndTreeKind || null;
+    const surfacePattern = geometry.userData?.bl3ndSurfacePattern || null;
+    const renderGeometry = this.geometryFromHem(hem, { treeKind, surfacePattern, inheritActive: false });
     const renderMaterial = material || DEFAULT_MATERIAL();
     // Edit Mode transforms can legitimately fold adjacent polygons through
     // their shared vertices. Keep both sides visible in the modeling viewport
@@ -289,22 +304,35 @@ export class SceneDocument {
     }
     const mesh = new THREE.Mesh(renderGeometry, renderMaterial);
     mesh.name = name; mesh.position.copy(at); mesh.castShadow = true; mesh.receiveShadow = true;
-    mesh.userData.hem = hem; mesh.userData.modifiers = []; mesh.userData.baseMaterialColor = mesh.material.color?.getHex?.() ?? 0xc8cbd0;
+    mesh.userData.hem = hem; mesh.userData.modifiers = [];
+    const baseMaterial = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    mesh.userData.baseMaterialColor = baseMaterial?.color?.getHex?.('srgb') ?? 0xc8cbd0;
     this.content.add(mesh); this.objects.push(mesh); this.setActive(mesh);
     return mesh;
   }
 
-  geometryFromHem(hem) {
+  geometryFromHem(hem, { treeKind = null, surfacePattern = null, inheritActive = true } = {}) {
+    if (inheritActive && !treeKind && isTreeObject(this.activeObject)) treeKind = this.activeObject.userData.bl3ndTreeKind;
+    if (inheritActive && !surfacePattern && this.activeObject?.userData?.bl3ndSurfacePattern) surfacePattern = this.activeObject.userData.bl3ndSurfacePattern;
     const data = hem.toBufferGeometry(); const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
     geometry.setIndex(new THREE.BufferAttribute(data.indices, 1));
+    if (treeKind && Object.prototype.hasOwnProperty.call(TREE_DEFAULTS, treeKind)) {
+      applyTreeMaterialGroups(geometry, data.positions, data.indices, treeKind);
+      applyEnvironmentUVs(THREE, geometry, data.positions, { pattern: 'bark', kind: 'tree' });
+    } else if (surfacePattern) {
+      applyEnvironmentUVs(THREE, geometry, data.positions, { pattern: surfacePattern, kind: 'surface' });
+    }
     geometry.computeVertexNormals(); geometry.computeBoundingSphere();
     return geometry;
   }
 
   updateMesh(mesh = this.activeObject) {
     if (!mesh?.userData?.hem) return;
-    const previous = mesh.geometry; mesh.geometry = this.geometryFromHem(mesh.userData.hem);
+    const previous = mesh.geometry; mesh.geometry = this.geometryFromHem(mesh.userData.hem, {
+      treeKind: isTreeObject(mesh) ? mesh.userData.bl3ndTreeKind : null,
+      surfacePattern: mesh.userData.bl3ndSurfacePattern || null, inheritActive: false
+    });
     if (mesh.userData.evaluatedGeometry === previous) delete mesh.userData.evaluatedGeometry;
     previous?.dispose?.();
   }
@@ -627,12 +655,48 @@ export class SceneDocument {
     if (!mesh || !this.objects.includes(mesh)) return false;
     const current = this.getMaterialSettings(mesh);
     const next = normalizeMaterialSettings(settings, current);
+    if (isTreeObject(mesh)) {
+      if (next.roughness === current.roughness && next.metalness === current.metalness) return false;
+      const targets = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const item of targets) {
+        if (!item) continue;
+        item.roughness = next.roughness;
+        item.metalness = next.metalness;
+        item.needsUpdate = true;
+      }
+      this.syncObjectSelectionAppearance();
+      return { ...current, roughness: next.roughness, metalness: next.metalness };
+    }
     if (next.color === current.color && next.roughness === current.roughness && next.metalness === current.metalness) return false;
     const result = applyMaterialSettings(mesh.material, next, current);
     if (!result.updated) return false;
     mesh.userData.baseMaterialColor = result.settings.color;
     if (isGroundObject(mesh)) mesh.userData.bl3ndGroundSurfacePreset = 'custom';
     return result.settings;
+  }
+
+  setTreeMaterialColor(slot, color, tree = this.activeObject) {
+    if (!this.objects.includes(tree) || !isTreeObject(tree)) return false;
+    const parsed = typeof color === 'string' && /^#?[0-9a-f]{6}$/i.test(color.trim())
+      ? Number.parseInt(color.trim().replace(/^#/, ''), 16) : Number(color);
+    if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 0xffffff) return false;
+    const materials = Array.isArray(tree.material) ? tree.material : [];
+    if (slot === 'bark') {
+      if (!materials[0]?.color?.setHex) return false;
+      if (materials[0].color.getHex('srgb') === parsed) return false;
+      materials[0].color.setHex(parsed, 'srgb');
+      materials[0].needsUpdate = true;
+    } else if (slot === 'foliage') {
+      if (!materials[1]?.color?.setHex) return false;
+      if (materials[1].color.getHex('srgb') === parsed) return false;
+      const channels = [16, 8, 0].map(shift => (parsed >> shift) & 255);
+      const accent = channels.reduce((hex, channel, index) => hex | (Math.min(255, Math.round(channel + (255 - channel) * 0.2)) << [16, 8, 0][index]), 0);
+      materials[1].color.setHex(parsed, 'srgb');
+      if (materials[2]?.color?.setHex) materials[2].color.setHex(accent, 'srgb');
+      materials.slice(1).forEach(item => { if (item) item.needsUpdate = true; });
+    } else return false;
+    this.syncObjectSelectionAppearance();
+    return readTreeMaterialColors(tree);
   }
 
   duplicateSelectedObjects() {
@@ -646,7 +710,7 @@ export class SceneDocument {
       const hem = new HalfEdgeMesh(sourceHem.positions, sourceHem.faces);
       hem.setSelectionMode(this.selectionMode);
       const sourceEvaluated = source.userData.evaluatedGeometry;
-      const geometry = sourceEvaluated?.clone?.() || this.geometryFromHem(hem);
+      const geometry = sourceEvaluated?.clone?.() || this.geometryFromHem(hem, { treeKind: isTreeObject(source) ? source.userData.bl3ndTreeKind : null, surfacePattern: source.userData.bl3ndSurfacePattern || null, inheritActive: false });
       const sourceMaterial = source.material;
       const material = Array.isArray(sourceMaterial)
         ? sourceMaterial.map(item => item?.clone?.() || item)
@@ -667,6 +731,7 @@ export class SceneDocument {
         duplicate.userData.bl3ndEnvironmentType = 'ground';
         duplicate.userData.bl3ndGroundBaseSize = Number(source.userData.bl3ndGroundBaseSize) || GROUND_DEFAULT_SIZE;
         duplicate.userData.bl3ndGroundSurfacePreset = normalizeGroundSurfacePreset(source.userData.bl3ndGroundSurfacePreset);
+        duplicate.userData.bl3ndGroundSurfacePattern = normalizeEnvironmentPattern(source.userData.bl3ndGroundSurfacePattern, 'soil');
       } else if (source.userData.bl3ndEnvironmentType === 'water') {
         duplicate.userData.bl3ndEnvironmentType = 'water';
         duplicate.userData.bl3ndWaterBaseSize = Number(source.userData.bl3ndWaterBaseSize) || WATER_DEFAULT_SIZE;
@@ -683,8 +748,12 @@ export class SceneDocument {
       else if (isTreeObject(source)) {
         duplicate.userData.bl3ndEnvironmentType = 'tree';
         duplicate.userData.bl3ndTreeKind = source.userData.bl3ndTreeKind;
+        duplicate.userData.bl3ndSurfacePattern = 'bark';
         duplicate.castShadow = true;
         duplicate.receiveShadow = true;
+      }
+      if (source.userData.bl3ndSurfacePattern && !duplicate.userData.bl3ndSurfacePattern) {
+        duplicate.userData.bl3ndSurfacePattern = source.userData.bl3ndSurfacePattern;
       }
       duplicate.frustumCulled = source.frustumCulled;
       duplicate.renderOrder = source.renderOrder;
@@ -726,7 +795,7 @@ export class SceneDocument {
       if (item) { item.side = THREE.DoubleSide; item.needsUpdate = true; }
     }
 
-    const separated = new THREE.Mesh(this.geometryFromHem(split.separated), material);
+    const separated = new THREE.Mesh(this.geometryFromHem(split.separated, { treeKind: isTreeObject(source) ? source.userData.bl3ndTreeKind : null, surfacePattern: source.userData.bl3ndSurfacePattern || null, inheritActive: false }), material);
     const baseObjectName = source.name.replace(/\.\d{3,}$/, '');
     separated.name = makeUniqueObjectName(`${baseObjectName}.001`, this.objects);
     separated.position.copy(source.position);
@@ -742,6 +811,11 @@ export class SceneDocument {
     separated.userData.baseMaterialColor = source.userData.baseMaterialColor ??
       (Array.isArray(material) ? material[0]?.color?.getHex?.() : material?.color?.getHex?.()) ?? 0xc8cbd0;
     separated.userData.selectionLocked = false;
+    if (isTreeObject(source)) {
+      separated.userData.bl3ndEnvironmentType = 'tree';
+      separated.userData.bl3ndTreeKind = source.userData.bl3ndTreeKind;
+    }
+    if (source.userData.bl3ndSurfacePattern) separated.userData.bl3ndSurfacePattern = source.userData.bl3ndSurfacePattern;
 
     source.userData.hem = split.remaining;
     this.updateMesh(source);
@@ -859,10 +933,13 @@ export class SceneDocument {
         environmentType: mesh.userData.bl3ndEnvironmentType || null,
         groundBaseSize: mesh.userData.bl3ndEnvironmentType === 'ground' ? (Number(mesh.userData.bl3ndGroundBaseSize) || GROUND_DEFAULT_SIZE) : null,
         groundSurfacePreset: mesh.userData.bl3ndEnvironmentType === 'ground' ? inferGroundSurfacePreset(mesh.userData.bl3ndGroundSurfacePreset, materialSettings) : null,
+        groundSurfacePattern: mesh.userData.bl3ndEnvironmentType === 'ground' ? normalizeEnvironmentPattern(mesh.userData.bl3ndGroundSurfacePattern, 'soil') : null,
+        surfacePattern: mesh.userData.bl3ndSurfacePattern ? normalizeEnvironmentPattern(mesh.userData.bl3ndSurfacePattern) : null,
         waterBaseSize: mesh.userData.bl3ndEnvironmentType === 'water' ? (Number(mesh.userData.bl3ndWaterBaseSize) || WATER_DEFAULT_SIZE) : null,
         structureKind: isStructureObject(mesh) ? mesh.userData.bl3ndStructureKind : null,
         structureBaseDimensions: isStructureObject(mesh) ? { ...mesh.userData.bl3ndStructureBaseDimensions } : null,
         treeKind: isTreeObject(mesh) ? mesh.userData.bl3ndTreeKind : null,
+        treeMaterialColors: isTreeObject(mesh) ? readTreeMaterialColors(mesh) : null,
         selectionLocked: mesh.userData.selectionLocked === true
       };
       if (shouldYield()) await yieldControl();
@@ -933,18 +1010,41 @@ export class SceneDocument {
         geometry.setAttribute('position', new THREE.BufferAttribute(buffers.positions, 3));
         geometry.setAttribute('normal', new THREE.BufferAttribute(buffers.normals, 3));
         geometry.setIndex(new THREE.BufferAttribute(buffers.indices, 1));
+        const restoredTreeKind = item.environmentType === 'tree' && Object.prototype.hasOwnProperty.call(TREE_DEFAULTS, item.treeKind)
+          ? normalizeTreeKind(item.treeKind) : null;
+        if (restoredTreeKind) {
+          applyTreeMaterialGroups(geometry, buffers.positions, buffers.indices, restoredTreeKind);
+          applyEnvironmentUVs(THREE, geometry, buffers.positions, { pattern: 'bark', kind: 'tree' });
+        }
+        const restoredSurfacePattern = normalizeEnvironmentPattern(item.surfacePattern || (item.environmentType === 'ground' ? item.groundSurfacePattern : item.environmentType === 'water' ? 'water' : item.environmentType === 'structure' ? (item.structureKind === 'platform' ? 'wood' : item.structureKind === 'wall' ? 'masonry' : 'stone') : ''), 'soil');
+        if (!restoredTreeKind && item.surfacePattern) {
+          applyEnvironmentUVs(THREE, geometry, buffers.positions, { pattern: restoredSurfacePattern, kind: 'surface' });
+        }
         geometry.boundingSphere = new THREE.Sphere(
           new THREE.Vector3(...buffers.boundingSphereCenter),
           buffers.boundingSphereRadius
         );
         const materialSettings = normalizeMaterialSettings(item.materialSettings || { color: item.color });
-        const material = new THREE.MeshStandardMaterial({
-          color: materialSettings.color,
-          roughness: materialSettings.roughness,
-          metalness: materialSettings.metalness,
-          flatShading: true,
-          side: THREE.DoubleSide
-        });
+        let material;
+        if (item.environmentType === 'ground') {
+          const surfacePattern = normalizeEnvironmentPattern(item.groundSurfacePattern, item.groundSurfacePreset === 'custom' ? 'soil' : item.groundSurfacePreset || 'soil');
+          material = createEnvironmentMaterial(THREE, surfacePattern, { ...materialSettings, flatShading: true });
+        } else if (item.environmentType === 'water') {
+          material = createEnvironmentMaterial(THREE, 'water', { ...materialSettings, flatShading: false });
+        } else if (item.environmentType === 'structure' && Object.prototype.hasOwnProperty.call(STRUCTURE_DEFAULTS, item.structureKind)) {
+          const surfacePattern = item.structureKind === 'platform' ? 'wood' : item.structureKind === 'wall' ? 'masonry' : 'stone';
+          material = createEnvironmentMaterial(THREE, surfacePattern, { ...materialSettings, flatShading: true });
+        } else if (restoredTreeKind) {
+          material = createTreeMaterials(THREE, restoredTreeKind, item.treeMaterialColors || {}, materialSettings);
+        } else {
+          material = new THREE.MeshStandardMaterial({
+            color: materialSettings.color,
+            roughness: materialSettings.roughness,
+            metalness: materialSettings.metalness,
+            flatShading: true,
+            side: THREE.DoubleSide
+          });
+        }
         const mesh = new THREE.Mesh(geometry, material);
         mesh.name = item.name || 'Mesh';
         mesh.position.fromArray(item.position || [0, 0, 0]);
@@ -958,11 +1058,14 @@ export class SceneDocument {
           mesh.userData.bl3ndEnvironmentType = 'ground';
           mesh.userData.bl3ndGroundBaseSize = normalizeGroundSize(item.groundBaseSize);
           mesh.userData.bl3ndGroundSurfacePreset = inferGroundSurfacePreset(item.groundSurfacePreset, materialSettings);
+          mesh.userData.bl3ndGroundSurfacePattern = normalizeEnvironmentPattern(item.groundSurfacePattern, item.groundSurfacePreset === 'custom' ? 'soil' : item.groundSurfacePreset || 'soil');
+          mesh.userData.bl3ndSurfacePattern = restoredSurfacePattern;
           mesh.castShadow = false;
           mesh.receiveShadow = true;
         } else if (item.environmentType === 'water') {
           mesh.userData.bl3ndEnvironmentType = 'water';
           mesh.userData.bl3ndWaterBaseSize = normalizeWaterSize(item.waterBaseSize);
+          mesh.userData.bl3ndSurfacePattern = 'water';
           mesh.castShadow = false;
           mesh.receiveShadow = true;
         }
@@ -970,14 +1073,19 @@ export class SceneDocument {
           mesh.userData.bl3ndEnvironmentType = 'structure';
           mesh.userData.bl3ndStructureKind = normalizeStructureKind(item.structureKind);
           mesh.userData.bl3ndStructureBaseDimensions = normalizeStructureDimensions(item.structureKind, item.structureBaseDimensions);
+          mesh.userData.bl3ndSurfacePattern = restoredSurfacePattern;
           mesh.castShadow = item.castShadow !== false;
           mesh.receiveShadow = item.receiveShadow !== false;
         }
         else if (item.environmentType === 'tree' && Object.prototype.hasOwnProperty.call(TREE_DEFAULTS, item.treeKind)) {
           mesh.userData.bl3ndEnvironmentType = 'tree';
           mesh.userData.bl3ndTreeKind = normalizeTreeKind(item.treeKind);
+          mesh.userData.bl3ndSurfacePattern = 'bark';
           mesh.castShadow = item.castShadow !== false;
           mesh.receiveShadow = item.receiveShadow !== false;
+        }
+        if (item.surfacePattern && !mesh.userData.bl3ndSurfacePattern) {
+          mesh.userData.bl3ndSurfacePattern = normalizeEnvironmentPattern(item.surfacePattern);
         }
         mesh.userData.modifiers = item.modifiers || [];
         mesh.userData.baseMaterialColor = materialSettings.color;

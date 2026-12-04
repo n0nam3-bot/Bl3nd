@@ -1384,3 +1384,20 @@ Acceptance distinction: a cast shadow is confirmed only when a projected occlusi
 1. Select Ground and confirm Scene → Ground Settings displays Surface Preset. Select each of Neutral, Grass, Sand, Concrete, Asphalt and Snow; confirm Base Color and Roughness update, while no detailed texture pattern is generated.
 2. Change Base Color/Roughness manually and confirm the preset switches to Custom. Undo/Redo should restore both the material values and preset identity.
 3. Duplicate Ground and reload the scene. Confirm the selected preset or Custom identity persists on both source and duplicate. Older snapshots without an explicit preset ID should infer a matching preset only when all saved PBR values exactly match; otherwise they remain Custom.
+
+
+## v0.1.161 — environment surface detail and tree material separation
+
+### Android Chrome / WebGPU
+1. Add each tree form from Add → Surface → Trees. Confirm Pine, Oak and Cluster all create successfully; Cluster must no longer fail its vertex budget. Confirm each remains one editable mesh with distinct brown bark and green foliage, including a second foliage shade.
+2. Select each tree and adjust Bark Color and Foliage Color independently in Scene → Tree Appearance. Confirm changing one does not recolor the other. Roughness/Metalness under Material should still affect all tree slots. Duplicate, Undo/Redo and reload; confirm the colors and material separation survive.
+3. Add Ground and select Neutral, Grass, Sand, Concrete, Asphalt and Snow. Confirm each preset has visible procedural pattern/relief, not only a tint change. Resize Ground and confirm it still receives a Point/Spot cast shadow. Change Base Color manually and confirm the preset becomes Custom without removing its detail map.
+4. Add Water. Confirm the glossy surface has static ripple detail and still receives shadows. It is not expected to animate or refract. Resize, transform, duplicate and reload it.
+5. Add Wall, Platform and Pillar. Confirm masonry, wood-grain and weathered-stone patterns are visible under light, and all normal dimensions, transforms, shadows, materials, duplication and scene recovery remain intact.
+6. Switch between Solid, Material and Rendered shading; inspect close-up and at normal viewport distance. Report any visible tiling, over-strong relief, moiré or frame-rate drop.
+
+### Desktop Chrome / Edge
+Repeat the tree form, separate material color, Ground preset, Water ripple and Structure surface checks. Verify WebGL2 fallback as well as WebGPU when available. Confirm the procedural maps do not introduce new startup errors or block Edit Mode operations.
+
+### Scope boundary
+Procedural maps are generated locally and use existing mesh UVs; no UV editor, image import, animated waves, foliage animation, wind or scatter/instancing system is included.

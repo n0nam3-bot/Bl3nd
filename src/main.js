@@ -6,6 +6,7 @@ import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
 import { isGroundObject, normalizeGroundSurfacePreset, readGroundSize } from './core/GroundObject.js';
 import { isWaterObject, readWaterSize } from './core/WaterObject.js';
 import { isStructureObject, readStructureDimensions } from './core/StructureObject.js';
+import { isTreeObject, readTreeMaterialColors } from './core/TreeObject.js';
 import { CommandBus } from './core/CommandBus.js';
 import { SceneDocument } from './core/SceneDocument.js';
 import { SceneAutosave } from './core/SceneAutosave.js';
@@ -1330,6 +1331,17 @@ function registerCommands() {
     viewport.frame(tree);
     status(`Added ${tree.name} · low-poly editable tree`);
     return tree;
+  });
+  commandBus.register('object.set_tree_material_color', ({ object = sceneDocument.activeObject, slot, color } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before changing tree colors.', 'error');
+      return false;
+    }
+    const updated = sceneDocument.setTreeMaterialColor(slot, color, object);
+    if (!updated) return false;
+    refresh();
+    status(`Tree ${slot === 'bark' ? 'bark' : 'foliage'} color updated`);
+    return updated;
   });
   commandBus.register('object.set_structure_dimensions', ({ object = sceneDocument.activeObject, dimensions } = {}) => {
     if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
@@ -2875,6 +2887,17 @@ function refresh() {
   if (structureType) structureType.textContent = activeStructure?.userData?.bl3ndStructureKind
     ? activeStructure.userData.bl3ndStructureKind[0].toUpperCase() + activeStructure.userData.bl3ndStructureKind.slice(1)
     : '—';
+  const activeTree = sceneDocument.activeSelectionKind === 'mesh' && isTreeObject(sceneDocument.activeObject) ? sceneDocument.activeObject : null;
+  const treeSettings = $('#tree-settings');
+  if (treeSettings) treeSettings.hidden = !activeTree;
+  const treeColors = activeTree ? readTreeMaterialColors(activeTree) : null;
+  for (const slot of ['bark', 'foliage']) {
+    const control = $(`#tree-${slot}-color`);
+    if (control) {
+      if (document.activeElement !== control && treeColors) control.value = `#${treeColors[slot].toString(16).padStart(6, '0')}`;
+      control.disabled = !activeTree;
+    }
+  }
   $('#light-distance-value').textContent = lightSettings ? (lightSettings.distance ? lightSettings.distance.toFixed(1) : 'Unlimited') : '—';
   $('#light-decay-value').textContent = lightSettings ? lightSettings.decay.toFixed(2) : '—';
   $('#light-angle-value').textContent = lightSettings ? `${THREE.MathUtils.radToDeg(lightSettings.angle).toFixed(0)}°` : '—';
@@ -2984,7 +3007,7 @@ function refresh() {
   const materialMetalness = $('#material-metalness');
   if (materialColor) {
     if (document.activeElement !== materialColor && materialSettings) materialColor.value = materialColorInputValue(materialSettings.color);
-    materialColor.disabled = !hasMaterial;
+    materialColor.disabled = !hasMaterial || isTreeObject(sceneDocument.activeObject);
   }
   if (materialRoughness) {
     if (document.activeElement !== materialRoughness && materialSettings) materialRoughness.value = String(materialSettings.roughness);
@@ -3004,7 +3027,9 @@ function refresh() {
   const materialNote = $('#material-settings-note');
   if (materialNote) materialNote.textContent = !hasMaterial
     ? 'Select a mesh with an editable material to change its appearance.'
-    : `${materialCapabilities.slots > 1 ? `${materialCapabilities.slots} material slots · changes apply to all slots.` : 'Active object material.'} ${materialCapabilities.pbr ? 'Changes apply when a control is released.' : 'This material supports Base Color only.'}`;
+    : isTreeObject(sceneDocument.activeObject)
+      ? 'Trees keep Bark and Foliage colors separate in Tree Settings. Roughness and Metalness below apply to every tree material.'
+      : `${materialCapabilities.slots > 1 ? `${materialCapabilities.slots} material slots · changes apply to all slots.` : 'Active object material.'} ${materialCapabilities.pbr ? 'Changes apply when a control is released.' : 'This material supports Base Color only.'}`;
   refreshCursor(); refreshModifiers(); sceneExplorer?.refresh(); ui?.refreshModal(); ui?.refreshSelectionTool(); refreshNumericReadouts();
 }
 
@@ -3543,6 +3568,11 @@ $('#light-shadow-radius').addEventListener('change', event => run('scene.light.s
 $('#ground-size').addEventListener('change', event => run('object.set_ground_size', { object: sceneDocument.activeObject, size: Number(event.target.value) }));
 $('#ground-surface-preset').addEventListener('change', event => run('object.set_ground_surface_preset', { object: sceneDocument.activeObject, preset: event.target.value }));
 $('#water-size').addEventListener('change', event => run('object.set_water_size', { object: sceneDocument.activeObject, size: Number(event.target.value) }));
+for (const slot of ['bark', 'foliage']) {
+  $(`#tree-${slot}-color`).addEventListener('change', event => run('object.set_tree_material_color', {
+    object: sceneDocument.activeObject, slot, color: event.target.value
+  }));
+}
 for (const dimension of ['width', 'depth', 'height']) {
   $(`#structure-${dimension}`).addEventListener('change', event => {
     const value = Number(event.target.value);
