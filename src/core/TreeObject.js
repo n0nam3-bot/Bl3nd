@@ -8,9 +8,28 @@ export const TREE_GEOMETRY_BUDGET = Object.freeze({
 });
 
 export const TREE_DEFAULTS = Object.freeze({
-  pine: Object.freeze({ label: 'Pine', barkColor: 0x70462d, foliageColor: 0x355f35, foliageStartZ: 1.42, trunkHeight: 2.2 }),
-  oak: Object.freeze({ label: 'Oak', barkColor: 0x765039, foliageColor: 0x477b3d, foliageStartZ: 1.82, trunkHeight: 2.25 }),
-  cluster: Object.freeze({ label: 'Cluster', barkColor: 0x69442d, foliageColor: 0x568344, foliageStartZ: 1.82, trunkHeight: 2.25 })
+  pine: Object.freeze({ label: 'Pine', barkColor: 0x70462d, foliageColor: 0x355f35, trunkHeight: 2.2 }),
+  oak: Object.freeze({ label: 'Oak', barkColor: 0x765039, foliageColor: 0x477b3d, trunkHeight: 2.25 }),
+  cluster: Object.freeze({ label: 'Cluster', barkColor: 0x69442d, foliageColor: 0x568344, trunkHeight: 2.25 })
+});
+
+// Crown positions are kept as data so their contact/overlap can be regression-tested.
+export const TREE_CROWN_LAYOUTS = Object.freeze({
+  pine: Object.freeze([
+    Object.freeze({ radius: 1.12, height: 2.25, z: 1.78 }),
+    Object.freeze({ radius: 0.88, height: 1.88, z: 2.7 }),
+    Object.freeze({ radius: 0.64, height: 1.5, z: 3.55 })
+  ]),
+  oak: Object.freeze([
+    Object.freeze({ radius: 1.28, x: 0, y: 0, z: 3.05 }),
+    Object.freeze({ radius: 0.78, x: -0.78, y: 0.08, z: 2.72 }),
+    Object.freeze({ radius: 0.82, x: 0.76, y: -0.06, z: 2.78 })
+  ]),
+  cluster: Object.freeze([
+    Object.freeze({ radius: 0.92, x: -0.42, y: 0.02, z: 2.62 }),
+    Object.freeze({ radius: 0.92, x: 0.42, y: 0.02, z: 2.62 }),
+    Object.freeze({ radius: 1.04, x: 0, y: 0.22, z: 2.95 })
+  ])
 });
 
 export function normalizeTreeKind(value, fallback = 'pine') {
@@ -66,17 +85,20 @@ export function createTreeMaterials(THREE, value = 'pine', colors = {}, pbr = {}
 
 export function applyTreeMaterialGroups(geometry, positions, indices, value = 'pine') {
   const kind = normalizeTreeKind(value);
-  const foliageStartZ = TREE_DEFAULTS[kind].foliageStartZ;
+  const trunkHeight = TREE_DEFAULTS[kind].trunkHeight;
   const buckets = [[], [], []];
-  const read = (array, index) => Number(array[index * 3 + 2]) || 0;
+  const read = (array, index, axis) => Number(array[index * 3 + axis]) || 0;
   for (let index = 0; index + 2 < indices.length; index += 3) {
     const a = indices[index], b = indices[index + 1], c = indices[index + 2];
-    const centerZ = (read(positions, a) + read(positions, b) + read(positions, c)) / 3;
+    const centerX = (read(positions, a, 0) + read(positions, b, 0) + read(positions, c, 0)) / 3;
+    const centerY = (read(positions, a, 1) + read(positions, b, 1) + read(positions, c, 1)) / 3;
+    const centerZ = (read(positions, a, 2) + read(positions, b, 2) + read(positions, c, 2)) / 3;
+    const centerRadius = Math.hypot(centerX, centerY);
+    // Bark follows the narrow trunk envelope, not a global height cutoff.
+    // This keeps low cone/sphere crown faces green while preserving the wood core.
+    const isTrunk = centerZ <= trunkHeight + 0.025 && centerRadius <= 0.235;
     let materialIndex = 0;
-    const centerX = (Number(positions[a * 3]) + Number(positions[b * 3]) + Number(positions[c * 3])) / 3;
-    const centerY = (Number(positions[a * 3 + 1]) + Number(positions[b * 3 + 1]) + Number(positions[c * 3 + 1])) / 3;
-    // Keep the central trunk bark-colored even where its crown overlaps foliage.
-    if (centerZ >= foliageStartZ && Math.hypot(centerX, centerY) >= 0.28) {
+    if (!isTrunk) {
       const shade = Math.abs(Math.floor(centerX * 13 + centerY * 17 + centerZ * 11)) % 4;
       materialIndex = shade === 0 ? 2 : 1;
     }
@@ -108,32 +130,14 @@ export function createTreeGeometry(THREE, value = 'pine') {
   parts.push(trunk);
 
   if (kind === 'pine') {
-    for (const crown of [
-      { radius: 1.12, height: 2.25, z: 1.78 },
-      { radius: 0.88, height: 1.88, z: 2.7 },
-      { radius: 0.64, height: 1.5, z: 3.55 }
-    ]) {
+    for (const crown of TREE_CROWN_LAYOUTS.pine) {
       const geometry = new THREE.ConeGeometry(crown.radius, crown.height, radial, 1, false);
       geometry.rotateX(Math.PI / 2);
       geometry.translate(0, 0, crown.z);
       parts.push(geometry);
     }
-  } else if (kind === 'oak') {
-    for (const crown of [
-      { radius: 1.28, x: 0, y: 0, z: 3.05 },
-      { radius: 0.78, x: -0.78, y: 0.08, z: 2.72 },
-      { radius: 0.82, x: 0.76, y: -0.06, z: 2.78 }
-    ]) {
-      const geometry = new THREE.IcosahedronGeometry(crown.radius, 0);
-      geometry.translate(crown.x, crown.y, crown.z);
-      parts.push(geometry);
-    }
   } else {
-    for (const crown of [
-      { radius: 0.76, x: -0.58, y: 0.02, z: 2.8 },
-      { radius: 0.76, x: 0.58, y: 0.02, z: 2.8 },
-      { radius: 0.78, x: 0, y: 0.32, z: 3.4 }
-    ]) {
+    for (const crown of TREE_CROWN_LAYOUTS[kind]) {
       const geometry = new THREE.IcosahedronGeometry(crown.radius, 0);
       geometry.translate(crown.x, crown.y, crown.z);
       parts.push(geometry);

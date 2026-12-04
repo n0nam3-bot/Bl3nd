@@ -1401,3 +1401,13 @@ Repeat the tree form, separate material color, Ground preset, Water ripple and S
 
 ### Scope boundary
 Procedural maps are generated locally and use existing mesh UVs; no UV editor, image import, animated waves, foliage animation, wind or scatter/instancing system is included.
+
+
+## v0.1.162 — tree crown contact and bark/foliage assignment
+
+1. Add Pine, Oak and Cluster from Add → Surface → Trees. Confirm Cluster's three crown masses visibly overlap one another and meet the trunk instead of appearing as separate floating clumps.
+2. Inspect Pine from below and from the side. The lower cone/crown layer must remain foliage green; only the narrow central trunk should be bark brown. Confirm no broad brown band appears across the base of the foliage.
+3. Inspect Oak and Cluster around their lower crown edges. Bark should stay on the narrow trunk envelope only; lower crown triangles must remain foliage even when they sit below the trunk's top height. The second foliage shade may remain visible as facet variation.
+4. Change Bark Color and Foliage Color independently. Confirm the trunk remains brown when foliage changes and the crown stays green when bark changes. Roughness/Metalness remain shared across the three slots.
+5. Enter Edit Mode and refresh the editable geometry, then Undo/Redo, duplicate and reload. Confirm the corrected material grouping and Cluster overlap remain after each rebuild/restore path.
+6. Repeat on Android Chrome/WebGPU and desktop Chrome/WebGL2 where available. Live appearance/performance acceptance must be recorded separately; automated tests verify the conservative layout geometry and material classification policy.

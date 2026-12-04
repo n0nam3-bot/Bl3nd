@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
-  TREE_DEFAULTS, TREE_GEOMETRY_BUDGET, normalizeTreeKind, isTreeObject, createTreeGeometry, applyTreeMaterialGroups, createTreeMaterials, readTreeMaterialColors
+  TREE_DEFAULTS, TREE_CROWN_LAYOUTS, TREE_GEOMETRY_BUDGET, normalizeTreeKind, isTreeObject, createTreeGeometry, applyTreeMaterialGroups, createTreeMaterials, readTreeMaterialColors
 } from '../src/core/TreeObject.js';
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
@@ -82,6 +82,7 @@ test('tree catalogue is limited to Pine, Oak and Cluster with a conservative geo
   assert.ok(TREE_GEOMETRY_BUDGET.maxRadialSegments <= 6);
   assert.ok(TREE_GEOMETRY_BUDGET.maxVertices <= 192);
   assert.ok(TREE_GEOMETRY_BUDGET.maxTriangles <= 96);
+  assert.equal(TREE_CROWN_LAYOUTS.cluster.length, 3);
 });
 
 test('tree identity only accepts known tree kinds', () => {
@@ -107,6 +108,27 @@ test('each tree form merges its trunk and crown into one budget-checked indexed 
     assert.equal(geometry.userData.bl3ndTreeKind, kind);
     assert.equal(mock.disposed.length, expectedComponents);
     assert.ok(mock.disposed.every(part => part.isDisposed));
+  }
+});
+
+test('Cluster crown clumps overlap each other and the trunk envelope', () => {
+  const crowns = TREE_CROWN_LAYOUTS.cluster;
+  const trunkHeight = TREE_DEFAULTS.cluster.trunkHeight;
+  const trunkRadius = 0.14;
+  // Detail-0 Three.js IcosahedronGeometry has an inradius/circumradius ratio of ~0.795.
+  // Compare against its inscribed sphere to require robust overlap, not just tangency.
+  const inradiusRatio = 0.7946544722917661;
+  const nearestTrunkDistance = crown => {
+    const horizontal = Math.max(0, Math.hypot(crown.x, crown.y) - trunkRadius);
+    const vertical = Math.max(0, -crown.z, crown.z - trunkHeight);
+    return Math.hypot(horizontal, vertical);
+  };
+  assert.ok(crowns.every(crown => nearestTrunkDistance(crown) < crown.radius * inradiusRatio), 'every crown clump must overlap the trunk volume with margin');
+  for (let first = 0; first < crowns.length; first++) {
+    for (let second = first + 1; second < crowns.length; second++) {
+      const a = crowns[first], b = crowns[second];
+      assert.ok(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) < (a.radius + b.radius) * inradiusRatio, 'cluster crown volumes must overlap with margin');
+    }
   }
 });
 
@@ -162,20 +184,30 @@ test('trees have nested Scene help, readable History labels and service-worker p
   assert.match(historySource, /Add \$\{kind\} Tree/);
   assert.match(historySource, /Set Tree/);
   assert.match(workerSource, /\.\/src\/core\/TreeObject\.js/);
-  assert.match(workerSource, /0\.1\.161/);
+  assert.match(workerSource, /0\.1\.162/);
   assert.match(handoffSource, /## Next Roadmap Step\nNext: build a reusable environment material authoring layer/);
   assert.match(handoffSource, /owner confirms \(2026-12-03\) this removed the duplicate\/offset silhouette/);
 });
 
 
-test('tree material groups split bark from foliage and assign bounded UV attributes', () => {
+test('tree material groups keep low crown faces foliage and reserve bark for the narrow trunk', () => {
   const geometry = { groups: [], setIndex(value) { this.index = value; }, clearGroups() { this.groups = []; }, addGroup(start, count, materialIndex) { this.groups.push({ start, count, materialIndex }); } };
-  const positions = new Float32Array([0,0,0.2, 0.2,0,0.2, 0,0.2,0.2, 0.7,0,2.6, 0.8,0,2.6, 0.7,0.1,2.8]);
-  const result = applyTreeMaterialGroups(geometry, positions, [0,1,2,3,4,5], 'oak');
-  assert.equal(result.barkTriangles + result.foliageTriangles, 2);
-  assert.equal(geometry.groups.reduce((sum, group) => sum + group.count, 0), 6);
-  assert.ok(geometry.groups.some(group => group.materialIndex === 0));
-  assert.ok(geometry.groups.some(group => group.materialIndex === 1 || group.materialIndex === 2));
+  const positions = new Float32Array([
+    0.14,0,1.1, 0.2,0,1.1, 0.14,0.06,1.1,
+    0.7,0,1.1, 0.8,0,1.1, 0.7,0.1,1.2,
+    0.1,0,2.34, 0.18,0,2.34, 0.1,0.08,2.34
+  ]);
+  const result = applyTreeMaterialGroups(geometry, positions, [0,1,2,3,4,5,6,7,8], 'oak');
+  assert.equal(result.barkTriangles, 1);
+  assert.equal(result.foliageTriangles, 2);
+  assert.equal(geometry.groups.reduce((sum, group) => sum + group.count, 0), 9);
+  const triangleSlots = new Map();
+  for (const group of geometry.groups) {
+    for (let index = group.start; index < group.start + group.count; index += 3) triangleSlots.set(index / 3, group.materialIndex);
+  }
+  assert.equal(triangleSlots.get(0), 0, 'the central low trunk should be bark');
+  assert.ok([1, 2].includes(triangleSlots.get(1)), 'low crown foliage must stay green below trunk height');
+  assert.ok([1, 2].includes(triangleSlots.get(2)), 'crown faces above the trunk must stay green near the center');
 });
 
 test('tree materials expose separate bark and foliage colors with distinct maps', () => {
