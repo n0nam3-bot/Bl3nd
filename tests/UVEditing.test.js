@@ -75,3 +75,26 @@ test('material channel controls read hasMaterial only after it is initialized', 
   assert.ok(declaration < firstRead, 'hasMaterial must be initialized before its first UI read');
   assert.equal(main.indexOf('const hasMaterial = Boolean(materialSettings && materialCapabilities.color);', declaration + 1), -1, 'hasMaterial has one declaration in this update block');
 });
+
+
+test('UV islands can be selected, dragged, packed and committed as reversible corner-coordinate edits', () => {
+  assert.match(scene, /setUVCornerOverrides\(cornerUVs, mesh = this\.activeObject\)/);
+  assert.match(scene, /uvCornerOverrides: mesh\.userData\.bl3ndUVCornerOverrides/);
+  assert.match(scene, /uvCornerSignature: mesh\.userData\.bl3ndUVCornerSignature/);
+  assert.match(scene, /applyUVCornerOverrides\(THREE, geometry/);
+  assert.match(scene, /retargetUVCornerTransform\(mesh\.userData\.bl3ndUVCornerOverrides/);
+  assert.match(scene, /bl3ndUVCornerSignature !== getUVCornerTopologySignature/);
+  assert.match(scene, /duplicate\.userData\.bl3ndUVCornerOverrides = \[\.\.\.source\.userData\.bl3ndUVCornerOverrides\]/);
+  assert.match(main, /commandBus\.register\('object\.set_uv_corner_overrides'/);
+  assert.match(main, /buildUVIslands\(geometry, 25000\)/);
+  assert.match(main, /findUVIslandAtPoint\(geometry, state\.islands/);
+  assert.match(main, /translateUVIslandCorners\(drag\.corners, drag\.island/);
+  assert.match(main, /packUVIslands\(corners, state\.islands\)/);
+  assert.ok(html.includes('id="uv-pack-islands"'));
+  assert.ok(html.includes('id="uv-reset-island-edits"'));
+  assert.ok(html.includes('id="uv-island-status"'));
+  assert.match(labels, /'object\.set_uv_corner_overrides': 'Edit UV Islands'/);
+  assert.match(handoff, /UV island detection/);
+  assert.match(handoff, /supports direct tap\/click selection/);
+  assert.match(regression, /v0\.1\.173|Pack UV Islands/);
+});

@@ -11,11 +11,17 @@ Bl3nd is a zero-build, mobile-first browser 3D modeling foundation. The app runs
 
 The application displays staged startup progress and keeps the exact startup error visible if initialization fails. The progress percentage represents completed initialization phases, not downloaded-byte progress.
 
+## v0.1.173 UV island selection, movement and packing
+
+Scene → Material → UV Editor now detects islands from shared geometric edges whose endpoint UVs match. Tap/click an island in the preview to highlight it, then drag to move it in the 0–1 texture tile. **Pack UV Islands** deterministically arranges the detected islands with padding while preserving their shape; **Reset Island Edits** returns to the current Planar/Box/Cylinder/Sphere projection. Each completed edit is one Undo/Redo action. Per-triangle-corner UV coordinates persist in scene snapshots, duplication and local recovery, and global U/V transforms rebase the custom coordinates instead of overriding them.
+
+Island detection/packing is bounded to 25,000 triangles and 4,096 islands for responsive mobile use. If a topology-changing edit changes the underlying Half-Edge triangle signature, custom corner overrides are discarded safely. Manual seam marking, per-island rotation/scale, pinning, overlap diagnostics and Smart UV Unwrap remain future work.
+
 ## v0.1.172 Cylinder and Sphere UV projections
 
 Scene → Material → UV Editor now adds **Generate Cylinder UVs** and **Generate Sphere UVs**. Cylinder mapping creates one unwrapped side strip with separate circular islands for its two end caps, and chooses a stable local axis (preferring Z on equal extents). Sphere mapping uses longitude/latitude coordinates, splits the longitude seam per triangle and centers each pole's UV at the adjacent triangle span to avoid long pole-spanning triangles. Both projections duplicate only vertices that need distinct UV corners while preserving indexed triangles, normals, material groups and source topology.
 
-The selected projection, local-space bounds and U/V transform persist through mesh rebuilds, duplication, Separate Selection, Undo/Redo and local scene recovery. Existing Planar and Box mappings remain available; Reset Mapping returns to the mesh's generated UVs. These are deterministic first-pass projections, not Smart UV Unwrap: irregular meshes can still stretch or overlap, cap packing is fixed, and interactive seams/island editing/packing remain future work.
+The selected projection, local-space bounds and U/V transform persist through mesh rebuilds, duplication, Separate Selection, Undo/Redo and local scene recovery. Existing Planar and Box mappings remain available; Reset Mapping returns to the mesh's generated UVs. These are deterministic first-pass projections, not Smart UV Unwrap: irregular meshes can still stretch or overlap, cap packing is fixed, and interactive seam marking and per-island rotation/scale remain future work; v0.1.173 adds island selection, drag movement and packing.
 
 ## v0.1.171 startup hotfix
 
@@ -87,7 +93,7 @@ After a History Undo/Redo or direct timeline jump has decoded its snapshot, Bl3n
 This is cooperative main-thread work, not another Worker. Individual face triangulation is still synchronous within a face, so a single extremely large n-gon can remain a long task; structured-clone delivery and inactive-object disk offload are also not eliminated. v0.1.134 Worker-based OPFS snapshot decoding was confirmed by the owner on PC and mobile on 2026-11-30. The new v0.1.135 restore staging still needs live-device acceptance.
 
 
-## Object PBR, environment textures and UV editor (v0.1.136–v0.1.172)
+## Object PBR, environment textures and UV editor (v0.1.136–v0.1.173)
 
 Open the **Scene** properties tab and select a mesh. The **Material** section exposes **Base Color**, **Roughness** and **Metalness**. Objects with multiple materials show a **Material Slot** selector; on trees, choose **Bark**, **Foliage** or **Foliage Accent**. These four settings plus **Detail Strength** affect only the selected slot. **Texture Scale** (0.25–8×) remains object-wide because the mesh shares one UV layer; generated environment surfaces (Ground, Water, Wall, Platform, Pillar and Trees) also expose it. Texture Scale rebuilds the object's generated UV attributes to change pattern repetition; Detail Strength scales that slot's normal-map relief. Each completed adjustment is one Undo/Redo step. The controls are available in the Scene tab on desktop and phones.
 

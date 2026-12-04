@@ -20,6 +20,14 @@ import {
   normalizeSphereUVBounds,
   calculateSphereUVs,
   applySphereUVs,
+  applyUVCornerOverrides,
+  normalizeUVCornerOverrides,
+  buildUVIslands,
+  findUVIslandAtPoint,
+  readUVCornerCoordinates,
+  translateUVIslandCorners,
+  packUVIslands,
+  retargetUVCornerTransform,
   applyUVTransform,
   buildUVPreviewSegments
 } from '../src/core/UVMapping.js';
@@ -270,4 +278,86 @@ test('UV preview segments honor geometry indices and enforce a sample cap', () =
   assert.equal(preview.sampledTriangles, 1);
   assert.equal(preview.segments.length, 12);
   assert.deepEqual(buildUVPreviewSegments(new Geometry()), { segments: new Float32Array(), triangles: 0, sampledTriangles: 0 });
+});
+
+
+test('UV island detection joins matching shared edges but keeps seam-separated edges independent', () => {
+  const positions = new Float32Array([
+    0,0,0, 1,0,0, 0,1,0,
+    1,0,0, 1,1,0, 0,1,0
+  ]);
+  const uv = new Float32Array([0,0, 1,0, 0,1, 1,0, 1,1, 0,1]);
+  const connected = new Geometry();
+  connected.setAttribute('position', new Attribute(positions, 3));
+  connected.setAttribute('uv', new Attribute(uv, 2));
+  connected.setIndex(new Attribute(new Uint32Array([0,1,2, 3,4,5]), 1));
+  assert.equal(buildUVIslands(connected).islands.length, 1);
+
+  const seamUV = new Float32Array([0,0, 1,0, 0,1, 0.2,0, 0.2,1, 0.8,1]);
+  connected.setAttribute('uv', new Attribute(seamUV, 2));
+  const separated = buildUVIslands(connected);
+  assert.equal(separated.islands.length, 2);
+  assert.equal(separated.islands[0].triangleIndices.length, 1);
+  assert.equal(separated.islands[1].triangleIndices.length, 1);
+  assert.equal(buildUVIslands(connected, 1).truncated, true);
+});
+
+test('UV island hit-testing and drag translation operate on triangle-corner coordinates', () => {
+  const geometry = new Geometry();
+  geometry.setAttribute('position', new Attribute(new Float32Array([0,0,0, 1,0,0, 0,1,0]), 3));
+  geometry.setAttribute('uv', new Attribute(new Float32Array([0,0, 1,0, 0,1]), 2));
+  geometry.setIndex(new Attribute(new Uint32Array([0,1,2]), 1));
+  const islands = buildUVIslands(geometry).islands;
+  assert.equal(findUVIslandAtPoint(geometry, islands, 0.2, 0.2), 0);
+  assert.equal(findUVIslandAtPoint(geometry, islands, 0.9, 0.9), -1);
+  const corners = readUVCornerCoordinates(geometry);
+  const moved = translateUVIslandCorners(corners, islands[0], 0.25, -0.1);
+  assert.deepEqual([...moved].map(value => Number(value.toFixed(4))), [0.25,-0.1, 1.25,-0.1, 0.25,0.9]);
+  assert.deepEqual([...corners], [0,0,1,0,0,1], 'source UV coordinates remain unchanged');
+});
+
+test('UV island packing fits all islands in the tile without changing their relative shape', () => {
+  const corners = new Float32Array([
+    0,0, 0.4,0, 0,0.3,
+    0.6,0.6, 1,0.6, 0.6,1
+  ]);
+  const islands = [
+    { id:0, cornerIndices:[0,1,2], minU:0, maxU:0.4, minV:0, maxV:0.3, width:0.4, height:0.3 },
+    { id:1, cornerIndices:[3,4,5], minU:0.6, maxU:1, minV:0.6, maxV:1, width:0.4, height:0.4 }
+  ];
+  const packed = packUVIslands(corners, islands, { padding:0.02 });
+  assert.ok(packed instanceof Float32Array);
+  assert.ok(packed.every(value => value >= 0 && value <= 1));
+  const firstWidth = Math.max(packed[0], packed[2], packed[4]) - Math.min(packed[0], packed[2], packed[4]);
+  const firstHeight = Math.max(packed[1], packed[3], packed[5]) - Math.min(packed[1], packed[3], packed[5]);
+  assert.ok(Math.abs(firstWidth / firstHeight - 0.4 / 0.3) < 1e-4 || Math.abs(firstWidth / firstHeight - 0.3 / 0.4) < 1e-4);
+  const first = { minU: Math.min(packed[0], packed[2], packed[4]), maxU: Math.max(packed[0], packed[2], packed[4]), minV: Math.min(packed[1], packed[3], packed[5]), maxV: Math.max(packed[1], packed[3], packed[5]) };
+  const second = { minU: Math.min(packed[6], packed[8], packed[10]), maxU: Math.max(packed[6], packed[8], packed[10]), minV: Math.min(packed[7], packed[9], packed[11]), maxV: Math.max(packed[7], packed[9], packed[11]) };
+  assert.ok(first.maxU + 0.001 <= second.minU || second.maxU + 0.001 <= first.minU || first.maxV + 0.001 <= second.minV || second.maxV + 0.001 <= first.minV);
+  assert.equal(packUVIslands(corners, []), null);
+});
+
+test('UV corner overrides split edited seams, validate their bounds and survive global UV transform changes', () => {
+  const geometry = new Geometry();
+  geometry.setAttribute('position', new Attribute(new Float32Array([0,0,0, 1,0,0, 0,1,0, 1,1,0]), 3));
+  geometry.setAttribute('uv', new Attribute(new Float32Array([0,0, 1,0, 0,1, 1,1]), 2));
+  geometry.setIndex(new Attribute(new Uint32Array([0,1,2, 2,1,3]), 1));
+  const baseCorners = readUVCornerCoordinates(geometry);
+  const changed = new Float32Array(baseCorners);
+  changed[6] += 0.25;
+  assert.equal(normalizeUVCornerOverrides(changed, changed.length).length, changed.length);
+  assert.equal(normalizeUVCornerOverrides([...changed, 0], changed.length), null);
+  const expanded = applyUVCornerOverrides(THREE, geometry, changed);
+  assert.ok(expanded);
+  assert.equal(expanded.getIndex().count, 6);
+  assert.ok(expanded.getAttribute('position').count > 4);
+  assert.deepEqual(expanded.groups, geometry.groups);
+
+  const from = { scaleU:2, scaleV:0.8, offsetU:0.2, offsetV:-0.1, rotation:25 };
+  const to = { scaleU:1.5, scaleV:1.2, offsetU:-0.15, offsetV:0.3, rotation:-40 };
+  const source = new Float32Array([0.1,0.2, 0.8,0.9]);
+  const transformed = retargetUVCornerTransform(source, from, to);
+  const restored = retargetUVCornerTransform(transformed, to, from);
+  assert.ok(restored);
+  for (let i=0;i<source.length;i++) assert.ok(Math.abs(restored[i]-source[i]) < 1e-5);
 });

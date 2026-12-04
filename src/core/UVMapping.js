@@ -433,3 +433,249 @@ export function buildUVPreviewSegments(geometry, maxTriangles = 5000) {
   }
   return { segments: segments.slice(0, offset), triangles: count, sampledTriangles: offset / 12 };
 }
+
+const UV_CORNER_OVERRIDE_MAX_VALUES = 150000;
+
+/** Validate the per-triangle-corner UV payload used by editable island layouts. */
+export function normalizeUVCornerOverrides(value, expectedLength, maxValues = UV_CORNER_OVERRIDE_MAX_VALUES) {
+  if ((!Array.isArray(value) && !ArrayBuffer.isView(value)) || !Number.isInteger(expectedLength) || expectedLength < 6 || expectedLength > maxValues || value.length !== expectedLength) return null;
+  const output = new Float32Array(expectedLength);
+  for (let index = 0; index < expectedLength; index++) {
+    const number = Number(value[index]);
+    if (!Number.isFinite(number) || Math.abs(number) > 16) return null;
+    output[index] = number;
+  }
+  return output;
+}
+
+/** Apply a persisted per-corner UV layout, splitting only vertices at edited seams. */
+export function applyUVCornerOverrides(THREE, geometry, cornerUVs) {
+  const position = geometry?.getAttribute?.('position');
+  const index = geometry?.getIndex?.() || geometry?.index;
+  const indices = index?.array || index;
+  const positions = position?.array;
+  const normalized = normalizeUVCornerOverrides(cornerUVs, indices?.length * 2);
+  if (!normalized || !positions || !indices) return null;
+  return applyCornerUVs(THREE, geometry, positions, indices, normalized);
+}
+
+/** Read UVs in render-triangle order so seam-split meshes remain editable. */
+export function readUVCornerCoordinates(geometry) {
+  const uv = geometry?.getAttribute?.('uv');
+  const index = geometry?.getIndex?.() || geometry?.index;
+  const indices = index?.array || index;
+  if (!uv?.array || uv.itemSize !== 2 || !indices?.length || indices.length % 3 !== 0) return null;
+  const output = new Float32Array(indices.length * 2);
+  for (let corner = 0; corner < indices.length; corner++) {
+    const vertex = Number(indices[corner]);
+    if (!Number.isInteger(vertex) || vertex < 0 || vertex >= uv.count) return null;
+    output[corner * 2] = uv.array[vertex * 2];
+    output[corner * 2 + 1] = uv.array[vertex * 2 + 1];
+  }
+  return output;
+}
+
+/**
+ * Detect UV islands by shared mesh edges whose endpoint UVs also match.
+ * A geometric edge with different endpoint UVs is therefore a cut seam.
+ */
+export function buildUVIslands(geometry, maxTriangles = 25000) {
+  const uv = geometry?.getAttribute?.('uv');
+  const position = geometry?.getAttribute?.('position');
+  const index = geometry?.getIndex?.() || geometry?.index;
+  const indices = index?.array || index;
+  if (!uv?.array || uv.itemSize !== 2 || !indices?.length || indices.length % 3 !== 0) {
+    return { islands: [], triangleCount: 0, truncated: false };
+  }
+  const triangleCount = indices.length / 3;
+  const limit = Math.max(1, Math.floor(finite(maxTriangles, 25000)));
+  if (triangleCount > limit) return { islands: [], triangleCount, truncated: true };
+  const positions = position?.array;
+  const vertexKey = vertex => {
+    const px = positions && position.itemSize === 3 ? positions[vertex * 3] : 0;
+    const py = positions && position.itemSize === 3 ? positions[vertex * 3 + 1] : 0;
+    const pz = positions && position.itemSize === 3 ? positions[vertex * 3 + 2] : 0;
+    const u = uv.array[vertex * 2], v = uv.array[vertex * 2 + 1];
+    if (![px, py, pz, u, v].every(Number.isFinite)) return null;
+    const quantize = value => Math.round(value * 100000);
+    return `${quantize(px)},${quantize(py)},${quantize(pz)}|${quantize(u)},${quantize(v)}`;
+  };
+  const parent = new Int32Array(triangleCount);
+  const rank = new Uint8Array(triangleCount);
+  for (let triangle = 0; triangle < triangleCount; triangle++) parent[triangle] = triangle;
+  const find = value => {
+    let root = value;
+    while (parent[root] !== root) root = parent[root];
+    while (parent[value] !== value) { const next = parent[value]; parent[value] = root; value = next; }
+    return root;
+  };
+  const union = (a, b) => {
+    let rootA = find(a), rootB = find(b);
+    if (rootA === rootB) return;
+    if (rank[rootA] < rank[rootB]) [rootA, rootB] = [rootB, rootA];
+    parent[rootB] = rootA;
+    if (rank[rootA] === rank[rootB]) rank[rootA]++;
+  };
+  const edges = new Map();
+  for (let triangle = 0; triangle < triangleCount; triangle++) {
+    const ids = [0, 1, 2].map(corner => Number(indices[triangle * 3 + corner]));
+    if (ids.some(id => !Number.isInteger(id) || id < 0 || id >= uv.count)) continue;
+    const keys = ids.map(vertexKey);
+    if (keys.some(key => key === null)) continue;
+    for (let edge = 0; edge < 3; edge++) {
+      const a = keys[edge], b = keys[(edge + 1) % 3];
+      const key = a < b ? `${a}~${b}` : `${b}~${a}`;
+      const adjacent = edges.get(key);
+      if (adjacent === undefined) edges.set(key, triangle);
+      else union(triangle, adjacent);
+    }
+  }
+  const byRoot = new Map();
+  for (let triangle = 0; triangle < triangleCount; triangle++) {
+    const root = find(triangle);
+    let island = byRoot.get(root);
+    if (!island) {
+      island = { id: -1, triangleIndices: [], cornerIndices: [], minU: Infinity, minV: Infinity, maxU: -Infinity, maxV: -Infinity, area: 0 };
+      byRoot.set(root, island);
+    }
+    island.triangleIndices.push(triangle);
+    for (let corner = 0; corner < 3; corner++) {
+      const cornerIndex = triangle * 3 + corner;
+      const vertex = Number(indices[cornerIndex]);
+      const u = uv.array[vertex * 2], v = uv.array[vertex * 2 + 1];
+      island.cornerIndices.push(cornerIndex);
+      island.minU = Math.min(island.minU, u); island.maxU = Math.max(island.maxU, u);
+      island.minV = Math.min(island.minV, v); island.maxV = Math.max(island.maxV, v);
+    }
+    const a = Number(indices[triangle * 3]), b = Number(indices[triangle * 3 + 1]), c = Number(indices[triangle * 3 + 2]);
+    const au = uv.array[a * 2], av = uv.array[a * 2 + 1];
+    const bu = uv.array[b * 2], bv = uv.array[b * 2 + 1];
+    const cu = uv.array[c * 2], cv = uv.array[c * 2 + 1];
+    island.area += Math.abs((bu - au) * (cv - av) - (bv - av) * (cu - au)) * 0.5;
+  }
+  const islands = [...byRoot.values()].sort((a, b) => a.triangleIndices[0] - b.triangleIndices[0]);
+  islands.forEach((island, id) => {
+    island.id = id;
+    island.width = Math.max(0, island.maxU - island.minU);
+    island.height = Math.max(0, island.maxV - island.minV);
+  });
+  return { islands, triangleCount, truncated: false };
+}
+
+/** Hit-test a UV coordinate against island triangles; later islands win on overlaps. */
+export function findUVIslandAtPoint(geometry, islands, u, v) {
+  const uv = geometry?.getAttribute?.('uv');
+  const index = geometry?.getIndex?.() || geometry?.index;
+  const indices = index?.array || index;
+  if (!uv?.array || !indices || !Number.isFinite(u) || !Number.isFinite(v)) return -1;
+  for (let islandIndex = (islands?.length || 0) - 1; islandIndex >= 0; islandIndex--) {
+    const island = islands[islandIndex];
+    for (const triangle of island.triangleIndices) {
+      const ids = [0, 1, 2].map(corner => Number(indices[triangle * 3 + corner]));
+      const [a, b, c] = ids.map(id => [uv.array[id * 2], uv.array[id * 2 + 1]]);
+      const denominator = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+      if (Math.abs(denominator) < 1e-12) continue;
+      const first = ((b[1] - c[1]) * (u - c[0]) + (c[0] - b[0]) * (v - c[1])) / denominator;
+      const second = ((c[1] - a[1]) * (u - c[0]) + (a[0] - c[0]) * (v - c[1])) / denominator;
+      const third = 1 - first - second;
+      if (first >= -1e-5 && second >= -1e-5 && third >= -1e-5) return islandIndex;
+    }
+  }
+  return -1;
+}
+
+export function translateUVIslandCorners(cornerUVs, island, deltaU, deltaV) {
+  if (!cornerUVs || !island?.cornerIndices || !Number.isFinite(deltaU) || !Number.isFinite(deltaV)) return null;
+  const output = new Float32Array(cornerUVs);
+  for (const corner of island.cornerIndices) {
+    if (!Number.isInteger(corner) || corner < 0 || corner * 2 + 1 >= output.length) return null;
+    output[corner * 2] = clamp(output[corner * 2] + deltaU, -15.99, 15.99);
+    output[corner * 2 + 1] = clamp(output[corner * 2 + 1] + deltaV, -15.99, 15.99);
+  }
+  return output.every(Number.isFinite) ? output : null;
+}
+
+/** Pack rectangular island bounds into the 0–1 tile with deterministic shelf placement. */
+export function packUVIslands(cornerUVs, islands, { padding = 0.018, maxIslands = 4096 } = {}) {
+  if (!cornerUVs || !Array.isArray(islands) || !islands.length || islands.length > maxIslands) return null;
+  const safePadding = clamp(finite(padding, 0.018), 0.002, 0.08);
+  const gap = safePadding * 2;
+  const items = islands.map(island => ({
+    island,
+    width: Math.max(0.0005, island.maxU - island.minU),
+    height: Math.max(0.0005, island.maxV - island.minV)
+  })).sort((a, b) => Math.max(b.width, b.height) - Math.max(a.width, a.height) || (b.width * b.height) - (a.width * a.height) || a.island.id - b.island.id);
+
+  const attempt = scale => {
+    let cursorX = safePadding, cursorY = safePadding, rowHeight = 0;
+    const placements = new Map();
+    for (const item of items) {
+      const options = [
+        { rotated: false, width: item.width * scale, height: item.height * scale },
+        { rotated: true, width: item.height * scale, height: item.width * scale }
+      ];
+      let candidates = options.filter(option => cursorX + option.width + safePadding <= 1 + 1e-9 && cursorY + option.height + safePadding <= 1 + 1e-9);
+      if (!candidates.length) {
+        cursorY += rowHeight + gap;
+        cursorX = safePadding;
+        rowHeight = 0;
+        candidates = options.filter(option => cursorX + option.width + safePadding <= 1 + 1e-9 && cursorY + option.height + safePadding <= 1 + 1e-9);
+      }
+      if (!candidates.length) return null;
+      candidates.sort((a, b) => Math.max(rowHeight, a.height) - Math.max(rowHeight, b.height) || a.width - b.width);
+      const chosen = candidates[0];
+      placements.set(item.island.id, { x: cursorX, y: cursorY, rotated: chosen.rotated });
+      cursorX += chosen.width + gap;
+      rowHeight = Math.max(rowHeight, chosen.height);
+    }
+    return placements;
+  };
+
+  let low = 0, high = 4, best = null;
+  for (let iteration = 0; iteration < 28; iteration++) {
+    const middle = (low + high) * 0.5;
+    const placement = attempt(middle);
+    if (placement) { low = middle; best = placement; }
+    else high = middle;
+  }
+  if (!best || low <= 1e-8) return null;
+  const output = new Float32Array(cornerUVs.length);
+  for (const item of items) {
+    const island = item.island;
+    const placement = best.get(island.id);
+    if (!placement) return null;
+    for (const corner of island.cornerIndices) {
+      const u = cornerUVs[corner * 2], v = cornerUVs[corner * 2 + 1];
+      let localU = u - island.minU, localV = v - island.minV;
+      if (placement.rotated) [localU, localV] = [localV, island.width - localU];
+      output[corner * 2] = placement.x + safePadding + localU * low;
+      output[corner * 2 + 1] = placement.y + safePadding + localV * low;
+    }
+  }
+  return output.every(Number.isFinite) ? output : null;
+}
+
+/** Rebase saved corner coordinates from one global UV transform to another. */
+export function retargetUVCornerTransform(cornerUVs, fromValue, toValue) {
+  if (!cornerUVs || cornerUVs.length % 2 !== 0) return null;
+  const from = normalizeUVTransform(fromValue), to = normalizeUVTransform(toValue);
+  const output = new Float32Array(cornerUVs.length);
+  const fromRadians = from.rotation * Math.PI / 180;
+  const fromCos = Math.cos(fromRadians), fromSin = Math.sin(fromRadians);
+  const toRadians = to.rotation * Math.PI / 180;
+  const toCos = Math.cos(toRadians), toSin = Math.sin(toRadians);
+  for (let index = 0; index < cornerUVs.length; index += 2) {
+    const u = Number(cornerUVs[index]), v = Number(cornerUVs[index + 1]);
+    if (!Number.isFinite(u) || !Number.isFinite(v)) return null;
+    const shiftedU = u - from.offsetU - 0.5, shiftedV = v - from.offsetV - 0.5;
+    const unrotatedU = fromCos * shiftedU + fromSin * shiftedV;
+    const unrotatedV = -fromSin * shiftedU + fromCos * shiftedV;
+    const baseU = unrotatedU / from.scaleU + 0.5;
+    const baseV = unrotatedV / from.scaleV + 0.5;
+    const scaledU = (baseU - 0.5) * to.scaleU;
+    const scaledV = (baseV - 0.5) * to.scaleV;
+    output[index] = toCos * scaledU - toSin * scaledV + 0.5 + to.offsetU;
+    output[index + 1] = toSin * scaledU + toCos * scaledV + 0.5 + to.offsetV;
+  }
+  return output.every(Number.isFinite) ? output : null;
+}

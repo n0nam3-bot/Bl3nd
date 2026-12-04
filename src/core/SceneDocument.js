@@ -17,11 +17,27 @@ import { WATER_DEFAULT_SIZE, WATER_MATERIAL_COLOR, getWaterPlacement, isWaterObj
 import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKind, isStructureObject, readStructureDimensions, resizeStructureObject } from './StructureObject.js';
 import { TREE_DEFAULTS, normalizeTreeKind, isTreeObject, createTreeGeometry, createTreeMaterials, applyTreeMaterialGroups, readTreeMaterialColors } from './TreeObject.js';
 import { createEnvironmentMaterial, applyEnvironmentTextureSet, getEnvironmentTextureSet, normalizeEnvironmentPattern, normalizeEnvironmentTextureScale, applyEnvironmentUVs } from './EnvironmentMaterials.js';
-import { applyBoxUVs, applyCylinderUVs, applyPlanarUVs, applySphereUVs, applyUVTransform, calculateBoxUVBounds, calculateCylinderUVBounds, calculatePlanarUVBounds, calculateSphereUVBounds, normalizeBoxUVBounds, normalizeCylinderUVBounds, normalizePlanarUVBounds, normalizeSphereUVBounds, normalizeUVMapping, normalizeUVTransform, isDefaultUVTransform } from './UVMapping.js';
+import { applyBoxUVs, applyCylinderUVs, applyPlanarUVs, applySphereUVs, applyUVCornerOverrides, applyUVTransform, calculateBoxUVBounds, calculateCylinderUVBounds, calculatePlanarUVBounds, calculateSphereUVBounds, normalizeBoxUVBounds, normalizeCylinderUVBounds, normalizePlanarUVBounds, normalizeSphereUVBounds, normalizeUVCornerOverrides, normalizeUVMapping, normalizeUVTransform, retargetUVCornerTransform, isDefaultUVTransform } from './UVMapping.js';
 
 RectAreaLightUniformsLib.init();
 
 const DEFAULT_MATERIAL = () => new THREE.MeshStandardMaterial({ color: 0xc8cbd0, roughness: 0.64, metalness: 0.08, flatShading: true, side: THREE.DoubleSide });
+
+function uvCornerTopologySignature(positions, indices) {
+  if (!positions || !indices) return null;
+  let hash = 2166136261;
+  for (const source of [positions, indices]) {
+    const bytes = new Uint8Array(source.buffer, source.byteOffset, source.byteLength);
+    for (let index = 0; index < bytes.length; index++) { hash ^= bytes[index]; hash = Math.imul(hash, 16777619); }
+  }
+  return `${positions.length}:${indices.length}:${hash >>> 0}`;
+}
+
+function getUVCornerTopologySignature(hem) {
+  if (!hem?.toBufferGeometry) return null;
+  const buffers = hem.toBufferGeometry();
+  return uvCornerTopologySignature(buffers.positions, buffers.indices);
+}
 
 
 function makeLightGuideGeometry(settings) {
@@ -313,7 +329,7 @@ export class SceneDocument {
     return mesh;
   }
 
-  geometryFromHem(hem, { treeKind = null, surfacePattern = null, textureScale = 1, uvMapping = null, uvBounds = null, uvTransform = null, inheritActive = true } = {}) {
+  geometryFromHem(hem, { treeKind = null, surfacePattern = null, textureScale = 1, uvMapping = null, uvBounds = null, uvTransform = null, uvCornerOverrides = null, inheritActive = true } = {}) {
     if (inheritActive && !treeKind && isTreeObject(this.activeObject)) treeKind = this.activeObject.userData.bl3ndTreeKind;
     if (inheritActive && !surfacePattern && this.activeObject?.userData?.bl3ndSurfacePattern) surfacePattern = this.activeObject.userData.bl3ndSurfacePattern;
     const data = hem.toBufferGeometry(); let geometry = new THREE.BufferGeometry();
@@ -337,6 +353,10 @@ export class SceneDocument {
       }
     }
     if (geometry.getAttribute('uv') && uvTransform) applyUVTransform(geometry, uvTransform);
+    if (geometry.getAttribute('uv') && uvCornerOverrides) {
+      const expanded = applyUVCornerOverrides(THREE, geometry, uvCornerOverrides);
+      if (expanded) { geometry.dispose(); geometry = expanded; normalsPreservedBySeamSplit = true; }
+    }
     if (!normalsPreservedBySeamSplit) geometry.computeVertexNormals();
     geometry.computeBoundingSphere();
     return geometry;
@@ -344,13 +364,18 @@ export class SceneDocument {
 
   updateMesh(mesh = this.activeObject) {
     if (!mesh?.userData?.hem) return;
+    if (mesh.userData.bl3ndUVCornerOverrides && mesh.userData.bl3ndUVCornerSignature !== getUVCornerTopologySignature(mesh.userData.hem)) {
+      delete mesh.userData.bl3ndUVCornerOverrides;
+      delete mesh.userData.bl3ndUVCornerSignature;
+    }
     const previous = mesh.geometry; mesh.geometry = this.geometryFromHem(mesh.userData.hem, {
       treeKind: isTreeObject(mesh) ? mesh.userData.bl3ndTreeKind : null,
       surfacePattern: mesh.userData.bl3ndSurfacePattern || null,
       textureScale: mesh.userData.bl3ndTextureScale || 1,
       uvMapping: mesh.userData.bl3ndUVMapping || null,
       uvBounds: mesh.userData.bl3ndUVBounds || null,
-      uvTransform: mesh.userData.bl3ndUVTransform || null, inheritActive: false
+      uvTransform: mesh.userData.bl3ndUVTransform || null,
+      uvCornerOverrides: mesh.userData.bl3ndUVCornerOverrides || null, inheritActive: false
     });
     if (mesh.userData.evaluatedGeometry === previous) delete mesh.userData.evaluatedGeometry;
     previous?.dispose?.();
@@ -669,7 +694,9 @@ export class SceneDocument {
       hasUV: Boolean(uv),
       transform: normalizeUVTransform(mesh.userData.bl3ndUVTransform),
       vertices: uv?.count || 0,
-      triangles: index?.count ? Math.floor(index.count / 3) : uv?.count ? Math.floor(uv.count / 3) : 0
+      triangles: index?.count ? Math.floor(index.count / 3) : uv?.count ? Math.floor(uv.count / 3) : 0,
+      hasIslandEdits: Array.isArray(mesh.userData.bl3ndUVCornerOverrides) && mesh.userData.bl3ndUVCornerOverrides.length > 0,
+      canEditIslands: !mesh.userData.evaluatedGeometry
     };
   }
 
@@ -678,6 +705,8 @@ export class SceneDocument {
     const next = normalizeUVMapping(mapping);
     const current = normalizeUVMapping(mesh.userData.bl3ndUVMapping);
     if (next === current && mesh.geometry?.getAttribute?.('uv')) return false;
+    delete mesh.userData.bl3ndUVCornerOverrides;
+    delete mesh.userData.bl3ndUVCornerSignature;
     if (next === 'planar') {
       mesh.userData.bl3ndUVMapping = 'planar';
       mesh.userData.bl3ndUVBounds = calculatePlanarUVBounds(mesh.userData.hem.positions.flat());
@@ -703,7 +732,28 @@ export class SceneDocument {
     const current = normalizeUVTransform(mesh.userData.bl3ndUVTransform);
     const next = normalizeUVTransform(settings, current);
     if (Object.keys(next).every(key => next[key] === current[key])) return false;
+    if (mesh.userData.bl3ndUVCornerOverrides) {
+      const retargeted = retargetUVCornerTransform(mesh.userData.bl3ndUVCornerOverrides, current, next);
+      if (retargeted) mesh.userData.bl3ndUVCornerOverrides = Array.from(retargeted);
+    }
     mesh.userData.bl3ndUVTransform = next;
+    this.updateMesh(mesh);
+    return this.getUVEditorSettings(mesh);
+  }
+
+  setUVCornerOverrides(cornerUVs, mesh = this.activeObject) {
+    if (!mesh || !this.objects.includes(mesh) || !mesh.userData?.hem || mesh.userData.evaluatedGeometry || !mesh.geometry?.getAttribute?.('uv')) return false;
+    if (cornerUVs == null) {
+      if (!mesh.userData.bl3ndUVCornerOverrides) return false;
+      delete mesh.userData.bl3ndUVCornerOverrides;
+      delete mesh.userData.bl3ndUVCornerSignature;
+    } else {
+      const buffers = mesh.userData.hem.toBufferGeometry();
+      const normalized = normalizeUVCornerOverrides(cornerUVs, buffers.indices.length * 2);
+      if (!normalized) return false;
+      mesh.userData.bl3ndUVCornerOverrides = Array.from(normalized);
+      mesh.userData.bl3ndUVCornerSignature = uvCornerTopologySignature(buffers.positions, buffers.indices);
+    }
     this.updateMesh(mesh);
     return this.getUVEditorSettings(mesh);
   }
@@ -879,7 +929,7 @@ export class SceneDocument {
       const hem = new HalfEdgeMesh(sourceHem.positions, sourceHem.faces);
       hem.setSelectionMode(this.selectionMode);
       const sourceEvaluated = source.userData.evaluatedGeometry;
-      const geometry = sourceEvaluated?.clone?.() || this.geometryFromHem(hem, { treeKind: isTreeObject(source) ? source.userData.bl3ndTreeKind : null, surfacePattern: source.userData.bl3ndSurfacePattern || null, textureScale: source.userData.bl3ndTextureScale || 1, uvMapping: source.userData.bl3ndUVMapping || null, uvBounds: source.userData.bl3ndUVBounds || null, uvTransform: source.userData.bl3ndUVTransform || null, inheritActive: false });
+      const geometry = sourceEvaluated?.clone?.() || this.geometryFromHem(hem, { treeKind: isTreeObject(source) ? source.userData.bl3ndTreeKind : null, surfacePattern: source.userData.bl3ndSurfacePattern || null, textureScale: source.userData.bl3ndTextureScale || 1, uvMapping: source.userData.bl3ndUVMapping || null, uvBounds: source.userData.bl3ndUVBounds || null, uvTransform: source.userData.bl3ndUVTransform || null, uvCornerOverrides: source.userData.bl3ndUVCornerOverrides || null, inheritActive: false });
       const sourceMaterial = source.material;
       const material = Array.isArray(sourceMaterial)
         ? sourceMaterial.map(item => item?.clone?.() || item)
@@ -904,6 +954,10 @@ export class SceneDocument {
       }
       const duplicateUVTransform = normalizeUVTransform(source.userData.bl3ndUVTransform);
       if (!isDefaultUVTransform(duplicateUVTransform)) duplicate.userData.bl3ndUVTransform = duplicateUVTransform;
+      if (source.userData.bl3ndUVCornerOverrides && source.userData.bl3ndUVCornerSignature === getUVCornerTopologySignature(hem)) {
+        duplicate.userData.bl3ndUVCornerOverrides = [...source.userData.bl3ndUVCornerOverrides];
+        duplicate.userData.bl3ndUVCornerSignature = source.userData.bl3ndUVCornerSignature;
+      }
       duplicate.castShadow = source.castShadow;
       duplicate.receiveShadow = source.receiveShadow;
       if (source.userData.bl3ndEnvironmentType === 'ground') {
@@ -1127,6 +1181,8 @@ export class SceneDocument {
             : mesh.userData.bl3ndUVMapping === 'sphere' ? normalizeSphereUVBounds(mesh.userData.bl3ndUVBounds)
               : mesh.userData.bl3ndUVMapping === 'planar' ? normalizePlanarUVBounds(mesh.userData.bl3ndUVBounds) : null,
         uvTransform: normalizeUVTransform(mesh.userData.bl3ndUVTransform),
+        uvCornerOverrides: mesh.userData.bl3ndUVCornerOverrides ? [...mesh.userData.bl3ndUVCornerOverrides] : null,
+        uvCornerSignature: mesh.userData.bl3ndUVCornerSignature || null,
         modifiers: JSON.parse(JSON.stringify(mesh.userData.modifiers || [])),
         selection: { vertices, edges, faces: faceSelection },
         visible: mesh.visible,
@@ -1231,6 +1287,13 @@ export class SceneDocument {
         }
         const restoredUVTransform = normalizeUVTransform(item.uvTransform);
         if (geometry.getAttribute('uv') && !isDefaultUVTransform(restoredUVTransform)) applyUVTransform(geometry, restoredUVTransform);
+        const restoredUVCornerSignature = uvCornerTopologySignature(buffers.positions, buffers.indices);
+        const restoredUVCornerOverrides = item.uvCornerSignature === restoredUVCornerSignature
+          ? normalizeUVCornerOverrides(item.uvCornerOverrides, buffers.indices.length * 2) : null;
+        if (restoredUVCornerOverrides && geometry.getAttribute('uv')) {
+          const expanded = applyUVCornerOverrides(THREE, geometry, restoredUVCornerOverrides);
+          if (expanded) { geometry.dispose(); geometry = expanded; }
+        }
         geometry.boundingSphere = new THREE.Sphere(
           new THREE.Vector3(...buffers.boundingSphereCenter),
           buffers.boundingSphereRadius
@@ -1336,6 +1399,10 @@ export class SceneDocument {
         }
         const restoredUVTransformSettings = normalizeUVTransform(item.uvTransform);
         if (!isDefaultUVTransform(restoredUVTransformSettings)) mesh.userData.bl3ndUVTransform = restoredUVTransformSettings;
+        if (restoredUVCornerOverrides) {
+          mesh.userData.bl3ndUVCornerOverrides = Array.from(restoredUVCornerOverrides);
+          mesh.userData.bl3ndUVCornerSignature = restoredUVCornerSignature;
+        }
         mesh.userData.selectionLocked = item.selectionLocked === true;
         stagedObjects.push(mesh);
         await yieldControl();

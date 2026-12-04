@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { detectCapabilities } from './core/DeviceCapabilities.js';
 import { materialColorInputValue } from './core/MaterialSettings.js';
 import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
-import { buildUVPreviewSegments, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
+import { buildUVPreviewSegments, buildUVIslands, findUVIslandAtPoint, readUVCornerCoordinates, translateUVIslandCorners, packUVIslands, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLighting.js';
 import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
 import { isGroundObject, normalizeGroundSurfacePreset, readGroundSize } from './core/GroundObject.js';
@@ -349,6 +349,11 @@ viewport.setContent(sceneDocument.content);
 let activeMaterialObject = null;
 let activeMaterialSlotIndex = 0;
 let activeMaterialImageChannel = 'color';
+let uvPreviewOwner = null;
+let uvPreviewSelectedIsland = -1;
+let uvPreviewGeometryCache = null;
+let uvPreviewIslandCache = null;
+let uvPreviewDrag = null;
 let sculptModeEnabled = false;
 let sculptSession = null;
 let sculptSettings = normalizeSculptSettings(DEFAULT_SCULPT_SETTINGS);
@@ -1624,6 +1629,16 @@ function registerCommands() {
     refresh();
     return true;
   });
+  commandBus.register('object.set_uv_corner_overrides', ({ cornerUVs = null, object = sceneDocument.activeObject } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before editing UV islands.', 'error');
+      return false;
+    }
+    const updated = sceneDocument.setUVCornerOverrides(cornerUVs, object);
+    if (!updated) return false;
+    refresh();
+    return true;
+  });
   commandBus.register('object.rename', ({ object = sceneDocument.activeObject, name } = {}) => {
     if (sceneDocument.mode !== 'object') return false;
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
@@ -2782,7 +2797,7 @@ function refreshModifiers() {
   syncModifierBusyControls();
 }
 
-function refreshUVPreview() {
+function refreshUVPreview(cornerOverrides = null) {
   const canvas = $('#uv-preview');
   if (!canvas) return;
   const context = canvas.getContext?.('2d');
@@ -2806,27 +2821,88 @@ function refreshUVPreview() {
   context.strokeStyle = '#8d9aaa';
   context.lineWidth = 1.5;
   context.strokeRect(x0, y0, size, size);
-  const geometry = sceneDocument.activeObject?.geometry;
+  const owner = sceneDocument.activeObject;
+  const geometry = owner?.geometry;
+  if (owner !== uvPreviewOwner) {
+    uvPreviewOwner = owner;
+    uvPreviewSelectedIsland = -1;
+    uvPreviewDrag = null;
+  }
+  if (geometry !== uvPreviewGeometryCache) {
+    uvPreviewGeometryCache = geometry;
+    uvPreviewIslandCache = buildUVIslands(geometry, 25000);
+    if (uvPreviewSelectedIsland >= (uvPreviewIslandCache?.islands?.length || 0)) uvPreviewSelectedIsland = -1;
+  }
   const preview = buildUVPreviewSegments(geometry, 3500);
-  const segments = preview.segments;
+  const islands = uvPreviewIslandCache?.islands || [];
+  const currentCorners = cornerOverrides || readUVCornerCoordinates(geometry);
   context.save();
   context.beginPath(); context.rect(x0, y0, size, size); context.clip();
-  context.beginPath();
-  for (let index = 0; index + 3 < segments.length; index += 4) {
-    const u1 = segments[index], v1 = segments[index + 1];
-    const u2 = segments[index + 2], v2 = segments[index + 3];
-    context.moveTo(x(u1), y(v1));
-    context.lineTo(x(u2), y(v2));
+  if (!uvPreviewIslandCache?.truncated && islands.length && currentCorners) {
+    const sampleStep = Math.max(1, Math.ceil((uvPreviewIslandCache.triangleCount || 0) / 3500));
+    for (let islandIndex = 0; islandIndex < islands.length; islandIndex++) {
+      const island = islands[islandIndex];
+      const selected = islandIndex === uvPreviewSelectedIsland;
+      context.beginPath();
+      for (const triangle of island.triangleIndices) {
+        if (triangle % sampleStep !== 0) continue;
+        const a = triangle * 3;
+        context.moveTo(x(currentCorners[(a + 0) * 2]), y(currentCorners[(a + 0) * 2 + 1]));
+        context.lineTo(x(currentCorners[(a + 1) * 2]), y(currentCorners[(a + 1) * 2 + 1]));
+        context.lineTo(x(currentCorners[(a + 2) * 2]), y(currentCorners[(a + 2) * 2 + 1]));
+        context.closePath();
+      }
+      context.fillStyle = selected ? 'rgba(255, 164, 78, 0.22)' : `hsla(${(islandIndex * 137.508) % 360}, 45%, 68%, 0.09)`;
+      context.fill();
+      context.strokeStyle = selected ? '#ffc17d' : '#d8a77f';
+      context.lineWidth = selected ? 1.8 : 0.75;
+      context.stroke();
+    }
+  } else {
+    const segments = preview.segments;
+    context.beginPath();
+    for (let index = 0; index + 3 < segments.length; index += 4) {
+      context.moveTo(x(segments[index]), y(segments[index + 1]));
+      context.lineTo(x(segments[index + 2]), y(segments[index + 3]));
+    }
+    context.strokeStyle = '#f0b27e';
+    context.lineWidth = 0.8;
+    context.stroke();
   }
-  context.strokeStyle = '#f0b27e';
-  context.lineWidth = 0.8;
-  context.stroke();
   context.restore();
   context.restore();
   const status = $('#uv-preview-status');
-  if (status) status.textContent = preview.triangles
-    ? `0–1 tile · ${preview.triangles.toLocaleString()} triangles${preview.sampledTriangles < preview.triangles ? ` · preview sampled ${preview.sampledTriangles.toLocaleString()}` : ''}`
-    : 'Generate planar UVs to preview image placement.';
+  if (status) status.textContent = uvPreviewIslandCache?.truncated
+    ? `0–1 tile · ${preview.triangles.toLocaleString()} triangles · island editing is limited to 25,000 triangles on this device`
+    : preview.triangles
+      ? `0–1 tile · ${preview.triangles.toLocaleString()} triangles${preview.sampledTriangles < preview.triangles ? ` · preview sampled ${preview.sampledTriangles.toLocaleString()}` : ''}`
+      : 'Generate a UV projection to preview image placement.';
+  const islandStatus = $('#uv-island-status');
+  const islandEditBlocked = Boolean(owner?.userData?.evaluatedGeometry || modifierStack?.isPreviewing);
+  if (islandStatus) islandStatus.textContent = islandEditBlocked
+    ? 'UV island editing is unavailable while modifier output is active. Return to the base mesh first.'
+    : uvPreviewIslandCache?.truncated
+      ? 'Island selection and packing are disabled above 25,000 triangles to protect responsiveness.'
+      : islands.length > 4096
+        ? `${islands.length.toLocaleString()} islands detected · packing is limited to 4,096 islands.`
+        : islands.length
+          ? `${islands.length.toLocaleString()} UV island${islands.length === 1 ? '' : 's'}${uvPreviewSelectedIsland >= 0 ? ` · Island ${uvPreviewSelectedIsland + 1} selected` : ''} · Tap an island to select; drag to move.`
+          : 'No UV islands to select yet.';
+  const packButton = $('#uv-pack-islands');
+  if (packButton) packButton.disabled = !owner || islandEditBlocked || !islands.length || islands.length > 4096 || Boolean(uvPreviewIslandCache?.truncated);
+  const resetButton = $('#uv-reset-island-edits');
+  if (resetButton) resetButton.disabled = !owner?.userData?.bl3ndUVCornerOverrides || islandEditBlocked;
+}
+
+function uvPreviewPoint(event) {
+  const canvas = $('#uv-preview');
+  const rect = canvas?.getBoundingClientRect?.();
+  if (!canvas || !rect?.width || !rect?.height) return null;
+  const px = (event.clientX - rect.left) * canvas.width / rect.width;
+  const py = (event.clientY - rect.top) * canvas.height / rect.height;
+  const inset = 16;
+  const size = Math.min(canvas.width - inset * 2, canvas.height - inset * 2);
+  return { u: (px - inset) / size, v: 1 - (py - inset) / size };
 }
 
 function refresh() {
@@ -3859,6 +3935,83 @@ $('#material-image-file').addEventListener('change', async event => {
 $('#material-image-clear').addEventListener('click', async () => {
   await run('object.set_material_image', { imageRecord: null, slotIndex: activeMaterialSlotIndex, channel: activeMaterialImageChannel });
 });
+const uvPreviewCanvas = $('#uv-preview');
+if (uvPreviewCanvas) {
+  uvPreviewCanvas.style.touchAction = 'none';
+  uvPreviewCanvas.style.cursor = 'crosshair';
+  uvPreviewCanvas.tabIndex = 0;
+  uvPreviewCanvas.addEventListener('pointerdown', event => {
+    const state = uvPreviewIslandCache;
+    const geometry = sceneDocument.activeObject?.geometry;
+    const point = uvPreviewPoint(event);
+    if (!state || state.truncated || !geometry || !point || sceneDocument.activeObject?.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
+    const islandIndex = findUVIslandAtPoint(geometry, state.islands, point.u, point.v);
+    uvPreviewSelectedIsland = islandIndex;
+    refreshUVPreview();
+    if (islandIndex < 0) return;
+    const corners = readUVCornerCoordinates(geometry);
+    if (!corners) return;
+    uvPreviewDrag = {
+      pointerId: event.pointerId,
+      object: sceneDocument.activeObject,
+      island: state.islands[islandIndex],
+      startU: point.u,
+      startV: point.v,
+      corners,
+      preview: corners,
+      moved: false
+    };
+    try { uvPreviewCanvas.setPointerCapture(event.pointerId); } catch { /* Pointer capture is an optional browser capability. */ }
+    event.preventDefault();
+  });
+  uvPreviewCanvas.addEventListener('pointermove', event => {
+    const drag = uvPreviewDrag;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const point = uvPreviewPoint(event);
+    if (!point) return;
+    const deltaU = point.u - drag.startU;
+    const deltaV = point.v - drag.startV;
+    drag.moved = drag.moved || Math.hypot(deltaU, deltaV) > 0.001;
+    if (!drag.moved) return;
+    drag.preview = translateUVIslandCorners(drag.corners, drag.island, deltaU, deltaV);
+    if (drag.preview) refreshUVPreview(drag.preview);
+    event.preventDefault();
+  });
+  const finishUVPointer = async event => {
+    const drag = uvPreviewDrag;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    uvPreviewDrag = null;
+    try { uvPreviewCanvas.releasePointerCapture(event.pointerId); } catch { /* Pointer capture may already be released. */ }
+    if (drag.moved && drag.preview && drag.object === sceneDocument.activeObject) {
+      const accepted = await run('object.set_uv_corner_overrides', { cornerUVs: Array.from(drag.preview), object: drag.object });
+      if (!accepted) refresh();
+    } else refreshUVPreview();
+  };
+  uvPreviewCanvas.addEventListener('pointerup', finishUVPointer);
+  uvPreviewCanvas.addEventListener('pointercancel', event => {
+    if (uvPreviewDrag?.pointerId === event.pointerId) {
+      uvPreviewDrag = null;
+      refreshUVPreview();
+    }
+  });
+}
+$('#uv-pack-islands').addEventListener('click', async () => {
+  const object = sceneDocument.activeObject;
+  const geometry = object?.geometry;
+  const state = uvPreviewIslandCache;
+  if (!object || !geometry || !state?.islands?.length || state.truncated || state.islands.length > 4096 || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
+  const corners = readUVCornerCoordinates(geometry);
+  const packed = packUVIslands(corners, state.islands);
+  if (!packed) {
+    notify('The current UV islands could not be packed within the 0–1 tile. Try resetting the mapping or reducing the number of islands.', 'error');
+    return;
+  }
+  await run('object.set_uv_corner_overrides', { cornerUVs: Array.from(packed), object });
+});
+$('#uv-reset-island-edits').addEventListener('click', async () => {
+  await run('object.set_uv_corner_overrides', { cornerUVs: null });
+});
+
 $('#uv-generate-planar').addEventListener('click', async () => {
   await run('object.set_uv_mapping', { mapping: 'planar' });
 });

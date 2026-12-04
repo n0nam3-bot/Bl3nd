@@ -99,6 +99,25 @@ The original v0.1.151 release selected lights through List and edited transforms
 
 # Bl3nd Desktop / Mobile Browser Regression
 
+## Current candidate acceptance — v0.1.173 UV island editing and packing
+
+### Android Chrome / WebGPU
+1. Add a Cube, select it and open Scene → Material → UV Editor. Generate Box UVs. Confirm the preview shows six face islands and the status reports the island count.
+2. Tap one face island in the preview. Confirm only that island highlights. Drag it within the tile and confirm the preview follows the finger; release and confirm the material image on that face moves with it. The action should create one History entry named **Edit UV Islands**.
+3. Undo and Redo the island move. Confirm the image and preview return to the exact prior positions. Refresh and confirm the moved coordinates restore from local scene recovery.
+4. Select **Pack UV Islands**. Confirm all detected islands are arranged inside the 0–1 tile with visible spacing and without stretching their shapes. Confirm material placement updates, then Undo/Redo and refresh.
+5. Select **Reset Island Edits**. Confirm the original Box projection returns while material maps, material-slot settings and global U/V transform values remain intact. Confirm the button disables again.
+6. Change global U/V Scale, Offset and Rotation after moving an island. Confirm the custom island layout follows the global transform instead of being overwritten or double-transformed.
+7. Duplicate an edited object. Confirm the duplicate retains the custom UV layout independently. Perform a topology-changing Edit Mode operation and confirm stale per-corner overrides are discarded safely rather than attached to unrelated triangles.
+8. On a dense mesh above 25,000 triangles, confirm island editing/packing reports its safety limit while the ordinary sampled UV preview remains responsive.
+
+### Desktop Chrome / Edge
+Repeat selection, drag, automatic packing, Reset Island Edits, global transform, Undo/Redo, duplicate and local recovery. Confirm pointer/mouse interactions work and material groups remain intact. Verify WebGL2 fallback as well as WebGPU where available.
+
+### Scope boundary
+v0.1.173 adds island detection based on shared geometric edges with matching endpoint UVs, selection, drag translation, shelf packing with padding and persistent per-triangle-corner overrides. It does not yet add manual seam marking/unmarking, per-island rotation/scale controls, pinning, overlap diagnostics or a full Smart UV unwrap. Topology-changing edits intentionally invalidate custom corner overrides when the source triangle signature changes.
+
+
 ## Current candidate acceptance — v0.1.172 Cylinder and Sphere UV projections
 
 This is the current manual browser pass. Automated geometry tests do not verify the actual Three.js renderer, pointer/touch path, image appearance, or mobile memory behavior. Run on Android Chrome with the WebGPU renderer where available, then Desktop Chrome/Edge.

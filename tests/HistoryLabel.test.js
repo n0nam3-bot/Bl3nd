@@ -11,6 +11,7 @@ test('history labels turn command IDs into human-readable modeling actions', () 
   assert.equal(describeHistoryAction('object.set_texture_scale', { objectName: 'Ground' }), 'Adjust Texture Scale · Ground');
   assert.equal(describeHistoryAction('object.set_uv_mapping', { objectName: 'Cube' }), 'Change UV Mapping · Cube');
   assert.equal(describeHistoryAction('object.set_uv_transform', { objectName: 'Cube' }), 'Adjust UV Coordinates · Cube');
+  assert.equal(describeHistoryAction('object.set_uv_corner_overrides', { objectName: 'Cube' }), 'Edit UV Islands · Cube');
   assert.equal(describeHistoryAction('scene.set_lighting'), 'Adjust Scene Lighting');
   assert.equal(describeHistoryAction('scene.water.add'), 'Add Water Surface');
   assert.equal(describeHistoryAction('object.set_ground_surface_preset', { preset: 'grass', objectName: 'Ground.001' }), 'Set Ground Preset · Grass · Ground.001');
