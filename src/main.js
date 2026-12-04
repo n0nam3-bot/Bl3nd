@@ -3,8 +3,9 @@ import { detectCapabilities } from './core/DeviceCapabilities.js';
 import { materialColorInputValue } from './core/MaterialSettings.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLighting.js';
 import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
-import { isGroundObject, readGroundSize } from './core/GroundObject.js';
+import { isGroundObject, normalizeGroundSurfacePreset, readGroundSize } from './core/GroundObject.js';
 import { isWaterObject, readWaterSize } from './core/WaterObject.js';
+import { isStructureObject, readStructureDimensions } from './core/StructureObject.js';
 import { CommandBus } from './core/CommandBus.js';
 import { SceneDocument } from './core/SceneDocument.js';
 import { SceneAutosave } from './core/SceneAutosave.js';
@@ -1282,6 +1283,14 @@ function registerCommands() {
     status(`Ground size · ${updated.size.toFixed(0)} × ${updated.size.toFixed(0)} units`);
     return updated;
   });
+  commandBus.register('object.set_ground_surface_preset', ({ object = sceneDocument.activeObject, preset = 'neutral' } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
+    const updated = sceneDocument.setGroundSurfacePreset(preset, object);
+    if (!updated) return false;
+    refresh();
+    status(`Ground preset · ${updated.label} · Base Color / Roughness only`);
+    return updated;
+  });
   commandBus.register('scene.water.add', ({ size } = {}) => {
     if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish the active operation before adding a Water surface.', 'error');
@@ -1298,6 +1307,25 @@ function registerCommands() {
     if (!updated) return false;
     refresh();
     status(`Water size · ${updated.size.toFixed(0)} × ${updated.size.toFixed(0)} units`);
+    return updated;
+  });
+  commandBus.register('scene.structure.add', ({ kind = 'wall', dimensions } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the active operation before adding a Structure.', 'error');
+      return false;
+    }
+    const structure = sceneDocument.addStructure(kind, { dimensions });
+    refresh();
+    viewport.frame(structure);
+    status(`Added ${structure.name} · editable ${kind} blockout`);
+    return structure;
+  });
+  commandBus.register('object.set_structure_dimensions', ({ object = sceneDocument.activeObject, dimensions } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
+    const updated = sceneDocument.setStructureDimensions(object, dimensions);
+    if (!updated) return false;
+    refresh();
+    status(`Structure dimensions · ${updated.width.toFixed(2)} × ${updated.depth.toFixed(2)} × ${updated.height.toFixed(2)} units`);
     return updated;
   });
   commandBus.register('scene.camera.add', ({ settings = {} } = {}) => {
@@ -2803,6 +2831,12 @@ function refresh() {
     groundSize.disabled = !activeGround;
   }
   if (groundSizeValue) groundSizeValue.textContent = activeGround ? `${readGroundSize(activeGround).toFixed(0)} × ${readGroundSize(activeGround).toFixed(0)}` : '—';
+  const groundPreset = $('#ground-surface-preset');
+  if (groundPreset) {
+    const presetId = activeGround ? normalizeGroundSurfacePreset(activeGround.userData.bl3ndGroundSurfacePreset) : 'neutral';
+    if (document.activeElement !== groundPreset) groundPreset.value = presetId;
+    groundPreset.disabled = !activeGround;
+  }
   const activeWater = sceneDocument.activeSelectionKind === 'mesh' && isWaterObject(sceneDocument.activeObject) ? sceneDocument.activeObject : null;
   const waterSettings = $('#water-settings');
   const waterSize = $('#water-size');
@@ -2813,6 +2847,23 @@ function refresh() {
     waterSize.disabled = !activeWater;
   }
   if (waterSizeValue) waterSizeValue.textContent = activeWater ? `${readWaterSize(activeWater).toFixed(0)} × ${readWaterSize(activeWater).toFixed(0)}` : '—';
+  const activeStructure = sceneDocument.activeSelectionKind === 'mesh' && isStructureObject(sceneDocument.activeObject) ? sceneDocument.activeObject : null;
+  const structureSettings = $('#structure-settings');
+  const structureDimensions = activeStructure ? readStructureDimensions(activeStructure) : null;
+  if (structureSettings) structureSettings.hidden = !activeStructure;
+  for (const dimension of ['width', 'depth', 'height']) {
+    const control = $(`#structure-${dimension}`);
+    const value = $(`#structure-${dimension}-value`);
+    if (control) {
+      if (document.activeElement !== control && structureDimensions) control.value = String(structureDimensions[dimension]);
+      control.disabled = !activeStructure;
+    }
+    if (value) value.textContent = structureDimensions ? `${structureDimensions[dimension].toFixed(2)} units` : '—';
+  }
+  const structureType = $('#structure-type-value');
+  if (structureType) structureType.textContent = activeStructure?.userData?.bl3ndStructureKind
+    ? activeStructure.userData.bl3ndStructureKind[0].toUpperCase() + activeStructure.userData.bl3ndStructureKind.slice(1)
+    : '—';
   $('#light-distance-value').textContent = lightSettings ? (lightSettings.distance ? lightSettings.distance.toFixed(1) : 'Unlimited') : '—';
   $('#light-decay-value').textContent = lightSettings ? lightSettings.decay.toFixed(2) : '—';
   $('#light-angle-value').textContent = lightSettings ? `${THREE.MathUtils.radToDeg(lightSettings.angle).toFixed(0)}°` : '—';
@@ -2953,7 +3004,10 @@ const PIE_MENU_DEFINITIONS = {
     ['Camera','add_camera',3], ['Surface','add_surface_menu',4], ['Edit Mode','toggle_mode',5], ['3D Cursor','cursor_center',6], ['Light','add_light_menu',7]
   ] },
   'surface-types': { title: 'SURFACE', entries: [
-    ['Plane','add_plane',0], ['Water','add_water',2], ['Ground','add_ground',4]
+    ['Plane','add_plane',0], ['Water','add_water',2], ['Ground','add_ground',4], ['Structure','add_structure_menu',6]
+  ] },
+  'structure-types': { title: 'STRUCTURE', entries: [
+    ['Wall','add_structure_wall',0], ['Platform','add_structure_platform',2], ['Pillar','add_structure_pillar',4]
   ] },
   'light-types': { title: 'LIGHT', entries: [
     ['Point','add_light_point',0], ['Spot','add_light_spot',2], ['Area','add_light_area',4]
@@ -3473,7 +3527,15 @@ $('#light-shadow-bias').addEventListener('change', event => run('scene.light.set
 $('#light-shadow-normal-bias').addEventListener('change', event => run('scene.light.set', { light: sceneDocument.activeLight, settings: { shadowNormalBias: Number(event.target.value) } }));
 $('#light-shadow-radius').addEventListener('change', event => run('scene.light.set', { light: sceneDocument.activeLight, settings: { shadowRadius: Number(event.target.value) } }));
 $('#ground-size').addEventListener('change', event => run('object.set_ground_size', { object: sceneDocument.activeObject, size: Number(event.target.value) }));
+$('#ground-surface-preset').addEventListener('change', event => run('object.set_ground_surface_preset', { object: sceneDocument.activeObject, preset: event.target.value }));
 $('#water-size').addEventListener('change', event => run('object.set_water_size', { object: sceneDocument.activeObject, size: Number(event.target.value) }));
+for (const dimension of ['width', 'depth', 'height']) {
+  $(`#structure-${dimension}`).addEventListener('change', event => {
+    const value = Number(event.target.value);
+    if (!Number.isFinite(value)) { refresh(); return; }
+    run('object.set_structure_dimensions', { object: sceneDocument.activeObject, dimensions: { [dimension]: value } });
+  });
+}
 $$('[data-light-transform]').forEach(input => input.addEventListener('change', event => {
   const light = sceneDocument.activeLight;
   const current = sceneDocument.getLightSettings(light);
@@ -3594,13 +3656,15 @@ $('#pie-menu').addEventListener('click',async event=>{
   const command=button.dataset.command;
   if(command==='select_tools'){ui.openPie('selection-tools');return;}
   if(command==='selection_actions'){ui.openPie('selection-actions');return;}
-  if(command==='pie_back'){ui.openPie(['light-types','surface-types'].includes(radialPieMenu.kind)?'add':'selection');return;}
+  if(command==='pie_back'){ui.openPie(radialPieMenu.kind==='structure-types'?'surface-types':(['light-types','surface-types'].includes(radialPieMenu.kind)?'add':'selection'));return;}
   if(command==='add_light_menu'){ui.openPie('light-types');return;}
   if(command==='add_surface_menu'){ui.openPie('surface-types');return;}
+  if(command==='add_structure_menu'){ui.openPie('structure-types');return;}
   ui.closePie();
   if(command==='add_camera') await run('scene.camera.add');
   else if(command==='add_ground') await run('scene.ground.add');
   else if(command==='add_water') await run('scene.water.add');
+  else if(command.startsWith('add_structure_')) await run('scene.structure.add',{kind:command.slice('add_structure_'.length)});
   else if(command.startsWith('add_light_')) await run('scene.light.add',{type:command.slice('add_light_'.length)});
   else if(command.startsWith('add_')) await run('object.add_primitive',{primitive:command.slice(4)});
   else if(command==='toggle_mode') await run('mode.toggle_edit');

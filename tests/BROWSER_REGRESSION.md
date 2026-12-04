@@ -1353,3 +1353,17 @@ Acceptance distinction: a cast shadow is confirmed only when a projected occlusi
 3. Confirm Water receives a Point/Spot cast shadow on the tested browser when enabled. The surface remains a simple PBR material: do not expect animated waves, refraction, environment reflections, shorelines or fluid dynamics.
 4. Undo/Redo Water creation and resize; refresh with Water present and confirm its type, size, transform, material and visibility recover. Restore an older v0.1.156 scene without Water metadata and confirm Ground and regular mesh objects remain unchanged.
 5. Confirm the v0.1.156 Ground presets remain Base Color/Roughness looks only. Grass/Sand/Concrete/Asphalt/Snow do not yet add image/procedural texture detail. Cross-device WebGPU/WebGL2 acceptance remains separate.
+
+
+## v0.1.158 — blockout structures
+1. Open Add → Surface → Structure → Wall. Confirm a selected editable box wall appears with its base aligned to the Ground plane. Repeat for Platform and Pillar; each is a separate normal mesh object, not fused to Ground or Water.
+2. Select each structure in List and adjust Width (X), Depth (Y) and Height (Z) to both limits (0.25 and 50). Confirm proportions change on the matching local axis and the range remains bounded. Test G/R/S, material edits, rename, hide/show, duplicate and delete.
+3. Place a Point/Spot light so the structures cast visible shadows onto Ground and/or Water when Cast Shadows is enabled. Confirm every structure both casts and receives shadows. Verify structure changes do not alter Ground/Water types or dimensions.
+4. Undo/Redo creation and each dimension change; refresh with all three structure types present and confirm type, dimensions, transforms, materials and visibility recover. Duplicate each type and confirm it retains its structure kind and dimension controls.
+5. Enter Edit Mode on each structure and confirm ordinary editable box topology (8 vertices, 12 edges, 6 faces). This is blockout only; wall openings, stairs, architectural profiles and decorative detail are not included.
+
+
+## v0.1.158 Ground preset integration regression
+1. Select Ground and confirm Scene → Ground Settings displays Surface Preset. Select each of Neutral, Grass, Sand, Concrete, Asphalt and Snow; confirm Base Color and Roughness update, while no detailed texture pattern is generated.
+2. Change Base Color/Roughness manually and confirm the preset switches to Custom. Undo/Redo should restore both the material values and preset identity.
+3. Duplicate Ground and reload the scene. Confirm the selected preset or Custom identity persists on both source and duplicate. Older snapshots without an explicit preset ID should infer a matching preset only when all saved PBR values exactly match; otherwise they remain Custom.

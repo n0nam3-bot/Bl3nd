@@ -11,8 +11,9 @@ import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } fro
 import { normalizeCameraObjectSettings, sameCameraObjectSettings, serializeCameraObject } from './CameraObject.js';
 import { normalizeSceneLightSettings, resolveSceneLightShadowSettings, sameSceneLightSettings, serializeSceneLight } from './SceneLightObject.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import { GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, getGroundPlacement, isGroundObject, normalizeGroundSize, readGroundSize, resizeGroundObject } from './GroundObject.js';
+import { GROUND_CONTACT_OFFSET, GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, getGroundPlacement, getGroundSurfacePreset, inferGroundSurfacePreset, isGroundObject, normalizeGroundSize, normalizeGroundSurfacePreset, readGroundSize, resizeGroundObject } from './GroundObject.js';
 import { WATER_DEFAULT_SIZE, WATER_MATERIAL_COLOR, getWaterPlacement, isWaterObject, normalizeWaterSize, readWaterSize, resizeWaterObject } from './WaterObject.js';
+import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKind, isStructureObject, readStructureDimensions, resizeStructureObject } from './StructureObject.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -171,6 +172,7 @@ export class SceneDocument {
     ground.receiveShadow = true;
     ground.userData.bl3ndEnvironmentType = 'ground';
     ground.userData.bl3ndGroundBaseSize = groundSize;
+    ground.userData.bl3ndGroundSurfacePreset = 'neutral';
     return ground;
   }
 
@@ -180,6 +182,17 @@ export class SceneDocument {
     if (!result) return false;
     this.syncObjectSelectionAppearance();
     return { size: readGroundSize(ground) };
+  }
+
+  setGroundSurfacePreset(presetId, ground = this.activeObject) {
+    if (!this.objects.includes(ground) || !isGroundObject(ground)) return false;
+    const preset = getGroundSurfacePreset(presetId);
+    if (!preset) return false;
+    const updated = this.setMaterialSettings({ color: preset.color, roughness: preset.roughness, metalness: preset.metalness }, ground);
+    if (!updated && ground.userData.bl3ndGroundSurfacePreset === preset.id) return false;
+    ground.userData.bl3ndGroundSurfacePreset = preset.id;
+    this.syncObjectSelectionAppearance();
+    return { id: preset.id, ...preset };
   }
 
   addWater({ size = WATER_DEFAULT_SIZE, at = this.cursor } = {}) {
@@ -205,6 +218,39 @@ export class SceneDocument {
     if (!result) return false;
     this.syncObjectSelectionAppearance();
     return { size: readWaterSize(water) };
+  }
+
+  addStructure(kind = 'wall', { dimensions = {}, at = this.cursor } = {}) {
+    if (this.mode !== 'object') this.setMode('object');
+    const structureKind = normalizeStructureKind(kind);
+    const values = normalizeStructureDimensions(structureKind, dimensions);
+    // BoxGeometry is Y-up. Rotate its local Y axis onto Bl3nd's Z-up axis.
+    const geometry = new THREE.BoxGeometry(values.width, values.height, values.depth, 1, 1, 1);
+    geometry.rotateX(Math.PI / 2);
+    const cursor = at?.toArray?.() || at || [0, 0, 0];
+    const x = Number.isFinite(Number(cursor[0])) ? Number(cursor[0]) : 0;
+    const y = Number.isFinite(Number(cursor[1])) ? Number(cursor[1]) : 0;
+    const cursorZ = Number.isFinite(Number(cursor[2])) ? Number(cursor[2]) : 0;
+    const baseZ = cursorZ - GROUND_CONTACT_OFFSET;
+    const position = new THREE.Vector3(x, y, baseZ + values.height / 2);
+    const material = new THREE.MeshStandardMaterial({ color: 0x92979d, roughness: 0.86, metalness: 0.02, flatShading: true, side: THREE.DoubleSide });
+    const title = STRUCTURE_DEFAULTS[structureKind].label;
+    const name = makeUniqueObjectName(title, [...this.objects, ...this.cameras, ...this.lights]);
+    const structure = this.addMeshFromGeometry(geometry, name, position, material);
+    structure.userData.bl3ndEnvironmentType = 'structure';
+    structure.userData.bl3ndStructureKind = structureKind;
+    structure.userData.bl3ndStructureBaseDimensions = { ...values };
+    structure.castShadow = true;
+    structure.receiveShadow = true;
+    return structure;
+  }
+
+  setStructureDimensions(structure = this.activeObject, dimensions = {}) {
+    if (!this.objects.includes(structure) || !isStructureObject(structure)) return false;
+    const result = resizeStructureObject(structure, dimensions);
+    if (!result) return false;
+    this.syncObjectSelectionAppearance();
+    return result;
   }
 
   addMeshFromGeometry(geometry, name = 'Mesh', at = this.cursor, material = null) {
@@ -562,6 +608,7 @@ export class SceneDocument {
     const result = applyMaterialSettings(mesh.material, next, current);
     if (!result.updated) return false;
     mesh.userData.baseMaterialColor = result.settings.color;
+    if (isGroundObject(mesh)) mesh.userData.bl3ndGroundSurfacePreset = 'custom';
     return result.settings;
   }
 
@@ -596,10 +643,18 @@ export class SceneDocument {
       if (source.userData.bl3ndEnvironmentType === 'ground') {
         duplicate.userData.bl3ndEnvironmentType = 'ground';
         duplicate.userData.bl3ndGroundBaseSize = Number(source.userData.bl3ndGroundBaseSize) || GROUND_DEFAULT_SIZE;
+        duplicate.userData.bl3ndGroundSurfacePreset = normalizeGroundSurfacePreset(source.userData.bl3ndGroundSurfacePreset);
       } else if (source.userData.bl3ndEnvironmentType === 'water') {
         duplicate.userData.bl3ndEnvironmentType = 'water';
         duplicate.userData.bl3ndWaterBaseSize = Number(source.userData.bl3ndWaterBaseSize) || WATER_DEFAULT_SIZE;
         duplicate.castShadow = false;
+        duplicate.receiveShadow = true;
+      }
+      else if (isStructureObject(source)) {
+        duplicate.userData.bl3ndEnvironmentType = 'structure';
+        duplicate.userData.bl3ndStructureKind = source.userData.bl3ndStructureKind;
+        duplicate.userData.bl3ndStructureBaseDimensions = { ...source.userData.bl3ndStructureBaseDimensions };
+        duplicate.castShadow = true;
         duplicate.receiveShadow = true;
       }
       duplicate.frustumCulled = source.frustumCulled;
@@ -774,7 +829,10 @@ export class SceneDocument {
         receiveShadow: mesh.receiveShadow !== false,
         environmentType: mesh.userData.bl3ndEnvironmentType || null,
         groundBaseSize: mesh.userData.bl3ndEnvironmentType === 'ground' ? (Number(mesh.userData.bl3ndGroundBaseSize) || GROUND_DEFAULT_SIZE) : null,
+        groundSurfacePreset: mesh.userData.bl3ndEnvironmentType === 'ground' ? inferGroundSurfacePreset(mesh.userData.bl3ndGroundSurfacePreset, materialSettings) : null,
         waterBaseSize: mesh.userData.bl3ndEnvironmentType === 'water' ? (Number(mesh.userData.bl3ndWaterBaseSize) || WATER_DEFAULT_SIZE) : null,
+        structureKind: isStructureObject(mesh) ? mesh.userData.bl3ndStructureKind : null,
+        structureBaseDimensions: isStructureObject(mesh) ? { ...mesh.userData.bl3ndStructureBaseDimensions } : null,
         selectionLocked: mesh.userData.selectionLocked === true
       };
       if (shouldYield()) await yieldControl();
@@ -869,6 +927,7 @@ export class SceneDocument {
         if (item.environmentType === 'ground') {
           mesh.userData.bl3ndEnvironmentType = 'ground';
           mesh.userData.bl3ndGroundBaseSize = normalizeGroundSize(item.groundBaseSize);
+          mesh.userData.bl3ndGroundSurfacePreset = inferGroundSurfacePreset(item.groundSurfacePreset, materialSettings);
           mesh.castShadow = false;
           mesh.receiveShadow = true;
         } else if (item.environmentType === 'water') {
@@ -876,6 +935,13 @@ export class SceneDocument {
           mesh.userData.bl3ndWaterBaseSize = normalizeWaterSize(item.waterBaseSize);
           mesh.castShadow = false;
           mesh.receiveShadow = true;
+        }
+        else if (item.environmentType === 'structure' && Object.prototype.hasOwnProperty.call(STRUCTURE_DEFAULTS, item.structureKind)) {
+          mesh.userData.bl3ndEnvironmentType = 'structure';
+          mesh.userData.bl3ndStructureKind = normalizeStructureKind(item.structureKind);
+          mesh.userData.bl3ndStructureBaseDimensions = normalizeStructureDimensions(item.structureKind, item.structureBaseDimensions);
+          mesh.castShadow = item.castShadow !== false;
+          mesh.receiveShadow = item.receiveShadow !== false;
         }
         mesh.userData.modifiers = item.modifiers || [];
         mesh.userData.baseMaterialColor = materialSettings.color;

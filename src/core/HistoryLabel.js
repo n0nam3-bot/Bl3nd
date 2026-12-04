@@ -32,6 +32,9 @@ const LABELS = {
   'scene.camera.remove': 'Delete Camera',
   'scene.water.add': 'Add Water Surface',
   'object.set_water_size': 'Resize Water Surface',
+  'object.set_ground_surface_preset': 'Set Ground Surface Preset',
+  'scene.structure.add': 'Add Blockout Structure',
+  'object.set_structure_dimensions': 'Adjust Structure Dimensions',
   'object.set_selection_lock': 'Change Object Lock',
   'object.lock_active': 'Lock Object',
   'object.unlock_all': 'Unlock All Objects',
@@ -112,6 +115,19 @@ export function describeHistoryAction(command, payload = {}) {
     const objectName = String(payload.mesh?.name || payload.objectName || '').trim();
     const action = key === 'sculpt.stroke' ? 'Sculpt Stroke' : 'Voxel Remesh';
     return objectName ? `${action} · ${objectName}` : action;
+  }
+  if (key === 'scene.structure.add') {
+    const kind = titleWords(payload.kind || 'wall');
+    return `Add ${kind}`;
+  }
+  if (key === 'object.set_ground_surface_preset') {
+    const preset = titleWords(payload.preset || 'neutral');
+    const name = String(payload.objectName || '').trim();
+    return name ? `Set Ground Preset · ${preset} · ${name}` : `Set Ground Preset · ${preset}`;
+  }
+  if (key === 'object.set_structure_dimensions') {
+    const name = String(payload.objectName || '').trim();
+    return name ? `Adjust Structure Dimensions · ${name}` : 'Adjust Structure Dimensions';
   }
   if (key === 'object.set_transform') {
     const kind = titleWords(payload.kind || 'Transform');

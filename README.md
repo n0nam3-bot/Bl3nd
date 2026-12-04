@@ -20,6 +20,18 @@ Use **Add → Surface → Ground** for a matte shadow receiver or **Add → Surf
 
 Ground's Neutral, Grass, Sand, Concrete, Asphalt and Snow presets are lightweight **Base Color/Roughness presets only**. They are not detailed textures: no grass blades, sand grain, concrete mottling, asphalt aggregate or snow displacement is generated yet. Procedural/image surface textures and UV controls are future material-system work. A projected Point/Spot shadow has been visually confirmed by the owner on Ground; Android WebGPU/desktop WebGL2 parity and shadow toggle-off/artifact/performance checks remain separate acceptance items.
 
+## Blockout structures (v0.1.158)
+
+Open **Add → Surface → Structure** to create a Wall, Platform or Pillar at the 3D Cursor. These are ordinary editable box meshes positioned to rest on the Ground plane. They cast and receive shadows and remain independent scene objects with List selection/rename/visibility/delete, duplication, G/R/S transforms, editable PBR materials, snapshots, Undo/Redo and local recovery. Select a structure to adjust its local Width (X), Depth (Y) and Height (Z) from 0.25 to 50 units. The first increment is intentionally blockout geometry; doors, windows, stairs, custom wall profiles and architectural detailing are not included.
+
+Water remains a static glossy PBR surface: the owner confirms that it receives projected shadows and shows lighting highlights, but animated waves, physical reflections/refraction and fluid behavior are not implemented. Ground Grass/Sand/Concrete/Asphalt/Snow are Base Color/Roughness presets, not detailed textures; procedural/image textures and UV mapping remain future material-system work.
+
+## Blockout structures (v0.1.158)
+
+Open **Add → Surface → Structure** to create a Wall, Platform or Pillar at the 3D Cursor. These are ordinary editable box meshes positioned to rest on the Ground plane. They cast and receive shadows and remain independent scene objects with List selection/rename/visibility/delete, duplication, G/R/S transforms, editable PBR materials, snapshots, Undo/Redo and local recovery. Select a structure to adjust its local Width (X), Depth (Y) and Height (Z) from 0.25 to 50 units. The first increment is deliberately blockout geometry; doors, windows, stairs, custom wall profiles and architectural detailing are not included.
+
+The owner confirms Water displays cast shadows and glossy lighting highlights in their tested browser. It remains a static PBR surface without animated waves, physical reflections/refraction or fluid behavior. Ground Grass/Sand/Concrete/Asphalt/Snow are Base Color/Roughness presets, not detailed textures; procedural/image textures and UV mapping remain future material-system work.
+
 ## Workspace help, values and reset
 
 - **Reset Workspace:** use the ↺ button in the header or open System → Workspace → Reset to default workspace. It restores the default view, Scene Explorer state, panel, Object Mode, Select tool, Face selection, Median pivot, 3D cursor origin, solid shading and default snapping/proportional preferences. It intentionally keeps the current model, objects and modifiers.
