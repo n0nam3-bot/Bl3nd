@@ -15,6 +15,8 @@ export const UV_TRANSFORM_LIMITS = Object.freeze({
   rotationMax: 180
 });
 
+export const UV_MAPPING_TYPES = Object.freeze(['generated', 'planar', 'box']);
+
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const finite = (value, fallback) => Number.isFinite(Number(value)) ? Number(value) : fallback;
 const round = (value, digits = 2) => Number(value.toFixed(digits));
@@ -29,6 +31,10 @@ export function normalizeUVTransform(value = {}, fallback = UV_TRANSFORM_DEFAULT
     offsetV: round(clamp(finite(source.offsetV, finite(base.offsetV, 0)), UV_TRANSFORM_LIMITS.offsetMin, UV_TRANSFORM_LIMITS.offsetMax)),
     rotation: round(clamp(finite(source.rotation, finite(base.rotation, 0)), UV_TRANSFORM_LIMITS.rotationMin, UV_TRANSFORM_LIMITS.rotationMax), 1)
   };
+}
+
+export function normalizeUVMapping(value) {
+  return UV_MAPPING_TYPES.includes(value) ? value : 'generated';
 }
 
 export function isDefaultUVTransform(value) {
@@ -81,6 +87,153 @@ export function applyPlanarUVs(THREE, geometry, positions, boundsValue = null) {
   }
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   return true;
+}
+
+/** Stable local-space extents retained when a box-mapped mesh is duplicated or separated. */
+export function calculateBoxUVBounds(positions) {
+  const values = positions?.array || positions;
+  if (!values || values.length < 9 || values.length % 3 !== 0) return null;
+  const bounds = { xMin: Infinity, xMax: -Infinity, yMin: Infinity, yMax: -Infinity, zMin: Infinity, zMax: -Infinity };
+  for (let index = 0; index < values.length; index += 3) {
+    for (let axis = 0; axis < 3; axis++) {
+      const value = Number(values[index + axis]);
+      if (!Number.isFinite(value)) return null;
+      const key = axis === 0 ? 'x' : axis === 1 ? 'y' : 'z';
+      bounds[`${key}Min`] = Math.min(bounds[`${key}Min`], value);
+      bounds[`${key}Max`] = Math.max(bounds[`${key}Max`], value);
+    }
+  }
+  if (['x', 'y', 'z'].filter(axis => bounds[`${axis}Max`] - bounds[`${axis}Min`] >= 1e-8).length < 2) return null;
+  return bounds;
+}
+
+export function normalizeBoxUVBounds(value, fallback = null) {
+  const candidate = value && typeof value === 'object' ? value : fallback;
+  if (!candidate) return null;
+  const keys = ['xMin', 'xMax', 'yMin', 'yMax', 'zMin', 'zMax'];
+  const values = keys.map(key => Number(candidate[key]));
+  if (values.some(number => !Number.isFinite(number))) return null;
+  const bounds = Object.fromEntries(keys.map((key, index) => [key, values[index]]));
+  if (['x', 'y', 'z'].some(axis => bounds[`${axis}Max`] < bounds[`${axis}Min`] - 1e-8)) return null;
+  if (['x', 'y', 'z'].filter(axis => bounds[`${axis}Max`] - bounds[`${axis}Min`] >= 1e-8).length < 2) return null;
+  return bounds;
+}
+
+/**
+ * Build a cube-net layout with one UV island per dominant face direction.
+ * UVs are emitted per triangle corner because adjacent faces need distinct seam coordinates.
+ */
+export function calculateBoxUVs(positions, indices, boundsValue = null, padding = 0.0125) {
+  const values = positions?.array || positions;
+  const indexValues = indices?.array || indices;
+  if (!values || values.length < 9 || values.length % 3 !== 0 || !indexValues || indexValues.length < 3 || indexValues.length % 3 !== 0) return null;
+  const bounds = normalizeBoxUVBounds(boundsValue, calculateBoxUVBounds(values));
+  if (!bounds) return null;
+  const axes = [
+    { u: 'y', v: 'z', uAxis: 1, vAxis: 2,
+      negative: { column: 0, row: 1, flipU: false, flipV: false },
+      positive: { column: 2, row: 1, flipU: true, flipV: false } },
+    { u: 'x', v: 'z', uAxis: 0, vAxis: 2,
+      positive: { column: 1, row: 1, flipU: false, flipV: false },
+      negative: { column: 3, row: 1, flipU: true, flipV: false } },
+    { u: 'y', v: 'x', uAxis: 1, vAxis: 0,
+      positive: { column: 2, row: 0, flipU: true, flipV: true },
+      negative: { column: 2, row: 2, flipU: true, flipV: false } }
+  ];
+  const safePadding = clamp(finite(padding, 0.0125), 0, 0.08);
+  const tile = 0.25;
+  const inner = tile * (1 - safePadding * 2);
+  const output = new Float32Array(indexValues.length * 2);
+  const extent = axis => Math.max(1e-8, bounds[`${axis}Max`] - bounds[`${axis}Min`]);
+  for (let triangle = 0; triangle < indexValues.length / 3; triangle++) {
+    const ids = [0, 1, 2].map(corner => Number(indexValues[triangle * 3 + corner]));
+    if (ids.some(id => !Number.isInteger(id) || id < 0 || id * 3 + 2 >= values.length)) return null;
+    const a = ids[0] * 3, b = ids[1] * 3, c = ids[2] * 3;
+    const abx = values[b] - values[a], aby = values[b + 1] - values[a + 1], abz = values[b + 2] - values[a + 2];
+    const acx = values[c] - values[a], acy = values[c + 1] - values[a + 1], acz = values[c + 2] - values[a + 2];
+    const normal = [aby * acz - abz * acy, abz * acx - abx * acz, abx * acy - aby * acx];
+    const absolute = normal.map(Math.abs);
+    let axis = absolute.indexOf(Math.max(...absolute));
+    if (absolute[axis] < 1e-10) axis = 2;
+    const positive = normal[axis] >= 0;
+    const projection = axes[axis];
+    const face = positive ? projection.positive : projection.negative;
+    const uMin = bounds[`${projection.u}Min`], uExtent = extent(projection.u);
+    const vMin = bounds[`${projection.v}Min`], vExtent = extent(projection.v);
+    const tileU = face.column * tile;
+    const tileV = 1 - (face.row + 1) * tile;
+    for (let corner = 0; corner < 3; corner++) {
+      const offset = ids[corner] * 3;
+      let localU = clamp((values[offset + projection.uAxis] - uMin) / uExtent, 0, 1);
+      let localV = clamp((values[offset + projection.vAxis] - vMin) / vExtent, 0, 1);
+      // Orient each face toward its neighboring squares in the unfolded cube net.
+      if (face.flipU) localU = 1 - localU;
+      if (face.flipV) localV = 1 - localV;
+      const out = (triangle * 3 + corner) * 2;
+      output[out] = tileU + safePadding * tile + localU * inner;
+      output[out + 1] = tileV + safePadding * tile + localV * inner;
+    }
+  }
+  return output;
+}
+
+/** Split only vertices whose UV coordinates diverge at a face seam; keep triangle indices intact. */
+export function applyBoxUVs(THREE, geometry, positions, indices, boundsValue = null) {
+  if (!THREE?.BufferGeometry || !THREE?.BufferAttribute || !geometry?.setAttribute || !geometry?.setIndex) return null;
+  const uvs = calculateBoxUVs(positions, indices, boundsValue);
+  if (!uvs) return null;
+
+  const indexValues = indices?.array || indices;
+  const positionAttribute = geometry.getAttribute?.('position');
+  const positionValues = positions?.array || positions;
+  const geometryIndex = geometry.getIndex?.() || geometry.index;
+  const geometryIndexValues = geometryIndex?.array || geometryIndex;
+  if (!positionAttribute?.array || positionAttribute.itemSize !== 3 || positionAttribute.count * 3 !== positionValues?.length) return null;
+  if (!geometryIndexValues || geometryIndexValues.length !== indexValues.length) return null;
+  if (indexValues.some((index, offset) => !Number.isInteger(Number(index)) || Number(index) < 0 || Number(index) >= positionAttribute.count || Number(geometryIndexValues[offset]) !== Number(index))) return null;
+  if (Object.values(geometry.morphAttributes || {}).some(attributes => attributes?.length)) return null;
+  geometry.computeVertexNormals?.();
+  const sourceAttributes = Object.entries(geometry.attributes || {});
+  if (!sourceAttributes.length || sourceAttributes.some(([, attribute]) => !attribute?.array || !Number.isInteger(attribute.itemSize) || attribute.count !== positionAttribute.count)) return null;
+
+  const vertexByCorner = new Map();
+  const sourceVertices = [];
+  const splitIndices = new Uint32Array(indexValues.length);
+  const splitUVs = [];
+  for (let corner = 0; corner < indexValues.length; corner++) {
+    const sourceVertex = Number(indexValues[corner]);
+    const u = uvs[corner * 2], v = uvs[corner * 2 + 1];
+    const key = `${sourceVertex}:${u}:${v}`;
+    let targetVertex = vertexByCorner.get(key);
+    if (targetVertex === undefined) {
+      targetVertex = sourceVertices.length;
+      vertexByCorner.set(key, targetVertex);
+      sourceVertices.push(sourceVertex);
+      splitUVs.push(u, v);
+    }
+    splitIndices[corner] = targetVertex;
+  }
+
+  const split = new THREE.BufferGeometry();
+  for (const [name, attribute] of sourceAttributes) {
+    const { array, itemSize, normalized } = attribute;
+    const output = new array.constructor(sourceVertices.length * itemSize);
+    for (let vertex = 0; vertex < sourceVertices.length; vertex++) {
+      const sourceOffset = sourceVertices[vertex] * itemSize;
+      const targetOffset = vertex * itemSize;
+      for (let component = 0; component < itemSize; component++) {
+        output[targetOffset + component] = array[sourceOffset + component];
+      }
+    }
+    split.setAttribute(name, new THREE.BufferAttribute(output, itemSize, normalized));
+  }
+  split.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(splitUVs), 2));
+  split.setIndex(new THREE.BufferAttribute(splitIndices, 1));
+  split.groups = (geometry.groups || []).map(group => ({ ...group }));
+  split.drawRange = { ...(geometry.drawRange || { start: 0, count: Infinity }) };
+  split.name = geometry.name || '';
+  split.userData = { ...(geometry.userData || {}) };
+  return split;
 }
 
 /** Apply a reversible object-level UV transform around the center of the 0–1 tile. */

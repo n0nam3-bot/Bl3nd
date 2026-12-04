@@ -3192,14 +3192,18 @@ function refresh() {
   const uvStatus = $('#uv-mapping-status');
   if (uvStatus) uvStatus.textContent = uvSettings.mapping === 'planar'
     ? `Planar projection · ${uvSettings.vertices.toLocaleString()} UV vertices`
-    : uvSettings.hasUV
-      ? `Generated environment UVs · ${uvSettings.vertices.toLocaleString()} UV vertices`
-      : 'No UV map yet. Generate a planar projection to place images on this mesh.';
+    : uvSettings.mapping === 'box'
+      ? `Box projection · per-face seams · ${uvSettings.vertices.toLocaleString()} UV vertices`
+      : uvSettings.hasUV
+        ? `Generated environment UVs · ${uvSettings.vertices.toLocaleString()} UV vertices`
+        : 'No UV map yet. Generate a planar or box projection to place images on this mesh.';
   const uvGenerate = $('#uv-generate-planar');
+  const uvGenerateBox = $('#uv-generate-box');
   const uvResetMapping = $('#uv-reset-mapping');
   const uvResetTransform = $('#uv-reset-transform');
   if (uvGenerate) uvGenerate.disabled = !materialMesh || uvSettings.mapping === 'planar';
-  if (uvResetMapping) uvResetMapping.disabled = !materialMesh || uvSettings.mapping !== 'planar';
+  if (uvGenerateBox) uvGenerateBox.disabled = !materialMesh || uvSettings.mapping === 'box';
+  if (uvResetMapping) uvResetMapping.disabled = !materialMesh || !['planar', 'box'].includes(uvSettings.mapping);
   if (uvResetTransform) uvResetTransform.disabled = !uvSettings.hasUV || isDefaultUVTransform(uvSettings.transform);
   $$('[data-uv-setting]').forEach(input => {
     const key = input.dataset.uvSetting;
@@ -3849,6 +3853,9 @@ $('#material-image-clear').addEventListener('click', async () => {
 });
 $('#uv-generate-planar').addEventListener('click', async () => {
   await run('object.set_uv_mapping', { mapping: 'planar' });
+});
+$('#uv-generate-box').addEventListener('click', async () => {
+  await run('object.set_uv_mapping', { mapping: 'box' });
 });
 $('#uv-reset-mapping').addEventListener('click', async () => {
   await run('object.set_uv_mapping', { mapping: 'generated' });
