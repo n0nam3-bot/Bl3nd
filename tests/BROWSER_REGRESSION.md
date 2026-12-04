@@ -1411,3 +1411,19 @@ Procedural maps are generated locally and use existing mesh UVs; no UV editor, i
 4. Change Bark Color and Foliage Color independently. Confirm the trunk remains brown when foliage changes and the crown stays green when bark changes. Roughness/Metalness remain shared across the three slots.
 5. Enter Edit Mode and refresh the editable geometry, then Undo/Redo, duplicate and reload. Confirm the corrected material grouping and Cluster overlap remain after each rebuild/restore path.
 6. Repeat on Android Chrome/WebGPU and desktop Chrome/WebGL2 where available. Live appearance/performance acceptance must be recorded separately; automated tests verify the conservative layout geometry and material classification policy.
+
+
+## v0.1.163 — connected Cluster trunk, branches and canopy
+
+### Android Chrome / WebGPU
+1. Add **Cluster** from Add → Surface → Trees. Confirm it no longer looks like three separate leaf balls sitting above a straight stick: the brown trunk should enter a tapered green central leader, and two visible brown supports should fork outward from the trunk into the two side foliage crowns.
+2. Orbit around the tree at eye level and from slightly above/below. Confirm both branch connections remain visible as part of the silhouette, the side crowns visibly merge with the central leader, and no unsupported gap appears between bark and foliage.
+3. Confirm the two branch supports use Bark Color while the central leader and side crowns use Foliage/Foliage Accent. Change Bark Color and Foliage Color independently and confirm neither material recolors the other.
+4. Enter Edit Mode, refresh, then Undo/Redo, duplicate and reload. Confirm the forked wood structure and material assignment survive geometry rebuild and scene recovery; the tree remains one editable object within the established four-component/192-vertex/96-triangle source budget.
+5. Recheck Pine and Oak to confirm their silhouettes and bark/foliage grouping are unchanged. Record actual device/backend and any frame-time issue; automated checks are not visual device acceptance.
+
+### Desktop Chrome / Edge
+Repeat the same silhouette, branch visibility, material-color, Edit Mode rebuild, Undo/Redo, duplicate and reload checks. Verify WebGL2 fallback where available. Desktop live acceptance remains deferred until tested.
+
+### Scope boundary
+Cluster now has an explicit tapered central foliage leader and Y-shaped trunk supports. It is still a low-poly, manually placed editable mesh; natural bark variation, leaf-level geometry, wind, animation, scatter/instancing and LOD remain later work.

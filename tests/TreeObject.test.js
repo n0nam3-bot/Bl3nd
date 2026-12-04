@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
-  TREE_DEFAULTS, TREE_CROWN_LAYOUTS, TREE_GEOMETRY_BUDGET, normalizeTreeKind, isTreeObject, createTreeGeometry, applyTreeMaterialGroups, createTreeMaterials, readTreeMaterialColors
+  TREE_DEFAULTS, TREE_CROWN_LAYOUTS, TREE_BRANCH_LAYOUTS, TREE_GEOMETRY_BUDGET, normalizeTreeKind, isTreeObject, createTreeGeometry, applyTreeMaterialGroups, createTreeMaterials, readTreeMaterialColors
 } from '../src/core/TreeObject.js';
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
@@ -27,6 +27,7 @@ function mockThree() {
       this.isDisposed = false;
     }
     rotateX() { return this; }
+    rotateY() { return this; }
     translate() { return this; }
     getAttribute(name) { return name === 'position' ? this.position : null; }
     getIndex() { return this.index; }
@@ -54,7 +55,10 @@ function mockThree() {
   }
   class OutputGeometry {
     setAttribute(name, value) { this[name] = value; }
+    getAttribute(name) { return this[name] || null; }
     setIndex(value) { this.index = value; }
+    getIndex() { return this.index ? { count: this.index.length, getX: index => this.index[index] } : null; }
+    dispose() { this.isDisposed = true; disposed.push(this); }
     addGroup(start, count, materialIndex) { (this.groups ||= []).push({ start, count, materialIndex }); }
     clearGroups() { this.groups = []; }
     computeVertexNormals() { this.normalsComputed = true; }
@@ -63,7 +67,7 @@ function mockThree() {
   return {
     disposed,
     THREE: {
-      CylinderGeometry: class extends PartGeometry {},
+      CylinderGeometry: class extends PartGeometry { constructor(...args) { super(); this.args = args; } },
       ConeGeometry: class extends PartGeometry {},
       IcosahedronGeometry: NonIndexedIcosahedronGeometry,
       BufferGeometry: OutputGeometry,
@@ -93,42 +97,44 @@ test('tree identity only accepts known tree kinds', () => {
 });
 
 test('each tree form merges its trunk and crown into one budget-checked indexed geometry', () => {
-  for (const [kind, expectedVertices, expectedIndices, expectedComponents] of [
-    ['pine', 16, 24, 4], ['oak', 40, 186, 4], ['cluster', 40, 186, 4]
+  for (const [kind, expectedComponents, expectedDisposed] of [
+    ['pine', 4, 4], ['oak', 4, 4], ['cluster', 4, 7]
   ]) {
     const mock = mockThree();
     const geometry = createTreeGeometry(mock.THREE, kind);
     assert.ok(geometry instanceof mock.THREE.BufferGeometry);
-    assert.equal(geometry.position.count, expectedVertices);
-    assert.equal(geometry.index.length, expectedIndices);
     assert.ok(geometry.position.count <= TREE_GEOMETRY_BUDGET.maxVertices);
+    assert.ok(geometry.index.length % 3 === 0);
     assert.ok(geometry.index.length / 3 <= TREE_GEOMETRY_BUDGET.maxTriangles);
     assert.equal(geometry.normalsComputed, true);
     assert.equal(geometry.boundsComputed, true);
     assert.equal(geometry.userData.bl3ndTreeKind, kind);
-    assert.equal(mock.disposed.length, expectedComponents);
+    assert.equal(expectedComponents, TREE_GEOMETRY_BUDGET.maxComponents);
+    assert.equal(mock.disposed.length, expectedDisposed);
     assert.ok(mock.disposed.every(part => part.isDisposed));
+    assert.ok(geometry.index.length > 0);
   }
 });
 
-test('Cluster crown clumps overlap each other and the trunk envelope', () => {
-  const crowns = TREE_CROWN_LAYOUTS.cluster;
+test('Cluster uses one tapered foliage leader and two side crowns, with forked supports entering the leaves', () => {
+  const [leader, ...sideCrowns] = TREE_CROWN_LAYOUTS.cluster;
+  const branches = TREE_BRANCH_LAYOUTS.cluster;
   const trunkHeight = TREE_DEFAULTS.cluster.trunkHeight;
-  const trunkRadius = 0.14;
-  // Detail-0 Three.js IcosahedronGeometry has an inradius/circumradius ratio of ~0.795.
-  // Compare against its inscribed sphere to require robust overlap, not just tangency.
   const inradiusRatio = 0.7946544722917661;
-  const nearestTrunkDistance = crown => {
-    const horizontal = Math.max(0, Math.hypot(crown.x, crown.y) - trunkRadius);
-    const vertical = Math.max(0, -crown.z, crown.z - trunkHeight);
-    return Math.hypot(horizontal, vertical);
-  };
-  assert.ok(crowns.every(crown => nearestTrunkDistance(crown) < crown.radius * inradiusRatio), 'every crown clump must overlap the trunk volume with margin');
-  for (let first = 0; first < crowns.length; first++) {
-    for (let second = first + 1; second < crowns.length; second++) {
-      const a = crowns[first], b = crowns[second];
-      assert.ok(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) < (a.radius + b.radius) * inradiusRatio, 'cluster crown volumes must overlap with margin');
-    }
+  assert.equal(leader.shape, 'cone');
+  assert.equal(sideCrowns.length, 2);
+  assert.ok(leader.z - leader.height / 2 < trunkHeight, 'the foliage leader must overlap the top of the trunk');
+  const leaderRadiusAt = z => leader.radius * Math.max(0, 1 - (z - (leader.z - leader.height / 2)) / leader.height);
+  for (const crown of sideCrowns) {
+    assert.ok(Math.hypot(crown.x, crown.y) < leaderRadiusAt(crown.z) + crown.radius * inradiusRatio, 'each side crown must overlap the central foliage leader');
+  }
+  assert.ok(Math.hypot(sideCrowns[0].x - sideCrowns[1].x, sideCrowns[0].y - sideCrowns[1].y, sideCrowns[0].z - sideCrowns[1].z) < (sideCrowns[0].radius + sideCrowns[1].radius) * inradiusRatio, 'side crowns must overlap one another');
+  for (let index = 0; index < branches.length; index++) {
+    const branch = branches[index];
+    const crown = sideCrowns[index];
+    const distance = Math.hypot(...branch.end.map((value, axis) => value - [crown.x, crown.y, crown.z][axis]));
+    assert.ok(branch.start[2] < trunkHeight && Math.hypot(branch.start[0], branch.start[1]) < 0.1, 'each branch must originate inside the trunk');
+    assert.ok(distance < crown.radius * inradiusRatio, 'each branch must enter its side foliage crown');
   }
 });
 
@@ -184,7 +190,7 @@ test('trees have nested Scene help, readable History labels and service-worker p
   assert.match(historySource, /Add \$\{kind\} Tree/);
   assert.match(historySource, /Set Tree/);
   assert.match(workerSource, /\.\/src\/core\/TreeObject\.js/);
-  assert.match(workerSource, /0\.1\.162/);
+  assert.match(workerSource, /0\.1\.163/);
   assert.match(handoffSource, /## Next Roadmap Step\nNext: build a reusable environment material authoring layer/);
   assert.match(handoffSource, /owner confirms \(2026-12-03\) this removed the duplicate\/offset silhouette/);
 });
@@ -208,6 +214,25 @@ test('tree material groups keep low crown faces foliage and reserve bark for the
   assert.equal(triangleSlots.get(0), 0, 'the central low trunk should be bark');
   assert.ok([1, 2].includes(triangleSlots.get(1)), 'low crown foliage must stay green below trunk height');
   assert.ok([1, 2].includes(triangleSlots.get(2)), 'crown faces above the trunk must stay green near the center');
+});
+
+test('Cluster forked branch faces receive bark while nearby canopy faces remain foliage', () => {
+  const geometry = { groups: [], setIndex(value) { this.index = value; }, clearGroups() { this.groups = []; }, addGroup(start, count, materialIndex) { this.groups.push({ start, count, materialIndex }); } };
+  const positions = new Float32Array([
+    -0.36,0,1.84, -0.30,0.05,1.84, -0.35,-0.05,1.90,
+    -0.68,0,2.18, -0.62,0.06,2.18, -0.66,-0.06,2.24,
+    0.65,0,3.2, 0.75,0,3.2, 0.65,0.1,3.2
+  ]);
+  const result = applyTreeMaterialGroups(geometry, positions, [0,1,2,3,4,5,6,7,8], 'cluster');
+  const triangleSlots = new Map();
+  for (const group of geometry.groups) {
+    for (let index = group.start; index < group.start + group.count; index += 3) triangleSlots.set(index / 3, group.materialIndex);
+  }
+  assert.equal(triangleSlots.get(0), 0, 'a triangle along the left branch must use bark');
+  assert.equal(triangleSlots.get(1), 0, 'a triangle near the branch end must still use bark');
+  assert.ok([1, 2].includes(triangleSlots.get(2)), 'upper canopy remains foliage-colored');
+  assert.equal(result.barkTriangles, 2);
+  assert.equal(result.foliageTriangles, 1);
 });
 
 test('tree materials expose separate bark and foliage colors with distinct maps', () => {

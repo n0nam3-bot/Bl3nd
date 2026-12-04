@@ -26,9 +26,20 @@ export const TREE_CROWN_LAYOUTS = Object.freeze({
     Object.freeze({ radius: 0.82, x: 0.76, y: -0.06, z: 2.78 })
   ]),
   cluster: Object.freeze([
-    Object.freeze({ radius: 0.92, x: -0.42, y: 0.02, z: 2.62 }),
-    Object.freeze({ radius: 0.92, x: 0.42, y: 0.02, z: 2.62 }),
-    Object.freeze({ radius: 1.04, x: 0, y: 0.22, z: 2.95 })
+    // A broad central leader gives the trunk a clear foliage junction instead
+    // of leaving three spherical crowns perched above a bare stick.
+    Object.freeze({ shape: 'cone', radius: 0.9, height: 1.55, z: 2.925 }),
+    Object.freeze({ shape: 'icosahedron', radius: 0.88, x: -0.65, y: 0, z: 2.85 }),
+    Object.freeze({ shape: 'icosahedron', radius: 0.88, x: 0.65, y: 0, z: 2.85 })
+  ])
+});
+
+// Low-poly wood arms visibly fork from the trunk and enter the lower inside
+// edge of each side crown. They are built into the same editable mesh.
+export const TREE_BRANCH_LAYOUTS = Object.freeze({
+  cluster: Object.freeze([
+    Object.freeze({ start: Object.freeze([0.02, 0, 1.48]), end: Object.freeze([-0.72, 0, 2.26]), startRadius: 0.13, endRadius: 0.065 }),
+    Object.freeze({ start: Object.freeze([-0.02, 0, 1.48]), end: Object.freeze([0.72, 0, 2.26]), startRadius: 0.13, endRadius: 0.065 })
   ])
 });
 
@@ -83,9 +94,18 @@ export function createTreeMaterials(THREE, value = 'pine', colors = {}, pbr = {}
   ];
 }
 
+function distanceToSegment(point, start, end) {
+  const direction = end.map((value, axis) => value - start[axis]);
+  const lengthSquared = direction.reduce((sum, value) => sum + value * value, 0) || 1;
+  const relative = point.map((value, axis) => value - start[axis]);
+  const t = Math.max(0, Math.min(1, relative.reduce((sum, value, axis) => sum + value * direction[axis], 0) / lengthSquared));
+  return Math.hypot(...point.map((value, axis) => value - (start[axis] + direction[axis] * t)));
+}
+
 export function applyTreeMaterialGroups(geometry, positions, indices, value = 'pine') {
   const kind = normalizeTreeKind(value);
   const trunkHeight = TREE_DEFAULTS[kind].trunkHeight;
+  const branches = TREE_BRANCH_LAYOUTS[kind] || [];
   const buckets = [[], [], []];
   const read = (array, index, axis) => Number(array[index * 3 + axis]) || 0;
   for (let index = 0; index + 2 < indices.length; index += 3) {
@@ -94,11 +114,14 @@ export function applyTreeMaterialGroups(geometry, positions, indices, value = 'p
     const centerY = (read(positions, a, 1) + read(positions, b, 1) + read(positions, c, 1)) / 3;
     const centerZ = (read(positions, a, 2) + read(positions, b, 2) + read(positions, c, 2)) / 3;
     const centerRadius = Math.hypot(centerX, centerY);
-    // Bark follows the narrow trunk envelope, not a global height cutoff.
-    // This keeps low cone/sphere crown faces green while preserving the wood core.
+    // Keep the trunk brown and explicitly recognize the two narrow support
+    // branches; crown triangles near a branch must not inherit bark by height.
     const isTrunk = centerZ <= trunkHeight + 0.025 && centerRadius <= 0.235;
+    const point = [centerX, centerY, centerZ];
+    const isBranch = !isTrunk && branches.some(branch => distanceToSegment(point, branch.start, branch.end) <= 0.17);
+    const isWood = isTrunk || isBranch;
     let materialIndex = 0;
-    if (!isTrunk) {
+    if (!isWood) {
       const shade = Math.abs(Math.floor(centerX * 13 + centerY * 17 + centerZ * 11)) % 4;
       materialIndex = shade === 0 ? 2 : 1;
     }
@@ -115,6 +138,44 @@ export function applyTreeMaterialGroups(geometry, positions, indices, value = 'p
   return { barkTriangles: buckets[0].length / 3, foliageTriangles: (buckets[1].length + buckets[2].length) / 3 };
 }
 
+function combineTreeGeometries(THREE, sources) {
+  const positions = [];
+  const indices = [];
+  let offset = 0;
+  for (const source of sources) {
+    const attribute = source.getAttribute('position');
+    if (!attribute) throw new Error('A tree wood component has no position attribute.');
+    for (let index = 0; index < attribute.count; index++) {
+      positions.push(attribute.getX(index), attribute.getY(index), attribute.getZ(index));
+    }
+    const sourceIndex = source.getIndex();
+    if (sourceIndex) {
+      for (let index = 0; index < sourceIndex.count; index++) indices.push(offset + sourceIndex.getX(index));
+    } else {
+      for (let index = 0; index < attribute.count; index++) indices.push(offset + index);
+    }
+    offset += attribute.count;
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  for (const source of sources) source.dispose?.();
+  return geometry;
+}
+
+function createTreeBranchGeometry(THREE, branch) {
+  const [sx, sy, sz] = branch.start;
+  const [ex, ey, ez] = branch.end;
+  const dx = ex - sx, dy = ey - sy, dz = ez - sz;
+  const length = Math.hypot(dx, dy, dz);
+  const geometry = new THREE.CylinderGeometry(branch.endRadius, branch.startRadius, length, 4, 1, true);
+  // CylinderGeometry starts on the Y axis; rotate that axis onto the branch.
+  geometry.rotateX(Math.PI / 2);
+  geometry.rotateY(Math.atan2(dx, dz));
+  geometry.translate((sx + ex) / 2, (sy + ey) / 2, (sz + ez) / 2);
+  return geometry;
+}
+
 /** Build a bounded Z-up silhouette. Per-part vertex welding is important because Three's flat IcosahedronGeometry is non-indexed. */
 export function createTreeGeometry(THREE, value = 'pine') {
   if (!THREE?.BufferGeometry || !THREE?.CylinderGeometry || !THREE?.ConeGeometry || !THREE?.IcosahedronGeometry) {
@@ -127,20 +188,37 @@ export function createTreeGeometry(THREE, value = 'pine') {
   const trunk = new THREE.CylinderGeometry(0.14, 0.2, definition.trunkHeight, radial, 1, false);
   trunk.rotateX(Math.PI / 2);
   trunk.translate(0, 0, definition.trunkHeight / 2);
-  parts.push(trunk);
 
-  if (kind === 'pine') {
-    for (const crown of TREE_CROWN_LAYOUTS.pine) {
-      const geometry = new THREE.ConeGeometry(crown.radius, crown.height, radial, 1, false);
-      geometry.rotateX(Math.PI / 2);
-      geometry.translate(0, 0, crown.z);
-      parts.push(geometry);
-    }
-  } else {
-    for (const crown of TREE_CROWN_LAYOUTS[kind]) {
+  if (kind === 'cluster') {
+    const woodParts = [trunk, ...TREE_BRANCH_LAYOUTS.cluster.map(branch => createTreeBranchGeometry(THREE, branch))];
+    // One combined wood component keeps the established four-component cap:
+    // trunk + two forked supports + central leader + two side leaf clumps.
+    parts.push(combineTreeGeometries(THREE, woodParts));
+    const leader = TREE_CROWN_LAYOUTS.cluster[0];
+    const leaderGeometry = new THREE.ConeGeometry(leader.radius, leader.height, radial, 1, false);
+    leaderGeometry.rotateX(Math.PI / 2);
+    leaderGeometry.translate(0, 0, leader.z);
+    parts.push(leaderGeometry);
+    for (const crown of TREE_CROWN_LAYOUTS.cluster.slice(1)) {
       const geometry = new THREE.IcosahedronGeometry(crown.radius, 0);
       geometry.translate(crown.x, crown.y, crown.z);
       parts.push(geometry);
+    }
+  } else {
+    parts.push(trunk);
+    if (kind === 'pine') {
+      for (const crown of TREE_CROWN_LAYOUTS.pine) {
+        const geometry = new THREE.ConeGeometry(crown.radius, crown.height, radial, 1, false);
+        geometry.rotateX(Math.PI / 2);
+        geometry.translate(0, 0, crown.z);
+        parts.push(geometry);
+      }
+    } else {
+      for (const crown of TREE_CROWN_LAYOUTS[kind]) {
+        const geometry = new THREE.IcosahedronGeometry(crown.radius, 0);
+        geometry.translate(crown.x, crown.y, crown.z);
+        parts.push(geometry);
+      }
     }
   }
 
