@@ -99,6 +99,25 @@ The original v0.1.151 release selected lights through List and edited transforms
 
 # Bl3nd Desktop / Mobile Browser Regression
 
+## Current candidate acceptance — v0.1.174 UV island transforms and overlap diagnostics
+
+### Android Chrome / WebGPU
+1. Add a cube and choose Generate Box UVs. Tap one of the six islands; confirm the selected island is outlined in amber and the scale/rotation controls become enabled. Confirm other islands remain unchanged.
+2. Set Selected Island Scale to 1.5× and rotation to 45°. Apply Island Transform. Confirm only the selected face island scales and rotates around its own center, its new coordinates update the preview, and a single **Edit UV Islands** History action appears.
+3. Undo/Redo the transform, then refresh and confirm the accepted island coordinates recover. Drag the same island and apply a second transform; confirm both operations compose without unexpectedly moving the remaining islands.
+4. Generate Cylinder UVs and Sphere UVs. Confirm the selected side/cap/surface island can be rotated/scaled independently. Apply a transform to one cap or one sphere region and verify neighboring islands do not change.
+5. Intentionally move one island over another. Confirm both affected UV regions receive a red highlight and the status reports overlapping island/triangle pairs. Move the island away or use Pack UV Islands; confirm the warning clears when there is no positive-area intersection.
+6. Confirm mere edge contact is not reported as overlap. On a dense mesh, confirm overlap analysis clearly reports when it samples or reaches its comparison budget rather than freezing the Scene panel.
+7. Confirm **Reset Island Edits** restores the selected projection, including the pre-transform layout. Change global U/V Scale/Offset/Rotation after island edits; confirm the custom UV corner layout follows the object transform. Duplicate, Separate Selection, Undo/Redo and local recovery must retain valid custom UV data only when the source topology signature matches.
+8. Confirm modifier-evaluated geometry disables island editing. Confirm image import/clear, material-slot selection, mapping changes and ordinary modeling commands remain available and do not mutate source Half-Edge topology when only UV islands are transformed.
+
+### Desktop Chrome / Edge
+Repeat island selection, scale, rotation, drag, overlap warning/clear, packing, reset, global transform rebasing, Undo/Redo and reload with a mouse. Verify WebGL2 fallback and check that overlap analysis stays responsive on a dense mesh.
+
+### Scope boundary
+v0.1.174 adds per-island uniform scale/rotation around each island's bounds center and bounded positive-area triangle-overlap diagnostics. Overlaps are warnings, not automatic corrections; the detector checks at most 6,000 evenly sampled triangles and 120,000 candidate pairs and clearly marks partial results. Manual edge seam marking/unmarking, pinning and Smart UV Unwrap remain future work.
+
+
 ## Current candidate acceptance — v0.1.173 UV island editing and packing
 
 ### Android Chrome / WebGPU

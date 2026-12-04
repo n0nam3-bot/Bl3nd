@@ -26,6 +26,8 @@ import {
   findUVIslandAtPoint,
   readUVCornerCoordinates,
   translateUVIslandCorners,
+  transformUVIslandCorners,
+  analyzeUVOverlaps,
   packUVIslands,
   retargetUVCornerTransform,
   applyUVTransform,
@@ -360,4 +362,62 @@ test('UV corner overrides split edited seams, validate their bounds and survive 
   const restored = retargetUVCornerTransform(transformed, to, from);
   assert.ok(restored);
   for (let i=0;i<source.length;i++) assert.ok(Math.abs(restored[i]-source[i]) < 1e-5);
+});
+
+
+test('selected UV island rotation and scale preserve its bounds center and leave other corners unchanged', () => {
+  const corners = new Float32Array([
+    0,0, 1,0, 0,1,
+    2,2, 3,2, 2,3
+  ]);
+  const island = { id: 0, cornerIndices: [0,1,2], minU: 0, maxU: 1, minV: 0, maxV: 1 };
+  const transformed = transformUVIslandCorners(corners, island, { scale: 2, rotation: 90 });
+  assert.ok(transformed instanceof Float32Array);
+  assert.deepEqual([...transformed].map(value => Number(value.toFixed(4))), [1.5,-0.5, 1.5,1.5, -0.5,-0.5, 2,2, 3,2, 2,3]);
+  assert.deepEqual([...corners], [0,0,1,0,0,1,2,2,3,2,2,3], 'source layout remains unchanged');
+  assert.equal(transformUVIslandCorners(corners, island, { scale: NaN, rotation: 0 }), null);
+});
+
+test('UV overlap diagnostics report positive-area intersections but ignore edge-only contact', () => {
+  const geometry = new Geometry();
+  const positions = new Float32Array([
+    0,0,0, 1,0,0, 0,1,0,
+    2,0,0, 3,0,0, 2,1,0,
+    4,0,0, 5,0,0, 4,1,0
+  ]);
+  const uv = new Float32Array([
+    0,0, 1,0, 0,1,
+    0.2,0.2, 0.8,0.2, 0.2,0.8,
+    1,0, 2,0, 1,1
+  ]);
+  geometry.setAttribute('position', new Attribute(positions, 3));
+  geometry.setAttribute('uv', new Attribute(uv, 2));
+  geometry.setIndex(new Attribute(new Uint32Array([0,1,2, 3,4,5, 6,7,8]), 1));
+  const islands = buildUVIslands(geometry).islands;
+  const report = analyzeUVOverlaps(geometry, islands);
+  assert.equal(report.triangleCount, 3);
+  assert.equal(report.checkedTriangles, 3);
+  assert.equal(report.overlappingTrianglePairs, 1);
+  assert.deepEqual(report.islandIds, [0,1]);
+  assert.equal(report.pairs.length, 1);
+  assert.deepEqual([report.pairs[0].islandA, report.pairs[0].islandB], [0,1]);
+  assert.ok(report.pairs[0].totalArea > 0);
+});
+
+test('UV overlap diagnostics enforce triangle and pair budgets and support edited corner coordinates', () => {
+  const geometry = new Geometry();
+  const positions = new Float32Array([
+    0,0,0, 1,0,0, 0,1,0,
+    2,0,0, 3,0,0, 2,1,0,
+    4,0,0, 5,0,0, 4,1,0
+  ]);
+  geometry.setAttribute('position', new Attribute(positions, 3));
+  geometry.setAttribute('uv', new Attribute(new Float32Array([0,0, 1,0, 0,1, 3,3, 4,3, 3,4, 6,6, 7,6, 6,7]), 2));
+  geometry.setIndex(new Attribute(new Uint32Array([0,1,2, 3,4,5, 6,7,8]), 1));
+  const islands = buildUVIslands(geometry).islands;
+  const customCorners = new Float32Array([0,0, 1,0, 0,1, 0,0, 1,0, 0,1, 0,0, 1,0, 0,1]);
+  const overlaps = analyzeUVOverlaps(geometry, islands, { cornerUVs: customCorners });
+  assert.equal(overlaps.overlappingTrianglePairs, 3);
+  assert.equal(analyzeUVOverlaps(geometry, islands, { maxTriangles: 1 }).truncated, true);
+  assert.equal(analyzeUVOverlaps(geometry, islands, { cornerUVs: customCorners, maxComparisons: 1 }).truncated, true);
 });

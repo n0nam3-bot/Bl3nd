@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { detectCapabilities } from './core/DeviceCapabilities.js';
 import { materialColorInputValue } from './core/MaterialSettings.js';
 import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
-import { buildUVPreviewSegments, buildUVIslands, findUVIslandAtPoint, readUVCornerCoordinates, translateUVIslandCorners, packUVIslands, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
+import { buildUVPreviewSegments, buildUVIslands, analyzeUVOverlaps, findUVIslandAtPoint, readUVCornerCoordinates, translateUVIslandCorners, transformUVIslandCorners, packUVIslands, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLighting.js';
 import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
 import { isGroundObject, normalizeGroundSurfacePreset, readGroundSize } from './core/GroundObject.js';
@@ -353,6 +353,7 @@ let uvPreviewOwner = null;
 let uvPreviewSelectedIsland = -1;
 let uvPreviewGeometryCache = null;
 let uvPreviewIslandCache = null;
+let uvPreviewOverlapCache = null;
 let uvPreviewDrag = null;
 let sculptModeEnabled = false;
 let sculptSession = null;
@@ -2827,14 +2828,25 @@ function refreshUVPreview(cornerOverrides = null) {
     uvPreviewOwner = owner;
     uvPreviewSelectedIsland = -1;
     uvPreviewDrag = null;
+    $('#uv-island-scale') && ($('#uv-island-scale').value = '1');
+    $('#uv-island-scale-value') && ($('#uv-island-scale-value').textContent = '1.00×');
+    $('#uv-island-rotation') && ($('#uv-island-rotation').value = '0');
+    $('#uv-island-rotation-value') && ($('#uv-island-rotation-value').textContent = '0°');
+    uvPreviewGeometryCache = null;
+    uvPreviewIslandCache = null;
+    uvPreviewOverlapCache = null;
   }
   if (geometry !== uvPreviewGeometryCache) {
     uvPreviewGeometryCache = geometry;
     uvPreviewIslandCache = buildUVIslands(geometry, 25000);
+    uvPreviewOverlapCache = uvPreviewIslandCache?.truncated
+      ? null
+      : analyzeUVOverlaps(geometry, uvPreviewIslandCache?.islands || [], { maxTriangles: 6000, maxComparisons: 120000 });
     if (uvPreviewSelectedIsland >= (uvPreviewIslandCache?.islands?.length || 0)) uvPreviewSelectedIsland = -1;
   }
   const preview = buildUVPreviewSegments(geometry, 3500);
   const islands = uvPreviewIslandCache?.islands || [];
+  const overlapIslandIds = new Set(uvPreviewOverlapCache?.islandIds || []);
   const currentCorners = cornerOverrides || readUVCornerCoordinates(geometry);
   context.save();
   context.beginPath(); context.rect(x0, y0, size, size); context.clip();
@@ -2843,6 +2855,7 @@ function refreshUVPreview(cornerOverrides = null) {
     for (let islandIndex = 0; islandIndex < islands.length; islandIndex++) {
       const island = islands[islandIndex];
       const selected = islandIndex === uvPreviewSelectedIsland;
+      const overlapping = overlapIslandIds.has(islandIndex);
       context.beginPath();
       for (const triangle of island.triangleIndices) {
         if (triangle % sampleStep !== 0) continue;
@@ -2852,10 +2865,10 @@ function refreshUVPreview(cornerOverrides = null) {
         context.lineTo(x(currentCorners[(a + 2) * 2]), y(currentCorners[(a + 2) * 2 + 1]));
         context.closePath();
       }
-      context.fillStyle = selected ? 'rgba(255, 164, 78, 0.22)' : `hsla(${(islandIndex * 137.508) % 360}, 45%, 68%, 0.09)`;
+      context.fillStyle = selected ? 'rgba(255, 164, 78, 0.22)' : overlapping ? 'rgba(235, 91, 99, 0.22)' : `hsla(${(islandIndex * 137.508) % 360}, 45%, 68%, 0.09)`;
       context.fill();
-      context.strokeStyle = selected ? '#ffc17d' : '#d8a77f';
-      context.lineWidth = selected ? 1.8 : 0.75;
+      context.strokeStyle = selected ? '#ffc17d' : overlapping ? '#f06c75' : '#d8a77f';
+      context.lineWidth = selected ? 1.8 : overlapping ? 1.35 : 0.75;
       context.stroke();
     }
   } else {
@@ -2878,6 +2891,7 @@ function refreshUVPreview(cornerOverrides = null) {
       ? `0–1 tile · ${preview.triangles.toLocaleString()} triangles${preview.sampledTriangles < preview.triangles ? ` · preview sampled ${preview.sampledTriangles.toLocaleString()}` : ''}`
       : 'Generate a UV projection to preview image placement.';
   const islandStatus = $('#uv-island-status');
+  const overlapStatus = $('#uv-overlap-status');
   const islandEditBlocked = Boolean(owner?.userData?.evaluatedGeometry || modifierStack?.isPreviewing);
   if (islandStatus) islandStatus.textContent = islandEditBlocked
     ? 'UV island editing is unavailable while modifier output is active. Return to the base mesh first.'
@@ -2886,8 +2900,21 @@ function refreshUVPreview(cornerOverrides = null) {
       : islands.length > 4096
         ? `${islands.length.toLocaleString()} islands detected · packing is limited to 4,096 islands.`
         : islands.length
-          ? `${islands.length.toLocaleString()} UV island${islands.length === 1 ? '' : 's'}${uvPreviewSelectedIsland >= 0 ? ` · Island ${uvPreviewSelectedIsland + 1} selected` : ''} · Tap an island to select; drag to move.`
+          ? `${islands.length.toLocaleString()} UV island${islands.length === 1 ? '' : 's'}${uvPreviewSelectedIsland >= 0 ? ` · Island ${uvPreviewSelectedIsland + 1} selected` : ''} · Tap to select, drag to move, or apply rotate/scale below.`
           : 'No UV islands to select yet.';
+  if (overlapStatus) {
+    if (cornerOverrides) overlapStatus.textContent = 'Overlap diagnostics update after the island drag is released.';
+    else if (!uvPreviewOverlapCache) overlapStatus.textContent = uvPreviewIslandCache?.truncated ? 'Overlap diagnostics are unavailable above the 25,000-triangle island limit.' : 'No UV overlap data available.';
+    else if (uvPreviewOverlapCache.overlappingTrianglePairs > 0) overlapStatus.textContent = `${uvPreviewOverlapCache.pairs.length.toLocaleString()} overlap relationship(s) · ${uvPreviewOverlapCache.overlappingTrianglePairs.toLocaleString()} triangle pair(s) · affected islands are highlighted red${uvPreviewOverlapCache.truncated ? ' · partial check due to safety cap' : ''}.`;
+    else overlapStatus.textContent = `No positive-area UV overlaps detected${uvPreviewOverlapCache.truncated ? ' in the sampled triangles' : ''}.`;
+  }
+  const selectedIslandAvailable = Boolean(owner && islands[uvPreviewSelectedIsland] && !islandEditBlocked && !uvPreviewIslandCache?.truncated);
+  const islandScale = $('#uv-island-scale');
+  const islandRotation = $('#uv-island-rotation');
+  const islandApply = $('#uv-apply-transform');
+  if (islandScale) islandScale.disabled = !selectedIslandAvailable;
+  if (islandRotation) islandRotation.disabled = !selectedIslandAvailable;
+  if (islandApply) islandApply.disabled = !selectedIslandAvailable;
   const packButton = $('#uv-pack-islands');
   if (packButton) packButton.disabled = !owner || islandEditBlocked || !islands.length || islands.length > 4096 || Boolean(uvPreviewIslandCache?.truncated);
   const resetButton = $('#uv-reset-island-edits');
@@ -3946,6 +3973,12 @@ if (uvPreviewCanvas) {
     const point = uvPreviewPoint(event);
     if (!state || state.truncated || !geometry || !point || sceneDocument.activeObject?.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
     const islandIndex = findUVIslandAtPoint(geometry, state.islands, point.u, point.v);
+    if (islandIndex !== uvPreviewSelectedIsland) {
+      $('#uv-island-scale').value = '1';
+      $('#uv-island-scale-value').textContent = '1.00×';
+      $('#uv-island-rotation').value = '0';
+      $('#uv-island-rotation-value').textContent = '0°';
+    }
     uvPreviewSelectedIsland = islandIndex;
     refreshUVPreview();
     if (islandIndex < 0) return;
@@ -3995,6 +4028,39 @@ if (uvPreviewCanvas) {
     }
   });
 }
+for (const [id, outputId, suffix, digits] of [
+  ['uv-island-scale', 'uv-island-scale-value', '×', 2],
+  ['uv-island-rotation', 'uv-island-rotation-value', '°', 0]
+]) {
+  const input = $(`#${id}`);
+  input?.addEventListener('input', () => {
+    const output = $(`#${outputId}`);
+    if (output) output.textContent = `${Number(input.value).toFixed(digits)}${suffix}`;
+  });
+}
+$('#uv-apply-transform').addEventListener('click', async () => {
+  const object = sceneDocument.activeObject;
+  const geometry = object?.geometry;
+  const state = uvPreviewIslandCache;
+  const island = state?.islands?.[uvPreviewSelectedIsland];
+  if (!object || !geometry || !island || state.truncated || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
+  const corners = readUVCornerCoordinates(geometry);
+  const scale = Number($('#uv-island-scale')?.value ?? 1);
+  const rotation = Number($('#uv-island-rotation')?.value ?? 0);
+  if (Math.abs(scale - 1) < 1e-6 && Math.abs(rotation) < 1e-6) return;
+  const transformed = transformUVIslandCorners(corners, island, { scale, rotation });
+  if (!transformed) {
+    notify('The selected UV island could not be transformed.', 'error');
+    return;
+  }
+  const accepted = await run('object.set_uv_corner_overrides', { cornerUVs: Array.from(transformed), object });
+  if (accepted) {
+    $('#uv-island-scale').value = '1';
+    $('#uv-island-scale-value').textContent = '1.00×';
+    $('#uv-island-rotation').value = '0';
+    $('#uv-island-rotation-value').textContent = '0°';
+  }
+});
 $('#uv-pack-islands').addEventListener('click', async () => {
   const object = sceneDocument.activeObject;
   const geometry = object?.geometry;

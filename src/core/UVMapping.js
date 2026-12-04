@@ -595,6 +595,155 @@ export function translateUVIslandCorners(cornerUVs, island, deltaU, deltaV) {
   return output.every(Number.isFinite) ? output : null;
 }
 
+/** Rotate and uniformly scale one selected UV island around its own bounds center. */
+export function transformUVIslandCorners(cornerUVs, island, { scale = 1, rotation = 0 } = {}) {
+  if (!cornerUVs || !island?.cornerIndices?.length || !Number.isFinite(Number(scale)) || !Number.isFinite(Number(rotation))) return null;
+  const safeScale = clamp(Number(scale), 0.1, 4);
+  const safeRotation = clamp(Number(rotation), -180, 180) * Math.PI / 180;
+  const centerU = (Number(island.minU) + Number(island.maxU)) * 0.5;
+  const centerV = (Number(island.minV) + Number(island.maxV)) * 0.5;
+  if (!Number.isFinite(centerU) || !Number.isFinite(centerV)) return null;
+  const cosine = Math.cos(safeRotation), sine = Math.sin(safeRotation);
+  const output = new Float32Array(cornerUVs);
+  for (const corner of island.cornerIndices) {
+    if (!Number.isInteger(corner) || corner < 0 || corner * 2 + 1 >= output.length) return null;
+    const u = (Number(cornerUVs[corner * 2]) - centerU) * safeScale;
+    const v = (Number(cornerUVs[corner * 2 + 1]) - centerV) * safeScale;
+    const nextU = centerU + cosine * u - sine * v;
+    const nextV = centerV + sine * u + cosine * v;
+    if (!Number.isFinite(nextU) || !Number.isFinite(nextV)) return null;
+    output[corner * 2] = clamp(nextU, -15.99, 15.99);
+    output[corner * 2 + 1] = clamp(nextV, -15.99, 15.99);
+  }
+  return output;
+}
+
+function uvTriangleIntersectionArea(first, second) {
+  const cross = (a, b, point) => (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0]);
+  const signedArea = second.reduce((sum, point, index) => {
+    const next = second[(index + 1) % second.length];
+    return sum + point[0] * next[1] - next[0] * point[1];
+  }, 0);
+  if (Math.abs(signedArea) < 1e-12) return 0;
+  const orientation = signedArea > 0 ? 1 : -1;
+  let polygon = first.map(point => [...point]);
+  for (let edge = 0; edge < 3 && polygon.length; edge++) {
+    const a = second[edge], b = second[(edge + 1) % 3];
+    const clipped = [];
+    for (let index = 0; index < polygon.length; index++) {
+      const current = polygon[index], previous = polygon[(index + polygon.length - 1) % polygon.length];
+      const currentSide = orientation * cross(a, b, current);
+      const previousSide = orientation * cross(a, b, previous);
+      const currentInside = currentSide >= -1e-10;
+      const previousInside = previousSide >= -1e-10;
+      if (currentInside !== previousInside) {
+        const denominator = previousSide - currentSide;
+        const t = Math.abs(denominator) < 1e-14 ? 0 : previousSide / denominator;
+        clipped.push([
+          previous[0] + (current[0] - previous[0]) * t,
+          previous[1] + (current[1] - previous[1]) * t
+        ]);
+      }
+      if (currentInside) clipped.push(current);
+    }
+    polygon = clipped;
+  }
+  if (polygon.length < 3) return 0;
+  let area = 0;
+  for (let index = 0; index < polygon.length; index++) {
+    const a = polygon[index], b = polygon[(index + 1) % polygon.length];
+    area += a[0] * b[1] - b[0] * a[1];
+  }
+  return Math.abs(area) * 0.5;
+}
+
+/**
+ * Find positive-area overlaps between UV triangles. A bounded U-sweep plus
+ * triangle clipping avoids the quadratic cost of a naive all-pairs scan.
+ */
+export function analyzeUVOverlaps(geometry, islands, {
+  cornerUVs = null,
+  maxTriangles = 6000,
+  maxComparisons = 120000,
+  areaEpsilon = 1e-7
+} = {}) {
+  const uv = geometry?.getAttribute?.('uv');
+  const index = geometry?.getIndex?.() || geometry?.index;
+  const indices = index?.array || index;
+  if (!uv?.array || uv.itemSize !== 2 || !indices?.length || indices.length % 3 !== 0 || !Array.isArray(islands) || !islands.length) {
+    return { islandIds: [], pairs: [], triangleCount: 0, checkedTriangles: 0, testedPairs: 0, overlappingTrianglePairs: 0, truncated: false };
+  }
+  const triangleCount = indices.length / 3;
+  const corners = cornerUVs?.length === indices.length * 2 ? cornerUVs : null;
+  const limit = Math.max(1, Math.floor(finite(maxTriangles, 6000)));
+  const step = Math.max(1, Math.ceil(triangleCount / limit));
+  const islandByTriangle = new Int32Array(triangleCount).fill(-1);
+  for (const island of islands) for (const triangle of island.triangleIndices || []) {
+    if (Number.isInteger(triangle) && triangle >= 0 && triangle < triangleCount) islandByTriangle[triangle] = island.id;
+  }
+  const triangles = [];
+  const readCorner = (triangle, corner) => {
+    const cornerIndex = triangle * 3 + corner;
+    if (corners) return [Number(corners[cornerIndex * 2]), Number(corners[cornerIndex * 2 + 1])];
+    const vertex = Number(indices[cornerIndex]);
+    if (!Number.isInteger(vertex) || vertex < 0 || vertex >= uv.count) return null;
+    return [Number(uv.array[vertex * 2]), Number(uv.array[vertex * 2 + 1])];
+  };
+  for (let triangle = 0; triangle < triangleCount; triangle += step) {
+    const points = [0, 1, 2].map(corner => readCorner(triangle, corner));
+    if (points.some(point => !point || !point.every(Number.isFinite))) continue;
+    const minU = Math.min(...points.map(point => point[0]));
+    const maxU = Math.max(...points.map(point => point[0]));
+    const minV = Math.min(...points.map(point => point[1]));
+    const maxV = Math.max(...points.map(point => point[1]));
+    if ((maxU - minU) * (maxV - minV) <= areaEpsilon) continue;
+    triangles.push({ triangle, island: islandByTriangle[triangle], points, minU, maxU, minV, maxV });
+  }
+  triangles.sort((a, b) => a.minU - b.minU || a.minV - b.minV || a.triangle - b.triangle);
+  const pairs = new Map();
+  const islandIds = new Set();
+  let testedPairs = 0, overlappingTrianglePairs = 0, truncated = step > 1;
+  outer: for (let firstIndex = 0; firstIndex < triangles.length; firstIndex++) {
+    const first = triangles[firstIndex];
+    for (let secondIndex = firstIndex + 1; secondIndex < triangles.length; secondIndex++) {
+      const second = triangles[secondIndex];
+      if (second.minU >= first.maxU - 1e-10) break;
+      if (second.maxV <= first.minV + 1e-10 || second.minV >= first.maxV - 1e-10) continue;
+      if (first.island < 0 || second.island < 0) continue;
+      testedPairs++;
+      if (testedPairs > Math.max(1, Math.floor(finite(maxComparisons, 120000)))) {
+        truncated = true;
+        break outer;
+      }
+      const area = uvTriangleIntersectionArea(first.points, second.points);
+      if (area <= areaEpsilon) continue;
+      const islandA = Math.min(first.island, second.island);
+      const islandB = Math.max(first.island, second.island);
+      const key = `${islandA}:${islandB}`;
+      let pair = pairs.get(key);
+      if (!pair) {
+        pair = { islandA, islandB, trianglePairs: 0, totalArea: 0, maxArea: 0 };
+        pairs.set(key, pair);
+      }
+      pair.trianglePairs++;
+      pair.totalArea += area;
+      pair.maxArea = Math.max(pair.maxArea, area);
+      islandIds.add(first.island); islandIds.add(second.island);
+      overlappingTrianglePairs++;
+    }
+  }
+  const orderedPairs = [...pairs.values()].sort((a, b) => b.trianglePairs - a.trianglePairs || b.totalArea - a.totalArea || a.islandA - b.islandA || a.islandB - b.islandB);
+  return {
+    islandIds: [...islandIds].sort((a, b) => a - b),
+    pairs: orderedPairs,
+    triangleCount,
+    checkedTriangles: triangles.length,
+    testedPairs,
+    overlappingTrianglePairs,
+    truncated
+  };
+}
+
 /** Pack rectangular island bounds into the 0–1 tile with deterministic shelf placement. */
 export function packUVIslands(cornerUVs, islands, { padding = 0.018, maxIslands = 4096 } = {}) {
   if (!cornerUVs || !Array.isArray(islands) || !islands.length || islands.length > maxIslands) return null;
