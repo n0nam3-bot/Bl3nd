@@ -19,6 +19,8 @@ const LABELS = {
   'object.rename': 'Rename Object',
   'object.set_transform': 'Set Object Transform',
   'object.set_material': 'Adjust Material',
+  'object.set_material_slot': 'Adjust Material Slot',
+  'object.set_texture_scale': 'Adjust Texture Scale',
   'scene.set_lighting': 'Adjust Scene Lighting',
   'scene.light.add': 'Add Light',
   'scene.light.set': 'Adjust Light',
@@ -152,7 +154,7 @@ export function describeHistoryAction(command, payload = {}) {
     return withObjectContext(`${verb} ${titleWords(payload.type || 'Modifier')} Modifier`, payload);
   }
   const label = LABELS[key] || titleWords(key);
-  return (key.startsWith('mesh.') || key.startsWith('modifier.') || key === 'object.delete' || key === 'object.set_material' || key === 'object.set_selection_lock' || key === 'object.lock_active')
+  return (key.startsWith('mesh.') || key.startsWith('modifier.') || key === 'object.delete' || key === 'object.set_material' || key === 'object.set_material_slot' || key === 'object.set_texture_scale' || key === 'object.set_selection_lock' || key === 'object.lock_active')
     ? withObjectContext(label, payload) : label;
 }
 

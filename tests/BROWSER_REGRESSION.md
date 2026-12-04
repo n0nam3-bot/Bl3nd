@@ -1433,7 +1433,7 @@ Cluster now has an explicit tapered central foliage leader and Y-shaped trunk su
 
 ### Android Chrome / WebGPU
 1. Add Ground and select Grass. In Scene → Material, confirm Texture Scale (0.25–8×) and Detail Strength (0–2) are enabled. Set Texture Scale near 0.5, 1, 2 and 8; confirm the pattern becomes progressively more/less tightly repeated without changing the Ground dimensions. Set Detail Strength to 0 and then 2; confirm the fine surface relief visibly flattens and strengthens. The exact shading response depends on view/light direction.
-2. Repeat on Sand, Concrete, Asphalt, Snow, Water, Wall, Platform, Pillar, Pine, Oak and Cluster. Ordinary primitive meshes without generated environment maps should have these two controls disabled. Tree scale/strength must affect bark and both foliage slots while Bark/Foliage color controls remain independent.
+2. Repeat on Sand, Concrete, Asphalt, Snow, Water, Wall, Platform, Pillar, Pine, Oak and Cluster. Ordinary primitive meshes without generated environment maps should have these two controls disabled. Texture Scale remains shared across the selected object's slots; Detail Strength is read/written for the selected slot in the v0.1.165 selector.
 3. Change Texture Scale and Detail Strength separately. Confirm each completed release creates one readable Material History entry, Undo/Redo restores the prior values, and adjusting texture controls alone does not change a Ground preset to Custom. A manual Base Color/Roughness change should retain the generated detail map and set Ground's preset to Custom as before.
 4. Duplicate a tuned surface and confirm the duplicate begins with the same scale, strength and normal relief, then can be tuned independently. On an editable textured mesh, use Separate Selection and confirm both resulting objects preserve the source UV repeat scale and material detail.
 5. Refresh and confirm every generated surface restores scale, normal strength, color, roughness, type and pattern. Restore an older scene without `textureScale`/`detailStrength`; both should safely default to 1. Confirm local recovery and Undo/Redo remain usable.
@@ -1442,4 +1442,21 @@ Cluster now has an explicit tapered central foliage leader and Y-shaped trunk su
 Repeat the control, visual, Undo/Redo, duplicate, separation and reload checks. Inspect for excessive tiling/moiré at 8× and weak/over-strong relief at the range endpoints. Compare WebGPU and WebGL2 where available; the automated checks do not establish renderer parity or live performance.
 
 ### Scope boundary
-These controls tune the existing locally generated 128×128 maps by rebuilding UV attributes and scaling per-material normal response. They do not provide independent per-slot editing, image import, custom UV unwrap/editing, texture painting, animated water or vegetation scattering.
+These controls tune the existing locally generated 128×128 maps by rebuilding shared UV attributes and scaling normal response. They do not provide independent per-slot editing, image import, custom UV unwrap/editing, texture painting, animated water or vegetation scattering.
+
+
+## v0.1.165 — independent material-slot editing
+
+### Android Chrome / WebGPU
+1. Add Cluster and open Scene → Material. Confirm the Material Slot selector is visible with **Bark**, **Foliage** and **Foliage Accent** options. Select each slot and confirm its current Base Color, Roughness, Metalness and Detail Strength values update to that material rather than staying on the first slot.
+2. Change Bark Base Color and Roughness. Confirm only the wood branches/trunk change. Select Foliage and change its Base Color; confirm the bark remains unchanged. Select Foliage Accent and change its color/roughness/detail strength; confirm the accent changes independently from both Bark and Foliage. The Tree Appearance quick controls should still offer Bark Color and Foliage Color, with Foliage Color updating both foliage shades as a convenience.
+3. Adjust Texture Scale from the Material panel. Confirm it changes repeat density for the full tree object (all slots share the same editable UV layer), but does not overwrite the selected slot's color/PBR values. Texture Scale should remain disabled on ordinary untextured primitives.
+4. Add a Ground, Water or Structure object and confirm the single-slot material editor hides its Material Slot selector while all existing controls remain available. Ordinary objects with multiple imported material slots should show stable material names or Material 1/2 labels.
+5. After changing all three Cluster slots, test Undo/Redo on each change, duplicate the tree, enter/exit Edit Mode, refresh and reload. Confirm every slot's color, roughness, metalness and normal strength survives. Change a slot on the duplicate and verify the original remains untouched.
+6. Restore a v0.1.164 scene snapshot without `materialSlotSettings`. Confirm the previous shared material values remain unchanged; new snapshots should contain independent per-slot records.
+
+### Desktop Chrome / Edge
+Repeat all slot-selection, material isolation, shared Texture Scale, Undo/Redo, duplicate and reload cases. Verify WebGL2 fallback where available and inspect whether any slot switch triggers a noticeable shader compilation pause.
+
+### Scope boundary
+Texture Scale remains object-level because the generated geometry currently owns one shared UV attribute. Independent UV repeat per slot, image texture import, texture painting, node graphs and photorealistic material layers are not included. The next realism-focused increments should prioritize bounded image maps, higher-resolution layered patterns, physically coherent roughness/normal/color response and better environment lighting/reflections without exhausting phone memory.

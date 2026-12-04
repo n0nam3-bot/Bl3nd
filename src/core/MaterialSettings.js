@@ -55,13 +55,23 @@ export function inspectMaterialCapabilities(material) {
 }
 
 export function readMaterialSettings(material, fallback = DEFAULT_MATERIAL_SETTINGS) {
-  const first = materialTargets(material)[0];
+  return readMaterialSlotSettings(material, 0, fallback);
+}
+
+export function readMaterialSlotSettings(material, slotIndex = 0, fallback = DEFAULT_MATERIAL_SETTINGS) {
+  const targets = materialTargets(material);
+  const index = Number.isInteger(slotIndex) ? slotIndex : 0;
+  const target = index >= 0 ? targets[index] : null;
   return normalizeMaterialSettings({
-    color: first?.color?.getHex?.(MATERIAL_COLOR_SPACE),
-    roughness: first?.roughness,
-    metalness: first?.metalness,
-    detailStrength: first?.normalScale?.x
+    color: target?.color?.getHex?.(MATERIAL_COLOR_SPACE),
+    roughness: target?.roughness,
+    metalness: target?.metalness,
+    detailStrength: target?.normalScale?.x
   }, fallback);
+}
+
+export function readMaterialSlotSettingsList(material, fallback = DEFAULT_MATERIAL_SETTINGS) {
+  return materialTargets(material).map((_, index) => readMaterialSlotSettings(material, index, fallback));
 }
 
 /** Apply one shared PBR control set to every material slot on an object. */
@@ -83,6 +93,27 @@ export function applyMaterialSettings(material, value, fallback = DEFAULT_MATERI
     updated++;
   }
   return { updated, settings };
+}
+
+
+/** Apply settings to exactly one material slot, leaving every sibling untouched. */
+export function applyMaterialSlotSettings(material, slotIndex, value, fallback = DEFAULT_MATERIAL_SETTINGS) {
+  const targets = materialTargets(material);
+  const index = Number.isInteger(slotIndex) ? slotIndex : -1;
+  const target = index >= 0 ? targets[index] : null;
+  if (!target || typeof target.color?.setHex !== 'function') return { updated: 0, settings: readMaterialSlotSettings(target, 0, fallback) };
+  const current = readMaterialSlotSettings(target, 0, fallback);
+  const settings = normalizeMaterialSettings(value, current);
+  target.color.setHex(settings.color, MATERIAL_COLOR_SPACE);
+  if (typeof target.roughness === 'number') target.roughness = settings.roughness;
+  if (typeof target.metalness === 'number') target.metalness = settings.metalness;
+  if (target.normalScale?.set) target.normalScale.set(settings.detailStrength, settings.detailStrength);
+  else if (target.normalScale && typeof target.normalScale === 'object') {
+    target.normalScale.x = settings.detailStrength;
+    target.normalScale.y = settings.detailStrength;
+  }
+  target.needsUpdate = true;
+  return { updated: 1, settings };
 }
 
 export function materialColorInputValue(color) {

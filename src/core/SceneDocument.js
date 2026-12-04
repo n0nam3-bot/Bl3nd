@@ -6,7 +6,7 @@ import { separateSelectedFaces as buildSeparatedMeshes } from './MeshSeparation.
 import { makeUniqueObjectName } from './ObjectRename.js';
 import { yieldToMainThread } from './SnapshotStream.js';
 import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperatively } from './CooperativeRestore.js';
-import { applyMaterialSettings, inspectMaterialCapabilities, normalizeMaterialSettings, readMaterialSettings } from './MaterialSettings.js';
+import { applyMaterialSettings, applyMaterialSlotSettings, inspectMaterialCapabilities, materialTargets, normalizeMaterialSettings, readMaterialSlotSettingsList } from './MaterialSettings.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } from './SceneLighting.js';
 import { normalizeCameraObjectSettings, sameCameraObjectSettings, serializeCameraObject } from './CameraObject.js';
 import { normalizeSceneLightSettings, resolveSceneLightShadowSettings, sameSceneLightSettings, serializeSceneLight } from './SceneLightObject.js';
@@ -642,20 +642,31 @@ export class SceneDocument {
     return this.getLightingSettings();
   }
 
-  getMaterialSettings(mesh = this.activeObject) {
+  getMaterialSlotLabels(mesh = this.activeObject) {
+    if (!mesh || !this.objects.includes(mesh)) return [];
+    const targets = materialTargets(mesh.material);
+    if (isTreeObject(mesh)) return ['Bark', 'Foliage', 'Foliage Accent'].slice(0, targets.length);
+    return targets.map((item, index) => String(item?.name || '').trim() || `Material ${index + 1}`);
+  }
+
+  getMaterialSettings(mesh = this.activeObject, slotIndex = 0) {
     if (!mesh || !this.objects.includes(mesh)) return null;
+    const targets = materialTargets(mesh.material);
+    const index = Number.isInteger(slotIndex) && slotIndex >= 0 && slotIndex < targets.length ? slotIndex : 0;
     return {
-      ...readMaterialSettings(mesh.material),
+      ...readMaterialSlotSettings(mesh.material, index),
       textureScale: normalizeEnvironmentTextureScale(mesh.userData.bl3ndTextureScale, 1)
     };
   }
 
-  getMaterialCapabilities(mesh = this.activeObject) {
+  getMaterialCapabilities(mesh = this.activeObject, slotIndex = 0) {
     if (!mesh || !this.objects.includes(mesh)) return { slots: 0, color: false, pbr: false, texture: false };
-    const capabilities = inspectMaterialCapabilities(mesh.material);
-    const targets = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    return { ...capabilities, texture: Boolean(mesh.userData.bl3ndSurfacePattern)
-      && targets.length > 0 && targets.every(item => Boolean(item?.normalMap && item?.normalScale)) };
+    const targets = materialTargets(mesh.material);
+    const index = Number.isInteger(slotIndex) && slotIndex >= 0 && slotIndex < targets.length ? slotIndex : 0;
+    const target = targets[index];
+    const capabilities = inspectMaterialCapabilities(target);
+    return { ...capabilities, slots: targets.length, texture: Boolean(mesh.userData.bl3ndSurfacePattern)
+      && Boolean(target?.normalMap && target?.normalScale) };
   }
 
   setMaterialSettings(settings, mesh = this.activeObject) {
@@ -692,6 +703,36 @@ export class SceneDocument {
     if (textureScaleChanged) this.updateMesh(mesh);
     if (isGroundObject(mesh) && pbrChanged) mesh.userData.bl3ndGroundSurfacePreset = 'custom';
     return { ...result.settings, textureScale: next.textureScale };
+  }
+
+
+  setMaterialSlotSettings(settings, slotIndex, mesh = this.activeObject) {
+    if (!mesh || !this.objects.includes(mesh)) return false;
+    const targets = materialTargets(mesh.material);
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= targets.length) return false;
+    const current = this.getMaterialSettings(mesh, slotIndex);
+    const next = normalizeMaterialSettings({ ...settings, textureScale: current.textureScale }, current);
+    const changed = next.color !== current.color || next.roughness !== current.roughness ||
+      next.metalness !== current.metalness || next.detailStrength !== current.detailStrength;
+    if (!changed) return false;
+    const result = applyMaterialSlotSettings(mesh.material, slotIndex, next, current);
+    if (!result.updated) return false;
+    if (slotIndex === 0) mesh.userData.baseMaterialColor = result.settings.color;
+    if (isGroundObject(mesh) && (next.color !== current.color || next.roughness !== current.roughness || next.metalness !== current.metalness)) {
+      mesh.userData.bl3ndGroundSurfacePreset = 'custom';
+    }
+    this.syncObjectSelectionAppearance();
+    return { ...result.settings, textureScale: current.textureScale, slotIndex };
+  }
+
+  setMaterialTextureScale(textureScale, mesh = this.activeObject) {
+    if (!mesh || !this.objects.includes(mesh) || !mesh.userData.bl3ndSurfacePattern) return false;
+    const next = normalizeEnvironmentTextureScale(textureScale, mesh.userData.bl3ndTextureScale || 1);
+    const current = normalizeEnvironmentTextureScale(mesh.userData.bl3ndTextureScale, 1);
+    if (next === current) return false;
+    mesh.userData.bl3ndTextureScale = next;
+    this.updateMesh(mesh);
+    return { textureScale: next };
   }
 
   setTreeMaterialColor(slot, color, tree = this.activeObject) {
@@ -946,6 +987,7 @@ export class SceneDocument {
         position: mesh.position.toArray(), rotation: mesh.rotation.toArray(), scale: mesh.scale.toArray(),
         color: materialSettings?.color ?? 0xc8cbd0,
         materialSettings,
+        materialSlotSettings: readMaterialSlotSettingsList(mesh.material),
         modifiers: JSON.parse(JSON.stringify(mesh.userData.modifiers || [])),
         selection: { vertices, edges, faces: faceSelection },
         visible: mesh.visible,
@@ -1064,6 +1106,11 @@ export class SceneDocument {
             metalness: materialSettings.metalness,
             flatShading: true,
             side: THREE.DoubleSide
+          });
+        }
+        if (Array.isArray(item.materialSlotSettings)) {
+          item.materialSlotSettings.forEach((slotSettings, slotIndex) => {
+            applyMaterialSlotSettings(material, slotIndex, slotSettings, materialSettings);
           });
         }
         const mesh = new THREE.Mesh(geometry, material);

@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_MATERIAL_SETTINGS,
   applyMaterialSettings,
+  applyMaterialSlotSettings,
   inspectMaterialCapabilities,
   materialColorInputValue,
   normalizeMaterialSettings,
-  readMaterialSettings
+  readMaterialSettings,
+  readMaterialSlotSettings,
+  readMaterialSlotSettingsList
 } from '../src/core/MaterialSettings.js';
 
 function makeMaterial({ color = 0xc8cbd0, roughness = 0.64, metalness = 0.08, detailStrength = 1 } = {}) {
@@ -98,4 +101,36 @@ test('material reads preserve detail strength from the first normal-mapped slot'
   const first = makeMaterial({ detailStrength: 1.7 });
   const second = makeMaterial({ detailStrength: 0.4 });
   assert.equal(readMaterialSettings([first, second]).detailStrength, 1.7);
+});
+
+
+test('material slot reads return independent PBR values in stable slot order', () => {
+  const materials = [
+    makeMaterial({ color: 0x70462d, roughness: 0.91, metalness: 0.02, detailStrength: 0.6 }),
+    makeMaterial({ color: 0x355f35, roughness: 0.74, metalness: 0, detailStrength: 1.2 }),
+    makeMaterial({ color: 0x5b8c45, roughness: 0.82, metalness: 0, detailStrength: 0.9 })
+  ];
+  assert.equal(readMaterialSlotSettings(materials, 0).color, 0x70462d);
+  assert.equal(readMaterialSlotSettings(materials, 1).color, 0x355f35);
+  assert.equal(readMaterialSlotSettings(materials, 2).detailStrength, 0.9);
+  assert.deepEqual(readMaterialSlotSettingsList(materials).map(value => value.color), [0x70462d, 0x355f35, 0x5b8c45]);
+});
+
+test('editing one material slot leaves sibling colors and PBR settings untouched', () => {
+  const materials = [
+    makeMaterial({ color: 0x70462d, roughness: 0.9, metalness: 0.05, detailStrength: 0.8 }),
+    makeMaterial({ color: 0x355f35, roughness: 0.7, metalness: 0.01, detailStrength: 1.1 }),
+    makeMaterial({ color: 0x5b8c45, roughness: 0.8, metalness: 0, detailStrength: 0.9 })
+  ];
+  const result = applyMaterialSlotSettings(materials, 2, { color: '#aabb44', roughness: 0.33, metalness: 0.42, detailStrength: 1.75 });
+  assert.equal(result.updated, 1);
+  assert.deepEqual(materials.slice(0, 2).map(item => ({ color: item.color.value, roughness: item.roughness, metalness: item.metalness, detail: item.normalScale.x })), [
+    { color: 0x70462d, roughness: 0.9, metalness: 0.05, detail: 0.8 },
+    { color: 0x355f35, roughness: 0.7, metalness: 0.01, detail: 1.1 }
+  ]);
+  assert.equal(materials[2].color.value, 0xaabb44);
+  assert.equal(materials[2].roughness, 0.33);
+  assert.equal(materials[2].metalness, 0.42);
+  assert.equal(materials[2].normalScale.x, 1.75);
+  assert.equal(applyMaterialSlotSettings(materials, 9, { color: 0xffffff }).updated, 0);
 });

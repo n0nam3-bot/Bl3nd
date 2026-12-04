@@ -344,6 +344,8 @@ try {
 }
 const sceneDocument = new SceneDocument(viewport.scene, { deviceTier: capabilities.tier });
 viewport.setContent(sceneDocument.content);
+let activeMaterialObject = null;
+let activeMaterialSlotIndex = 0;
 let sculptModeEnabled = false;
 let sculptSession = null;
 let sculptSettings = normalizeSculptSettings(DEFAULT_SCULPT_SETTINGS);
@@ -1561,6 +1563,26 @@ function registerCommands() {
       return false;
     }
     const updated = sceneDocument.setMaterialSettings(settings, object);
+    if (!updated) return false;
+    refresh();
+    return true;
+  });
+  commandBus.register('object.set_material_slot', ({ settings, slotIndex = 0, object = sceneDocument.activeObject } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before changing material settings.', 'error');
+      return false;
+    }
+    const updated = sceneDocument.setMaterialSlotSettings(settings, slotIndex, object);
+    if (!updated) return false;
+    refresh();
+    return true;
+  });
+  commandBus.register('object.set_texture_scale', ({ textureScale, object = sceneDocument.activeObject } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before changing texture scale.', 'error');
+      return false;
+    }
+    const updated = sceneDocument.setMaterialTextureScale(textureScale, object);
     if (!updated) return false;
     refresh();
     return true;
@@ -2999,8 +3021,29 @@ function refresh() {
     input.value=mesh ? (kind==='rotation'?THREE.MathUtils.radToDeg(mesh.rotation[axis]):mesh[kind][axis]).toFixed(2) : '';
     input.disabled=!mesh;
   });
-  const materialSettings = sceneDocument.getMaterialSettings();
-  const materialCapabilities = sceneDocument.getMaterialCapabilities();
+  const materialMesh = sceneDocument.activeObject;
+  if (materialMesh !== activeMaterialObject) { activeMaterialObject = materialMesh; activeMaterialSlotIndex = 0; }
+  const materialSlotLabels = sceneDocument.getMaterialSlotLabels(materialMesh);
+  if (activeMaterialSlotIndex >= materialSlotLabels.length) activeMaterialSlotIndex = 0;
+  const materialSlotSelect = $('#material-slot');
+  if (materialSlotSelect) {
+    const materialSlotRow = $('#material-slot-row');
+    if (materialSlotRow) materialSlotRow.hidden = materialSlotLabels.length <= 1;
+    const signature = materialSlotLabels.join('\u0000');
+    if (materialSlotSelect.dataset.signature !== signature) {
+      materialSlotSelect.replaceChildren();
+      materialSlotLabels.forEach((label, index) => {
+        const option = document.createElement('option');
+        option.value = String(index); option.textContent = label; materialSlotSelect.append(option);
+      });
+      materialSlotSelect.dataset.signature = signature;
+    }
+    materialSlotSelect.hidden = materialSlotLabels.length <= 1;
+    materialSlotSelect.disabled = materialSlotLabels.length <= 1;
+    if (document.activeElement !== materialSlotSelect) materialSlotSelect.value = String(activeMaterialSlotIndex);
+  }
+  const materialSettings = sceneDocument.getMaterialSettings(materialMesh, activeMaterialSlotIndex);
+  const materialCapabilities = sceneDocument.getMaterialCapabilities(materialMesh, activeMaterialSlotIndex);
   const hasMaterial = Boolean(materialSettings && materialCapabilities.color);
   const materialColor = $('#material-color');
   const materialRoughness = $('#material-roughness');
@@ -3009,7 +3052,7 @@ function refresh() {
   const materialDetailStrength = $('#material-detail-strength');
   if (materialColor) {
     if (document.activeElement !== materialColor && materialSettings) materialColor.value = materialColorInputValue(materialSettings.color);
-    materialColor.disabled = !hasMaterial || isTreeObject(sceneDocument.activeObject);
+    materialColor.disabled = !hasMaterial;
   }
   if (materialRoughness) {
     if (document.activeElement !== materialRoughness && materialSettings) materialRoughness.value = String(materialSettings.roughness);
@@ -3039,9 +3082,7 @@ function refresh() {
   const materialNote = $('#material-settings-note');
   if (materialNote) materialNote.textContent = !hasMaterial
     ? 'Select a mesh with an editable material to change its appearance.'
-    : isTreeObject(sceneDocument.activeObject)
-      ? 'Trees keep Bark and Foliage colors separate in Tree Settings. Roughness, Metalness, Texture Scale and Detail Strength apply across all tree slots.'
-      : `${materialCapabilities.slots > 1 ? `${materialCapabilities.slots} material slots · shared controls apply to all slots.` : 'Active object material.'} ${materialCapabilities.pbr ? 'Changes apply when a control is released.' : 'This material supports Base Color only.'}${materialCapabilities.texture ? ' Texture Scale and Detail Strength adjust its generated procedural detail.' : ''}`;
+    : `${materialCapabilities.slots > 1 ? `${materialSlotLabels[activeMaterialSlotIndex]} · editing this slot only.` : 'Active object material.'} ${materialCapabilities.pbr ? 'Base Color, Roughness, Metalness and Detail Strength affect only this slot.' : 'This material supports Base Color only.'}${materialCapabilities.texture ? ' Texture Scale changes UV repetition across the whole object.' : ''}`;
   refreshCursor(); refreshModifiers(); sceneExplorer?.refresh(); ui?.refreshModal(); ui?.refreshSelectionTool(); refreshNumericReadouts();
 }
 
@@ -3650,6 +3691,11 @@ $('#lighting-reset').addEventListener('click', async () => {
   if (!accepted) refresh();
 });
 
+$('#material-slot').addEventListener('change', event => {
+  const next = Number(event.target.value);
+  activeMaterialSlotIndex = Number.isInteger(next) && next >= 0 ? next : 0;
+  refresh();
+});
 $$('[data-material-setting]').forEach(input=>{
   input.addEventListener('input', event => {
     const key = event.target.dataset.materialSetting;
@@ -3665,12 +3711,18 @@ $$('[data-material-setting]').forEach(input=>{
   });
   input.addEventListener('change', async event => {
     const key = event.target.dataset.materialSetting;
-    const current = sceneDocument.getMaterialSettings();
+    const current = sceneDocument.getMaterialSettings(sceneDocument.activeObject, activeMaterialSlotIndex);
     if (!current) { refresh(); return; }
-    current[key] = key === 'color' ? event.target.value : Number(event.target.value);
-    const changed = await run('object.set_material', { settings: current });
+    const value = key === 'color' ? event.target.value : Number(event.target.value);
+    let changed;
+    if (key === 'textureScale') {
+      changed = await run('object.set_texture_scale', { textureScale: value });
+    } else {
+      current[key] = value;
+      changed = await run('object.set_material_slot', { settings: current, slotIndex: activeMaterialSlotIndex });
+    }
     if (!changed) {
-      const restored = sceneDocument.getMaterialSettings();
+      const restored = sceneDocument.getMaterialSettings(sceneDocument.activeObject, activeMaterialSlotIndex);
       if (restored) event.target.value = key === 'color'
         ? materialColorInputValue(restored.color)
         : String(restored[key]);

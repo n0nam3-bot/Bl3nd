@@ -20,7 +20,8 @@ test('texture settings survive edit rebuilds, duplication, separation and scene 
   assert.match(scene, /textureScale: mesh\.userData\.bl3ndTextureScale \|\| 1/);
   assert.match(scene, /textureScale: source\.userData\.bl3ndTextureScale \|\| 1/);
   assert.match(scene, /separated\.userData\.bl3ndTextureScale = normalizeEnvironmentTextureScale\(source\.userData\.bl3ndTextureScale, 1\)/);
-  assert.ok(scene.includes('materialSettings,\n        modifiers:'));
+  assert.ok(scene.includes('materialSettings,\n        materialSlotSettings: readMaterialSlotSettingsList(mesh.material),'));
+  assert.match(scene, /materialSlotSettings: readMaterialSlotSettingsList\(mesh\.material\)/);
   assert.match(scene, /scale: materialSettings\.textureScale/);
   assert.match(scene, /!restoredTreeKind && \(item\.surfacePattern \|\| \['ground', 'water', 'structure'\]\.includes\(item\.environmentType\)\)/);
   assert.match(scene, /mesh\.userData\.bl3ndTextureScale = normalizeEnvironmentTextureScale\(materialSettings\.textureScale, 1\)/);
@@ -33,7 +34,8 @@ test('Scene controls commit texture scale and detail strength through the existi
   assert.match(html, /id="material-detail-strength"[^>]*min="0" max="2"/);
   assert.match(main, /textureScale: \$\('#material-texture-scale-value'\)/);
   assert.match(main, /detailStrength: \$\('#material-detail-strength-value'\)/);
-  assert.match(main, /run\('object\.set_material', \{ settings: current \}\)/);
+  assert.match(main, /run\('object\.set_texture_scale', \{ textureScale: value \}\)/);
+  assert.match(main, /run\('object\.set_material_slot', \{ settings: current, slotIndex: activeMaterialSlotIndex \}\)/);
   assert.match(handoff, /Texture Scale/);
   assert.match(handoff, /Detail Strength/);
 });

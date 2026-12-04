@@ -7,6 +7,8 @@ test('history labels turn command IDs into human-readable modeling actions', () 
   assert.equal(describeHistoryAction('model.import', { file: { name: 'robot.glb' } }), 'Import Model · robot');
   assert.equal(describeHistoryAction('object.set_transform', { kind: 'position', axis: 'y' }), 'Set Position · Y');
   assert.equal(describeHistoryAction('object.set_material', { objectName: 'Cube' }), 'Adjust Material · Cube');
+  assert.equal(describeHistoryAction('object.set_material_slot', { objectName: 'Cluster' }), 'Adjust Material Slot · Cluster');
+  assert.equal(describeHistoryAction('object.set_texture_scale', { objectName: 'Ground' }), 'Adjust Texture Scale · Ground');
   assert.equal(describeHistoryAction('scene.set_lighting'), 'Adjust Scene Lighting');
   assert.equal(describeHistoryAction('scene.water.add'), 'Add Water Surface');
   assert.equal(describeHistoryAction('object.set_ground_surface_preset', { preset: 'grass', objectName: 'Ground.001' }), 'Set Ground Preset · Grass · Ground.001');

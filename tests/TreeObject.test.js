@@ -184,7 +184,8 @@ test('Add wheel and Command Search expose all tree forms as direct actions', () 
 test('trees have nested Scene help, readable History labels and service-worker precache coverage', () => {
   assert.match(htmlSource, /<summary>Low-poly trees<\/summary>/);
   assert.match(htmlSource, /Tree Appearance/);
-  assert.match(mainSource, /Roughness, Metalness, Texture Scale and Detail Strength apply across all tree slots/);
+  assert.match(htmlSource, /id="material-slot"/);
+  assert.match(sceneSource, /return \['Bark', 'Foliage', 'Foliage Accent'\]\.slice/);
   assert.match(htmlSource, /id="material-texture-scale"/);
   assert.match(htmlSource, /id="material-detail-strength"/);
   assert.match(htmlSource, /Add → Surface → Trees/);
@@ -192,8 +193,8 @@ test('trees have nested Scene help, readable History labels and service-worker p
   assert.match(historySource, /Add \$\{kind\} Tree/);
   assert.match(historySource, /Set Tree/);
   assert.match(workerSource, /\.\/src\/core\/TreeObject\.js/);
-  assert.match(workerSource, /0\.1\.164/);
-  assert.match(handoffSource, /## Next Roadmap Step\nNext: implement a safe per-surface material-slot editor/);
+  assert.match(workerSource, /0\.1\.165/);
+  assert.match(handoffSource, /Improve environmental realism in staged increments/);
   assert.match(handoffSource, /owner confirms \(2026-12-03\) this removed the duplicate\/offset silhouette/);
 });
 
