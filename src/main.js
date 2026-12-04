@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { detectCapabilities } from './core/DeviceCapabilities.js';
 import { materialColorInputValue } from './core/MaterialSettings.js';
 import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
+import { buildUVPreviewSegments, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLighting.js';
 import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
 import { isGroundObject, normalizeGroundSurfacePreset, readGroundSize } from './core/GroundObject.js';
@@ -1602,6 +1603,26 @@ function registerCommands() {
     refresh();
     return true;
   });
+  commandBus.register('object.set_uv_mapping', ({ mapping = 'planar', object = sceneDocument.activeObject } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before changing UV mapping.', 'error');
+      return false;
+    }
+    const updated = sceneDocument.setUVMapping(mapping, object);
+    if (!updated) return false;
+    refresh();
+    return true;
+  });
+  commandBus.register('object.set_uv_transform', ({ settings, object = sceneDocument.activeObject } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before changing UV coordinates.', 'error');
+      return false;
+    }
+    const updated = sceneDocument.setUVTransform(settings, object);
+    if (!updated) return false;
+    refresh();
+    return true;
+  });
   commandBus.register('object.rename', ({ object = sceneDocument.activeObject, name } = {}) => {
     if (sceneDocument.mode !== 'object') return false;
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
@@ -2760,6 +2781,53 @@ function refreshModifiers() {
   syncModifierBusyControls();
 }
 
+function refreshUVPreview() {
+  const canvas = $('#uv-preview');
+  if (!canvas) return;
+  const context = canvas.getContext?.('2d');
+  if (!context) return;
+  const width = canvas.width, height = canvas.height;
+  const inset = 16;
+  context.clearRect(0, 0, width, height);
+  context.fillStyle = '#171b21';
+  context.fillRect(0, 0, width, height);
+  const x0 = inset, y0 = inset, size = Math.min(width - inset * 2, height - inset * 2);
+  const x = value => x0 + value * size;
+  const y = value => y0 + (1 - value) * size;
+  context.save();
+  context.strokeStyle = '#3c4652';
+  context.lineWidth = 1;
+  for (let step = 0; step <= 4; step++) {
+    const value = step / 4;
+    context.beginPath(); context.moveTo(x(value), y(0)); context.lineTo(x(value), y(1)); context.stroke();
+    context.beginPath(); context.moveTo(x(0), y(value)); context.lineTo(x(1), y(value)); context.stroke();
+  }
+  context.strokeStyle = '#8d9aaa';
+  context.lineWidth = 1.5;
+  context.strokeRect(x0, y0, size, size);
+  const geometry = sceneDocument.activeObject?.geometry;
+  const preview = buildUVPreviewSegments(geometry, 3500);
+  const segments = preview.segments;
+  context.save();
+  context.beginPath(); context.rect(x0, y0, size, size); context.clip();
+  context.beginPath();
+  for (let index = 0; index + 3 < segments.length; index += 4) {
+    const u1 = segments[index], v1 = segments[index + 1];
+    const u2 = segments[index + 2], v2 = segments[index + 3];
+    context.moveTo(x(u1), y(v1));
+    context.lineTo(x(u2), y(v2));
+  }
+  context.strokeStyle = '#f0b27e';
+  context.lineWidth = 0.8;
+  context.stroke();
+  context.restore();
+  context.restore();
+  const status = $('#uv-preview-status');
+  if (status) status.textContent = preview.triangles
+    ? `0–1 tile · ${preview.triangles.toLocaleString()} triangles${preview.sampledTriangles < preview.triangles ? ` · preview sampled ${preview.sampledTriangles.toLocaleString()}` : ''}`
+    : 'Generate planar UVs to preview image placement.';
+}
+
 function refresh() {
   if (viewport.cameraView && !sceneDocument.cameras.includes(viewport.cameraView)) viewport.exitCameraView();
   const activeCamera = sceneDocument.activeCamera;
@@ -3109,6 +3177,28 @@ function refresh() {
   if (materialNote) materialNote.textContent = !hasMaterial
     ? 'Select a mesh with an editable material to change its appearance.'
     : `${materialCapabilities.slots > 1 ? `${materialSlotLabels[activeMaterialSlotIndex]} · editing this slot only.` : 'Active object material.'} ${materialCapabilities.pbr ? 'Base Color, Roughness, Metalness and Detail Strength affect only this slot.' : 'This material supports Base Color only.'}${materialCapabilities.texture ? ' Texture Scale changes UV repetition across the whole object.' : ''}${materialCapabilities.imageTexture ? ' Import Base Color Image replaces only this slot’s color map; the generated normal/roughness detail stays in place.' : ''}`;
+  const uvSettings = sceneDocument.getUVEditorSettings(materialMesh);
+  const uvStatus = $('#uv-mapping-status');
+  if (uvStatus) uvStatus.textContent = uvSettings.mapping === 'planar'
+    ? `Planar projection · ${uvSettings.vertices.toLocaleString()} UV vertices`
+    : uvSettings.hasUV
+      ? `Generated environment UVs · ${uvSettings.vertices.toLocaleString()} UV vertices`
+      : 'No UV map yet. Generate a planar projection to place images on this mesh.';
+  const uvGenerate = $('#uv-generate-planar');
+  const uvResetMapping = $('#uv-reset-mapping');
+  const uvResetTransform = $('#uv-reset-transform');
+  if (uvGenerate) uvGenerate.disabled = !materialMesh || uvSettings.mapping === 'planar';
+  if (uvResetMapping) uvResetMapping.disabled = !materialMesh || uvSettings.mapping !== 'planar';
+  if (uvResetTransform) uvResetTransform.disabled = !uvSettings.hasUV || isDefaultUVTransform(uvSettings.transform);
+  $$('[data-uv-setting]').forEach(input => {
+    const key = input.dataset.uvSetting;
+    const value = uvSettings.transform[key];
+    if (document.activeElement !== input) input.value = String(value);
+    input.disabled = !uvSettings.hasUV;
+    const output = $(`#${input.id}-value`);
+    if (output) output.textContent = key === 'rotation' ? `${value.toFixed(1)}°` : value.toFixed(2);
+  });
+  refreshUVPreview();
   refreshCursor(); refreshModifiers(); sceneExplorer?.refresh(); ui?.refreshModal(); ui?.refreshSelectionTool(); refreshNumericReadouts();
 }
 
@@ -3741,6 +3831,31 @@ $('#material-image-file').addEventListener('change', async event => {
 });
 $('#material-image-clear').addEventListener('click', async () => {
   await run('object.set_material_image', { imageRecord: null, slotIndex: activeMaterialSlotIndex });
+});
+$('#uv-generate-planar').addEventListener('click', async () => {
+  await run('object.set_uv_mapping', { mapping: 'planar' });
+});
+$('#uv-reset-mapping').addEventListener('click', async () => {
+  await run('object.set_uv_mapping', { mapping: 'generated' });
+});
+$('#uv-reset-transform').addEventListener('click', async () => {
+  await run('object.set_uv_transform', { settings: normalizeUVTransform() });
+});
+$$('[data-uv-setting]').forEach(input => {
+  input.addEventListener('input', event => {
+    const key = event.target.dataset.uvSetting;
+    const value = Number(event.target.value);
+    const output = $(`#${event.target.id}-value`);
+    if (output && Number.isFinite(value)) output.textContent = key === 'rotation' ? `${value.toFixed(1)}°` : value.toFixed(2);
+  });
+  input.addEventListener('change', async event => {
+    const current = sceneDocument.getUVEditorSettings(sceneDocument.activeObject);
+    if (!current.hasUV) { refresh(); return; }
+    const key = event.target.dataset.uvSetting;
+    const next = { ...current.transform, [key]: Number(event.target.value) };
+    const accepted = await run('object.set_uv_transform', { settings: next });
+    if (!accepted) refresh();
+  });
 });
 $$('[data-material-setting]').forEach(input=>{
   input.addEventListener('input', event => {

@@ -1479,10 +1479,27 @@ Texture Scale remains object-level because the generated geometry currently owns
 4. Clear the selected slot's image. Confirm it returns to its generated procedural map (for environment materials) or solid fallback without changing the slot color/PBR values.
 5. Import an image, then Undo and Redo. Duplicate the object, refresh and reload. Confirm image assignment and slot independence survive all operations and local recovery. Separate a selected face region where supported and confirm the separated object retains the material image.
 6. Reject SVG/GIF/animated formats, a file over 8 MB, decoded images over 16 megapixels, invalid image data and any processed result over 680 KB. Confirm rejection leaves the previous map and scene unchanged. Add images until the 4 MiB per-scene data cap is reached; further imports must reject without changing existing slots.
-7. Use the app offline after one successful load. Confirm the image helper is served from the v0.1.167 shell and the saved local image remains visible after reload. No image is transmitted to a remote service.
+7. Use the app offline after one successful load. Confirm the image helper is served from the v0.1.168 shell and the saved local image remains visible after reload. No image is transmitted to a remote service.
 
 ### Desktop Chrome / Edge
 Repeat image import, resize, per-slot isolation, clear, Undo/Redo and reload. Confirm malformed/unsupported inputs are rejected, browser memory remains bounded and WebGL2 fallback continues to render the texture.
 
 ### Scope boundary
 This first pass imports a single local Base Color image per material slot. It does not import normal, roughness, metallic or height maps; does not expose alpha blending; does not add UV unwrap/paint tools; and does not change GLB export fidelity. Generated normal/roughness maps remain active beneath the imported color map.
+
+
+## v0.1.168 — UV inspection and planar mapping
+
+### Android Chrome / WebGPU
+1. Select a regular cube, open Scene → Material → UV Editor, and confirm the preview shows the active UV triangles within the 0–1 tile. Generate Planar UVs; verify the preview updates and Base Color image import becomes available for that mesh.
+2. Import a checker/grid image and change U Scale, V Scale, U Offset, V Offset and Rotation one at a time. Confirm image placement/repetition follows each setting, the slider readouts update, and each completed change creates one History entry. Undo/Redo must restore the exact prior UV transform.
+3. Use Reset UV Transform and confirm the image returns to identity placement while the planar projection remains. Use Reset Mapping and confirm the object returns to its generated UV mapping. Confirm the material image and per-slot PBR settings are not removed by either reset.
+4. Repeat on Ground, Water, Wall/Platform/Pillar and a tree. Confirm existing generated environment UVs show in the preview and planar mapping can be explicitly applied. On a multi-slot tree, confirm Texture/UV transforms are object-wide while material image assignments remain per slot.
+5. Duplicate a planar-mapped object, edit a face region and use Separate Selection where supported. Confirm the UV projection frame and transforms remain consistent on both duplicate and separated pieces. Refresh and reload; confirm mapping, offsets, image texture and History recover.
+6. On a dense mesh, confirm the preview reports when it samples above 3,500 triangles and does not block the rest of the Scene panel. Check the sliders and action buttons have usable touch targets with no horizontal scrolling.
+
+### Desktop Chrome / Edge
+Repeat planar generation, all five transform controls, resets, image placement, Undo/Redo, duplicate, Separate Selection and refresh/reload. Confirm WebGL2 fallback retains the UV preview and material rendering.
+
+### Scope boundary
+Planar UV generation uses one deterministic dominant-axis projection for the whole mesh. It is useful for flat/simple surfaces and first-pass image placement, but multi-sided and curved meshes can stretch or overlap. Seam-aware box/cylinder/sphere unwrapping, per-corner UV seams, island selection, pins and packing are not included. Desktop visual acceptance remains deferred until the owner can test on PC.
