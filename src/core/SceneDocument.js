@@ -11,6 +11,7 @@ import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } fro
 import { normalizeCameraObjectSettings, sameCameraObjectSettings, serializeCameraObject } from './CameraObject.js';
 import { normalizeSceneLightSettings, resolveSceneLightShadowSettings, sameSceneLightSettings, serializeSceneLight } from './SceneLightObject.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
+import { GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, getGroundPlacement, isGroundObject, normalizeGroundSize, readGroundSize, resizeGroundObject } from './GroundObject.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -153,6 +154,31 @@ export class SceneDocument {
     else throw new Error(`Unsupported primitive: ${type}`);
     const name = `${type[0].toUpperCase()}${type.slice(1)}.${String(this.nameCounter++).padStart(3, '0')}`;
     return this.addMeshFromGeometry(geometry, name, at);
+  }
+
+  addGround({ size = GROUND_DEFAULT_SIZE, at = this.cursor } = {}) {
+    if (this.mode !== 'object') this.setMode('object');
+    const groundSize = normalizeGroundSize(size);
+    const geometry = new THREE.PlaneGeometry(groundSize, groundSize, 1, 1);
+    const position = new THREE.Vector3(...getGroundPlacement(at?.toArray?.() || at));
+    const material = new THREE.MeshStandardMaterial({
+      color: GROUND_MATERIAL_COLOR, roughness: 0.96, metalness: 0, flatShading: true, side: THREE.DoubleSide
+    });
+    const name = makeUniqueObjectName('Ground', [...this.objects, ...this.cameras, ...this.lights]);
+    const ground = this.addMeshFromGeometry(geometry, name, position, material);
+    ground.castShadow = false;
+    ground.receiveShadow = true;
+    ground.userData.bl3ndEnvironmentType = 'ground';
+    ground.userData.bl3ndGroundBaseSize = groundSize;
+    return ground;
+  }
+
+  setGroundSize(ground = this.activeObject, size = GROUND_DEFAULT_SIZE) {
+    if (!this.objects.includes(ground) || !isGroundObject(ground)) return false;
+    const result = resizeGroundObject(ground, size);
+    if (!result) return false;
+    this.syncObjectSelectionAppearance();
+    return { size: readGroundSize(ground) };
   }
 
   addMeshFromGeometry(geometry, name = 'Mesh', at = this.cursor, material = null) {
@@ -541,6 +567,10 @@ export class SceneDocument {
       duplicate.visible = true;
       duplicate.castShadow = source.castShadow;
       duplicate.receiveShadow = source.receiveShadow;
+      if (source.userData.bl3ndEnvironmentType === 'ground') {
+        duplicate.userData.bl3ndEnvironmentType = 'ground';
+        duplicate.userData.bl3ndGroundBaseSize = Number(source.userData.bl3ndGroundBaseSize) || GROUND_DEFAULT_SIZE;
+      }
       duplicate.frustumCulled = source.frustumCulled;
       duplicate.renderOrder = source.renderOrder;
       const modifiers = source.userData.modifiers || [];
@@ -709,6 +739,10 @@ export class SceneDocument {
         modifiers: JSON.parse(JSON.stringify(mesh.userData.modifiers || [])),
         selection: { vertices, edges, faces: faceSelection },
         visible: mesh.visible,
+        castShadow: mesh.castShadow !== false,
+        receiveShadow: mesh.receiveShadow !== false,
+        environmentType: mesh.userData.bl3ndEnvironmentType || null,
+        groundBaseSize: mesh.userData.bl3ndEnvironmentType === 'ground' ? (Number(mesh.userData.bl3ndGroundBaseSize) || GROUND_DEFAULT_SIZE) : null,
         selectionLocked: mesh.userData.selectionLocked === true
       };
       if (shouldYield()) await yieldControl();
@@ -797,9 +831,15 @@ export class SceneDocument {
         mesh.rotation.fromArray(item.rotation || [0, 0, 0]);
         mesh.scale.fromArray(item.scale || [1, 1, 1]);
         mesh.visible = item.visible !== false;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
+        mesh.castShadow = item.castShadow !== false;
+        mesh.receiveShadow = item.receiveShadow !== false;
         mesh.userData.hem = hem;
+        if (item.environmentType === 'ground') {
+          mesh.userData.bl3ndEnvironmentType = 'ground';
+          mesh.userData.bl3ndGroundBaseSize = normalizeGroundSize(item.groundBaseSize);
+          mesh.castShadow = false;
+          mesh.receiveShadow = true;
+        }
         mesh.userData.modifiers = item.modifiers || [];
         mesh.userData.baseMaterialColor = materialSettings.color;
         mesh.userData.selectionLocked = item.selectionLocked === true;

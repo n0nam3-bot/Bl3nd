@@ -3,6 +3,7 @@ import { detectCapabilities } from './core/DeviceCapabilities.js';
 import { materialColorInputValue } from './core/MaterialSettings.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLighting.js';
 import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
+import { isGroundObject, readGroundSize } from './core/GroundObject.js';
 import { CommandBus } from './core/CommandBus.js';
 import { SceneDocument } from './core/SceneDocument.js';
 import { SceneAutosave } from './core/SceneAutosave.js';
@@ -1262,6 +1263,24 @@ function registerCommands() {
     }
   });
   commandBus.register('object.add_primitive', ({ primitive = 'cube' }) => { const mesh = sceneDocument.addPrimitive(primitive); refresh(); viewport.frame(mesh); return mesh; });
+  commandBus.register('scene.ground.add', ({ size } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the active operation before adding a Ground surface.', 'error');
+      return false;
+    }
+    const ground = sceneDocument.addGround({ size });
+    refresh();
+    status(`Added ${ground.name} · editable shadow-receiving surface`);
+    return ground;
+  });
+  commandBus.register('object.set_ground_size', ({ object = sceneDocument.activeObject, size } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
+    const updated = sceneDocument.setGroundSize(object, size);
+    if (!updated) return false;
+    refresh();
+    status(`Ground size · ${updated.size.toFixed(0)} × ${updated.size.toFixed(0)} units`);
+    return updated;
+  });
   commandBus.register('scene.camera.add', ({ settings = {} } = {}) => {
     if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish the active operation before adding a camera.', 'error');
@@ -2755,6 +2774,16 @@ function refresh() {
       control.disabled = !lightSettings;
     }
   }
+  const activeGround = sceneDocument.activeSelectionKind === 'mesh' && isGroundObject(sceneDocument.activeObject) ? sceneDocument.activeObject : null;
+  const groundSettings = $('#ground-settings');
+  const groundSize = $('#ground-size');
+  const groundSizeValue = $('#ground-size-value');
+  if (groundSettings) groundSettings.hidden = !activeGround;
+  if (groundSize) {
+    if (document.activeElement !== groundSize && activeGround) groundSize.value = String(Math.round(readGroundSize(activeGround)));
+    groundSize.disabled = !activeGround;
+  }
+  if (groundSizeValue) groundSizeValue.textContent = activeGround ? `${readGroundSize(activeGround).toFixed(0)} × ${readGroundSize(activeGround).toFixed(0)}` : '—';
   $('#light-distance-value').textContent = lightSettings ? (lightSettings.distance ? lightSettings.distance.toFixed(1) : 'Unlimited') : '—';
   $('#light-decay-value').textContent = lightSettings ? lightSettings.decay.toFixed(2) : '—';
   $('#light-angle-value').textContent = lightSettings ? `${THREE.MathUtils.radToDeg(lightSettings.angle).toFixed(0)}°` : '—';
@@ -2892,7 +2921,10 @@ const radialPieMenu = new RadialPieMenu($('#pie-menu'));
 const PIE_MENU_DEFINITIONS = {
   add: { title: 'ADD', entries: [
     ['Cube','add_cube',0], ['UV Sphere','add_sphere',1], ['Cylinder','add_cylinder',2],
-    ['Camera','add_camera',3], ['Plane','add_plane',4], ['Edit Mode','toggle_mode',5], ['3D Cursor','cursor_center',6], ['Light','add_light_menu',7]
+    ['Camera','add_camera',3], ['Surface','add_surface_menu',4], ['Edit Mode','toggle_mode',5], ['3D Cursor','cursor_center',6], ['Light','add_light_menu',7]
+  ] },
+  'surface-types': { title: 'SURFACE', entries: [
+    ['Plane','add_plane',0], ['Ground','add_ground',4]
   ] },
   'light-types': { title: 'LIGHT', entries: [
     ['Point','add_light_point',0], ['Spot','add_light_spot',2], ['Area','add_light_area',4]
@@ -3411,6 +3443,7 @@ $('#light-shadow-quality').addEventListener('change', event => run('scene.light.
 $('#light-shadow-bias').addEventListener('change', event => run('scene.light.set', { light: sceneDocument.activeLight, settings: { shadowBias: Number(event.target.value) } }));
 $('#light-shadow-normal-bias').addEventListener('change', event => run('scene.light.set', { light: sceneDocument.activeLight, settings: { shadowNormalBias: Number(event.target.value) } }));
 $('#light-shadow-radius').addEventListener('change', event => run('scene.light.set', { light: sceneDocument.activeLight, settings: { shadowRadius: Number(event.target.value) } }));
+$('#ground-size').addEventListener('change', event => run('object.set_ground_size', { object: sceneDocument.activeObject, size: Number(event.target.value) }));
 $$('[data-light-transform]').forEach(input => input.addEventListener('change', event => {
   const light = sceneDocument.activeLight;
   const current = sceneDocument.getLightSettings(light);
@@ -3531,10 +3564,12 @@ $('#pie-menu').addEventListener('click',async event=>{
   const command=button.dataset.command;
   if(command==='select_tools'){ui.openPie('selection-tools');return;}
   if(command==='selection_actions'){ui.openPie('selection-actions');return;}
-  if(command==='pie_back'){ui.openPie(radialPieMenu.kind==='light-types'?'add':'selection');return;}
+  if(command==='pie_back'){ui.openPie(['light-types','surface-types'].includes(radialPieMenu.kind)?'add':'selection');return;}
   if(command==='add_light_menu'){ui.openPie('light-types');return;}
+  if(command==='add_surface_menu'){ui.openPie('surface-types');return;}
   ui.closePie();
   if(command==='add_camera') await run('scene.camera.add');
+  else if(command==='add_ground') await run('scene.ground.add');
   else if(command.startsWith('add_light_')) await run('scene.light.add',{type:command.slice('add_light_'.length)});
   else if(command.startsWith('add_')) await run('object.add_primitive',{primitive:command.slice(4)});
   else if(command==='toggle_mode') await run('mode.toggle_edit');

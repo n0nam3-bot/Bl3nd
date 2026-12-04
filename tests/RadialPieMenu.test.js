@@ -43,9 +43,16 @@ test('radial pie boundaries are assigned deterministically between adjacent wedg
   assert.equal(pieSlotFromVector(-100,-39), 6);
 });
 
+test('Add Surface submenu provides an accessible Back action that returns to Add', () => {
+  assert.match(radialSource, /kind === 'surface-types'/);
+  assert.match(radialSource, /kind === 'light-types' \|\| kind === 'surface-types' \? 'Back to Add menu'/);
+  assert.match(mainSource, /\['light-types','surface-types'\]\.includes\(radialPieMenu\.kind\)/);
+  assert.match(mainSource, /ui\.openPie\('surface-types'\)/);
+});
+
 test('Add Light type submenu provides an accessible Back action that returns to Add', () => {
   assert.match(radialSource, /kind === 'selection-tools' \|\| kind === 'selection-actions' \|\| kind === 'light-types'/);
   assert.match(radialSource, /Back to Add menu/);
-  assert.match(mainSource, /radialPieMenu\.kind==='light-types'\?'add':'selection'/);
+  assert.match(mainSource, /\['light-types','surface-types'\]\.includes\(radialPieMenu\.kind\)/);
   assert.match(mainSource, /ui\.openPie\('light-types'\)/);
 });

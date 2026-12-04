@@ -287,11 +287,18 @@ The direction heading now uses the same panel-heading typography as the other Sc
 Use the desktop Add button or mobile Add action, then tap **Camera** in the radial Add wheel. Each scene camera is stored independently from mesh objects and does not affect mesh selection or transforms. The List places camera rows after mesh rows; select a row to edit world-space location, XYZ rotation (degrees) and field of view in the Scene tab. The pencil renames the camera. Its open/closed eye enters or exits that camera’s Camera View, while the separate compact circle control hides or shows its viewport frustum guide. Those two controls are independent: hiding a guide does not disable the camera or affect Camera View. The open eye appears only on the camera currently being viewed; tapping it again exits and restores the previous free viewport and navigation state. Camera creation, rename, settings, guide visibility and deletion are undoable; camera transforms/projection settings and frustum-guide visibility are included in scene snapshots and local recovery. Camera rows have no selection lock; temporary Camera View is not restored after reload. All camera instructions stay nested inside Scene → Help & controls.
 
 
+
+## Editable Ground shadow receiver (v0.1.155)
+
+Open **Add → Surface → Ground** to create a 20 × 20 unit matte floor beneath the 3D Cursor. Ground is a normal editable mesh object with one quad, not a viewport-grid decoration. It receives shadows, does not need to cast them, and uses the same Scene List selection, rename, visibility, delete, G/R/S transforms, material controls, snapshots, Undo/Redo and browser-local recovery as other mesh objects. Select Ground in List to change its square footprint from 4 to 200 units; the control is shown only while a Ground object is active.
+
+To check independent-light shadow casting, select a Point or Spot light, enable **Cast Shadows**, and position/aim it so the starter cube blocks the light onto Ground. Disable Cast Shadows to compare: the dark cast shape should disappear while ordinary light shading remains. The viewport XY grid is still only a guide and is not a receiver. The first Ground implementation is deliberately limited to one flat quad; terrain, additional floor surfaces, water, walls/structures, trees and final rendering are later environment/rendering work. Actual shadow appearance must still be confirmed in a browser on the chosen WebGPU/WebGL2 backend.
+
 ## Adjustable independent-light shadow quality (v0.1.154)
 
 Select a Point or Spot light in Scene and use **Shadow Quality** to choose Low, Standard or High. Point uses 128/256/512px cube-face maps and Spot uses 256/512/1024px cone maps. Mobile devices are capped at the Standard map size even when High is selected; the requested quality remains saved so it can take effect on a PC later. PC can use the High tier. These are preview budgets, not final-render settings.
 
-The **Bias**, **Normal Bias** and **Softness Radius** sliders tune common shadow artifacts within bounded safe ranges. Each completed change is one Undo/Redo and local-recovery step. The settings are retained per light. Shadows remain off by default, and Area lights remain unsupported. A receiving floor/plane/structure is still needed before a cast shadow can be visually confirmed; the viewport grid is not a shadow receiver. Light movement can change surface shading without proving that a shadow is being cast.
+The **Bias**, **Normal Bias** and **Softness Radius** sliders tune common shadow artifacts within bounded safe ranges. Each completed change is one Undo/Redo and local-recovery step. The settings are retained per light. Shadows remain off by default, and Area lights remain unsupported. v0.1.155 adds an editable Ground receiver; the viewport grid itself still does not receive shadows. Browser visual confirmation is pending.
 
 ## Independent light shadows (v0.1.153)
 

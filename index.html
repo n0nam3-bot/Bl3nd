@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17191e">
   <meta name="application-name" content="Bl3nd">
-  <meta name="app-release" content="0.1.154">
+  <meta name="app-release" content="0.1.155">
   <meta name="apple-mobile-web-app-title" content="Bl3nd">
   <meta name="description" content="Bl3nd is a mobile-first, browser-native 3D modeling workspace.">
   <title>Bl3nd — 3D Workspace</title>
@@ -26,7 +26,7 @@
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.154</small></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.155</small></div>
       <div class="top-actions">
         <button class="mode-pill active" id="object-mode-btn" title="Object Mode (Tab)">Object</button>
         <button class="mode-pill" id="edit-mode-btn" title="Edit Mode (Tab)">Edit</button>
@@ -197,6 +197,7 @@
               <details class="help-topic"><summary>Transform snapping</summary><p class="panel-note">Only pointer-driven X/Y/Z constraints snap. Move uses world units, Rotate uses degrees, and Scale snaps by factor steps around 1.0. Typed values stay exact; free and plane movement are unchanged.</p></details>
               <details class="help-topic"><summary>Material controls</summary><p class="panel-note">Choose an object in Object Mode or Edit Mode, then adjust Base Color, Roughness and Metalness. Each completed control change is one undoable material update. On multi-material objects, the controls intentionally apply one shared value to every material slot. Material settings are saved with the scene and restored by Undo, Redo and local recovery.</p></details>
               <details class="help-topic"><summary>Camera objects</summary><p class="panel-note">Use the desktop Add button or mobile Add action and choose Camera to create an independent scene camera at the current viewport position and direction. Select its row in List to edit it in Scene. The pencil renames the camera. The open/closed eye enters or exits that camera’s Camera View; only the camera currently being viewed shows an open eye. The separate circle control hides/shows its viewport frustum guide without affecting Camera View. Location uses world units, Rotation and Field of View use degrees. Exit Camera View restores your previous free viewport and navigation. Camera settings and guide visibility save with the scene and support Undo/Redo, but the temporary Camera View itself is not restored after reload. Cameras remain separate from mesh selection and never change mesh transforms.</p></details>
+              <details class="help-topic"><summary>Ground surface</summary><p class="panel-note">Open Add → Surface → Ground to add a broad, matte XY floor under the 3D Cursor. It is an ordinary editable mesh object, starts at 20 × 20 units and receives Point/Spot cast shadows. Select Ground in List to resize it from 4 to 200 units, change its material, transform it, hide/show, rename or delete it. Its size, transform, material and visibility are included in Undo/Redo and local recovery. The floor is placed 1.02 units below the 3D Cursor so the default 2-unit starter cube sits just above it. The viewport grid remains a guide and does not receive shadows. To verify shadow casting, enable Cast Shadows on a Point or Spot light and position/aim it so the cube blocks the light onto the Ground; toggling Cast Shadows off should remove the cast shadow without removing ordinary surface shading. This first Ground is a single editable quad, not a terrain, water, wall or vegetation system.</p></details>
               <details class="help-topic"><summary>Light objects</summary><p class="panel-note">Use Add → Light, then choose Point, Spot or Area. Each is an independent scene light shown in List. Select its row or tap its visible guide in the viewport; the selected guide is highlighted. G moves and R rotates the light with the regular modal transform controls, axis constraints, numeric input, Apply/Undo and Esc Cancel. Area lights also use S to scale their rectangular Width/Height; X affects Width, Y affects Height, and Z has no area dimension. Point and Spot lights do not use S scaling: adjust their Distance or cone Angle in Scene instead. A light guide behind a visible mesh surface is occluded and cannot be selected through the mesh. Select a row to edit its name, color, intensity and world transform in Scene. Point lights emit in every direction; Distance limits their reach (0 means unlimited) and Decay controls falloff. Spot lights aim along the light's local negative Z direction; Angle sets the cone width and Soft Edge controls the penumbra. The List circle hides/shows both the light and its guide. Rename, visibility and settings are undoable and saved with local recovery. Point and Spot lights can cast shadows using bounded preview-quality maps. Their Low/Standard/High map presets and Bias, Normal Bias and Radius controls are saved and undoable; mobile devices cap map resolution to the Standard tier. Point renders six cube faces, so it is heavier than Spot. Area lights do not support shadow maps in this first pass. Shadow maps add render cost. A receiving floor or surface is required to visually confirm a cast shadow; the current viewport grid is not a floor. These lights add to the existing studio lighting; they do not replace Ambient/Key/Fill or create a final rendered export. Exit Camera View before starting G/R/S.</p></details>
 
               <details class="help-topic"><summary>Scene lighting</summary><p class="panel-note">Ambient controls the even hemisphere fill, Key Light controls the main directional light, and Fill Light softens dark areas. Key Light X/Y/Z place it around the world origin: X is left/right, Y is front/back and Z is down/up. The light points toward (0, 0, 0); changing these values moves the light, not your model. Changes are undoable and persist through refresh. Reset Studio Lighting restores the neutral viewport setup.</p></details>
@@ -267,6 +268,13 @@
             <div id="topology-diagnostics-issues" class="topology-diagnostics-issues"></div>
             <div id="topology-repair-policies" class="topology-repair-policies"></div>
             <small class="topology-diagnostics-footnote">Face IDs refer to the mesh at the time of this report. Run Validate Mesh again after making edits.</small>
+          </section>
+
+          <section id="ground-settings" hidden>
+            <div class="panel-heading section-gap">GROUND SETTINGS</div>
+            <label class="material-range-control" for="ground-size">Size <b id="ground-size-value">—</b></label>
+            <input id="ground-size" class="material-range" type="range" min="4" max="200" step="1" value="20" disabled>
+            <p class="panel-note">Sets the Ground's square footprint. G/R/S and the Transform fields remain available for ordinary object placement.</p>
           </section>
 
           <div class="panel-heading section-gap">MATERIAL</div>
@@ -443,8 +451,8 @@
         </section>
         <section class="panel-content" id="panel-system" hidden>
           <div class="panel-heading">VERSION</div>
-          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.154</b></div>
-          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.154</b></div>
+          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.155</b></div>
+          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.155</b></div>
           <div class="panel-heading section-gap">RUNTIME PROFILE</div>
           <div class="system-row"><span>Renderer</span><b id="renderer-profile">Detecting…</b></div>
           <div class="system-row"><span>Memory hint</span><b id="memory-profile">Unknown</b></div>
@@ -547,7 +555,7 @@
       if ('serviceWorker' in navigator) {
         // Bump this once per app release. The query string changes the worker script URL,
         // while updateViaCache:'none' prevents HTTP cache reuse for the worker and imports.
-        const APP_RELEASE = '0.1.154';
+        const APP_RELEASE = '0.1.155';
         const hadController = Boolean(navigator.serviceWorker.controller);
         let controllerReloaded = false;
         if (hadController) {
