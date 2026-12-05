@@ -1,5 +1,6 @@
 import { packUVIslandsWithPins } from './UVIslandPins.js';
 import { normalizeUVVertexPins, getUVVertexPinTriangleIndices } from './UVVertexPins.js';
+import { optimizeUVChartStretch } from './UVStretchOptimizer.js';
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const finite = value => Number.isFinite(Number(value));
@@ -442,7 +443,8 @@ export function generateSmartUVLayout(positionValues, indexValues, manualSeams =
 
   const cornerUVs = new Float32Array(indices.length * 2);
   const packedCharts = [];
-  let fallbackCharts = 0, anchoredChartCount = 0;
+  let fallbackCharts = 0, anchoredChartCount = 0, stretchOptimizedCharts = 0;
+  let stretchBeforeWeighted = 0, stretchAfterWeighted = 0, stretchWeight = 0;
   for (let chartIndex = 0; chartIndex < charts.length; chartIndex++) {
     const chartTriangles = charts[chartIndex];
     const loops = buildBoundaryLoops(chartTriangles.map(triangle => triangle.index), edgeUses);
@@ -480,6 +482,19 @@ export function generateSmartUVLayout(positionValues, indexValues, manualSeams =
     }
     if (chartPins.length) {
       anchoredChartCount++;
+    } else if (loops.length === 1 && uvByVertex instanceof Map
+      && chartTriangles.every(triangle => triangle.ids.every(vertex => uvByVertex.has(vertex)))) {
+      const optimized = optimizeUVChartStretch(chartTriangles, positions, uvByVertex);
+      if (Number.isFinite(optimized.before) && Number.isFinite(optimized.after)) {
+        const areaWeight = chartTriangles.reduce((sum, triangle) => sum + triangle.area, 0);
+        stretchBeforeWeighted += optimized.before * areaWeight;
+        stretchAfterWeighted += optimized.after * areaWeight;
+        stretchWeight += areaWeight;
+        if (optimized.improved) {
+          uvByVertex = optimized.uvByVertex;
+          stretchOptimizedCharts++;
+        }
+      }
     }
     const cornerIndices = [];
     let minU = Infinity, minV = Infinity, maxU = -Infinity, maxV = -Infinity;
@@ -514,6 +529,11 @@ export function generateSmartUVLayout(positionValues, indexValues, manualSeams =
     fallbackCharts,
     vertexPinCount: safeVertexPins.length,
     anchoredChartCount,
+    stretchOptimizedCharts,
+    stretchBefore: stretchWeight > 0 ? stretchBeforeWeighted / stretchWeight : null,
+    stretchAfter: stretchWeight > 0 ? stretchAfterWeighted / stretchWeight : null,
+    stretchReductionPercent: stretchWeight > 0 && stretchBeforeWeighted > 1e-10
+      ? Math.max(0, (stretchBeforeWeighted - stretchAfterWeighted) / stretchBeforeWeighted * 100) : 0,
     manualSeamCount: manualKeys.size,
     existingUVSeamCount: existingUVSeams.size,
     angleSeamCount: angleSeams.size,

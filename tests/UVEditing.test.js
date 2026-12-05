@@ -186,4 +186,6 @@ test('Per-vertex UV pins are source-corner constrained, undoable, persistent and
   assert.match(regression, /Pin Selected UV Vertex/);
   assert.match(smart, /vertexPins = \[\]/);
   assert.match(smart, /anchoredChartCount/);
+  assert.match(scene, /stretchOptimizedCharts: result\.stretchOptimizedCharts/);
+  assert.match(scene, /stretchReductionPercent: result\.stretchReductionPercent/);
 });

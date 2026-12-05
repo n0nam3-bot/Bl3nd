@@ -12,6 +12,10 @@ Bl3nd is a zero-build, mobile-first browser 3D modeling foundation. The app runs
 The application displays staged startup progress and keeps the exact startup error visible if initialization fails. The progress percentage represents completed initialization phases, not downloaded-byte progress.
 
 
+## v0.1.180 Smart UV stretch refinement
+
+Smart UV Unwrap now runs a bounded symmetric-Dirichlet refinement after the initial LSCM solve on eligible unpinned charts with one clean boundary. It uses a non-flipping line search, retains only candidates whose normalized stretch score actually improves, and reports the number of improved charts plus the measured reduction. Flat charts that are already optimal stay unchanged. Vertex-pinned charts keep every anchor exact and are not moved by the refinement. This is a local per-chart improvement, not a globally optimal atlas solver; closed/multi-loop charts still use the documented cylindrical fallback.
+
 ## v0.1.179 per-vertex conformal UV pins
 
 In Scene → Material → UV Editor, select an island, then tap one of its small corner dots to select a specific UV vertex. **Pin Selected UV Vertex** stores the exact UV coordinate against the original indexed mesh corner. Smart UV Unwrap treats pinned vertices as hard constraints and conformally relaxes the rest of their single-boundary chart around them; other charts are packed around anchored charts. Existing UV discontinuities remain seams, including boundaries created by Box/Cylinder/Sphere projections.
@@ -49,7 +53,7 @@ Scene → Material → UV Editor now lets you select an island, uniformly scale 
 
 The preview also checks UV triangles for positive-area intersections. Islands involved in detected overlaps are highlighted red, and the status reports the affected island and triangle pairs. Edge-only contact is not considered overlap. The diagnostic is read-only and never changes the layout; it is bounded to 6,000 evenly sampled triangles and 120,000 candidate comparisons, and indicates when a result is partial. Custom corner coordinates continue to persist through snapshots, duplication and local recovery and remain separate from Half-Edge topology.
 
-Manual edge seam marking/unmarking was added in v0.1.175; v0.1.176 adds Smart UV Unwrap; v0.1.178 adds whole-island pins; v0.1.179 adds per-vertex hard anchors for constrained conformal relaxation. A global minimum-stretch solver remains future work.
+Manual edge seam marking/unmarking was added in v0.1.175; v0.1.176 adds Smart UV Unwrap; v0.1.178 adds whole-island pins; v0.1.179 adds per-vertex hard anchors for constrained conformal relaxation. v0.1.180 adds a bounded symmetric-Dirichlet refinement for eligible unpinned charts; global atlas-wide minimum-stretch optimization remains future work.
 
 ## v0.1.173 UV island selection, movement and packing
 

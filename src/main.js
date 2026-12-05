@@ -1625,7 +1625,7 @@ function registerCommands() {
       refresh();
       return false;
     }
-    notify(`Smart UV Unwrap · ${result.chartCount.toLocaleString()} charts · ${result.fallbackCharts.toLocaleString()} fallback projection(s)`);
+    notify(`Smart UV Unwrap · ${result.chartCount.toLocaleString()} charts · ${result.stretchOptimizedCharts || 0} stretch-optimized · ${(result.stretchReductionPercent || 0).toFixed(1)}% less stretch · ${result.fallbackCharts.toLocaleString()} fallback projection(s)`);
     refresh();
     return true;
   });

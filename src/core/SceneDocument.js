@@ -941,7 +941,9 @@ export class SceneDocument {
       manualSeamCount: result.manualSeamCount,
       triangleCount: result.triangleCount,
       vertexPinCount: result.vertexPinCount || 0,
-      anchoredChartCount: result.anchoredChartCount || 0
+      anchoredChartCount: result.anchoredChartCount || 0,
+      stretchOptimizedCharts: result.stretchOptimizedCharts || 0,
+      stretchReductionPercent: result.stretchReductionPercent || 0
     };
     this.updateMesh(mesh);
     return { ...result, settings: this.getUVEditorSettings(mesh) };

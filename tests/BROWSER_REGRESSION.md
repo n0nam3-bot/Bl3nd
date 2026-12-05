@@ -1708,3 +1708,22 @@ Repeat point picking, one- and multi-anchor Smart UV relaxation, existing-seam p
 ### Scope boundary
 
 Vertex pins are corner-scoped hard UV constraints capped at 512 records per mesh. The first pass uses LSCM on single-boundary charts; a single user pin is paired with one temporary secondary anchor from the current UV layout. Closed/multi-loop charts, conflicting coordinates for the same welded vertex within one chart, flipped/degenerate solves and layouts that cannot fit are rejected non-destructively. This is not a global minimum-stretch solver or a full interactive pin-and-relax iteration tool. Live Android/desktop browser acceptance remains pending.
+
+
+## v0.1.180 — Smart UV stretch refinement
+
+### Android — Chrome / WebGPU
+
+1. Use a curved mesh such as a sphere-like patch or bent surface with one continuous chart boundary. Open Scene → Material → UV Editor and run Smart UV Unwrap with a high seam angle. Confirm the success toast reports the chart count, the number of stretch-optimized charts and the measured stretch reduction.
+2. Confirm no UV triangle is inverted or collapsed, the atlas remains within 0–1, and the red overlap diagnostic still reports any actual overlaps. Check the resulting checker texture on the curved surface for more even scale and less severe local stretching.
+3. Repeat on a flat plane. The refinement should leave an already-optimal planar chart unchanged and report zero stretch reduction.
+4. Pin one or more UV vertices on a curved chart, then run Smart UV Unwrap. Confirm the cyan anchors remain at their exact UV coordinates, the pinned chart does not receive free-chart refinement, and other eligible charts may still improve. Verify Undo/Redo, refresh recovery and Reset Island Edits.
+5. Run on a dense but supported mesh. Confirm interaction remains responsive, and unsupported/closed/multi-loop/pinned charts keep their previous safe behavior.
+
+### Desktop — Chrome / Edge
+
+Repeat curved-chart and planar checks, including the measured reduction, texture appearance, overlap display, vertex pins, Undo/Redo and reload recovery. Confirm no new console errors.
+
+### Scope boundary
+
+The refinement is a bounded per-chart symmetric-Dirichlet improvement with fixed gauge anchors and a non-flipping line search. It is applied only when the measured normalized stretch score improves. It is not a global minimum-stretch or cross-chart optimization, and the existing cylindrical fallback remains for closed/multi-loop charts.
