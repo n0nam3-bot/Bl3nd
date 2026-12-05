@@ -15,7 +15,7 @@ export const UV_TRANSFORM_LIMITS = Object.freeze({
   rotationMax: 180
 });
 
-export const UV_MAPPING_TYPES = Object.freeze(['generated', 'planar', 'box', 'cylinder', 'sphere']);
+export const UV_MAPPING_TYPES = Object.freeze(['generated', 'planar', 'box', 'cylinder', 'sphere', 'smart']);
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const finite = (value, fallback) => Number.isFinite(Number(value)) ? Number(value) : fallback;

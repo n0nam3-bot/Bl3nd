@@ -18,6 +18,7 @@ import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKin
 import { TREE_DEFAULTS, normalizeTreeKind, isTreeObject, createTreeGeometry, createTreeMaterials, applyTreeMaterialGroups, readTreeMaterialColors } from './TreeObject.js';
 import { createEnvironmentMaterial, applyEnvironmentTextureSet, getEnvironmentTextureSet, normalizeEnvironmentPattern, normalizeEnvironmentTextureScale, applyEnvironmentUVs } from './EnvironmentMaterials.js';
 import { applyBoxUVs, applyCylinderUVs, applyPlanarUVs, applySphereUVs, applyUVCornerOverrides, applyUVTransform, calculateBoxUVBounds, calculateCylinderUVBounds, calculatePlanarUVBounds, calculateSphereUVBounds, normalizeBoxUVBounds, normalizeCylinderUVBounds, normalizePlanarUVBounds, normalizeSphereUVBounds, normalizeUVCornerOverrides, normalizeUVMapping, normalizeUVTransform, retargetUVCornerTransform, isDefaultUVTransform } from './UVMapping.js';
+import { generateSmartUVLayout } from './UVSmartUnwrap.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -366,7 +367,7 @@ export class SceneDocument {
       applyEnvironmentUVs(THREE, geometry, data.positions, { pattern: surfacePattern, kind: 'surface', scale: textureScale });
     }
     let normalsPreservedBySeamSplit = false;
-    if (uvMapping === 'planar') applyPlanarUVs(THREE, geometry, data.positions, uvBounds);
+    if (uvMapping === 'planar' || uvMapping === 'smart') applyPlanarUVs(THREE, geometry, data.positions, uvBounds);
     else if (['box', 'cylinder', 'sphere'].includes(uvMapping)) {
       const apply = uvMapping === 'box' ? applyBoxUVs : uvMapping === 'cylinder' ? applyCylinderUVs : applySphereUVs;
       const expanded = apply(THREE, geometry, data.positions, data.indices, uvBounds);
@@ -393,6 +394,11 @@ export class SceneDocument {
     if (mesh.userData.bl3ndUVCornerOverrides && mesh.userData.bl3ndUVCornerSignature !== topologySignature) {
       delete mesh.userData.bl3ndUVCornerOverrides;
       delete mesh.userData.bl3ndUVCornerSignature;
+      if (mesh.userData.bl3ndUVMapping === 'smart') {
+        mesh.userData.bl3ndUVMapping = 'planar';
+        mesh.userData.bl3ndUVBounds = calculatePlanarUVBounds(mesh.userData.hem.positions.flat());
+        delete mesh.userData.bl3ndUVSmartStats;
+      }
     }
     if (mesh.userData.bl3ndUVSeamEdges && mesh.userData.bl3ndUVSeamSignature !== topologySignature) {
       delete mesh.userData.bl3ndUVSeamEdges;
@@ -726,6 +732,7 @@ export class SceneDocument {
       vertices: uv?.count || 0,
       triangles: index?.count ? Math.floor(index.count / 3) : uv?.count ? Math.floor(uv.count / 3) : 0,
       hasIslandEdits: Array.isArray(mesh.userData.bl3ndUVCornerOverrides) && mesh.userData.bl3ndUVCornerOverrides.length > 0,
+      smartStats: mesh.userData.bl3ndUVMapping === 'smart' ? (mesh.userData.bl3ndUVSmartStats || null) : null,
       seamCount: Array.isArray(mesh.userData.bl3ndUVSeamEdges) ? mesh.userData.bl3ndUVSeamEdges.length : 0,
       selectedEdgeCount: mesh.userData.hem?.edgeSelection?.size || 0,
       edgeSelectionReady: this.mode === 'edit' && mesh.userData.hem?.selectionMode === 'edge',
@@ -736,10 +743,12 @@ export class SceneDocument {
   setUVMapping(mapping, mesh = this.activeObject) {
     if (!mesh || !this.objects.includes(mesh) || !mesh.userData?.hem) return false;
     const next = normalizeUVMapping(mapping);
+    if (next === 'smart') return false; // Smart UV requires the explicit, bounded unwrap command.
     const current = normalizeUVMapping(mesh.userData.bl3ndUVMapping);
     if (next === current && mesh.geometry?.getAttribute?.('uv')) return false;
     delete mesh.userData.bl3ndUVCornerOverrides;
     delete mesh.userData.bl3ndUVCornerSignature;
+    delete mesh.userData.bl3ndUVSmartStats;
     if (next === 'planar') {
       mesh.userData.bl3ndUVMapping = 'planar';
       mesh.userData.bl3ndUVBounds = calculatePlanarUVBounds(mesh.userData.hem.positions.flat());
@@ -777,6 +786,10 @@ export class SceneDocument {
   setUVCornerOverrides(cornerUVs, mesh = this.activeObject) {
     if (!mesh || !this.objects.includes(mesh) || !mesh.userData?.hem || mesh.userData.evaluatedGeometry || !mesh.geometry?.getAttribute?.('uv')) return false;
     if (cornerUVs == null) {
+      if (mesh.userData.bl3ndUVMapping === 'smart' && mesh.userData.bl3ndUVSmartStats) {
+        const restored = this.smartUVUnwrap(mesh.userData.bl3ndUVSmartStats, mesh);
+        return restored?.ok ? this.getUVEditorSettings(mesh) : false;
+      }
       if (!mesh.userData.bl3ndUVCornerOverrides) return false;
       delete mesh.userData.bl3ndUVCornerOverrides;
       delete mesh.userData.bl3ndUVCornerSignature;
@@ -789,6 +802,31 @@ export class SceneDocument {
     }
     this.updateMesh(mesh);
     return this.getUVEditorSettings(mesh);
+  }
+
+  smartUVUnwrap(options = {}, mesh = this.activeObject) {
+    if (!mesh || !this.objects.includes(mesh) || !mesh.userData?.hem || mesh.userData.evaluatedGeometry || !mesh.geometry?.getAttribute?.('position')) return { ok: false, reason: 'Select an editable base mesh before running Smart UV Unwrap.' };
+    const buffers = mesh.userData.hem.toBufferGeometry();
+    const seamEdges = mesh.userData.bl3ndUVSeamSignature === getUVCornerTopologySignature(mesh.userData.hem)
+      ? normalizeUVSeamEdges(mesh.userData.bl3ndUVSeamEdges, mesh.userData.hem) : [];
+    const result = generateSmartUVLayout(buffers.positions, buffers.indices, seamEdges, options);
+    if (!result?.ok) return result || { ok: false, reason: 'Smart UV Unwrap could not create a layout.' };
+    const normalized = normalizeUVCornerOverrides(result.cornerUVs, buffers.indices.length * 2);
+    if (!normalized) return { ok: false, reason: 'Smart UV Unwrap produced an invalid corner layout.' };
+    mesh.userData.bl3ndUVMapping = 'smart';
+    delete mesh.userData.bl3ndUVBounds;
+    mesh.userData.bl3ndUVCornerOverrides = Array.from(normalized);
+    mesh.userData.bl3ndUVCornerSignature = uvCornerTopologySignature(buffers.positions, buffers.indices);
+    mesh.userData.bl3ndUVSmartStats = {
+      angleThreshold: result.angleThreshold,
+      chartCount: result.chartCount,
+      fallbackCharts: result.fallbackCharts,
+      angleSeamCount: result.angleSeamCount,
+      manualSeamCount: result.manualSeamCount,
+      triangleCount: result.triangleCount
+    };
+    this.updateMesh(mesh);
+    return { ...result, settings: this.getUVEditorSettings(mesh) };
   }
 
   setUVSeams(edgePairs, action = 'mark', mesh = this.activeObject) {
@@ -1008,13 +1046,14 @@ export class SceneDocument {
       duplicate.scale.copy(source.scale);
       duplicate.visible = true;
       duplicate.userData.bl3ndTextureScale = normalizeEnvironmentTextureScale(source.userData.bl3ndTextureScale, 1);
-      if (['planar', 'box', 'cylinder', 'sphere'].includes(source.userData.bl3ndUVMapping)) {
+      if (['planar', 'box', 'cylinder', 'sphere', 'smart'].includes(source.userData.bl3ndUVMapping)) {
         duplicate.userData.bl3ndUVMapping = source.userData.bl3ndUVMapping;
         duplicate.userData.bl3ndUVBounds = source.userData.bl3ndUVMapping === 'box' ? normalizeBoxUVBounds(source.userData.bl3ndUVBounds)
           : source.userData.bl3ndUVMapping === 'cylinder' ? normalizeCylinderUVBounds(source.userData.bl3ndUVBounds)
             : source.userData.bl3ndUVMapping === 'sphere' ? normalizeSphereUVBounds(source.userData.bl3ndUVBounds)
               : normalizePlanarUVBounds(source.userData.bl3ndUVBounds);
       }
+      if (source.userData.bl3ndUVSmartStats && source.userData.bl3ndUVMapping === 'smart') duplicate.userData.bl3ndUVSmartStats = { ...source.userData.bl3ndUVSmartStats };
       const duplicateUVTransform = normalizeUVTransform(source.userData.bl3ndUVTransform);
       if (!isDefaultUVTransform(duplicateUVTransform)) duplicate.userData.bl3ndUVTransform = duplicateUVTransform;
       const hasUVTopologyAnnotations = Boolean(source.userData.bl3ndUVCornerOverrides || source.userData.bl3ndUVSeamEdges);
@@ -1114,7 +1153,7 @@ export class SceneDocument {
       (Array.isArray(material) ? material[0]?.color?.getHex?.() : material?.color?.getHex?.()) ?? 0xc8cbd0;
     separated.userData.selectionLocked = false;
     separated.userData.bl3ndTextureScale = normalizeEnvironmentTextureScale(source.userData.bl3ndTextureScale, 1);
-    if (['planar', 'box', 'cylinder', 'sphere'].includes(source.userData.bl3ndUVMapping)) {
+    if (['planar', 'box', 'cylinder', 'sphere', 'smart'].includes(source.userData.bl3ndUVMapping)) {
       separated.userData.bl3ndUVMapping = source.userData.bl3ndUVMapping;
       separated.userData.bl3ndUVBounds = source.userData.bl3ndUVMapping === 'box' ? normalizeBoxUVBounds(source.userData.bl3ndUVBounds)
         : source.userData.bl3ndUVMapping === 'cylinder' ? normalizeCylinderUVBounds(source.userData.bl3ndUVBounds)
@@ -1244,7 +1283,8 @@ export class SceneDocument {
           roughness: getMaterialImageTextureRecords(mesh.material, 'roughness'),
           metalness: getMaterialImageTextureRecords(mesh.material, 'metalness')
         },
-        uvMapping: ['planar', 'box', 'cylinder', 'sphere'].includes(mesh.userData.bl3ndUVMapping) ? mesh.userData.bl3ndUVMapping : null,
+        uvMapping: ['planar', 'box', 'cylinder', 'sphere', 'smart'].includes(mesh.userData.bl3ndUVMapping) ? mesh.userData.bl3ndUVMapping : null,
+        uvSmartStats: mesh.userData.bl3ndUVMapping === 'smart' && mesh.userData.bl3ndUVSmartStats ? { ...mesh.userData.bl3ndUVSmartStats } : null,
         uvBounds: mesh.userData.bl3ndUVMapping === 'box' ? normalizeBoxUVBounds(mesh.userData.bl3ndUVBounds)
           : mesh.userData.bl3ndUVMapping === 'cylinder' ? normalizeCylinderUVBounds(mesh.userData.bl3ndUVBounds)
             : mesh.userData.bl3ndUVMapping === 'sphere' ? normalizeSphereUVBounds(mesh.userData.bl3ndUVBounds)
@@ -1350,7 +1390,7 @@ export class SceneDocument {
         if (!restoredTreeKind && (item.surfacePattern || ['ground', 'water', 'structure'].includes(item.environmentType))) {
           applyEnvironmentUVs(THREE, geometry, buffers.positions, { pattern: restoredSurfacePattern, kind: 'surface', scale: materialSettings.textureScale });
         }
-        if (item.uvMapping === 'planar') applyPlanarUVs(THREE, geometry, buffers.positions, item.uvBounds);
+        if (item.uvMapping === 'planar' || item.uvMapping === 'smart') applyPlanarUVs(THREE, geometry, buffers.positions, item.uvBounds);
         else if (['box', 'cylinder', 'sphere'].includes(item.uvMapping)) {
           const apply = item.uvMapping === 'box' ? applyBoxUVs : item.uvMapping === 'cylinder' ? applyCylinderUVs : applySphereUVs;
           const expanded = apply(THREE, geometry, buffers.positions, buffers.indices, item.uvBounds);
@@ -1463,12 +1503,18 @@ export class SceneDocument {
         mesh.userData.modifiers = item.modifiers || [];
         mesh.userData.baseMaterialColor = materialSettings.color;
         mesh.userData.bl3ndTextureScale = normalizeEnvironmentTextureScale(materialSettings.textureScale, 1);
-        if (['planar', 'box', 'cylinder', 'sphere'].includes(item.uvMapping)) {
+        if (['planar', 'box', 'cylinder', 'sphere', 'smart'].includes(item.uvMapping)) {
           mesh.userData.bl3ndUVMapping = item.uvMapping;
           mesh.userData.bl3ndUVBounds = item.uvMapping === 'box' ? normalizeBoxUVBounds(item.uvBounds)
             : item.uvMapping === 'cylinder' ? normalizeCylinderUVBounds(item.uvBounds)
               : item.uvMapping === 'sphere' ? normalizeSphereUVBounds(item.uvBounds)
                 : normalizePlanarUVBounds(item.uvBounds);
+        }
+        if (item.uvMapping === 'smart' && restoredUVCornerOverrides && item.uvSmartStats && typeof item.uvSmartStats === 'object') {
+          mesh.userData.bl3ndUVSmartStats = { ...item.uvSmartStats };
+        } else if (item.uvMapping === 'smart') {
+          mesh.userData.bl3ndUVMapping = 'planar';
+          mesh.userData.bl3ndUVBounds = calculatePlanarUVBounds(buffers.positions);
         }
         const restoredUVTransformSettings = normalizeUVTransform(item.uvTransform);
         if (!isDefaultUVTransform(restoredUVTransformSettings)) mesh.userData.bl3ndUVTransform = restoredUVTransformSettings;

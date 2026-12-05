@@ -1611,6 +1611,21 @@ function registerCommands() {
     refresh();
     return true;
   });
+  commandBus.register('object.smart_uv_unwrap', ({ angleThreshold = 45, object = sceneDocument.activeObject } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before running Smart UV Unwrap.', 'error');
+      return false;
+    }
+    const result = sceneDocument.smartUVUnwrap({ angleThreshold, maxTriangles: capabilities.tier === 'mobile' ? 6000 : 12000, maxCharts: 2048 }, object);
+    if (!result?.ok) {
+      notify(result?.reason || 'Smart UV Unwrap could not create a layout.', 'error');
+      refresh();
+      return false;
+    }
+    notify(`Smart UV Unwrap · ${result.chartCount.toLocaleString()} charts · ${result.fallbackCharts.toLocaleString()} fallback projection(s)`);
+    refresh();
+    return true;
+  });
   commandBus.register('object.set_uv_mapping', ({ mapping = 'planar', object = sceneDocument.activeObject } = {}) => {
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish or cancel the active operation before changing UV mapping.', 'error');
@@ -3398,7 +3413,9 @@ function refresh() {
     : `${materialCapabilities.slots > 1 ? `${materialSlotLabels[activeMaterialSlotIndex]} · editing this slot only.` : 'Active object material.'} ${materialCapabilities.pbr ? 'Base Color, Roughness, Metalness and Detail Strength affect only this slot.' : 'This material supports Base Color only.'}${materialCapabilities.texture ? ' Texture Scale changes UV repetition across the whole object.' : ''}${materialCapabilities.imageTexture ? ' Choose Base Color, Normal, Roughness or Metallic under Image Map; imports replace only that map on this material slot.' : ''}`;
   const uvSettings = sceneDocument.getUVEditorSettings(materialMesh);
   const uvStatus = $('#uv-mapping-status');
-  if (uvStatus) uvStatus.textContent = uvSettings.mapping === 'planar'
+  if (uvStatus) uvStatus.textContent = uvSettings.mapping === 'smart'
+    ? `Smart unwrap · ${uvSettings.smartStats?.chartCount?.toLocaleString?.() || 'custom'} charts · ${uvSettings.smartStats?.angleThreshold ?? 45}° seam angle`
+    : uvSettings.mapping === 'planar'
     ? `Planar projection · ${uvSettings.vertices.toLocaleString()} UV vertices`
     : uvSettings.mapping === 'box'
       ? `Box projection · per-face seams · ${uvSettings.vertices.toLocaleString()} UV vertices`
@@ -3409,6 +3426,13 @@ function refresh() {
           : uvSettings.hasUV
             ? `Generated environment UVs · ${uvSettings.vertices.toLocaleString()} UV vertices`
             : 'No UV map yet. Generate Planar, Box, Cylinder or Sphere UVs to place images on this mesh.';
+  const smartUnwrapButton = $('#uv-smart-unwrap');
+  const uvEditBlocked = Boolean(materialMesh?.userData?.evaluatedGeometry || modifierStack?.isPreviewing);
+  if (smartUnwrapButton) smartUnwrapButton.disabled = !materialMesh || uvEditBlocked || uvSettings.triangles > (capabilities.tier === 'mobile' ? 6000 : 12000);
+  const smartAngleInput = $('#uv-smart-angle');
+  if (smartAngleInput) smartAngleInput.disabled = !materialMesh || uvEditBlocked;
+  const smartAngleValue = $('#uv-smart-angle-value');
+  if (smartAngleValue && smartAngleInput && document.activeElement !== smartAngleInput) smartAngleValue.textContent = `${Number(smartAngleInput.value).toFixed(0)}°`;
   const uvGenerate = $('#uv-generate-planar');
   const uvGenerateBox = $('#uv-generate-box');
   const uvGenerateCylinder = $('#uv-generate-cylinder');
@@ -3419,7 +3443,7 @@ function refresh() {
   if (uvGenerateBox) uvGenerateBox.disabled = !materialMesh || uvSettings.mapping === 'box';
   if (uvGenerateCylinder) uvGenerateCylinder.disabled = !materialMesh || uvSettings.mapping === 'cylinder';
   if (uvGenerateSphere) uvGenerateSphere.disabled = !materialMesh || uvSettings.mapping === 'sphere';
-  if (uvResetMapping) uvResetMapping.disabled = !materialMesh || !['planar', 'box', 'cylinder', 'sphere'].includes(uvSettings.mapping);
+  if (uvResetMapping) uvResetMapping.disabled = !materialMesh || !['planar', 'box', 'cylinder', 'sphere', 'smart'].includes(uvSettings.mapping);
   if (uvResetTransform) uvResetTransform.disabled = !uvSettings.hasUV || isDefaultUVTransform(uvSettings.transform);
   $$('[data-uv-setting]').forEach(input => {
     const key = input.dataset.uvSetting;
@@ -4208,6 +4232,15 @@ $('#uv-cut-pack-seams').addEventListener('click', async () => {
     return;
   }
   await run('object.set_uv_corner_overrides', { cornerUVs: Array.from(packed), object });
+});
+
+$('#uv-smart-angle').addEventListener('input', event => {
+  const output = $('#uv-smart-angle-value');
+  if (output) output.textContent = `${Number(event.target.value).toFixed(0)}°`;
+});
+$('#uv-smart-unwrap').addEventListener('click', async () => {
+  const angleThreshold = Number($('#uv-smart-angle')?.value ?? 45);
+  await run('object.smart_uv_unwrap', { angleThreshold });
 });
 
 $('#uv-generate-planar').addEventListener('click', async () => {

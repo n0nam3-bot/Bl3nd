@@ -61,3 +61,7 @@ test('material image History labels distinguish the selected map channel', () =>
   assert.equal(describeHistoryAction('object.set_material_image', { channel: 'roughness' }), 'Set Roughness Image');
   assert.equal(describeHistoryAction('object.set_material_image', { channel: 'metalness' }), 'Set Metallic Image');
 });
+
+test('Smart UV unwrap has an explicit readable history label', () => {
+  assert.equal(describeHistoryAction('object.smart_uv_unwrap'), 'Smart UV Unwrap');
+});

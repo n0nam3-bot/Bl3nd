@@ -3,16 +3,16 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
-const [scene, main, html, worker, labels, handoff, regression] = await Promise.all([
+const [scene, main, html, worker, labels, handoff, regression, smart] = await Promise.all([
   read('../src/core/SceneDocument.js'), read('../src/main.js'), read('../index.html'),
-  read('../sw.js'), read('../src/core/HistoryLabel.js'), read('../HANDOFF.md'), read('./BROWSER_REGRESSION.md')
+  read('../sw.js'), read('../src/core/HistoryLabel.js'), read('../HANDOFF.md'), read('./BROWSER_REGRESSION.md'), read('../src/core/UVSmartUnwrap.js')
 ]);
 
 test('SceneDocument supports generated, planar, box, cylinder and sphere UV mapping with reversible per-object transforms', () => {
   assert.match(scene, /getUVEditorSettings\(mesh = this\.activeObject\)/);
   assert.match(scene, /setUVMapping\(mapping, mesh = this\.activeObject\)/);
   assert.match(scene, /setUVTransform\(settings, mesh = this\.activeObject\)/);
-  assert.match(scene, /uvMapping: \['planar', 'box', 'cylinder', 'sphere'\]\.includes\(mesh\.userData\.bl3ndUVMapping\)/);
+  assert.match(scene, /uvMapping: \['planar', 'box', 'cylinder', 'sphere', 'smart'\]\.includes\(mesh\.userData\.bl3ndUVMapping\)/);
   assert.match(scene, /mesh\.userData\.bl3ndUVMapping === 'cylinder' \? normalizeCylinderUVBounds/);
   assert.match(scene, /mesh\.userData\.bl3ndUVMapping === 'sphere' \? normalizeSphereUVBounds/);
   assert.match(scene, /applyPlanarUVs\(THREE, geometry, buffers\.positions, item\.uvBounds\)/);
@@ -127,4 +127,21 @@ test('manual UV seams use selected Half-Edge edge IDs, persist by topology signa
   assert.match(labels, /'object\.set_uv_seams': 'Edit UV Seams'/);
   assert.match(handoff, /manual edge seam|Mark Selected Edges as Seams/i);
   assert.match(regression, /manual UV seams|Mark Selected Edges as Seams/i);
+});
+
+
+test('Smart UV unwrap is an undoable, cached Scene-panel command with bounded seam-angle controls', () => {
+  assert.match(scene, /smartUVUnwrap\(options = \{\}, mesh = this\.activeObject\)/);
+  assert.match(scene, /generateSmartUVLayout\(buffers\.positions, buffers\.indices, seamEdges, options\)/);
+  assert.match(scene, /bl3ndUVSmartStats/);
+  assert.match(scene, /uvSmartStats:/);
+  assert.match(main, /commandBus\.register\('object\.smart_uv_unwrap'/);
+  assert.match(main, /run\('object\.smart_uv_unwrap', \{ angleThreshold \}\)/);
+  assert.match(html, /id="uv-smart-unwrap"/);
+  assert.match(html, /id="uv-smart-angle"[^>]+min="15"[^>]+max="120"/);
+  assert.match(worker, /UVSmartUnwrap\.js/);
+  assert.match(smart, /least-squares conformal solve/);
+  assert.match(labels, /'object\.smart_uv_unwrap': 'Smart UV Unwrap'/);
+  assert.match(handoff, /v0\.1\.176 adds bounded Smart UV Unwrap/);
+  assert.match(regression, /Smart UV Unwrap/);
 });

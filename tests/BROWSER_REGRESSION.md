@@ -1,6 +1,26 @@
 # Bl3nd Desktop / Mobile Browser Regression
 
-## Current candidate acceptance — v0.1.175 manual UV seam workflow
+## Current candidate acceptance — v0.1.176 Smart UV Unwrap
+
+### Android Chrome / WebGPU
+1. Add a cube, select it and open Scene → Material → UV Editor. Leave the object in Object Mode, set Smart Unwrap Seam Angle to 45° and press **Smart UV Unwrap**. Confirm the UV preview shows six separate face charts packed into the 0–1 tile and the status reports Smart unwrap plus the chart count.
+2. Import a checker image into Base Color. Inspect all six cube sides. Confirm edges remain distinct UV seams and the image is not collapsed into a single planar projection. Check the overlap status after packing.
+3. Change the seam angle to 90° and run again; confirm the number of charts decreases or stays stable. Change to 25° and run again; confirm additional edges can become seams and chart count may increase. Each successful unwrap must be one readable Undo/Redo history action.
+4. Mark a manual seam on an open mesh in Edit Mode → Edge Select, then run Smart UV Unwrap. Confirm the manual edge is respected even when its normal angle is below the threshold. Clear the manual seam and run again to compare.
+5. Test a flat Plane, Cylinder, Sphere and one irregular imported mesh. Confirm the tool accepts base meshes with no prior UV layer. Single-boundary charts should use conformal flattening; closed/multi-loop charts may use the documented cylindrical fallback. Inspect red overlap diagnostics and manually add seams/reduce angle where the fallback shows distortion.
+6. Duplicate a smart-unwrapped object and confirm the layout copies independently. Change U/V scale/offset/rotation and individual island transforms; confirm the corner UV coordinates retarget without changing topology. Undo/Redo and reload; mapping type, seam angle stats and custom coordinates must restore.
+7. Perform a topology-changing Edit Mode action. Confirm stale corner layouts are discarded rather than applied to changed triangles; the source safely falls back to Planar UVs and can be Smart Unwrapped again.
+8. Use a mesh above 6,000 triangles on mobile. Confirm the Smart UV button is disabled or reports the safety limit without starting an expensive operation. Confirm no more than 2,048 charts are accepted.
+
+### Desktop Chrome / Edge
+Repeat cube, plane, cylinder, sphere, manual seam, threshold, overlap, duplicate, transform, Undo/Redo and reload checks. Verify the 12,000-triangle desktop cap and WebGL2 fallback. Check the conformal solve remains responsive and the UV panel stays interactive while the rest of the scene remains unchanged.
+
+### Scope boundary
+The first Smart UV pass uses dihedral-angle segmentation plus manually marked seams, a bounded least-squares conformal solver for single-boundary charts and a deterministic cylindrical fallback for closed/multi-boundary charts. It is not globally optimal and can still stretch/overlap on difficult topology. Seam pins, distortion heatmaps, geodesic seam suggestions and interactive seam painting remain future work. Live Android/Desktop acceptance is not implied by automated geometry tests.
+
+---
+
+## Previous candidate acceptance — v0.1.175 manual UV seam workflow
 
 ### Android Chrome / WebGPU
 1. Select a UV-mapped cube or multi-sided mesh, enter Edit Mode and switch to **Edge Select**. Select one or more surface edges in the viewport or Scene List. Confirm **Mark Selected Edges as Seams** becomes enabled only when edge selection is active.
@@ -15,7 +35,7 @@
 Repeat the complete mark/unmark/cut/pack, cyan preview, Undo/Redo, duplicate, local-recovery and stale-topology checks. Verify the selected edge path is the one stored and no browser pointer/OrbitControls interaction is intercepted by the UV-panel buttons.
 
 ### Scope boundary
-Manual seams currently control island connectivity and deterministic packing of the active UV projection; they do not calculate an angle-aware geodesic flattening, minimize stretch, or infer an optimal seam path. Seam state is stored as source Half-Edge endpoint pairs plus a topology signature and is discarded when that topology no longer matches. A future Smart UV Unwrap can build on these persistent cut boundaries.
+Manual seams currently control island connectivity and deterministic packing of the active UV projection; they do not calculate an angle-aware geodesic flattening, minimize stretch, or infer an optimal seam path. Seam state is stored as source Half-Edge endpoint pairs plus a topology signature and is discarded when that topology no longer matches. v0.1.176 now builds bounded Smart UV charts from these persistent cut boundaries and automatic dihedral-angle cuts.
 
 ### v0.1.172 — cylinder and sphere UV projections
 
