@@ -6,6 +6,7 @@ import { buildUVPreviewSegments, buildUVIslands, analyzeUVOverlaps, findUVIsland
 import { getPinnedUVIslandIds, packUVIslandsWithPins } from './core/UVIslandPins.js';
 import { getUVVertexPinTriangleIndices } from './core/UVVertexPins.js';
 import { analyzeUVChartQuality, uvStretchHeatColor, uvCornerLayoutSignature } from './core/UVChartDiagnostics.js';
+import { normalizeAndPackUVTexelDensity } from './core/UVTexelDensity.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLighting.js';
 import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
 import { isGroundObject, normalizeGroundSurfacePreset, readGroundSize } from './core/GroundObject.js';
@@ -1666,6 +1667,16 @@ function registerCommands() {
     refresh();
     return true;
   });
+  commandBus.register('object.normalize_uv_texel_density', ({ cornerUVs, object = sceneDocument.activeObject } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before normalizing UV texel density.', 'error');
+      return false;
+    }
+    const updated = sceneDocument.setUVCornerOverrides(cornerUVs, object);
+    if (!updated) return false;
+    refresh();
+    return true;
+  });
   commandBus.register('object.set_uv_island_pin', ({ triangleIndices = [], pinned = true, object = sceneDocument.activeObject } = {}) => {
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish or cancel the active operation before pinning UV islands.', 'error');
@@ -2989,6 +3000,7 @@ function refreshUVPreview(cornerOverrides = null) {
   const vertexPins = Array.isArray(owner?.userData?.bl3ndUVVertexPins) ? owner.userData.bl3ndUVVertexPins : [];
   const vertexPinnedTriangles = getUVVertexPinTriangleIndices(vertexPins);
   const vertexPinnedIslandIds = getPinnedUVIslandIds(islands, vertexPinnedTriangles);
+  const fixedIslandIds = new Set([...pinnedIslandIds, ...vertexPinnedIslandIds]);
   const currentCorners = cornerOverrides || readUVCornerCoordinates(geometry);
   const currentCornerSignature = cornerOverrides ? null : uvCornerLayoutSignature(currentCorners);
   if (!cornerOverrides && uvPreviewQualityAnalysis?.ok && uvPreviewQualityCornerSignature
@@ -3181,6 +3193,14 @@ function refreshUVPreview(cornerOverrides = null) {
     qualityHeatmapButton.textContent = uvPreviewQualityVisible ? 'Hide Stretch Heatmap' : 'Show Stretch Heatmap';
     qualityHeatmapButton.title = qualityCurrent ? 'Color each UV triangle by normalized stretch; green is lower and red is higher.' : 'Analyze the current UV charts first.';
   }
+  const normalizeDensityButton = $('#uv-normalize-density');
+  if (normalizeDensityButton) {
+    const completeQuality = qualityCurrent && !uvPreviewQualityAnalysis.partial && uvPreviewQualityAnalysis.invalidTriangles === 0;
+    normalizeDensityButton.disabled = !completeQuality || islandEditBlocked || fixedIslandIds.size >= islands.length;
+    normalizeDensityButton.title = completeQuality
+      ? 'Scale movable charts toward one shared texel density, then pack them around pinned charts.'
+      : 'Run a complete UV quality analysis first; partial or invalid analyses cannot be normalized.';
+  }
   const selectedIslandAvailable = Boolean(owner && selectedIsland && !selectedIslandPinned && !selectedIslandVertexPinned && !islandEditBlocked && !uvPreviewIslandCache?.truncated);
   const pinButton = $('#uv-pin-island');
   if (pinButton) {
@@ -3203,7 +3223,6 @@ function refreshUVPreview(cornerOverrides = null) {
   if (islandRotation) islandRotation.disabled = !selectedIslandAvailable;
   if (islandApply) islandApply.disabled = !selectedIslandAvailable;
   const packButton = $('#uv-pack-islands');
-  const fixedIslandIds = new Set([...pinnedIslandIds, ...vertexPinnedIslandIds]);
   if (packButton) packButton.disabled = !owner || islandEditBlocked || !islands.length || islands.length > 4096 || fixedIslandIds.size >= islands.length || Boolean(uvPreviewIslandCache?.truncated);
   const resetButton = $('#uv-reset-island-edits');
   if (resetButton) resetButton.disabled = (!owner?.userData?.bl3ndUVCornerOverrides && !pinnedTriangleIds.length && !vertexPins.length) || islandEditBlocked;
@@ -4503,6 +4522,33 @@ $('#uv-quality-heatmap').addEventListener('click', () => {
   if (!uvPreviewQualityAnalysis?.ok || uvPreviewQualityGeometry !== sceneDocument.activeObject?.geometry) return;
   uvPreviewQualityVisible = !uvPreviewQualityVisible;
   refreshUVPreview();
+});
+
+$('#uv-normalize-density').addEventListener('click', async () => {
+  const object = sceneDocument.activeObject;
+  const geometry = object?.geometry;
+  const state = uvPreviewIslandCache;
+  if (!object || !geometry || !state?.islands?.length || state.truncated || state.islands.length > 4096
+    || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
+  const corners = readUVCornerCoordinates(geometry);
+  const signature = uvCornerLayoutSignature(corners);
+  if (!uvPreviewQualityAnalysis?.ok || uvPreviewQualityAnalysis.partial || uvPreviewQualityAnalysis.invalidTriangles !== 0
+    || uvPreviewQualityOwner !== object || uvPreviewQualityGeometry !== geometry
+    || signature !== uvPreviewQualityCornerSignature) {
+    notify('Analyze the complete current UV layout before normalizing texel density.', 'error');
+    return;
+  }
+  const fixedTriangles = [
+    ...(object.userData?.bl3ndUVPinnedTriangles || []),
+    ...getUVVertexPinTriangleIndices(object.userData?.bl3ndUVVertexPins || [])
+  ];
+  const result = normalizeAndPackUVTexelDensity(corners, state.islands, uvPreviewQualityAnalysis, fixedTriangles);
+  if (!result.ok) {
+    notify(result.reason || 'UV texel density could not be normalized safely.', 'error');
+    return;
+  }
+  const accepted = await run('object.normalize_uv_texel_density', { cornerUVs: Array.from(result.cornerUVs), object });
+  if (accepted) notify(`Texel density normalized · ${result.changedCharts} chart(s) scaled · ${result.fixedCharts} pinned chart(s) kept fixed.`);
 });
 
 $('#uv-mark-seams').addEventListener('click', async () => {

@@ -2,6 +2,10 @@
 
 Bl3nd is a zero-build, mobile-first browser 3D modeling foundation. The app runs as static HTML/CSS/native JavaScript modules and uses Three.js from a pinned CDN import map.
 
+## v0.1.182 UV texel-density normalization
+
+After running a complete **Analyze UV Quality** check in Scene → Material → UV Editor, press **Normalize Texel Density & Pack**. Bl3nd scales each movable chart toward one shared ratio of UV area to mesh surface area, then packs the charts into the 0–1 tile. Whole-island and per-vertex pinned charts remain fixed, and the operation is one Undo/Redo step. The action is disabled until a complete current analysis exists. Partial/invalid analyses, corrections outside 0.25×–4×, or layouts that cannot fit around pinned charts reject without changing the UV layout. This is chart-level density matching, not a global minimum-stretch solver.
+
 ## v0.1.181 UV chart stretch diagnostics
 
 Open **Scene → Material → UV Editor** and press **Analyze UV Quality**. Bl3nd scores each UV chart by principal stretch normalized to the atlas-wide average texel density, separates texel-density mismatch from local directional distortion, ranks the worst charts and reports each chart's grade, mean stretch and 95th-percentile stretch. **Show Stretch Heatmap** colors sampled UV triangles from green (lower distortion) through yellow/orange to red (higher distortion). The analysis is read-only and never changes UV coordinates, pins, seams or mesh topology. It is bounded to 6,000 triangles and 4,096 charts; larger meshes report partial sampling, with charts outside the sample labeled Not sampled rather than Invalid. Re-run it after UV edits. This is diagnostic feedback, not a global atlas optimizer.

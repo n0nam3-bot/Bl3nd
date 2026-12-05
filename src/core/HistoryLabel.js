@@ -25,6 +25,7 @@ const LABELS = {
   'object.set_uv_mapping': 'Change UV Mapping',
   'object.set_uv_transform': 'Adjust UV Coordinates',
   'object.set_uv_corner_overrides': 'Edit UV Islands',
+  'object.normalize_uv_texel_density': 'Normalize UV Texel Density',
   'object.set_uv_seams': 'Edit UV Seams',
   'object.smart_uv_unwrap': 'Smart UV Unwrap',
   'scene.set_lighting': 'Adjust Scene Lighting',
@@ -171,7 +172,7 @@ export function describeHistoryAction(command, payload = {}) {
     return withObjectContext(`${verb} ${titleWords(payload.type || 'Modifier')} Modifier`, payload);
   }
   const label = LABELS[key] || titleWords(key);
-  return (key.startsWith('mesh.') || key.startsWith('modifier.') || key === 'object.delete' || key === 'object.set_material' || key === 'object.set_material_slot' || key === 'object.set_material_image' || key === 'object.set_texture_scale' || key === 'object.set_uv_mapping' || key === 'object.set_uv_transform' || key === 'object.set_uv_corner_overrides' || key === 'object.set_uv_seams' || key === 'object.smart_uv_unwrap' || key === 'object.set_selection_lock' || key === 'object.lock_active')
+  return (key.startsWith('mesh.') || key.startsWith('modifier.') || key === 'object.delete' || key === 'object.set_material' || key === 'object.set_material_slot' || key === 'object.set_material_image' || key === 'object.set_texture_scale' || key === 'object.set_uv_mapping' || key === 'object.set_uv_transform' || key === 'object.set_uv_corner_overrides' || key === 'object.normalize_uv_texel_density' || key === 'object.set_uv_seams' || key === 'object.smart_uv_unwrap' || key === 'object.set_selection_lock' || key === 'object.lock_active')
     ? withObjectContext(label, payload) : label;
 }
 

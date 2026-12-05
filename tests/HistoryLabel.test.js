@@ -12,6 +12,8 @@ test('history labels turn command IDs into human-readable modeling actions', () 
   assert.equal(describeHistoryAction('object.set_uv_mapping', { objectName: 'Cube' }), 'Change UV Mapping · Cube');
   assert.equal(describeHistoryAction('object.set_uv_transform', { objectName: 'Cube' }), 'Adjust UV Coordinates · Cube');
   assert.equal(describeHistoryAction('object.set_uv_corner_overrides', { objectName: 'Cube' }), 'Edit UV Islands · Cube');
+  assert.equal(describeHistoryAction('object.normalize_uv_texel_density', { objectName: 'Cube' }), 'Normalize UV Texel Density · Cube');
+  assert.equal(formatHistoryLabel('object.normalize_uv_texel_density'), 'Normalize UV Texel Density');
   assert.equal(describeHistoryAction('object.set_uv_island_pin', { pinned: true }), 'Pin UV Island');
   assert.equal(describeHistoryAction('object.set_uv_island_pin', { pinned: false }), 'Unpin UV Island');
   assert.equal(describeHistoryAction('object.set_uv_vertex_pin', { pinned: true }), 'Pin UV Vertex');

@@ -1748,3 +1748,23 @@ Repeat planar/curved quality analysis, heatmap toggle, chart selection, anisotro
 ### Scope boundary
 
 The metric is a bounded read-only diagnostic, not a UV solver. It estimates normalized principal stretch and relative texel density from sampled triangles; it does not detect all texture filtering artifacts, optimize seams, resolve overlaps, or globally redistribute atlas space. Overlap diagnostics remain separate. Live device acceptance is pending.
+
+
+## v0.1.182 — UV texel-density normalization
+
+### Android — Chrome / WebGPU
+
+1. Use a mesh with multiple UV charts that have noticeably different surface-to-texture scales. Open Scene → Material → UV Editor and press **Analyze UV Quality**. Confirm the analysis is complete (not partial) and reports each chart's relative density.
+2. Press **Normalize Texel Density & Pack**. Confirm the charts are scaled toward a shared texel density and repacked into the 0–1 tile with padding. Re-run Analyze UV Quality; movable charts should now have relative density factors closer to 1. The result must be one Undo step, and Undo/Redo must restore the exact prior/normalized UV layout.
+3. Pin one chart with **Pin Selected Island**, analyze again and normalize. Confirm the pinned chart's every UV corner remains exactly unchanged while the remaining charts normalize and pack around it. Repeat with one vertex-pinned chart; the complete anchored chart must remain fixed.
+4. Test a chart that requires more than 4× or less than 0.25× correction, an invalid/degenerate chart, a partial analysis, and a pinned layout that leaves insufficient atlas space. Each case must reject without changing any UV coordinates or pin records.
+5. Confirm the button is disabled until a complete current quality analysis exists, and becomes disabled again after any UV layout change, object switch, or modifier preview. Re-analyze after edits; the action must remain responsive and avoid horizontal panel scrolling.
+6. Confirm the successful operation uses normal History/Undo/Redo and local recovery, and never changes mesh vertices, edges, faces or material assignments.
+
+### Desktop — Chrome / Edge
+
+Repeat density normalization on unequal charts, whole-island/vertex-pinned charts, undo/redo, refresh recovery, invalid/partial rejection and atlas-fit rejection. Verify the button's current-analysis gating and confirm no console errors.
+
+### Scope boundary
+
+The first pass equalizes chart-level area density using sampled triangle-area measurements, scales each movable chart about its UV-area centroid, then reuses the existing deterministic constrained packer. It is bounded to a complete analysis of at most 6,000 triangles and corrections between 0.25× and 4×. Whole-island and vertex-pinned charts remain fixed; it does not solve per-triangle local distortion or perform a globally optimal atlas-wide stretch solve. Live device acceptance remains pending.
