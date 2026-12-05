@@ -2,6 +2,10 @@
 
 Bl3nd is a zero-build, mobile-first browser 3D modeling foundation. The app runs as static HTML/CSS/native JavaScript modules and uses Three.js from a pinned CDN import map.
 
+## v0.1.183 improved UV atlas packing
+
+**Pack UV Islands** now evaluates six deterministic chart orderings: longest side, chart area, width, height, aspect ratio and perimeter. Each ordering is packed with the existing 0/90-degree chart rotation choices, then the arrangement with the largest feasible shared scale is kept. This reduces wasted space on mixed-size atlas layouts where the former single ordering could leave large gaps or reject a layout prematurely. Chart coordinates are copied into a new result; source UVs are not mutated. Whole-island and per-vertex pin behavior remains unchanged: pinned chart coordinates stay fixed and the existing fixed-obstacle packer is used when pins are present. This is still a bounded shelf-based heuristic, not a globally optimal polygon packer; chart silhouettes are represented by their rectangular bounds.
+
 ## v0.1.182 UV texel-density normalization
 
 After running a complete **Analyze UV Quality** check in Scene → Material → UV Editor, press **Normalize Texel Density & Pack**. Bl3nd scales each movable chart toward one shared ratio of UV area to mesh surface area, then packs the charts into the 0–1 tile. Whole-island and per-vertex pinned charts remain fixed, and the operation is one Undo/Redo step. The action is disabled until a complete current analysis exists. Partial/invalid analyses, corrections outside 0.25×–4×, or layouts that cannot fit around pinned charts reject without changing the UV layout. This is chart-level density matching, not a global minimum-stretch solver.

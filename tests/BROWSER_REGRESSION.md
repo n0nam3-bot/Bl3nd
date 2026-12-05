@@ -1768,3 +1768,18 @@ Repeat density normalization on unequal charts, whole-island/vertex-pinned chart
 ### Scope boundary
 
 The first pass equalizes chart-level area density using sampled triangle-area measurements, scales each movable chart about its UV-area centroid, then reuses the existing deterministic constrained packer. It is bounded to a complete analysis of at most 6,000 triangles and corrections between 0.25× and 4×. Whole-island and vertex-pinned charts remain fixed; it does not solve per-triangle local distortion or perform a globally optimal atlas-wide stretch solve. Live device acceptance remains pending.
+
+
+## v0.1.183 — multi-heuristic UV atlas packing
+
+### Android — Chrome / WebGPU
+1. On a UV-mapped mesh with several charts of mixed widths, heights and aspect ratios, open Scene → Material → UV Editor and run **Pack UV Islands**. Confirm all charts remain inside the 0–1 tile with the requested padding and no positive-area overlaps are introduced.
+2. Repeat Pack UV Islands after Undo. The packed layout should be deterministic and visually identical. Confirm chart shapes, relative scale and triangle winding remain intact; charts may rotate by 90 degrees but should not mirror or flip.
+3. Repeat on a layout containing a pinned island and confirm the pinned corner coordinates remain exactly unchanged while the other charts pack around its reserved bounds. Also test Cut & Pack Marked Seams and Normalize Texel Density & Pack on a valid unpinned atlas.
+4. Test many small charts and a few large/elongated charts. Confirm the action remains responsive and the entire set fits when a supported arrangement exists. Invalid chart bounds must reject without partially changing the scene.
+
+### Desktop — Chrome / Edge
+Repeat unpinned, mixed-size, pinned, seam-cut and texel-density packing. Confirm repeatability, no chart flips, no overlaps, Undo/Redo and local recovery.
+
+### Scope boundary
+The packer compares six deterministic shelf sort strategies and selects the best uniform-scale result. It still packs chart rectangles rather than exact chart silhouettes and does not claim a globally optimal polygon pack. Pinned charts continue to use the fixed-obstacle packer.

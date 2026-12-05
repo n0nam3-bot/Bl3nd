@@ -781,61 +781,121 @@ export function analyzeUVOverlaps(geometry, islands, {
   };
 }
 
-/** Pack rectangular island bounds into the 0–1 tile with deterministic shelf placement. */
-export function packUVIslands(cornerUVs, islands, { padding = 0.018, maxIslands = 4096 } = {}) {
-  if (!cornerUVs || !Array.isArray(islands) || !islands.length || islands.length > maxIslands) return null;
+/**
+ * Pack UV island bounds into the 0–1 tile using several deterministic shelf
+ * orderings. The best feasible uniform scale wins, avoiding the single-order
+ * failure modes of the original shelf pass while keeping work O(strategies ×
+ * iterations × islands) and the result reproducible on mobile devices.
+ */
+export function packUVIslands(cornerUVs, islands, {
+  padding = 0.018,
+  maxIslands = 4096,
+  maxStrategies = 6,
+  maxIterations = 24
+} = {}) {
+  if ((!Array.isArray(cornerUVs) && !ArrayBuffer.isView(cornerUVs)) || cornerUVs.length < 6
+    || cornerUVs.length % 2 !== 0 || !Array.isArray(islands) || !islands.length || islands.length > maxIslands) return null;
   const safePadding = clamp(finite(padding, 0.018), 0.002, 0.08);
-  const gap = safePadding * 2;
-  const items = islands.map(island => ({
-    island,
-    width: Math.max(0.0005, island.maxU - island.minU),
-    height: Math.max(0.0005, island.maxV - island.minV)
-  })).sort((a, b) => Math.max(b.width, b.height) - Math.max(a.width, a.height) || (b.width * b.height) - (a.width * a.height) || a.island.id - b.island.id);
+  const seenIds = new Set();
+  const seenCorners = new Set();
+  const items = islands.map(island => {
+    if (!island || !Number.isInteger(Number(island.id)) || seenIds.has(Number(island.id))
+      || !Array.isArray(island.cornerIndices) || !island.cornerIndices.length) return null;
+    seenIds.add(Number(island.id));
+    const minU = Number(island.minU), maxU = Number(island.maxU);
+    const minV = Number(island.minV), maxV = Number(island.maxV);
+    if (![minU, maxU, minV, maxV].every(Number.isFinite) || maxU < minU || maxV < minV) return null;
+    for (const corner of island.cornerIndices) {
+      if (!Number.isInteger(corner) || corner < 0 || corner * 2 + 1 >= cornerUVs.length || seenCorners.has(corner)) return null;
+      const u = Number(cornerUVs[corner * 2]), v = Number(cornerUVs[corner * 2 + 1]);
+      if (!Number.isFinite(u) || !Number.isFinite(v) || u < minU - 1e-6 || u > maxU + 1e-6
+        || v < minV - 1e-6 || v > maxV + 1e-6) return null;
+      seenCorners.add(corner);
+    }
+    return {
+      island,
+      width: Math.max(0.0005, maxU - minU),
+      height: Math.max(0.0005, maxV - minV)
+    };
+  });
+  if (items.some(item => !item) || seenCorners.size !== cornerUVs.length / 2) return null;
+  for (const value of cornerUVs) if (!Number.isFinite(Number(value)) || Math.abs(Number(value)) > 16) return null;
 
-  const attempt = scale => {
-    let cursorX = safePadding, cursorY = safePadding, rowHeight = 0;
+  const stableId = (a, b) => Number(a.island.id) - Number(b.island.id);
+  const area = item => item.width * item.height;
+  const longest = item => Math.max(item.width, item.height);
+  const shortest = item => Math.min(item.width, item.height);
+  const aspect = item => Math.abs(Math.log(longest(item) / Math.max(1e-8, shortest(item))));
+  const strategies = [
+    (a, b) => longest(b) - longest(a) || area(b) - area(a) || stableId(a, b),
+    (a, b) => area(b) - area(a) || longest(b) - longest(a) || stableId(a, b),
+    (a, b) => b.width - a.width || b.height - a.height || stableId(a, b),
+    (a, b) => b.height - a.height || b.width - a.width || stableId(a, b),
+    (a, b) => aspect(b) - aspect(a) || area(b) - area(a) || stableId(a, b),
+    (a, b) => (b.width + b.height) - (a.width + a.height) || area(b) - area(a) || stableId(a, b)
+  ].slice(0, clamp(Math.floor(Number(maxStrategies) || 6), 1, 6));
+  const iterations = clamp(Math.floor(Number(maxIterations) || 24), 8, 32);
+  const gap = safePadding * 2;
+
+  const attempt = (ordered, scale) => {
+    let cursorX = safePadding, cursorY = safePadding, rowHeight = 0, rows = 1;
     const placements = new Map();
-    for (const item of items) {
+    for (const item of ordered) {
       const options = [
         { rotated: false, width: item.width * scale, height: item.height * scale },
         { rotated: true, width: item.height * scale, height: item.width * scale }
       ];
-      let candidates = options.filter(option => cursorX + option.width + safePadding <= 1 + 1e-9 && cursorY + option.height + safePadding <= 1 + 1e-9);
+      let candidates = options.filter(option => cursorX + option.width + safePadding <= 1 + 1e-9
+        && cursorY + option.height + safePadding <= 1 + 1e-9);
       if (!candidates.length) {
         cursorY += rowHeight + gap;
         cursorX = safePadding;
         rowHeight = 0;
-        candidates = options.filter(option => cursorX + option.width + safePadding <= 1 + 1e-9 && cursorY + option.height + safePadding <= 1 + 1e-9);
+        rows++;
+        candidates = options.filter(option => cursorX + option.width + safePadding <= 1 + 1e-9
+          && cursorY + option.height + safePadding <= 1 + 1e-9);
       }
       if (!candidates.length) return null;
-      candidates.sort((a, b) => Math.max(rowHeight, a.height) - Math.max(rowHeight, b.height) || a.width - b.width);
+      candidates.sort((a, b) => Math.max(rowHeight, a.height) - Math.max(rowHeight, b.height)
+        || a.width - b.width || Number(a.rotated) - Number(b.rotated));
       const chosen = candidates[0];
       placements.set(item.island.id, { x: cursorX, y: cursorY, rotated: chosen.rotated });
       cursorX += chosen.width + gap;
       rowHeight = Math.max(rowHeight, chosen.height);
     }
-    return placements;
+    return { placements, rows, usedHeight: cursorY + rowHeight + safePadding };
   };
 
-  let low = 0, high = 4, best = null;
-  for (let iteration = 0; iteration < 28; iteration++) {
-    const middle = (low + high) * 0.5;
-    const placement = attempt(middle);
-    if (placement) { low = middle; best = placement; }
-    else high = middle;
+  let best = null;
+  for (let strategyIndex = 0; strategyIndex < strategies.length; strategyIndex++) {
+    const ordered = [...items].sort(strategies[strategyIndex]);
+    let low = 0, high = 4, candidate = null;
+    for (let iteration = 0; iteration < iterations; iteration++) {
+      const middle = (low + high) * 0.5;
+      const result = attempt(ordered, middle);
+      if (result) { low = middle; candidate = result; }
+      else high = middle;
+    }
+    if (!candidate || low <= 1e-8) continue;
+    const score = [low, -candidate.usedHeight, -candidate.rows, -strategyIndex];
+    if (!best || score.some((value, index) => value > best.score[index] + 1e-9
+      && score.slice(0, index).every((prior, priorIndex) => Math.abs(prior - best.score[priorIndex]) <= 1e-9))) {
+      best = { scale: low, placements: candidate.placements, score };
+    }
   }
-  if (!best || low <= 1e-8) return null;
+  if (!best) return null;
+
   const output = new Float32Array(cornerUVs.length);
   for (const item of items) {
     const island = item.island;
-    const placement = best.get(island.id);
+    const placement = best.placements.get(island.id);
     if (!placement) return null;
     for (const corner of island.cornerIndices) {
-      const u = cornerUVs[corner * 2], v = cornerUVs[corner * 2 + 1];
-      let localU = u - island.minU, localV = v - island.minV;
-      if (placement.rotated) [localU, localV] = [localV, island.width - localU];
-      output[corner * 2] = placement.x + safePadding + localU * low;
-      output[corner * 2 + 1] = placement.y + safePadding + localV * low;
+      const u = Number(cornerUVs[corner * 2]), v = Number(cornerUVs[corner * 2 + 1]);
+      let localU = u - Number(island.minU), localV = v - Number(island.minV);
+      if (placement.rotated) [localU, localV] = [localV, item.width - localU];
+      output[corner * 2] = placement.x + safePadding + localU * best.scale;
+      output[corner * 2 + 1] = placement.y + safePadding + localV * best.scale;
     }
   }
   return output.every(Number.isFinite) ? output : null;
