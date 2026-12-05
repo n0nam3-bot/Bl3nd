@@ -261,6 +261,11 @@ function applyCornerUVs(THREE, geometry, positions, indices, uvs) {
   split.drawRange = { ...(geometry.drawRange || { start: 0, count: Infinity }) };
   split.name = geometry.name || '';
   split.userData = { ...(geometry.userData || {}) };
+  const inheritedSourceVertices = geometry.userData?.bl3ndUVSourceVertices;
+  split.userData.bl3ndUVSourceVertices = new Uint32Array(sourceVertices.map(vertex => {
+    const source = inheritedSourceVertices?.[vertex];
+    return Number.isInteger(Number(source)) && Number(source) >= 0 ? Number(source) : vertex;
+  }));
   return split;
 }
 

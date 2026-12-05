@@ -132,7 +132,7 @@ test('manual UV seams use selected Half-Edge edge IDs, persist by topology signa
 
 test('Smart UV unwrap is an undoable, cached Scene-panel command with bounded seam-angle controls', () => {
   assert.match(scene, /smartUVUnwrap\(options = \{\}, mesh = this\.activeObject\)/);
-  assert.match(scene, /generateSmartUVLayout\(buffers\.positions, buffers\.indices, seamEdges, options\)/);
+  assert.match(scene, /generateSmartUVLayout\(buffers\.positions, buffers\.indices, seamEdges, \{/);
   assert.match(scene, /bl3ndUVSmartStats/);
   assert.match(scene, /uvSmartStats:/);
   assert.match(main, /commandBus\.register\('object\.smart_uv_unwrap'/);
@@ -158,7 +158,7 @@ test('UV island pins persist by source triangle signature and constrain pack/tra
   assert.match(scene, /Unpin the UV islands before Smart UV Unwrap/);
   assert.match(scene, /delete mesh\.userData\.bl3ndUVPinnedTriangles/);
   assert.match(main, /commandBus\.register\('object\.set_uv_island_pin'/);
-  assert.match(main, /packUVIslandsWithPins\(corners, state\.islands, object\.userData\?\.bl3ndUVPinnedTriangles/);
+  assert.match(main, /packUVIslandsWithPins\(corners, state\.islands, fixedTriangles/);
   assert.match(main, /Pin Selected Island/);
   assert.match(main, /pinnedIslandIdsForObject\(state\.islands, sceneDocument\.activeObject\)/);
   assert.match(main, /selectedIslandPinned/);
@@ -167,4 +167,23 @@ test('UV island pins persist by source triangle signature and constrain pack/tra
   assert.match(pins, /export function packUVIslandsWithPins/);
   assert.match(handoff, /whole-island pinning/i);
   assert.match(regression, /Pin Selected Island/);
+});
+
+
+test('Per-vertex UV pins are source-corner constrained, undoable, persistent and directly accessible', () => {
+  assert.match(scene, /setUVVertexPin\(cornerIndex, vertex, pinned = true, mesh = this\.activeObject\)/);
+  assert.match(scene, /uvVertexPins: mesh\.userData\.bl3ndUVVertexPins/);
+  assert.match(scene, /uvVertexPinSignature: mesh\.userData\.bl3ndUVVertexPinSignature/);
+  assert.match(scene, /restoredUVVertexPins = item\.uvVertexPinSignature === restoredUVCornerSignature/);
+  assert.match(scene, /duplicate\.userData\.bl3ndUVVertexPins = duplicatePins/);
+  assert.match(scene, /currentUVs: readUVCornerCoordinates\(mesh\.geometry\)/);
+  assert.match(scene, /retargetUVCornerTransform\(pinCoordinates, current, next\)/);
+  assert.match(main, /commandBus\.register\('object\.set_uv_vertex_pin'/);
+  assert.match(main, /findUVVertexAtPoint\(geometry, state\.islands, point\.u, point\.v, corners\)/);
+  assert.match(main, /packUVIslandsWithPins\(corners, state\.islands, fixedTriangles\)/);
+  assert.match(html, /id="uv-pin-vertex"/);
+  assert.match(worker, /UVVertexPins\.js/);
+  assert.match(regression, /Pin Selected UV Vertex/);
+  assert.match(smart, /vertexPins = \[\]/);
+  assert.match(smart, /anchoredChartCount/);
 });

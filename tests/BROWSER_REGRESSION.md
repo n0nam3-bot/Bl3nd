@@ -1686,3 +1686,25 @@ Repeat selection, pin/unpin, blocked drag/scale/rotation, pin-aware Pack and Cut
 ### Scope boundary
 
 Pins apply to whole UV islands identified by source triangle IDs, not individual UV vertices or conformal solver constraints. Smart UV Unwrap regenerates the complete chart layout and therefore requires pins to be cleared first. Pinned island bounds must be inside the 0–1 tile, separated by the requested padding and leave enough space for movable islands; unsupported layouts reject without mutation.
+
+
+## v0.1.179 — per-vertex conformal UV pins
+
+### Android — Chrome / WebGPU
+
+1. Select a UV-mapped cube or plane and open **Scene → Material → UV Editor**. Tap an island to select it; confirm small corner dots appear. Tap one corner dot and confirm it highlights amber and the UV vertex pin button becomes available.
+2. Press **Pin Selected UV Vertex**. Confirm a cyan point marker appears at the exact UV coordinate and the island status increments the vertex-pin count. Undo and Redo; the marker and count must track the active state. Pin at least two spatially distinct vertices on the same chart and confirm both anchors remain visible.
+3. Press **Smart UV Unwrap**. Confirm the pinned UV points remain at their recorded coordinates while the rest of the chart relaxes around them; unpinned charts are packed around the anchored chart. Check the UV preview and overlap diagnostics. Use a checker image to verify that the texture follows the new chart without moving pinned points.
+4. Try to drag, scale or rotate the vertex-pinned chart. It must stay fixed. Remove its vertex pins and confirm normal island movement/transform controls return. Confirm the selected-point button changes to **Unpin Selected UV Vertex** when a pinned dot is selected.
+5. Pin a vertex on a mesh already using Box UVs or another seam-split projection. Run Smart UV Unwrap and confirm existing UV discontinuities remain separate charts. A pin on one side of a seam must not silently weld or move the opposite side.
+6. Duplicate a mesh with vertex pins, change the global U/V scale/offset/rotation, then reload. Confirm pin records follow the duplicate and global UV transform, and the cyan markers remain on the same UV points. Confirm Undo/Redo and local recovery restore pin and coordinate states.
+7. Create conflicting pins on two UV sides that share one welded source vertex, try to pin a closed/multi-loop chart, and create a pinned chart that cannot fit in the 0–1 tile. Smart UV Unwrap must explain the unsupported case and leave all UV coordinates, pins and mesh topology unchanged. **Reset Island Edits** must clear both island pins and vertex pins.
+8. Make a topology-changing edit after pinning. Confirm stale vertex-pin records are discarded rather than being attached to new mesh corners. Verify vertices, edges and faces remain unchanged by pin/unpin and unwrap operations.
+
+### Desktop — Chrome / Edge
+
+Repeat point picking, one- and multi-anchor Smart UV relaxation, existing-seam preservation, blocked island transforms, pin/unpin, Undo/Redo, duplication, UV global transform and reload recovery. Confirm precise mouse hit testing on corner markers, exact anchor coordinate retention, no console errors and equivalent WebGL2 behavior.
+
+### Scope boundary
+
+Vertex pins are corner-scoped hard UV constraints capped at 512 records per mesh. The first pass uses LSCM on single-boundary charts; a single user pin is paired with one temporary secondary anchor from the current UV layout. Closed/multi-loop charts, conflicting coordinates for the same welded vertex within one chart, flipped/degenerate solves and layouts that cannot fit are rejected non-destructively. This is not a global minimum-stretch solver or a full interactive pin-and-relax iteration tool. Live Android/desktop browser acceptance remains pending.

@@ -134,6 +134,9 @@ export function describeHistoryAction(command, payload = {}) {
   if (key === 'object.set_uv_island_pin') {
     return payload.pinned === false ? 'Unpin UV Island' : 'Pin UV Island';
   }
+  if (key === 'object.set_uv_vertex_pin') {
+    return payload.pinned === false ? 'Unpin UV Vertex' : 'Pin UV Vertex';
+  }
   if (key === 'scene.structure.add') {
     const kind = titleWords(payload.kind || 'wall');
     return `Add ${kind}`;

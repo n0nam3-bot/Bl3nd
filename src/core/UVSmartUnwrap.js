@@ -1,4 +1,5 @@
-import { packUVIslands } from './UVMapping.js';
+import { packUVIslandsWithPins } from './UVIslandPins.js';
+import { normalizeUVVertexPins, getUVVertexPinTriangleIndices } from './UVVertexPins.js';
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const finite = value => Number.isFinite(Number(value));
@@ -60,25 +61,78 @@ function buildBoundaryLoops(chartTriangles, edgeUses) {
   return loops;
 }
 
-function solveLinearConformalChart(chartTriangles, positions, boundaryLoop) {
+function solveLinearConformalChart(chartTriangles, positions, boundaryLoop, {
+  vertexPins = [],
+  currentUVs = null
+} = {}) {
   const vertexSet = new Set();
   for (const triangle of chartTriangles) for (const vertex of triangle.ids) vertexSet.add(vertex);
-  if (vertexSet.size < 4 || boundaryLoop.length < 3) return null;
+  if (vertexSet.size < 3 || boundaryLoop.length < 3) return null;
   const vertices = [...vertexSet].sort((a, b) => a - b);
   const firstPoint = readPoint(positions, vertices[0]);
   if (!firstPoint) return null;
   const farthest = origin => vertices.reduce((best, vertex) => {
     const point = readPoint(positions, vertex);
     if (!point) return best;
-    const distance = dot(subtract(point, origin), subtract(point, origin));
+    const delta = subtract(point, origin);
+    const distance = dot(delta, delta);
     return distance > best.distance ? { vertex, distance, point } : best;
   }, { vertex: vertices[0], distance: -1, point: firstPoint });
-  const firstAnchor = farthest(firstPoint);
-  const secondAnchor = farthest(firstAnchor.point);
-  if (firstAnchor.vertex === secondAnchor.vertex || secondAnchor.distance < 1e-12) return null;
-  const ordered = [firstAnchor.vertex, secondAnchor.vertex, ...vertices.filter(vertex => vertex !== firstAnchor.vertex && vertex !== secondAnchor.vertex)];
-  const localIndex = new Map(ordered.map((vertex, index) => [vertex, index]));
-  const variableCount = (ordered.length - 2) * 2;
+
+  const explicitPins = new Map();
+  for (const pin of Array.isArray(vertexPins) ? vertexPins : []) {
+    const vertex = Number(pin?.vertex), u = Number(pin?.u), v = Number(pin?.v);
+    if (!Number.isInteger(vertex) || !vertexSet.has(vertex) || !Number.isFinite(u) || !Number.isFinite(v)) return null;
+    const prior = explicitPins.get(vertex);
+    if (prior && (Math.abs(prior[0] - u) > 1e-5 || Math.abs(prior[1] - v) > 1e-5)) return null;
+    explicitPins.set(vertex, [u, v]);
+  }
+
+  const fixedUV = new Map(explicitPins);
+  if (!fixedUV.size) {
+    const firstAnchor = farthest(firstPoint);
+    const secondAnchor = farthest(firstAnchor.point);
+    if (firstAnchor.vertex === secondAnchor.vertex || secondAnchor.distance < 1e-12) return null;
+    fixedUV.set(firstAnchor.vertex, [0, 0]);
+    fixedUV.set(secondAnchor.vertex, [1, 0]);
+  } else if (fixedUV.size === 1) {
+    const [anchorVertex, anchorUV] = fixedUV.entries().next().value;
+    const anchorPoint = readPoint(positions, anchorVertex);
+    const secondAnchor = farthest(anchorPoint);
+    if (secondAnchor.vertex === anchorVertex || secondAnchor.distance < 1e-12) return null;
+    let secondUV = null;
+    if (currentUVs && currentUVs.length >= 2) {
+      for (const triangle of chartTriangles) {
+        for (let corner = 0; corner < 3; corner++) {
+          if (triangle.ids[corner] !== secondAnchor.vertex) continue;
+          const cornerIndex = triangle.index * 3 + corner;
+          const u = Number(currentUVs[cornerIndex * 2]), v = Number(currentUVs[cornerIndex * 2 + 1]);
+          if (Number.isFinite(u) && Number.isFinite(v)) { secondUV = [u, v]; break; }
+        }
+        if (secondUV) break;
+      }
+    }
+    if (!secondUV || Math.hypot(secondUV[0] - anchorUV[0], secondUV[1] - anchorUV[1]) < 1e-5) {
+      secondUV = [anchorUV[0] + 1, anchorUV[1]];
+    }
+    fixedUV.set(secondAnchor.vertex, secondUV);
+  } else {
+    const anchors = [...fixedUV.values()];
+    let separated = false;
+    for (let first = 0; first < anchors.length && !separated; first++) {
+      for (let second = first + 1; second < anchors.length; second++) {
+        if (Math.hypot(anchors[first][0] - anchors[second][0], anchors[first][1] - anchors[second][1]) > 1e-5) {
+          separated = true;
+          break;
+        }
+      }
+    }
+    if (!separated) return null;
+  }
+
+  const freeVertices = vertices.filter(vertex => !fixedUV.has(vertex));
+  const freeIndex = new Map(freeVertices.map((vertex, index) => [vertex, index]));
+  const variableCount = freeVertices.length * 2;
   const rows = [];
   const diagonal = new Float64Array(variableCount);
   const rhs = new Float64Array(variableCount);
@@ -90,24 +144,26 @@ function solveLinearConformalChart(chartTriangles, positions, boundaryLoop) {
     for (let index = 0; index < 6; index++) {
       const corner = index >> 1;
       const component = index & 1;
-      const local = localIndex.get(ids[corner]);
+      const vertex = ids[corner];
       const coefficient = coefficients[index];
       if (Math.abs(coefficient) < 1e-14) continue;
-      if (local === 0 || local === 1) {
-        const fixed = local === 0 || component === 1 ? 0 : 1;
-        constant += coefficient * fixed;
+      if (fixedUV.has(vertex)) {
+        constant += coefficient * fixedUV.get(vertex)[component];
       } else {
-        const variable = (local - 2) * 2 + component;
+        const local = freeIndex.get(vertex);
+        if (!Number.isInteger(local)) return false;
+        const variable = local * 2 + component;
         rowIds[count] = variable;
         rowValues[count] = coefficient;
         diagonal[variable] += coefficient * coefficient;
         count++;
       }
     }
-    if (!count) return;
+    if (!count) return true;
     const row = { ids: rowIds.slice(0, count), values: rowValues.slice(0, count), rhs: -constant };
     rows.push(row);
     for (let index = 0; index < count; index++) rhs[row.ids[index]] += row.values[index] * row.rhs;
+    return true;
   };
 
   for (const triangle of chartTriangles) {
@@ -124,65 +180,65 @@ function solveLinearConformalChart(chartTriangles, positions, boundaryLoop) {
     const weight = 1 / Math.sqrt(doubledArea * 0.5);
     const a = [x1 - x2, x2, -x1].map(value => value * weight);
     const b = [-y2, y2, 0].map(value => value * weight);
-    // Two Cauchy–Riemann rows: sum(a*u - b*v) = 0 and sum(b*u + a*v) = 0.
-    addEquation([id0, id1, id2], [a[0], -b[0], a[1], -b[1], a[2], -b[2]]);
-    addEquation([id0, id1, id2], [b[0], a[0], b[1], a[1], b[2], a[2]]);
+    if (!addEquation([id0, id1, id2], [a[0], -b[0], a[1], -b[1], a[2], -b[2]])) return null;
+    if (!addEquation([id0, id1, id2], [b[0], a[0], b[1], a[1], b[2], a[2]])) return null;
   }
-  if (!rows.length || !variableCount) return null;
 
-  const multiplyNormal = vector => {
-    const output = new Float64Array(variableCount);
-    for (const row of rows) {
-      let value = 0;
-      for (let index = 0; index < row.ids.length; index++) value += row.values[index] * vector[row.ids[index]];
-      for (let index = 0; index < row.ids.length; index++) output[row.ids[index]] += row.values[index] * value;
-    }
-    return output;
-  };
   const solution = new Float64Array(variableCount);
-  let residual = new Float64Array(rhs);
-  const preconditioned = new Float64Array(variableCount);
-  const direction = new Float64Array(variableCount);
-  let rz = 0, rhsNorm = 0;
-  for (let index = 0; index < variableCount; index++) {
-    rhsNorm += rhs[index] * rhs[index];
-    preconditioned[index] = rhs[index] / Math.max(diagonal[index], 1e-12);
-    direction[index] = preconditioned[index];
-    rz += residual[index] * preconditioned[index];
-  }
-  if (!Number.isFinite(rz) || rhsNorm < 1e-18) return null;
-  const target = Math.sqrt(rhsNorm) * 1e-7;
-  let converged = false;
-  for (let iteration = 0; iteration < 180; iteration++) {
-    const product = multiplyNormal(direction);
-    let denominator = 0;
-    for (let index = 0; index < variableCount; index++) denominator += direction[index] * product[index];
-    if (!Number.isFinite(denominator) || denominator <= 1e-20) break;
-    const alpha = rz / denominator;
-    let residualNorm = 0;
+  if (variableCount) {
+    if (!rows.length) return null;
+    const multiplyNormal = vector => {
+      const output = new Float64Array(variableCount);
+      for (const row of rows) {
+        let value = 0;
+        for (let index = 0; index < row.ids.length; index++) value += row.values[index] * vector[row.ids[index]];
+        for (let index = 0; index < row.ids.length; index++) output[row.ids[index]] += row.values[index] * value;
+      }
+      return output;
+    };
+    let residual = new Float64Array(rhs);
+    const preconditioned = new Float64Array(variableCount);
+    const direction = new Float64Array(variableCount);
+    let rz = 0, rhsNorm = 0;
     for (let index = 0; index < variableCount; index++) {
-      solution[index] += alpha * direction[index];
-      residual[index] -= alpha * product[index];
-      residualNorm += residual[index] * residual[index];
+      rhsNorm += rhs[index] * rhs[index];
+      preconditioned[index] = rhs[index] / Math.max(diagonal[index], 1e-12);
+      direction[index] = preconditioned[index];
+      rz += residual[index] * preconditioned[index];
     }
-    if (Math.sqrt(residualNorm) <= target) { converged = true; break; }
-    let nextRz = 0;
-    for (let index = 0; index < variableCount; index++) {
-      preconditioned[index] = residual[index] / Math.max(diagonal[index], 1e-12);
-      nextRz += residual[index] * preconditioned[index];
+    if (!Number.isFinite(rz) || rhsNorm < 1e-18) return null;
+    const target = Math.sqrt(rhsNorm) * 1e-7;
+    let converged = false;
+    for (let iteration = 0; iteration < 180; iteration++) {
+      const product = multiplyNormal(direction);
+      let denominator = 0;
+      for (let index = 0; index < variableCount; index++) denominator += direction[index] * product[index];
+      if (!Number.isFinite(denominator) || denominator <= 1e-20) break;
+      const alpha = rz / denominator;
+      let residualNorm = 0;
+      for (let index = 0; index < variableCount; index++) {
+        solution[index] += alpha * direction[index];
+        residual[index] -= alpha * product[index];
+        residualNorm += residual[index] * residual[index];
+      }
+      if (Math.sqrt(residualNorm) <= target) { converged = true; break; }
+      let nextRz = 0;
+      for (let index = 0; index < variableCount; index++) {
+        preconditioned[index] = residual[index] / Math.max(diagonal[index], 1e-12);
+        nextRz += residual[index] * preconditioned[index];
+      }
+      if (!Number.isFinite(nextRz) || rz <= 1e-20) break;
+      const beta = nextRz / rz;
+      for (let index = 0; index < variableCount; index++) direction[index] = preconditioned[index] + beta * direction[index];
+      rz = nextRz;
     }
-    if (!Number.isFinite(nextRz) || rz <= 1e-20) break;
-    const beta = nextRz / rz;
-    for (let index = 0; index < variableCount; index++) direction[index] = preconditioned[index] + beta * direction[index];
-    rz = nextRz;
+    if (!converged) return null;
   }
-  if (!converged) return null;
 
-  const uvByVertex = new Map([[ordered[0], [0, 0]], [ordered[1], [1, 0]]]);
-  for (let local = 2; local < ordered.length; local++) {
-    uvByVertex.set(ordered[local], [solution[(local - 2) * 2], solution[(local - 2) * 2 + 1]]);
+  const uvByVertex = new Map([...fixedUV.entries()].map(([vertex, uv]) => [vertex, [...uv]]));
+  for (let local = 0; local < freeVertices.length; local++) {
+    uvByVertex.set(freeVertices[local], [solution[local * 2], solution[local * 2 + 1]]);
   }
-  let minU = Infinity, minV = Infinity, maxU = -Infinity, maxV = -Infinity;
   let positive = 0, negative = 0;
   for (const triangle of chartTriangles) {
     const [a, b, c] = triangle.ids.map(id => uvByVertex.get(id));
@@ -192,7 +248,10 @@ function solveLinearConformalChart(chartTriangles, positions, boundaryLoop) {
     if (area > 0) positive++; else negative++;
   }
   if (positive && negative) return null;
-  if (negative) for (const point of uvByVertex.values()) point[1] = -point[1];
+  if (negative && !explicitPins.size) for (const point of uvByVertex.values()) point[1] = -point[1];
+  if (explicitPins.size) return uvByVertex;
+
+  let minU = Infinity, minV = Infinity, maxU = -Infinity, maxV = -Infinity;
   for (const point of uvByVertex.values()) {
     minU = Math.min(minU, point[0]); maxU = Math.max(maxU, point[0]);
     minV = Math.min(minV, point[1]); maxV = Math.max(maxV, point[1]);
@@ -270,7 +329,9 @@ export function generateSmartUVLayout(positionValues, indexValues, manualSeams =
   angleThreshold = 45,
   padding = 0.018,
   maxTriangles = 12000,
-  maxCharts = 2048
+  maxCharts = 2048,
+  vertexPins = [],
+  currentUVs = null
 } = {}) {
   const positions = positionValues?.array || positionValues;
   const indices = indexValues?.array || indexValues;
@@ -281,6 +342,12 @@ export function generateSmartUVLayout(positionValues, indexValues, manualSeams =
   const triangleLimit = Math.max(1, Math.floor(Number(maxTriangles) || 12000));
   if (triangleCount > triangleLimit) return { ok: false, reason: `Smart UV Unwrap is limited to ${triangleLimit.toLocaleString()} triangles on this device.`, triangleCount, truncated: true };
   const threshold = clamp(finite(angleThreshold) ? Number(angleThreshold) : 45, 15, 120);
+  let currentUVsValid = Boolean(currentUVs && currentUVs.length === indices.length * 2);
+  if (currentUVsValid) for (let index = 0; index < currentUVs.length; index++) {
+    if (!Number.isFinite(Number(currentUVs[index]))) { currentUVsValid = false; break; }
+  }
+  const safeCurrentUVs = currentUVsValid ? currentUVs : null;
+  const safeVertexPins = normalizeUVVertexPins(vertexPins, indices.length, positions.length / 3);
   const triangles = [];
   for (let triangle = 0; triangle < triangleCount; triangle++) {
     const ids = [0, 1, 2].map(corner => Number(indices[triangle * 3 + corner]));
@@ -304,12 +371,37 @@ export function generateSmartUVLayout(positionValues, indexValues, manualSeams =
   }
   const cutKeys = new Set();
   const manualKeys = new Set();
+  const existingUVSeams = new Set();
   if (Array.isArray(manualSeams)) for (const pair of manualSeams) {
     if (!Array.isArray(pair) || pair.length !== 2) continue;
     const a = Number(pair[0]), b = Number(pair[1]);
     if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0 || a === b) continue;
     const key = edgeKey(a, b);
     if (edgeUses.has(key)) { cutKeys.add(key); manualKeys.add(key); }
+  }
+  // Existing UV discontinuities are seams too. Preserve them so a Box/Cylinder/Sphere
+  // projection is not accidentally welded back together by a later Smart Unwrap.
+  if (safeCurrentUVs) {
+    for (const [key, uses] of edgeUses) {
+      if (uses.length !== 2) continue;
+      const [first, second] = uses;
+      const firstTriangle = triangles[first.triangle];
+      const secondTriangle = triangles[second.triangle];
+      let split = false;
+      for (const vertex of [first.from, first.to]) {
+        const a = firstTriangle.ids.indexOf(vertex);
+        const b = secondTriangle.ids.indexOf(vertex);
+        if (a < 0 || b < 0) { split = true; break; }
+        const firstCorner = (first.triangle * 3 + a) * 2;
+        const secondCorner = (second.triangle * 3 + b) * 2;
+        if (Math.abs(Number(safeCurrentUVs[firstCorner]) - Number(safeCurrentUVs[secondCorner])) > 1e-5
+          || Math.abs(Number(safeCurrentUVs[firstCorner + 1]) - Number(safeCurrentUVs[secondCorner + 1])) > 1e-5) {
+          split = true;
+          break;
+        }
+      }
+      if (split) { cutKeys.add(key); existingUVSeams.add(key); }
+    }
   }
   const cosineThreshold = Math.cos(threshold * Math.PI / 180);
   const angleSeams = new Set();
@@ -350,12 +442,32 @@ export function generateSmartUVLayout(positionValues, indexValues, manualSeams =
 
   const cornerUVs = new Float32Array(indices.length * 2);
   const packedCharts = [];
-  let fallbackCharts = 0;
+  let fallbackCharts = 0, anchoredChartCount = 0;
   for (let chartIndex = 0; chartIndex < charts.length; chartIndex++) {
     const chartTriangles = charts[chartIndex];
     const loops = buildBoundaryLoops(chartTriangles.map(triangle => triangle.index), edgeUses);
+    const chartTriangleIds = new Set(chartTriangles.map(triangle => triangle.index));
+    const chartPins = safeVertexPins.filter(pin => chartTriangleIds.has(Math.floor(pin.cornerIndex / 3)));
+    const pinsByVertex = new Map();
+    for (const pin of chartPins) {
+      const triangle = Math.floor(pin.cornerIndex / 3);
+      if (Number(indices[pin.cornerIndex]) !== pin.vertex || !chartTriangleIds.has(triangle)) {
+        return { ok: false, reason: 'A UV vertex pin no longer matches its source mesh corner. Clear stale pins and try again.', triangleCount, chartCount: charts.length };
+      }
+      const prior = pinsByVertex.get(pin.vertex);
+      if (prior && (Math.abs(prior[0] - pin.u) > 1e-5 || Math.abs(prior[1] - pin.v) > 1e-5)) {
+        return { ok: false, reason: `Chart ${chartIndex + 1} has conflicting pins at the same welded vertex. Pin one UV side of a seam at a time.`, triangleCount, chartCount: charts.length };
+      }
+      pinsByVertex.set(pin.vertex, [pin.u, pin.v]);
+    }
+    if (chartPins.length && loops.length !== 1) {
+      return { ok: false, reason: `Pinned chart ${chartIndex + 1} needs one clean boundary loop for conformal relaxation. Add seams to open it, or remove its vertex pins.`, triangleCount, chartCount: charts.length };
+    }
     let uvByVertex = loops.length === 1
-      ? solveLinearConformalChart(chartTriangles, positions, loops[0]) : null;
+      ? solveLinearConformalChart(chartTriangles, positions, loops[0], { vertexPins: chartPins, currentUVs: safeCurrentUVs }) : null;
+    if (!uvByVertex && chartPins.length) {
+      return { ok: false, reason: `Pinned chart ${chartIndex + 1} could not be solved without moving its anchors. Adjust the pins or add a seam, then retry.`, triangleCount, chartCount: charts.length };
+    }
     if (!uvByVertex) {
       fallbackCharts++;
       const fallback = projectChartFallback(chartTriangles, positions);
@@ -365,6 +477,9 @@ export function generateSmartUVLayout(positionValues, indexValues, manualSeams =
         const value = fallback.get(`${triangle.index}:${corner}`);
         if (value) uvByVertex.set(`${triangle.index}:${corner}`, value);
       }
+    }
+    if (chartPins.length) {
+      anchoredChartCount++;
     }
     const cornerIndices = [];
     let minU = Infinity, minV = Infinity, maxU = -Infinity, maxV = -Infinity;
@@ -381,15 +496,26 @@ export function generateSmartUVLayout(positionValues, indexValues, manualSeams =
     }
     packedCharts.push({ id: chartIndex, triangleIndices: chartTriangles.map(triangle => triangle.index), cornerIndices, minU, maxU, minV, maxV, width: maxU - minU, height: maxV - minV });
   }
-  const packed = packUVIslands(cornerUVs, packedCharts, { padding, maxIslands: maxCharts });
-  if (!packed) return { ok: false, reason: 'The generated UV charts could not fit inside the 0–1 tile. Reduce the seam angle or geometry detail.', triangleCount, chartCount: charts.length };
+  const pinnedChartTriangles = getUVVertexPinTriangleIndices(safeVertexPins);
+  const packed = packUVIslandsWithPins(cornerUVs, packedCharts, pinnedChartTriangles, { padding, maxIslands: maxCharts, maxTriangles: triangleLimit });
+  if (!packed) return {
+    ok: false,
+    reason: anchoredChartCount
+      ? 'Pinned UV charts must fit inside the 0–1 tile with enough room for the remaining charts. Move anchors or unpin vertices, then retry.'
+      : 'The generated UV charts could not fit inside the 0–1 tile. Reduce the seam angle or geometry detail.',
+    triangleCount,
+    chartCount: charts.length
+  };
   return {
     ok: true,
     cornerUVs: packed,
     triangleCount,
     chartCount: charts.length,
     fallbackCharts,
+    vertexPinCount: safeVertexPins.length,
+    anchoredChartCount,
     manualSeamCount: manualKeys.size,
+    existingUVSeamCount: existingUVSeams.size,
     angleSeamCount: angleSeams.size,
     nonManifoldEdges,
     angleThreshold: threshold,

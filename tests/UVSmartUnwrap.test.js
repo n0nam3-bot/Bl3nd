@@ -82,3 +82,56 @@ test('Smart unwrap rejects malformed geometry and enforces the triangle budget w
   assert.deepEqual([...planePositions], beforePositions);
   assert.deepEqual([...planeIndices], beforeIndices);
 });
+
+test('Smart unwrap honors exact single and multi-vertex UV anchors while relaxing the rest of the chart', () => {
+  const base = generateSmartUVLayout(planePositions, planeIndices);
+  assertPacked(base, planeIndices.length);
+  const onePin = { cornerIndex: 0, vertex: 0, u: base.cornerUVs[0], v: base.cornerUVs[1] };
+  const one = generateSmartUVLayout(planePositions, planeIndices, [], {
+    vertexPins: [onePin], currentUVs: base.cornerUVs
+  });
+  assertPacked(one, planeIndices.length);
+  assert.equal(one.vertexPinCount, 1);
+  assert.equal(one.anchoredChartCount, 1);
+  assert.equal(one.cornerUVs[0], onePin.u);
+  assert.equal(one.cornerUVs[1], onePin.v);
+
+  const secondPin = { cornerIndex: 1, vertex: 1, u: base.cornerUVs[2], v: base.cornerUVs[3] };
+  const two = generateSmartUVLayout(planePositions, planeIndices, [], {
+    vertexPins: [onePin, secondPin], currentUVs: base.cornerUVs
+  });
+  assertPacked(two, planeIndices.length);
+  assert.deepEqual([two.cornerUVs[0], two.cornerUVs[1]], [onePin.u, onePin.v]);
+  assert.deepEqual([two.cornerUVs[2], two.cornerUVs[3]], [secondPin.u, secondPin.v]);
+});
+
+test('Smart unwrap preserves prior UV discontinuities as chart seams', () => {
+  const cube = generateSmartUVLayout(cubePositions, cubeIndices, [], { angleThreshold: 45 });
+  assertPacked(cube, cubeIndices.length);
+  const preserved = generateSmartUVLayout(cubePositions, cubeIndices, [], {
+    angleThreshold: 120, currentUVs: cube.cornerUVs
+  });
+  assertPacked(preserved, cubeIndices.length);
+  assert.equal(preserved.chartCount, 6);
+  assert.ok(preserved.existingUVSeamCount > 0);
+});
+
+test('Conflicting pins on one welded vertex and pins on closed charts reject safely', () => {
+  const base = generateSmartUVLayout(planePositions, planeIndices);
+  const conflict = generateSmartUVLayout(planePositions, planeIndices, [], {
+    currentUVs: base.cornerUVs,
+    vertexPins: [
+      { cornerIndex: 0, vertex: 0, u: base.cornerUVs[0], v: base.cornerUVs[1] },
+      { cornerIndex: 3, vertex: 0, u: base.cornerUVs[6] + 0.2, v: base.cornerUVs[7] }
+    ]
+  });
+  assert.equal(conflict.ok, false);
+  assert.match(conflict.reason, /conflicting pins/);
+
+  const closed = generateSmartUVLayout(octaPositions, octaIndices, [], {
+    angleThreshold: 120,
+    vertexPins: [{ cornerIndex: 0, vertex: 0, u: 0.4, v: 0.4 }]
+  });
+  assert.equal(closed.ok, false);
+  assert.match(closed.reason, /one clean boundary loop/);
+});

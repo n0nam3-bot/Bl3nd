@@ -142,14 +142,17 @@ export function packUVIslandsWithPins(cornerUVs, islands, pinnedTriangles, {
   if (!pinnedIds.size) return packUVIslands(corners, islands, { padding: safePadding, maxIslands });
   const fixedIslands = islands.filter(island => pinnedIds.has(island.id));
   const movableIslands = islands.filter(island => !pinnedIds.has(island.id));
-  const obstacles = fixedIslands.map(island => ({
-    x: island.minU - safePadding,
-    y: island.minV - safePadding,
-    w: island.maxU - island.minU + safePadding * 2,
-    h: island.maxV - island.minV + safePadding * 2
-  }));
-  if (obstacles.some(rect => ![rect.x, rect.y, rect.w, rect.h].every(Number.isFinite)
-    || rect.x < -1e-8 || rect.y < -1e-8 || rect.x + rect.w > 1 + 1e-8 || rect.y + rect.h > 1 + 1e-8
+  const obstacles = fixedIslands.map(island => {
+    const minU = Number(island.minU), minV = Number(island.minV);
+    const maxU = Number(island.maxU), maxV = Number(island.maxV);
+    const x = Math.max(0, minU - safePadding);
+    const y = Math.max(0, minV - safePadding);
+    const right = Math.min(1, maxU + safePadding);
+    const bottom = Math.min(1, maxV + safePadding);
+    return { x, y, w: right - x, h: bottom - y, minU, minV, maxU, maxV };
+  });
+  if (obstacles.some(rect => ![rect.x, rect.y, rect.w, rect.h, rect.minU, rect.minV, rect.maxU, rect.maxV].every(Number.isFinite)
+    || rect.minU < -1e-8 || rect.minV < -1e-8 || rect.maxU > 1 + 1e-8 || rect.maxV > 1 + 1e-8
     || rect.w <= 0 || rect.h <= 0)) return null;
   for (let first = 0; first < obstacles.length; first++) {
     for (let second = first + 1; second < obstacles.length; second++) {

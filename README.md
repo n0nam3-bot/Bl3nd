@@ -12,13 +12,19 @@ Bl3nd is a zero-build, mobile-first browser 3D modeling foundation. The app runs
 The application displays staged startup progress and keeps the exact startup error visible if initialization fails. The progress percentage represents completed initialization phases, not downloaded-byte progress.
 
 
+## v0.1.179 per-vertex conformal UV pins
+
+In Scene → Material → UV Editor, select an island, then tap one of its small corner dots to select a specific UV vertex. **Pin Selected UV Vertex** stores the exact UV coordinate against the original indexed mesh corner. Smart UV Unwrap treats pinned vertices as hard constraints and conformally relaxes the rest of their single-boundary chart around them; other charts are packed around anchored charts. Existing UV discontinuities remain seams, including boundaries created by Box/Cylinder/Sphere projections.
+
+Multiple pins can constrain one chart. They must be spatially distinct and produce a valid non-flipped chart; a pinned chart must already fit inside the 0–1 tile. Closed/multi-loop pinned charts, conflicting corner/vertex anchors, or insufficient atlas space reject without changing the UV map. Vertex-pinned charts cannot be dragged or scaled/rotated as islands; remove the vertex pins first. Pins persist through Undo/Redo, duplication, global UV transforms and local recovery, and stale records are discarded after topology changes. Reset Island Edits clears both island and vertex pins. This is a constrained first-pass LSCM solve, not a global minimum-stretch optimizer.
+
 ## v0.1.178 pinned UV islands
 
 Open **Scene → Material → UV Editor**, select an island in the 0–1 preview, and press **Pin Selected Island**. A cyan dashed outline and `PIN` cue identify fixed islands. Pinned islands cannot be dragged or scaled/rotated; unpinned islands remain fully editable.
 
 **Pack UV Islands** and **Cut & Pack Marked Seams** preserve pinned island coordinates exactly and arrange the remaining islands around their reserved, padded bounds. Packing rejects without changing the UVs if a pinned island is outside the 0–1 tile, pinned bounds overlap, or the remaining islands cannot fit. Unpin an island to make it movable/packable again. A seam cut keeps each resulting chart pinned when its source triangles were pinned.
 
-Pin state is keyed to the source triangle topology signature and persists through Undo/Redo, scene recovery and duplication. A topology-changing edit invalidates stale pin records safely. **Smart UV Unwrap** regenerates the complete layout, so all islands must be unpinned first; **Reset Island Edits** clears pin records as well as custom island coordinates. Pinning is island-level, not per-vertex conformal pinning, and does not solve global minimum stretch.
+Whole-island pin state is keyed to the source triangle topology signature and persists through Undo/Redo, scene recovery and duplication. A topology-changing edit invalidates stale pin records safely. **Smart UV Unwrap** regenerates the complete layout, so whole-island pins must be cleared first; vertex pins are different and act as exact conformal constraints. **Reset Island Edits** clears both pin types as well as custom island coordinates. Per-vertex anchors are capped at 512 and are supported on charts with one clean boundary loop; conflicting anchors, closed/multi-loop charts or layouts that cannot fit reject without mutating the mesh. Existing UV discontinuities remain chart seams. Global minimum-stretch optimization is still future work.
 
 ## v0.1.176 Smart UV Unwrap
 
@@ -43,19 +49,19 @@ Scene → Material → UV Editor now lets you select an island, uniformly scale 
 
 The preview also checks UV triangles for positive-area intersections. Islands involved in detected overlaps are highlighted red, and the status reports the affected island and triangle pairs. Edge-only contact is not considered overlap. The diagnostic is read-only and never changes the layout; it is bounded to 6,000 evenly sampled triangles and 120,000 candidate comparisons, and indicates when a result is partial. Custom corner coordinates continue to persist through snapshots, duplication and local recovery and remain separate from Half-Edge topology.
 
-Manual edge seam marking/unmarking was added in v0.1.175; v0.1.176 adds Smart UV Unwrap; v0.1.178 adds whole-island pins that constrain packing. Per-vertex conformal pins and a global minimum-stretch solver remain future work.
+Manual edge seam marking/unmarking was added in v0.1.175; v0.1.176 adds Smart UV Unwrap; v0.1.178 adds whole-island pins; v0.1.179 adds per-vertex hard anchors for constrained conformal relaxation. A global minimum-stretch solver remains future work.
 
 ## v0.1.173 UV island selection, movement and packing
 
 Scene → Material → UV Editor now detects islands from shared geometric edges whose endpoint UVs match. Tap/click an island in the preview to highlight it, then drag to move it in the 0–1 texture tile. **Pack UV Islands** deterministically arranges the detected islands with padding while preserving their shape; **Reset Island Edits** returns to the current Planar/Box/Cylinder/Sphere projection. Each completed edit is one Undo/Redo action. Per-triangle-corner UV coordinates persist in scene snapshots, duplication and local recovery, and global U/V transforms rebase the custom coordinates instead of overriding them.
 
-Island detection/packing is bounded to 25,000 triangles and 4,096 islands for responsive mobile use. If a topology-changing edit changes the underlying Half-Edge triangle signature, custom corner overrides are discarded safely. At v0.1.173, manual seams and Smart UV Unwrap were still future work; v0.1.174 adds per-island transforms and red overlap diagnostics, v0.1.175 adds manual seams, and v0.1.176 adds Smart UV Unwrap. Per-vertex conformal pins remain future work.
+Island detection/packing is bounded to 25,000 triangles and 4,096 islands for responsive mobile use. If a topology-changing edit changes the underlying Half-Edge triangle signature, custom corner overrides are discarded safely. At v0.1.173, manual seams and Smart UV Unwrap were still future work; v0.1.174 adds per-island transforms and red overlap diagnostics, v0.1.175 adds manual seams, v0.1.176 adds Smart UV Unwrap, v0.1.178 adds whole-island pins and v0.1.179 adds per-vertex conformal anchors for supported charts.
 
 ## v0.1.172 Cylinder and Sphere UV projections
 
 Scene → Material → UV Editor now adds **Generate Cylinder UVs** and **Generate Sphere UVs**. Cylinder mapping creates one unwrapped side strip with separate circular islands for its two end caps, and chooses a stable local axis (preferring Z on equal extents). Sphere mapping uses longitude/latitude coordinates, splits the longitude seam per triangle and centers each pole's UV at the adjacent triangle span to avoid long pole-spanning triangles. Both projections duplicate only vertices that need distinct UV corners while preserving indexed triangles, normals, material groups and source topology.
 
-The selected projection, local-space bounds and U/V transform persist through mesh rebuilds, duplication, Separate Selection, Undo/Redo and local scene recovery. Existing Planar and Box mappings remain available; Reset Mapping returns to the mesh's generated UVs. These are deterministic first-pass projection modes, not themselves Smart UV Unwrap. v0.1.175 adds manual seam marking and v0.1.176 adds Smart UV Unwrap; per-vertex conformal pins remain future work. Irregular meshes may still stretch or overlap, and cap packing is fixed. v0.1.173 adds island selection, drag movement and packing, while v0.1.174 adds per-island rotation/scale and overlap diagnostics.
+The selected projection, local-space bounds and U/V transform persist through mesh rebuilds, duplication, Separate Selection, Undo/Redo and local scene recovery. Existing Planar and Box mappings remain available; Reset Mapping returns to the mesh's generated UVs. These are deterministic first-pass projection modes, not themselves Smart UV Unwrap. v0.1.175 adds manual seam marking, v0.1.176 adds Smart UV Unwrap and v0.1.179 adds per-vertex conformal anchors for supported charts. Irregular meshes may still stretch or overlap, and cap packing is fixed. v0.1.173 adds island selection, drag movement and packing, while v0.1.174 adds per-island rotation/scale and overlap diagnostics.
 
 ## v0.1.171 startup hotfix
 
@@ -74,7 +80,7 @@ Ground's Neutral, Grass, Sand, Concrete, Asphalt and Snow presets use locally ge
 
 Open **Add → Surface → Structure** to create a Wall, Platform or Pillar at the 3D Cursor. These are ordinary editable box meshes positioned to rest on the Ground plane. They cast and receive shadows and remain independent scene objects with List selection/rename/visibility/delete, duplication, G/R/S transforms, editable PBR materials, snapshots, Undo/Redo and local recovery. Select a structure to adjust its local Width (X), Depth (Y) and Height (Z) from 0.25 to 50 units. The first increment is intentionally blockout geometry; doors, windows, stairs, custom wall profiles and architectural detailing are not included.
 
-Water remains a static glossy PBR surface: the owner confirms that it receives projected shadows and shows lighting highlights, but animated waves, physical reflections/refraction and fluid behavior are not implemented. Ground Grass/Sand/Concrete/Asphalt/Snow use first-pass procedural patterns. v0.1.167 adds bounded local image import; v0.1.168 adds the initial UV Editor preview, dominant-axis planar mapping and U/V scale/offset/rotation controls. v0.1.175 adds manual edge seam marking and v0.1.176 adds Smart UV Unwrap; per-vertex conformal pins remain future work. v0.1.173 adds island selection/movement/packing and v0.1.174 adds per-island transforms and overlap diagnostics.
+Water remains a static glossy PBR surface: the owner confirms that it receives projected shadows and shows lighting highlights, but animated waves, physical reflections/refraction and fluid behavior are not implemented. Ground Grass/Sand/Concrete/Asphalt/Snow use first-pass procedural patterns. v0.1.167 adds bounded local image import; v0.1.168 adds the initial UV Editor preview, dominant-axis planar mapping and U/V scale/offset/rotation controls. v0.1.175 adds manual edge seam marking, v0.1.176 adds Smart UV Unwrap and v0.1.179 adds per-vertex conformal anchors for supported charts. v0.1.173 adds island selection/movement/packing and v0.1.174 adds per-island transforms and overlap diagnostics.
 
 ## Blockout structures (v0.1.158)
 

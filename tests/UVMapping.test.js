@@ -174,10 +174,20 @@ test('applyBoxUVs splits only seam vertices while preserving indexed triangle or
   assert.equal(expanded.getAttribute('normal').count, 24);
   assert.equal(buildUVPreviewSegments(expanded).triangles, cubeIndices.length / 3);
   assert.deepEqual(expanded.groups, geometry.groups);
-  assert.deepEqual(expanded.userData, geometry.userData);
-  assert.equal(expanded.name, 'Cube');
   const splitIndices = expanded.getIndex().array;
   const splitPositions = expanded.getAttribute('position').array;
+  assert.equal(expanded.userData.marker, 'retained');
+  assert.ok(expanded.userData.bl3ndUVSourceVertices instanceof Uint32Array);
+  assert.equal(expanded.userData.bl3ndUVSourceVertices.length, expanded.getAttribute('position').count);
+  for (let vertex = 0; vertex < expanded.userData.bl3ndUVSourceVertices.length; vertex++) {
+    const source = expanded.userData.bl3ndUVSourceVertices[vertex];
+    assert.ok(Number.isInteger(source) && source >= 0 && source < cubePositions.length / 3);
+    assert.deepEqual(
+      [...splitPositions.slice(vertex * 3, vertex * 3 + 3)],
+      [...cubePositions.slice(source * 3, source * 3 + 3)]
+    );
+  }
+  assert.equal(expanded.name, 'Cube');
   for (let corner = 0; corner < cubeIndices.length; corner++) {
     const source = cubeIndices[corner] * 3;
     const target = splitIndices[corner] * 3;

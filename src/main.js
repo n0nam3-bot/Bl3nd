@@ -4,6 +4,7 @@ import { materialColorInputValue } from './core/MaterialSettings.js';
 import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
 import { buildUVPreviewSegments, buildUVIslands, analyzeUVOverlaps, findUVIslandAtPoint, readUVCornerCoordinates, translateUVIslandCorners, transformUVIslandCorners, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
 import { getPinnedUVIslandIds, packUVIslandsWithPins } from './core/UVIslandPins.js';
+import { getUVVertexPinTriangleIndices } from './core/UVVertexPins.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLighting.js';
 import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
 import { isGroundObject, normalizeGroundSurfacePreset, readGroundSize } from './core/GroundObject.js';
@@ -352,6 +353,7 @@ let activeMaterialSlotIndex = 0;
 let activeMaterialImageChannel = 'color';
 let uvPreviewOwner = null;
 let uvPreviewSelectedIsland = -1;
+let uvPreviewSelectedVertex = null;
 let uvPreviewGeometryCache = null;
 let uvPreviewSeamCacheKey = null;
 let uvPreviewIslandCache = null;
@@ -1668,6 +1670,20 @@ function registerCommands() {
     refresh();
     return true;
   });
+  commandBus.register('object.set_uv_vertex_pin', ({ cornerIndex, vertex, pinned = true, object = sceneDocument.activeObject } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before pinning UV vertices.', 'error');
+      return false;
+    }
+    const updated = sceneDocument.setUVVertexPin(cornerIndex, vertex, pinned, object);
+    if (!updated) {
+      notify('That UV point could not be pinned to its source mesh corner.', 'error');
+      return false;
+    }
+    notify(pinned ? 'UV vertex pinned · Smart UV Unwrap will keep this point fixed.' : 'UV vertex pin removed.');
+    refresh();
+    return true;
+  });
   commandBus.register('object.set_uv_seams', ({ edgePairs = [], action = 'mark', object = sceneDocument.activeObject } = {}) => {
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish or cancel the active operation before editing UV seams.', 'error');
@@ -2917,6 +2933,7 @@ function refreshUVPreview(cornerOverrides = null) {
   if (owner !== uvPreviewOwner) {
     uvPreviewOwner = owner;
     uvPreviewSelectedIsland = -1;
+    uvPreviewSelectedVertex = null;
     uvPreviewDrag = null;
     $('#uv-island-scale') && ($('#uv-island-scale').value = '1');
     $('#uv-island-scale-value') && ($('#uv-island-scale-value').textContent = '1.00×');
@@ -2929,6 +2946,7 @@ function refreshUVPreview(cornerOverrides = null) {
   const seamCoordinates = getUVSeamCoordinates(owner);
   const seamCacheKey = (owner?.userData?.bl3ndUVSeamEdges || []).map(pair => `${pair[0]}:${pair[1]}`).join('|');
   if (geometry !== uvPreviewGeometryCache || seamCacheKey !== uvPreviewSeamCacheKey) {
+    uvPreviewSelectedVertex = null;
     if (seamCacheKey !== uvPreviewSeamCacheKey) {
       uvPreviewSelectedIsland = -1;
       $('#uv-island-scale') && ($('#uv-island-scale').value = '1');
@@ -2949,6 +2967,9 @@ function refreshUVPreview(cornerOverrides = null) {
   const overlapIslandIds = new Set(uvPreviewOverlapCache?.islandIds || []);
   const pinnedTriangleIds = owner?.userData?.bl3ndUVPinnedTriangles || [];
   const pinnedIslandIds = getPinnedUVIslandIds(islands, pinnedTriangleIds);
+  const vertexPins = Array.isArray(owner?.userData?.bl3ndUVVertexPins) ? owner.userData.bl3ndUVVertexPins : [];
+  const vertexPinnedTriangles = getUVVertexPinTriangleIndices(vertexPins);
+  const vertexPinnedIslandIds = getPinnedUVIslandIds(islands, vertexPinnedTriangles);
   const currentCorners = cornerOverrides || readUVCornerCoordinates(geometry);
   context.save();
   context.beginPath(); context.rect(x0, y0, size, size); context.clip();
@@ -2983,7 +3004,50 @@ function refreshUVPreview(cornerOverrides = null) {
         context.textAlign = 'center';
         context.textBaseline = 'middle';
         context.fillText('PIN', x(centerU), y(centerV));
+      } else if (vertexPinnedIslandIds.has(island.id)) {
+        context.fillStyle = '#53d7ed';
+        context.font = 'bold 8px system-ui, sans-serif';
+        context.textAlign = 'center';
+        context.textBaseline = 'middle';
+        context.fillText('V-PIN', x((island.minU + island.maxU) * 0.5), y((island.minV + island.maxV) * 0.5));
       }
+    }
+    // Draw UV corner handles only for the selected island. A small cap keeps dense
+    // mobile previews responsive while still making individual vertices targetable.
+    const selectedIslandForHandles = islands[uvPreviewSelectedIsland];
+    if (selectedIslandForHandles) {
+      const seenHandles = new Set();
+      let drawnHandles = 0;
+      const geometryIndex = geometry?.getIndex?.() || geometry?.index;
+      const indexValues = geometryIndex?.array || geometryIndex;
+      const sourceVertices = geometry?.userData?.bl3ndUVSourceVertices;
+      for (const cornerIndex of selectedIslandForHandles.cornerIndices) {
+        if (drawnHandles >= 1200) break;
+        const renderVertex = Number(indexValues?.[cornerIndex]);
+        if (!Number.isInteger(renderVertex)) continue;
+        const sourceVertexValue = sourceVertices?.[renderVertex];
+        const sourceVertex = Number.isInteger(Number(sourceVertexValue)) && Number(sourceVertexValue) >= 0 ? Number(sourceVertexValue) : renderVertex;
+        const u = Number(currentCorners[cornerIndex * 2]), v = Number(currentCorners[cornerIndex * 2 + 1]);
+        if (!Number.isFinite(u) || !Number.isFinite(v)) continue;
+        const key = `${sourceVertex}:${Math.round(u * 100000)}:${Math.round(v * 100000)}`;
+        if (seenHandles.has(key)) continue;
+        seenHandles.add(key);
+        const pin = vertexPins.find(item => item.cornerIndex === cornerIndex);
+        const selected = uvPreviewSelectedVertex?.cornerIndex === cornerIndex;
+        context.beginPath(); context.arc(x(u), y(v), selected ? 4.6 : pin ? 4 : 2.4, 0, Math.PI * 2);
+        context.fillStyle = selected ? '#ffc17d' : pin ? '#53d7ed' : 'rgba(235,242,250,0.82)';
+        context.fill();
+        if (pin || selected) { context.strokeStyle = '#10151b'; context.lineWidth = 1.2; context.stroke(); }
+        drawnHandles++;
+      }
+    }
+    // Pinned points remain visible even when their island is not selected.
+    for (const pin of vertexPins) {
+      const u = Number(pin.u), v = Number(pin.v);
+      if (!Number.isFinite(u) || !Number.isFinite(v)) continue;
+      context.beginPath(); context.arc(x(u), y(v), 4, 0, Math.PI * 2);
+      context.fillStyle = '#53d7ed'; context.fill();
+      context.strokeStyle = '#10151b'; context.lineWidth = 1.1; context.stroke();
     }
   } else {
     const segments = preview.segments;
@@ -3022,6 +3086,7 @@ function refreshUVPreview(cornerOverrides = null) {
   const islandEditBlocked = Boolean(owner?.userData?.evaluatedGeometry || modifierStack?.isPreviewing);
   const selectedIsland = islands[uvPreviewSelectedIsland] || null;
   const selectedIslandPinned = Boolean(selectedIsland && pinnedIslandIds.has(selectedIsland.id));
+  const selectedIslandVertexPinned = Boolean(selectedIsland && vertexPinnedIslandIds.has(selectedIsland.id));
   const pinCount = pinnedIslandIds.size;
   if (islandStatus) islandStatus.textContent = islandEditBlocked
     ? 'UV island editing is unavailable while modifier output is active. Return to the base mesh first.'
@@ -3030,7 +3095,7 @@ function refreshUVPreview(cornerOverrides = null) {
       : islands.length > 4096
         ? `${islands.length.toLocaleString()} islands detected · packing is limited to 4,096 islands.`
         : islands.length
-          ? `${islands.length.toLocaleString()} UV island${islands.length === 1 ? '' : 's'} · ${pinCount} pinned${selectedIsland ? ` · Island ${uvPreviewSelectedIsland + 1}${selectedIslandPinned ? ' · PINNED' : ' selected'}` : ''}${selectedIslandPinned ? ' · This island stays fixed during packing; unpin it to move or transform it.' : ' · Tap to select, drag to move, or apply rotate/scale below.'}`
+          ? `${islands.length.toLocaleString()} UV island${islands.length === 1 ? '' : 's'} · ${pinCount} island pin(s) · ${vertexPins.length} vertex pin(s)${selectedIsland ? ` · Island ${uvPreviewSelectedIsland + 1}${selectedIslandPinned ? ' · PINNED' : selectedIslandVertexPinned ? ' · VERTEX-PINNED' : ' selected'}` : ''}${selectedIslandPinned ? ' · This island stays fixed during packing; unpin it to edit.' : selectedIslandVertexPinned ? ' · This chart stays anchored during Smart Unwrap and packing; remove its vertex pins to move or transform it.' : ' · Tap an island to select/move it, or tap a vertex dot to pin that UV point.'}`
           : 'No UV islands to select yet.';
   if (overlapStatus) {
     if (cornerOverrides) overlapStatus.textContent = 'Overlap diagnostics update after the island drag is released.';
@@ -3038,12 +3103,20 @@ function refreshUVPreview(cornerOverrides = null) {
     else if (uvPreviewOverlapCache.overlappingTrianglePairs > 0) overlapStatus.textContent = `${uvPreviewOverlapCache.pairs.length.toLocaleString()} overlap relationship(s) · ${uvPreviewOverlapCache.overlappingTrianglePairs.toLocaleString()} triangle pair(s) · affected islands are highlighted red${uvPreviewOverlapCache.truncated ? ' · partial check due to safety cap' : ''}.`;
     else overlapStatus.textContent = `No positive-area UV overlaps detected${uvPreviewOverlapCache.truncated ? ' in the sampled triangles' : ''}.`;
   }
-  const selectedIslandAvailable = Boolean(owner && selectedIsland && !selectedIslandPinned && !islandEditBlocked && !uvPreviewIslandCache?.truncated);
+  const selectedIslandAvailable = Boolean(owner && selectedIsland && !selectedIslandPinned && !selectedIslandVertexPinned && !islandEditBlocked && !uvPreviewIslandCache?.truncated);
   const pinButton = $('#uv-pin-island');
   if (pinButton) {
-    pinButton.disabled = !owner || !selectedIsland || islandEditBlocked || Boolean(uvPreviewIslandCache?.truncated);
+    pinButton.disabled = !owner || !selectedIsland || (!selectedIslandPinned && selectedIslandVertexPinned) || islandEditBlocked || Boolean(uvPreviewIslandCache?.truncated);
     pinButton.textContent = selectedIslandPinned ? 'Unpin Selected Island' : 'Pin Selected Island';
-    pinButton.title = selectedIslandPinned ? 'Allow this island to move and be repacked.' : 'Keep this island fixed when packing the other islands.';
+    pinButton.title = selectedIslandPinned ? 'Allow this island to move and be repacked.' : selectedIslandVertexPinned ? 'Remove vertex pins first to pin this complete island.' : 'Keep this island fixed when packing the other islands.';
+  }
+  const vertexPinButton = $('#uv-pin-vertex');
+  const selectedVertex = uvPreviewSelectedVertex;
+  const selectedVertexPinned = Boolean(selectedVertex && vertexPins.some(pin => pin.cornerIndex === selectedVertex.cornerIndex));
+  if (vertexPinButton) {
+    vertexPinButton.disabled = !owner || !selectedIsland || !selectedVertex || (selectedIslandPinned && !selectedVertexPinned) || islandEditBlocked || Boolean(uvPreviewIslandCache?.truncated);
+    vertexPinButton.textContent = selectedVertexPinned ? 'Unpin Selected UV Vertex' : 'Pin Selected UV Vertex';
+    vertexPinButton.title = selectedVertexPinned ? 'Release this UV anchor for the next Smart UV Unwrap.' : 'Keep this UV point fixed while Smart UV Unwrap relaxes the rest of its chart.';
   }
   const islandScale = $('#uv-island-scale');
   const islandRotation = $('#uv-island-rotation');
@@ -3052,9 +3125,10 @@ function refreshUVPreview(cornerOverrides = null) {
   if (islandRotation) islandRotation.disabled = !selectedIslandAvailable;
   if (islandApply) islandApply.disabled = !selectedIslandAvailable;
   const packButton = $('#uv-pack-islands');
-  if (packButton) packButton.disabled = !owner || islandEditBlocked || !islands.length || islands.length > 4096 || pinCount >= islands.length || Boolean(uvPreviewIslandCache?.truncated);
+  const fixedIslandIds = new Set([...pinnedIslandIds, ...vertexPinnedIslandIds]);
+  if (packButton) packButton.disabled = !owner || islandEditBlocked || !islands.length || islands.length > 4096 || fixedIslandIds.size >= islands.length || Boolean(uvPreviewIslandCache?.truncated);
   const resetButton = $('#uv-reset-island-edits');
-  if (resetButton) resetButton.disabled = (!owner?.userData?.bl3ndUVCornerOverrides && !pinnedTriangleIds.length) || islandEditBlocked;
+  if (resetButton) resetButton.disabled = (!owner?.userData?.bl3ndUVCornerOverrides && !pinnedTriangleIds.length && !vertexPins.length) || islandEditBlocked;
   const seamStatus = $('#uv-seam-status');
   const selectedSeams = getSelectedUVSeamEdges(owner);
   const seamKeys = new Set((owner?.userData?.bl3ndUVSeamEdges || []).map(pair => `${Math.min(pair[0], pair[1])}:${Math.max(pair[0], pair[1])}`));
@@ -3074,6 +3148,38 @@ function refreshUVPreview(cornerOverrides = null) {
 
 function pinnedIslandIdsForObject(islands, object) {
   return getPinnedUVIslandIds(islands, object?.userData?.bl3ndUVPinnedTriangles || []);
+}
+
+function findUVVertexAtPoint(geometry, islands, u, v, cornerUVs, radius = 13) {
+  if (!geometry || !Array.isArray(islands) || !cornerUVs) return null;
+  const index = geometry.getIndex?.() || geometry.index;
+  const indices = index?.array || index;
+  const sourceVertices = geometry.userData?.bl3ndUVSourceVertices;
+  if (!indices?.length || indices.length % 3 !== 0) return null;
+  const triangleIsland = new Int32Array(indices.length / 3);
+  triangleIsland.fill(-1);
+  for (let islandIndex = 0; islandIndex < islands.length; islandIndex++) {
+    for (const triangle of islands[islandIndex].triangleIndices || []) triangleIsland[triangle] = islandIndex;
+  }
+  const canvas = $('#uv-preview');
+  const tileSize = canvas ? Math.min(canvas.width - 32, canvas.height - 32) : 176;
+  const maxDistance = radius * radius;
+  let best = null;
+  for (let cornerIndex = 0; cornerIndex < indices.length; cornerIndex++) {
+    const triangle = Math.floor(cornerIndex / 3);
+    const islandIndex = triangleIsland[triangle];
+    if (islandIndex < 0) continue;
+    const uvU = Number(cornerUVs[cornerIndex * 2]), uvV = Number(cornerUVs[cornerIndex * 2 + 1]);
+    if (!Number.isFinite(uvU) || !Number.isFinite(uvV)) continue;
+    const dx = (uvU - u) * tileSize, dy = (uvV - v) * tileSize;
+    const distance = dx * dx + dy * dy;
+    if (distance > maxDistance || (best && distance >= best.distance)) continue;
+    const renderVertex = Number(indices[cornerIndex]);
+    const mapped = sourceVertices?.[renderVertex];
+    const vertex = Number.isInteger(Number(mapped)) && Number(mapped) >= 0 ? Number(mapped) : renderVertex;
+    best = { cornerIndex, vertex, islandIndex, distance };
+  }
+  return best;
 }
 
 function uvSettingsForSeams(owner) {
@@ -4144,6 +4250,16 @@ if (uvPreviewCanvas) {
     const geometry = sceneDocument.activeObject?.geometry;
     const point = uvPreviewPoint(event);
     if (!state || state.truncated || !geometry || !point || sceneDocument.activeObject?.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
+    const corners = readUVCornerCoordinates(geometry);
+    const vertexHit = findUVVertexAtPoint(geometry, state.islands, point.u, point.v, corners);
+    if (vertexHit) {
+      uvPreviewSelectedIsland = vertexHit.islandIndex;
+      uvPreviewSelectedVertex = { cornerIndex: vertexHit.cornerIndex, vertex: vertexHit.vertex };
+      refreshUVPreview();
+      event.preventDefault();
+      return;
+    }
+    uvPreviewSelectedVertex = null;
     const islandIndex = findUVIslandAtPoint(geometry, state.islands, point.u, point.v);
     if (islandIndex !== uvPreviewSelectedIsland) {
       $('#uv-island-scale').value = '1';
@@ -4158,8 +4274,10 @@ if (uvPreviewCanvas) {
       event.preventDefault();
       return;
     }
-    const corners = readUVCornerCoordinates(geometry);
     if (!corners) return;
+    const vertexPinnedTriangles = getUVVertexPinTriangleIndices(sceneDocument.activeObject?.userData?.bl3ndUVVertexPins || []);
+    const vertexPinnedIslandIds = getPinnedUVIslandIds(state.islands, vertexPinnedTriangles);
+    if (vertexPinnedIslandIds.has(state.islands[islandIndex]?.id)) { event.preventDefault(); return; }
     uvPreviewDrag = {
       pointerId: event.pointerId,
       object: sceneDocument.activeObject,
@@ -4243,7 +4361,8 @@ $('#uv-pack-islands').addEventListener('click', async () => {
   const state = uvPreviewIslandCache;
   if (!object || !geometry || !state?.islands?.length || state.truncated || state.islands.length > 4096 || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
   const corners = readUVCornerCoordinates(geometry);
-  const packed = packUVIslandsWithPins(corners, state.islands, object.userData?.bl3ndUVPinnedTriangles || []);
+  const fixedTriangles = [...(object.userData?.bl3ndUVPinnedTriangles || []), ...getUVVertexPinTriangleIndices(object.userData?.bl3ndUVVertexPins || [])];
+  const packed = packUVIslandsWithPins(corners, state.islands, fixedTriangles);
   if (!packed) {
     notify('The remaining UV islands could not fit around the pinned islands. Move or unpin an island, then pack again.', 'error');
     return;
@@ -4259,6 +4378,20 @@ $('#uv-pin-island').addEventListener('click', async () => {
   await run('object.set_uv_island_pin', {
     triangleIndices: island.triangleIndices,
     pinned: !pinnedIds.has(island.id),
+    object
+  });
+});
+$('#uv-pin-vertex').addEventListener('click', async () => {
+  const object = sceneDocument.activeObject;
+  const state = uvPreviewIslandCache;
+  const selected = uvPreviewSelectedVertex;
+  if (!object || !selected || !state || state.truncated || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
+  const currentPins = object.userData?.bl3ndUVVertexPins || [];
+  const pinned = currentPins.some(pin => pin.cornerIndex === selected.cornerIndex);
+  await run('object.set_uv_vertex_pin', {
+    cornerIndex: selected.cornerIndex,
+    vertex: selected.vertex,
+    pinned: !pinned,
     object
   });
 });
@@ -4285,7 +4418,8 @@ $('#uv-cut-pack-seams').addEventListener('click', async () => {
   const geometry = object?.geometry;
   if (!object || !geometry || !state?.islands?.length || !object.userData?.bl3ndUVSeamEdges?.length || state.truncated || state.islands.length > 4096 || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
   const corners = readUVCornerCoordinates(geometry);
-  const packed = packUVIslandsWithPins(corners, state.islands, object.userData?.bl3ndUVPinnedTriangles || []);
+  const fixedTriangles = [...(object.userData?.bl3ndUVPinnedTriangles || []), ...getUVVertexPinTriangleIndices(object.userData?.bl3ndUVVertexPins || [])];
+  const packed = packUVIslandsWithPins(corners, state.islands, fixedTriangles);
   if (!packed) {
     notify('Marked seam islands could not fit around the pinned islands. Move or unpin an island, then cut & pack again.', 'error');
     return;
