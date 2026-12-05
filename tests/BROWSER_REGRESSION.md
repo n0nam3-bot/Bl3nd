@@ -1727,3 +1727,24 @@ Repeat curved-chart and planar checks, including the measured reduction, texture
 ### Scope boundary
 
 The refinement is a bounded per-chart symmetric-Dirichlet improvement with fixed gauge anchors and a non-flipping line search. It is applied only when the measured normalized stretch score improves. It is not a global minimum-stretch or cross-chart optimization, and the existing cylindrical fallback remains for closed/multi-loop charts.
+
+
+## v0.1.181 — per-chart UV quality diagnostics
+
+### Android — Chrome / WebGPU
+
+1. Select a UV-mapped cube, then a curved object such as a sphere or tree. Open Scene → Material → UV Editor and press **Analyze UV Quality**. Confirm the result shows chart count, Good/Moderate/High/Severe/Invalid/Not sampled counts, atlas-average stretch and the selected chart's values where applicable.
+2. Press **Show Stretch Heatmap**. Confirm triangles use green for lower distortion, yellow/orange for moderate distortion and red for higher distortion. Chart boundaries, selected outline, seam dashes and cyan island/vertex pin markers remain visible above the heatmap. Hide the heatmap and confirm the normal island preview returns.
+3. Confirm a flat, uniformly mapped plane reports near-optimal stretch; apply a strongly anisotropic per-island transform and reanalyze. The affected chart should rank worse and the heatmap should identify the distorted triangles. Uniformly scaling the complete atlas should not change the normalized stretch grade.
+4. Select a chart and confirm the summary reports its mean stretch, relative texel density and P95 stretch. Confirm the five worst sampled charts are ranked from worst to better, with stable one-based chart labels.
+5. Analyze a dense mesh above 6,000 triangles. Confirm the result explicitly says it is sampled/partial and charts not touched by the sample are labeled **Not sampled**, not Invalid. The rest of the Scene panel should remain responsive. Above 4,096 detected charts or 25,000 source triangles, the analysis action should be disabled or explain the limit.
+6. Change UV mapping, apply a UV transform, drag an island and release, pack islands, or change the seam layout. Confirm old analysis/heatmap clears; analyze again to refresh. During an active drag preview, the readout must not present old metrics as current.
+7. Verify analysis never changes UV coordinates, mesh vertices/edges/faces, seams, island pins, vertex pins, Undo/Redo or local recovery. Refresh/reload and confirm UVs remain as before; the read-only analysis does not need to persist.
+
+### Desktop — Chrome / Edge
+
+Repeat planar/curved quality analysis, heatmap toggle, chart selection, anisotropic distortion, uniform global scaling, partial sampling and analysis invalidation after UV edits. Confirm the heatmap is mouse-readable, chart ranks are stable, and there are no console errors.
+
+### Scope boundary
+
+The metric is a bounded read-only diagnostic, not a UV solver. It estimates normalized principal stretch and relative texel density from sampled triangles; it does not detect all texture filtering artifacts, optimize seams, resolve overlaps, or globally redistribute atlas space. Overlap diagnostics remain separate. Live device acceptance is pending.

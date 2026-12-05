@@ -2,6 +2,10 @@
 
 Bl3nd is a zero-build, mobile-first browser 3D modeling foundation. The app runs as static HTML/CSS/native JavaScript modules and uses Three.js from a pinned CDN import map.
 
+## v0.1.181 UV chart stretch diagnostics
+
+Open **Scene → Material → UV Editor** and press **Analyze UV Quality**. Bl3nd scores each UV chart by principal stretch normalized to the atlas-wide average texel density, separates texel-density mismatch from local directional distortion, ranks the worst charts and reports each chart's grade, mean stretch and 95th-percentile stretch. **Show Stretch Heatmap** colors sampled UV triangles from green (lower distortion) through yellow/orange to red (higher distortion). The analysis is read-only and never changes UV coordinates, pins, seams or mesh topology. It is bounded to 6,000 triangles and 4,096 charts; larger meshes report partial sampling, with charts outside the sample labeled Not sampled rather than Invalid. Re-run it after UV edits. This is diagnostic feedback, not a global atlas optimizer.
+
 ## First deployment
 
 1. Create a GitHub repository with a `main` branch.

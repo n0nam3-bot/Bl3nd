@@ -5,6 +5,7 @@ import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
 import { buildUVPreviewSegments, buildUVIslands, analyzeUVOverlaps, findUVIslandAtPoint, readUVCornerCoordinates, translateUVIslandCorners, transformUVIslandCorners, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
 import { getPinnedUVIslandIds, packUVIslandsWithPins } from './core/UVIslandPins.js';
 import { getUVVertexPinTriangleIndices } from './core/UVVertexPins.js';
+import { analyzeUVChartQuality, uvStretchHeatColor, uvCornerLayoutSignature } from './core/UVChartDiagnostics.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLighting.js';
 import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
 import { isGroundObject, normalizeGroundSurfacePreset, readGroundSize } from './core/GroundObject.js';
@@ -358,6 +359,12 @@ let uvPreviewGeometryCache = null;
 let uvPreviewSeamCacheKey = null;
 let uvPreviewIslandCache = null;
 let uvPreviewOverlapCache = null;
+let uvPreviewQualityAnalysis = null;
+let uvPreviewQualityOwner = null;
+let uvPreviewQualityGeometry = null;
+let uvPreviewQualityCornerSignature = null;
+let uvPreviewQualityTriangleMap = null;
+let uvPreviewQualityVisible = false;
 let uvPreviewDrag = null;
 let sculptModeEnabled = false;
 let sculptSession = null;
@@ -2942,6 +2949,12 @@ function refreshUVPreview(cornerOverrides = null) {
     uvPreviewGeometryCache = null;
     uvPreviewIslandCache = null;
     uvPreviewOverlapCache = null;
+    uvPreviewQualityAnalysis = null;
+    uvPreviewQualityOwner = null;
+    uvPreviewQualityGeometry = null;
+    uvPreviewQualityCornerSignature = null;
+    uvPreviewQualityTriangleMap = null;
+    uvPreviewQualityVisible = false;
   }
   const seamCoordinates = getUVSeamCoordinates(owner);
   const seamCacheKey = (owner?.userData?.bl3ndUVSeamEdges || []).map(pair => `${pair[0]}:${pair[1]}`).join('|');
@@ -2960,6 +2973,12 @@ function refreshUVPreview(cornerOverrides = null) {
     uvPreviewOverlapCache = uvPreviewIslandCache?.truncated
       ? null
       : analyzeUVOverlaps(geometry, uvPreviewIslandCache?.islands || [], { maxTriangles: 6000, maxComparisons: 120000 });
+    uvPreviewQualityAnalysis = null;
+    uvPreviewQualityOwner = null;
+    uvPreviewQualityGeometry = null;
+    uvPreviewQualityCornerSignature = null;
+    uvPreviewQualityTriangleMap = null;
+    uvPreviewQualityVisible = false;
     if (uvPreviewSelectedIsland >= (uvPreviewIslandCache?.islands?.length || 0)) uvPreviewSelectedIsland = -1;
   }
   const preview = buildUVPreviewSegments(geometry, 3500);
@@ -2971,6 +2990,21 @@ function refreshUVPreview(cornerOverrides = null) {
   const vertexPinnedTriangles = getUVVertexPinTriangleIndices(vertexPins);
   const vertexPinnedIslandIds = getPinnedUVIslandIds(islands, vertexPinnedTriangles);
   const currentCorners = cornerOverrides || readUVCornerCoordinates(geometry);
+  const currentCornerSignature = cornerOverrides ? null : uvCornerLayoutSignature(currentCorners);
+  if (!cornerOverrides && uvPreviewQualityAnalysis?.ok && uvPreviewQualityCornerSignature
+    && currentCornerSignature !== uvPreviewQualityCornerSignature) {
+    uvPreviewQualityAnalysis = null;
+    uvPreviewQualityOwner = null;
+    uvPreviewQualityGeometry = null;
+    uvPreviewQualityCornerSignature = null;
+    uvPreviewQualityTriangleMap = null;
+    uvPreviewQualityVisible = false;
+  }
+  const qualityCurrent = Boolean(!cornerOverrides && uvPreviewQualityAnalysis?.ok
+    && uvPreviewQualityOwner === owner && uvPreviewQualityGeometry === geometry
+    && currentCornerSignature === uvPreviewQualityCornerSignature);
+  const qualityTriangleMap = qualityCurrent ? uvPreviewQualityTriangleMap : null;
+  const showQualityHeatmap = Boolean(qualityCurrent && uvPreviewQualityVisible && qualityTriangleMap);
   context.save();
   context.beginPath(); context.rect(x0, y0, size, size); context.clip();
   if (!uvPreviewIslandCache?.truncated && islands.length && currentCorners) {
@@ -2989,8 +3023,27 @@ function refreshUVPreview(cornerOverrides = null) {
         context.lineTo(x(currentCorners[(a + 2) * 2]), y(currentCorners[(a + 2) * 2 + 1]));
         context.closePath();
       }
-      context.fillStyle = selected ? 'rgba(255, 164, 78, 0.22)' : overlapping ? 'rgba(235, 91, 99, 0.22)' : pinned ? 'rgba(83, 215, 237, 0.13)' : `hsla(${(islandIndex * 137.508) % 360}, 45%, 68%, 0.09)`;
-      context.fill();
+      if (showQualityHeatmap) {
+        for (const triangle of island.triangleIndices) {
+          if (triangle % sampleStep !== 0) continue;
+          const metric = qualityTriangleMap.get(triangle);
+          const corner = triangle * 3;
+          context.beginPath();
+          context.moveTo(x(currentCorners[corner * 2]), y(currentCorners[corner * 2 + 1]));
+          context.lineTo(x(currentCorners[(corner + 1) * 2]), y(currentCorners[(corner + 1) * 2 + 1]));
+          context.lineTo(x(currentCorners[(corner + 2) * 2]), y(currentCorners[(corner + 2) * 2 + 1]));
+          context.closePath();
+          context.fillStyle = uvStretchHeatColor(metric?.stretchFactor);
+          context.fill();
+        }
+        if (selected || pinned) {
+          context.fillStyle = selected ? 'rgba(255, 164, 78, 0.24)' : 'rgba(83, 215, 237, 0.14)';
+          context.fill();
+        }
+      } else {
+        context.fillStyle = selected ? 'rgba(255, 164, 78, 0.22)' : overlapping ? 'rgba(235, 91, 99, 0.22)' : pinned ? 'rgba(83, 215, 237, 0.13)' : `hsla(${(islandIndex * 137.508) % 360}, 45%, 68%, 0.09)`;
+        context.fill();
+      }
       context.strokeStyle = selected ? '#ffc17d' : pinned ? '#53d7ed' : overlapping ? '#f06c75' : '#d8a77f';
       context.lineWidth = selected || pinned ? 1.8 : overlapping ? 1.35 : 0.75;
       context.setLineDash(pinned ? [3, 2] : []);
@@ -3102,6 +3155,31 @@ function refreshUVPreview(cornerOverrides = null) {
     else if (!uvPreviewOverlapCache) overlapStatus.textContent = uvPreviewIslandCache?.truncated ? 'Overlap diagnostics are unavailable above the 25,000-triangle island limit.' : 'No UV overlap data available.';
     else if (uvPreviewOverlapCache.overlappingTrianglePairs > 0) overlapStatus.textContent = `${uvPreviewOverlapCache.pairs.length.toLocaleString()} overlap relationship(s) · ${uvPreviewOverlapCache.overlappingTrianglePairs.toLocaleString()} triangle pair(s) · affected islands are highlighted red${uvPreviewOverlapCache.truncated ? ' · partial check due to safety cap' : ''}.`;
     else overlapStatus.textContent = `No positive-area UV overlaps detected${uvPreviewOverlapCache.truncated ? ' in the sampled triangles' : ''}.`;
+  }
+  const qualityStatus = $('#uv-quality-status');
+  const qualityDetails = $('#uv-quality-details');
+  const qualityAnalysisButton = $('#uv-analyze-quality');
+  const qualityHeatmapButton = $('#uv-quality-heatmap');
+  if (qualityStatus) {
+    if (cornerOverrides && uvPreviewQualityAnalysis) qualityStatus.textContent = 'UV layout preview is moving; release the drag and analyze again to refresh quality metrics.';
+    else if (!qualityCurrent) qualityStatus.textContent = 'Analyze the current UV charts to measure stretch and identify the charts that need the most attention.';
+    else {
+      const q = uvPreviewQualityAnalysis;
+      const grades = q.gradeCounts;
+      const selectedQuality = q.charts.find(chart => chart.id === selectedIsland?.id);
+      const partial = q.partial ? ` · sampled ${q.sampledTriangles.toLocaleString()} / ${q.triangleCount.toLocaleString()} triangles` : '';
+      qualityStatus.textContent = `${q.chartCount.toLocaleString()} chart(s) analyzed · ${grades.Good} good · ${grades.Moderate} moderate · ${grades.High} high · ${grades.Severe} severe · ${grades.Invalid} invalid · ${grades['Not sampled']} not sampled · atlas average ×${q.meanStretchFactor.toFixed(2)}${partial}${selectedQuality ? ` · selected #${selectedQuality.id + 1}: ${selectedQuality.sampled ? `${selectedQuality.grade} ×${selectedQuality.meanStretchFactor.toFixed(2)} · density ×${selectedQuality.densityFactor.toFixed(2)}` : 'not sampled'}` : ''}.`;
+    }
+  }
+  if (qualityDetails) {
+    if (!qualityCurrent) qualityDetails.textContent = '';
+    else qualityDetails.textContent = `Worst charts: ${uvPreviewQualityAnalysis.worstCharts.slice(0, 3).map(chart => `#${chart.id + 1} ${chart.grade} ×${chart.meanStretchFactor.toFixed(2)} · P95 ×${chart.p95StretchFactor.toFixed(2)}`).join('  |  ') || 'none'}. Stretch is normalized to the atlas-wide average texel density; red is greater distortion, green is lower.`;
+  }
+  if (qualityAnalysisButton) qualityAnalysisButton.disabled = !owner || !islands.length || uvPreviewIslandCache?.truncated || islands.length > 4096 || islandEditBlocked;
+  if (qualityHeatmapButton) {
+    qualityHeatmapButton.disabled = !qualityCurrent;
+    qualityHeatmapButton.textContent = uvPreviewQualityVisible ? 'Hide Stretch Heatmap' : 'Show Stretch Heatmap';
+    qualityHeatmapButton.title = qualityCurrent ? 'Color each UV triangle by normalized stretch; green is lower and red is higher.' : 'Analyze the current UV charts first.';
   }
   const selectedIslandAvailable = Boolean(owner && selectedIsland && !selectedIslandPinned && !selectedIslandVertexPinned && !islandEditBlocked && !uvPreviewIslandCache?.truncated);
   const pinButton = $('#uv-pin-island');
@@ -4397,6 +4475,34 @@ $('#uv-pin-vertex').addEventListener('click', async () => {
 });
 $('#uv-reset-island-edits').addEventListener('click', async () => {
   await run('object.set_uv_corner_overrides', { cornerUVs: null });
+});
+
+$('#uv-analyze-quality').addEventListener('click', () => {
+  const owner = sceneDocument.activeObject;
+  const geometry = owner?.geometry;
+  const state = uvPreviewIslandCache;
+  if (!owner || !geometry || !state?.islands?.length || state.truncated || state.islands.length > 4096
+    || owner.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
+  const corners = readUVCornerCoordinates(geometry);
+  const result = analyzeUVChartQuality(geometry, state.islands, corners, { maxTriangles: 6000, maxCharts: 4096 });
+  if (!result.ok) {
+    notify(result.reason || 'UV chart quality could not be analyzed.', 'error');
+    return;
+  }
+  uvPreviewQualityAnalysis = result;
+  uvPreviewQualityOwner = owner;
+  uvPreviewQualityGeometry = geometry;
+  uvPreviewQualityCornerSignature = uvCornerLayoutSignature(corners);
+  uvPreviewQualityTriangleMap = new Map(result.triangles.map(item => [item.triangle, item]));
+  uvPreviewQualityVisible = true;
+  refreshUVPreview();
+  const worst = result.worstCharts[0];
+  notify(`UV quality · ${result.chartCount} chart(s) · average stretch ×${result.meanStretchFactor.toFixed(2)}${worst ? ` · worst #${worst.id + 1} ×${worst.meanStretchFactor.toFixed(2)}` : ''}${result.partial ? ' · partial sample' : ''}`);
+});
+$('#uv-quality-heatmap').addEventListener('click', () => {
+  if (!uvPreviewQualityAnalysis?.ok || uvPreviewQualityGeometry !== sceneDocument.activeObject?.geometry) return;
+  uvPreviewQualityVisible = !uvPreviewQualityVisible;
+  refreshUVPreview();
 });
 
 $('#uv-mark-seams').addEventListener('click', async () => {
