@@ -1,6 +1,24 @@
 # Bl3nd Desktop / Mobile Browser Regression
 
-## Current candidate acceptance — v0.1.176 Smart UV Unwrap
+## Current candidate acceptance — v0.1.177 touch-friendly G/R/S gizmo hit targets
+
+### Android Chrome / WebGPU
+1. Select a mesh and start Move. Drag each colored X/Y/Z arrow from its outer half; the hit region should be easier to acquire than the visible line width suggests, while each operation remains constrained to its named axis. Repeat with the three Move/Scale plane squares.
+2. Start Rotate and drag each axis ring. Confirm the larger invisible hit region tracks the visible ring without changing its appearance. Drag the center handle and confirm free trackball rotation still works.
+3. Repeat center, axis and plane drags in Edit Mode with a selected vertex/edge/face, then with proportional editing enabled. Confirm the same modal transaction and one-step Apply/Undo or full Esc cancel.
+4. With a transform active, start a drag on blank viewport space away from the guide. Confirm it still drives free Move/Rotate/Scale by the initiating pointer, does not orbit or pick, and continues when crossing the guide. Add a second finger during a drag; it must not take ownership.
+5. Tap a handle without dragging. Confirm it only selects the constraint and the numeric pad remains usable. After Apply or Esc, one-finger orbit and two-finger pan/zoom must work immediately.
+6. Confirm the visible arrow, ring, plane-square and center-guide artwork is unchanged; only transparent hit regions grow on touch-capable hardware.
+
+### Desktop Chrome / Edge
+Repeat axis, ring, plane, center, blank-area drag, numeric input, snapping, Apply, Esc and Undo/Redo using mouse input. Confirm the non-touch desktop hit-target dimensions remain at their previous values and no blank-area click is claimed by the SVG overlay.
+
+### Scope boundary
+v0.1.177 sizes invisible SVG hit targets according to coarse-pointer / touch capability. It does not alter transform math, visible gizmo geometry, pointer ownership, or modal commit/cancel behavior. This usability refinement does not close live-device acceptance; blank-area drag and full desktop parity remain to be verified by the owner.
+
+---
+
+## Previous candidate acceptance — v0.1.176 Smart UV Unwrap
 
 ### Android Chrome / WebGPU
 1. Add a cube, select it and open Scene → Material → UV Editor. Leave the object in Object Mode, set Smart Unwrap Seam Angle to 45° and press **Smart UV Unwrap**. Confirm the UV preview shows six separate face charts packed into the 0–1 tile and the status reports Smart unwrap plus the chart count.

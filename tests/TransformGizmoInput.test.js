@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canStartModalTransformPointer, isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGizmoHandle, resolveTransformGuidePointerEvents } from '../src/core/TransformGizmoInput.js';
+import { canStartModalTransformPointer, isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGizmoHandle, resolveTransformGizmoHitTargets, resolveTransformGuidePointerEvents } from '../src/core/TransformGizmoInput.js';
 
 test('axis handles accept only the three canonical axes', () => {
   for (const axis of ['x', 'y', 'z']) {
@@ -91,4 +91,32 @@ test('secondary buttons and invalid pointer identities cannot start a modal drag
   for (const pointerId of [undefined, null, -1, 1.5, NaN]) {
     assert.equal(canStartModalTransformPointer({ pointerId, button: 0, isPrimary: true }), false);
   }
+});
+
+
+test('touch-capable devices receive larger invisible G/R/S gizmo hit regions', () => {
+  const desktop = resolveTransformGizmoHitTargets();
+  assert.deepEqual(desktop, { axisStroke: 24, ringStroke: 24, planeStroke: 16, freeRadius: 15 });
+
+  const coarse = resolveTransformGizmoHitTargets({ coarsePointer: true });
+  assert.deepEqual(coarse, { axisStroke: 40, ringStroke: 40, planeStroke: 28, freeRadius: 20 });
+  assert.ok(coarse.axisStroke > desktop.axisStroke);
+  assert.ok(coarse.ringStroke > desktop.ringStroke);
+  assert.ok(coarse.planeStroke > desktop.planeStroke);
+  assert.ok(coarse.freeRadius > desktop.freeRadius);
+});
+
+test('hybrid touch hardware gets touch-sized targets and invalid capability values stay desktop-sized', () => {
+  assert.deepEqual(
+    resolveTransformGizmoHitTargets({ maxTouchPoints: 5 }),
+    resolveTransformGizmoHitTargets({ coarsePointer: true })
+  );
+  assert.deepEqual(
+    resolveTransformGizmoHitTargets({ coarsePointer: false, maxTouchPoints: 'not-a-number' }),
+    resolveTransformGizmoHitTargets()
+  );
+  assert.deepEqual(
+    resolveTransformGizmoHitTargets({ coarsePointer: false, maxTouchPoints: -1 }),
+    resolveTransformGizmoHitTargets()
+  );
 });

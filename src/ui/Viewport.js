@@ -4,7 +4,7 @@ import { EditModeOverlay } from './EditModeOverlay.js';
 import { hasActiveEvaluatedModifiers } from '../core/EditOverlayStyle.js';
 import { chooseSelectionViewDirection } from '../core/SelectionView.js';
 import { buildTransformGuideGeometry } from '../core/TransformGuideGeometry.js';
-import { canStartModalTransformPointer, isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGizmoHandle, resolveTransformGuidePointerEvents } from '../core/TransformGizmoInput.js';
+import { canStartModalTransformPointer, isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGizmoHandle, resolveTransformGizmoHitTargets, resolveTransformGuidePointerEvents } from '../core/TransformGizmoInput.js';
 import { orbitOffsetBySteps, rotateViewUpByHorizontalSteps } from '../core/ViewportNavigation.js';
 import { cameraUnitsPerPixel, orthographicFrustum, orthographicViewHeight, perspectiveDistanceForViewHeight, perspectiveViewHeight } from '../core/CameraProjection.js';
 import { createRendererWithFallback } from '../core/RendererSelection.js';
@@ -106,6 +106,10 @@ export class Viewport {
     this.onCameraViewChange = null;
     if (!renderer) throw new Error('Viewport must be created through Viewport.create() so renderer initialization completes before startup.');
     this.renderer = renderer;
+    this.transformGizmoHitTargets = resolveTransformGizmoHitTargets({
+      coarsePointer: window.matchMedia?.('(pointer: coarse)')?.matches === true,
+      maxTouchPoints: navigator.maxTouchPoints || 0
+    });
     // Bounding BoxHelpers depend on object transforms/geometry, not the camera.
     // Recompute only after an explicit scene-transform invalidation.
     this.selectionOutlinesDirty = true;
@@ -352,6 +356,7 @@ export class Viewport {
     }
 
     const colors = { x: '#ff7777', y: '#76d79b', z: '#82adff' };
+    const hitTargets = this.transformGizmoHitTargets || resolveTransformGizmoHitTargets();
     const elements = [];
     const pointString = point => `${point.x.toFixed(2)},${point.y.toFixed(2)}`;
     const planePoints = guide.planeCorners.map(project);
@@ -383,7 +388,7 @@ export class Viewport {
         elements.push(`<rect x="${(tip.x-4.5).toFixed(2)}" y="${(tip.y-4.5).toFixed(2)}" width="9" height="9" rx="1.5" fill="#20242d" stroke="${color}" stroke-width="2" opacity="${opacity}"/>`);
       }
       elements.push(`<text x="${(tip.x + ux * 10).toFixed(2)}" y="${(tip.y + uy * 10 + 4).toFixed(2)}" fill="${color}" opacity="${opacity}" font-size="12" font-weight="800" text-anchor="middle" paint-order="stroke" stroke="#151920" stroke-width="3">${name.toUpperCase()}</text>`);
-      elements.push(`<line x1="${(center.x + ux * 12).toFixed(2)}" y1="${(center.y + uy * 12).toFixed(2)}" x2="${tip.x.toFixed(2)}" y2="${tip.y.toFixed(2)}" stroke="transparent" stroke-width="24" stroke-linecap="round" data-gizmo-hit data-gizmo-handle="axis" data-axis="${name}"/>`);
+      elements.push(`<line x1="${(center.x + ux * 12).toFixed(2)}" y1="${(center.y + uy * 12).toFixed(2)}" x2="${tip.x.toFixed(2)}" y2="${tip.y.toFixed(2)}" stroke="transparent" stroke-width="${hitTargets.axisStroke}" stroke-linecap="round" data-gizmo-hit data-gizmo-handle="axis" data-axis="${name}"/>`);
     }
 
     const planeColors = { xy: colors.z, yz: colors.x, xz: colors.y };
@@ -398,7 +403,7 @@ export class Viewport {
       if (centerPoint) elements.push(`<text x="${centerPoint.x.toFixed(2)}" y="${centerPoint.y.toFixed(2)}" text-anchor="middle" dominant-baseline="central" fill="#17202a" fill-opacity="0.94" font-size="8" font-weight="900">${handle.plane.toUpperCase()}</text>`);
       // Expanded transparent outline gives the small plane square a forgiving
       // touch target without obscuring the visible axis/ring geometry.
-      elements.push(`<polygon points="${points}" fill="transparent" stroke="transparent" stroke-width="16" stroke-linejoin="round" data-gizmo-hit data-gizmo-handle="plane" data-plane="${handle.plane}"/>`);
+      elements.push(`<polygon points="${points}" fill="transparent" stroke="transparent" stroke-width="${hitTargets.planeStroke}" stroke-linejoin="round" data-gizmo-hit data-gizmo-handle="plane" data-plane="${handle.plane}"/>`);
     }
 
     for (const ring of guide.axisRings || []) {
@@ -408,7 +413,7 @@ export class Viewport {
       const color = colors[ring.axis];
       const active = guide.activeAxis === ring.axis;
       elements.push(`<path d="${path}" fill="none" stroke="${color}" stroke-width="${active ? 3 : 2}" stroke-opacity="${active ? 0.96 : 0.68}"/>`);
-      elements.push(`<path d="${path}" fill="none" stroke="transparent" stroke-width="24" stroke-linecap="round" data-gizmo-hit data-gizmo-handle="axis" data-axis="${ring.axis}"/>`);
+      elements.push(`<path d="${path}" fill="none" stroke="transparent" stroke-width="${hitTargets.ringStroke}" stroke-linecap="round" data-gizmo-hit data-gizmo-handle="axis" data-axis="${ring.axis}"/>`);
     }
 
     if (guide.ringPoints.length) {
@@ -428,7 +433,7 @@ export class Viewport {
     }
     elements.push(`<circle cx="${center.x.toFixed(2)}" cy="${center.y.toFixed(2)}" r="7" fill="#1a1e25" fill-opacity="0.88" stroke="${activeColor}" stroke-width="2"/>`);
     elements.push(`<path d="M ${(center.x-11).toFixed(2)} ${center.y.toFixed(2)} H ${(center.x+11).toFixed(2)} M ${center.x.toFixed(2)} ${(center.y-11).toFixed(2)} V ${(center.y+11).toFixed(2)}" stroke="#f3f4f6" stroke-opacity="0.72" stroke-width="1"/>`);
-    elements.push(`<circle cx="${center.x.toFixed(2)}" cy="${center.y.toFixed(2)}" r="15" fill="transparent" data-gizmo-hit data-gizmo-handle="free"/>`);
+    elements.push(`<circle cx="${center.x.toFixed(2)}" cy="${center.y.toFixed(2)}" r="${hitTargets.freeRadius}" fill="transparent" data-gizmo-hit data-gizmo-handle="free"/>`);
     const markerLabel = state.pivotMarkerLabel || 'REGION';
     const regionBadge = state.pivotMode === 'individual' && state.regionCount ? ` · ${state.regionCount} ${markerLabel}${state.regionCount === 1 ? '' : 'S'}` : '';
     const badge = `${(state.orientation || 'global').toUpperCase()} · ${(state.pivotMode || 'median').toUpperCase()}${regionBadge}`;

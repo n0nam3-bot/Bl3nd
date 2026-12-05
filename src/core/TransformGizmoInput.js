@@ -48,3 +48,15 @@ export function isTransformGizmoDrag(start, current, threshold = 3) {
   if (![sx, sy, cx, cy, limit].every(Number.isFinite) || limit < 0) return false;
   return Math.hypot(cx - sx, cy - sy) >= limit;
 }
+
+/**
+ * Size invisible SVG hit regions for the active input hardware. Touch-capable
+ * devices get larger targets while the visible guide geometry stays identical.
+ */
+export function resolveTransformGizmoHitTargets({ coarsePointer = false, maxTouchPoints = 0 } = {}) {
+  const touchPoints = Number(maxTouchPoints);
+  const touchCapable = coarsePointer === true || (Number.isFinite(touchPoints) && touchPoints > 0);
+  return touchCapable
+    ? { axisStroke: 40, ringStroke: 40, planeStroke: 28, freeRadius: 20 }
+    : { axisStroke: 24, ringStroke: 24, planeStroke: 16, freeRadius: 15 };
+}
