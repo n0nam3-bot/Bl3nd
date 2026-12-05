@@ -19,6 +19,7 @@ import { TREE_DEFAULTS, normalizeTreeKind, isTreeObject, createTreeGeometry, cre
 import { createEnvironmentMaterial, applyEnvironmentTextureSet, getEnvironmentTextureSet, normalizeEnvironmentPattern, normalizeEnvironmentTextureScale, applyEnvironmentUVs } from './EnvironmentMaterials.js';
 import { applyBoxUVs, applyCylinderUVs, applyPlanarUVs, applySphereUVs, applyUVCornerOverrides, applyUVTransform, calculateBoxUVBounds, calculateCylinderUVBounds, calculatePlanarUVBounds, calculateSphereUVBounds, normalizeBoxUVBounds, normalizeCylinderUVBounds, normalizePlanarUVBounds, normalizeSphereUVBounds, normalizeUVCornerOverrides, normalizeUVMapping, normalizeUVTransform, retargetUVCornerTransform, isDefaultUVTransform } from './UVMapping.js';
 import { generateSmartUVLayout } from './UVSmartUnwrap.js';
+import { normalizeUVPinnedTriangles, updateUVPinnedTriangles } from './UVIslandPins.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -389,7 +390,7 @@ export class SceneDocument {
 
   updateMesh(mesh = this.activeObject) {
     if (!mesh?.userData?.hem) return;
-    const topologySignature = (mesh.userData.bl3ndUVCornerOverrides || mesh.userData.bl3ndUVSeamEdges)
+    const topologySignature = (mesh.userData.bl3ndUVCornerOverrides || mesh.userData.bl3ndUVSeamEdges || mesh.userData.bl3ndUVPinnedTriangles)
       ? getUVCornerTopologySignature(mesh.userData.hem) : null;
     if (mesh.userData.bl3ndUVCornerOverrides && mesh.userData.bl3ndUVCornerSignature !== topologySignature) {
       delete mesh.userData.bl3ndUVCornerOverrides;
@@ -403,6 +404,10 @@ export class SceneDocument {
     if (mesh.userData.bl3ndUVSeamEdges && mesh.userData.bl3ndUVSeamSignature !== topologySignature) {
       delete mesh.userData.bl3ndUVSeamEdges;
       delete mesh.userData.bl3ndUVSeamSignature;
+    }
+    if (mesh.userData.bl3ndUVPinnedTriangles && mesh.userData.bl3ndUVPinSignature !== topologySignature) {
+      delete mesh.userData.bl3ndUVPinnedTriangles;
+      delete mesh.userData.bl3ndUVPinSignature;
     }
     const previous = mesh.geometry; mesh.geometry = this.geometryFromHem(mesh.userData.hem, {
       treeKind: isTreeObject(mesh) ? mesh.userData.bl3ndTreeKind : null,
@@ -722,7 +727,7 @@ export class SceneDocument {
   }
 
   getUVEditorSettings(mesh = this.activeObject) {
-    if (!mesh || !this.objects.includes(mesh)) return { mapping: 'none', hasUV: false, transform: normalizeUVTransform(), vertices: 0, triangles: 0, seamCount: 0, selectedEdgeCount: 0, edgeSelectionReady: false, canEditIslands: false };
+    if (!mesh || !this.objects.includes(mesh)) return { mapping: 'none', hasUV: false, transform: normalizeUVTransform(), vertices: 0, triangles: 0, seamCount: 0, pinnedTriangleCount: 0, selectedEdgeCount: 0, edgeSelectionReady: false, canEditIslands: false };
     const uv = mesh.geometry?.getAttribute?.('uv');
     const index = mesh.geometry?.getIndex?.();
     return {
@@ -734,6 +739,10 @@ export class SceneDocument {
       hasIslandEdits: Array.isArray(mesh.userData.bl3ndUVCornerOverrides) && mesh.userData.bl3ndUVCornerOverrides.length > 0,
       smartStats: mesh.userData.bl3ndUVMapping === 'smart' ? (mesh.userData.bl3ndUVSmartStats || null) : null,
       seamCount: Array.isArray(mesh.userData.bl3ndUVSeamEdges) ? mesh.userData.bl3ndUVSeamEdges.length : 0,
+      pinnedTriangleCount: normalizeUVPinnedTriangles(
+        mesh.userData.bl3ndUVPinnedTriangles,
+        Math.floor((index?.count || 0) / 3)
+      ).length,
       selectedEdgeCount: mesh.userData.hem?.edgeSelection?.size || 0,
       edgeSelectionReady: this.mode === 'edit' && mesh.userData.hem?.selectionMode === 'edge',
       canEditIslands: !mesh.userData.evaluatedGeometry
@@ -749,6 +758,8 @@ export class SceneDocument {
     delete mesh.userData.bl3ndUVCornerOverrides;
     delete mesh.userData.bl3ndUVCornerSignature;
     delete mesh.userData.bl3ndUVSmartStats;
+    delete mesh.userData.bl3ndUVPinnedTriangles;
+    delete mesh.userData.bl3ndUVPinSignature;
     if (next === 'planar') {
       mesh.userData.bl3ndUVMapping = 'planar';
       mesh.userData.bl3ndUVBounds = calculatePlanarUVBounds(mesh.userData.hem.positions.flat());
@@ -786,11 +797,23 @@ export class SceneDocument {
   setUVCornerOverrides(cornerUVs, mesh = this.activeObject) {
     if (!mesh || !this.objects.includes(mesh) || !mesh.userData?.hem || mesh.userData.evaluatedGeometry || !mesh.geometry?.getAttribute?.('uv')) return false;
     if (cornerUVs == null) {
+      const priorPins = Array.isArray(mesh.userData.bl3ndUVPinnedTriangles)
+        ? [...mesh.userData.bl3ndUVPinnedTriangles] : null;
+      const priorPinSignature = mesh.userData.bl3ndUVPinSignature || null;
+      delete mesh.userData.bl3ndUVPinnedTriangles;
+      delete mesh.userData.bl3ndUVPinSignature;
       if (mesh.userData.bl3ndUVMapping === 'smart' && mesh.userData.bl3ndUVSmartStats) {
         const restored = this.smartUVUnwrap(mesh.userData.bl3ndUVSmartStats, mesh);
-        return restored?.ok ? this.getUVEditorSettings(mesh) : false;
+        if (!restored?.ok) {
+          if (priorPins?.length && priorPinSignature) {
+            mesh.userData.bl3ndUVPinnedTriangles = priorPins;
+            mesh.userData.bl3ndUVPinSignature = priorPinSignature;
+          }
+          return false;
+        }
+        return this.getUVEditorSettings(mesh);
       }
-      if (!mesh.userData.bl3ndUVCornerOverrides) return false;
+      if (!mesh.userData.bl3ndUVCornerOverrides && !priorPins?.length) return false;
       delete mesh.userData.bl3ndUVCornerOverrides;
       delete mesh.userData.bl3ndUVCornerSignature;
     } else {
@@ -804,10 +827,36 @@ export class SceneDocument {
     return this.getUVEditorSettings(mesh);
   }
 
+  setUVIslandPin(triangleIndices, pinned = true, mesh = this.activeObject) {
+    if (!mesh || !this.objects.includes(mesh) || !mesh.userData?.hem || mesh.userData.evaluatedGeometry || !mesh.geometry?.getAttribute?.('uv')) return false;
+    const buffers = mesh.userData.hem.toBufferGeometry();
+    const triangleCount = Math.floor(buffers.indices.length / 3);
+    const signature = uvCornerTopologySignature(buffers.positions, buffers.indices);
+    const current = mesh.userData.bl3ndUVPinSignature === signature
+      ? normalizeUVPinnedTriangles(mesh.userData.bl3ndUVPinnedTriangles, triangleCount) : [];
+    const island = { triangleIndices };
+    const next = updateUVPinnedTriangles(current, island, Boolean(pinned), triangleCount);
+    if (!next) return false;
+    if (next.length) {
+      mesh.userData.bl3ndUVPinnedTriangles = next;
+      mesh.userData.bl3ndUVPinSignature = signature;
+    } else {
+      delete mesh.userData.bl3ndUVPinnedTriangles;
+      delete mesh.userData.bl3ndUVPinSignature;
+    }
+    return this.getUVEditorSettings(mesh);
+  }
+
   smartUVUnwrap(options = {}, mesh = this.activeObject) {
     if (!mesh || !this.objects.includes(mesh) || !mesh.userData?.hem || mesh.userData.evaluatedGeometry || !mesh.geometry?.getAttribute?.('position')) return { ok: false, reason: 'Select an editable base mesh before running Smart UV Unwrap.' };
     const buffers = mesh.userData.hem.toBufferGeometry();
-    const seamEdges = mesh.userData.bl3ndUVSeamSignature === getUVCornerTopologySignature(mesh.userData.hem)
+    const topologySignature = uvCornerTopologySignature(buffers.positions, buffers.indices);
+    const pinnedTriangles = mesh.userData.bl3ndUVPinSignature === topologySignature
+      ? normalizeUVPinnedTriangles(mesh.userData.bl3ndUVPinnedTriangles, Math.floor(buffers.indices.length / 3)) : [];
+    if (pinnedTriangles.length) {
+      return { ok: false, reason: 'Unpin the UV islands before Smart UV Unwrap; it regenerates the complete UV layout.' };
+    }
+    const seamEdges = mesh.userData.bl3ndUVSeamSignature === topologySignature
       ? normalizeUVSeamEdges(mesh.userData.bl3ndUVSeamEdges, mesh.userData.hem) : [];
     const result = generateSmartUVLayout(buffers.positions, buffers.indices, seamEdges, options);
     if (!result?.ok) return result || { ok: false, reason: 'Smart UV Unwrap could not create a layout.' };
@@ -816,7 +865,7 @@ export class SceneDocument {
     mesh.userData.bl3ndUVMapping = 'smart';
     delete mesh.userData.bl3ndUVBounds;
     mesh.userData.bl3ndUVCornerOverrides = Array.from(normalized);
-    mesh.userData.bl3ndUVCornerSignature = uvCornerTopologySignature(buffers.positions, buffers.indices);
+    mesh.userData.bl3ndUVCornerSignature = topologySignature;
     mesh.userData.bl3ndUVSmartStats = {
       angleThreshold: result.angleThreshold,
       chartCount: result.chartCount,
@@ -1056,7 +1105,7 @@ export class SceneDocument {
       if (source.userData.bl3ndUVSmartStats && source.userData.bl3ndUVMapping === 'smart') duplicate.userData.bl3ndUVSmartStats = { ...source.userData.bl3ndUVSmartStats };
       const duplicateUVTransform = normalizeUVTransform(source.userData.bl3ndUVTransform);
       if (!isDefaultUVTransform(duplicateUVTransform)) duplicate.userData.bl3ndUVTransform = duplicateUVTransform;
-      const hasUVTopologyAnnotations = Boolean(source.userData.bl3ndUVCornerOverrides || source.userData.bl3ndUVSeamEdges);
+      const hasUVTopologyAnnotations = Boolean(source.userData.bl3ndUVCornerOverrides || source.userData.bl3ndUVSeamEdges || source.userData.bl3ndUVPinnedTriangles);
       const duplicateTopologySignature = hasUVTopologyAnnotations ? getUVCornerTopologySignature(hem) : null;
       if (source.userData.bl3ndUVCornerOverrides && source.userData.bl3ndUVCornerSignature === duplicateTopologySignature) {
         duplicate.userData.bl3ndUVCornerOverrides = [...source.userData.bl3ndUVCornerOverrides];
@@ -1065,6 +1114,14 @@ export class SceneDocument {
       if (source.userData.bl3ndUVSeamEdges && source.userData.bl3ndUVSeamSignature === duplicateTopologySignature) {
         duplicate.userData.bl3ndUVSeamEdges = normalizeUVSeamEdges(source.userData.bl3ndUVSeamEdges, hem);
         duplicate.userData.bl3ndUVSeamSignature = duplicateTopologySignature;
+      }
+      if (source.userData.bl3ndUVPinnedTriangles && source.userData.bl3ndUVPinSignature === duplicateTopologySignature) {
+        const duplicateTriangleCount = Math.floor(hem.toBufferGeometry().indices.length / 3);
+        const duplicatePins = normalizeUVPinnedTriangles(source.userData.bl3ndUVPinnedTriangles, duplicateTriangleCount);
+        if (duplicatePins.length) {
+          duplicate.userData.bl3ndUVPinnedTriangles = duplicatePins;
+          duplicate.userData.bl3ndUVPinSignature = duplicateTopologySignature;
+        }
       }
       duplicate.castShadow = source.castShadow;
       duplicate.receiveShadow = source.receiveShadow;
@@ -1294,6 +1351,8 @@ export class SceneDocument {
         uvCornerSignature: mesh.userData.bl3ndUVCornerSignature || null,
         uvSeams: mesh.userData.bl3ndUVSeamEdges ? mesh.userData.bl3ndUVSeamEdges.map(pair => [...pair]) : null,
         uvSeamSignature: mesh.userData.bl3ndUVSeamSignature || null,
+        uvPinnedTriangles: mesh.userData.bl3ndUVPinnedTriangles ? [...mesh.userData.bl3ndUVPinnedTriangles] : null,
+        uvPinSignature: mesh.userData.bl3ndUVPinSignature || null,
         modifiers: JSON.parse(JSON.stringify(mesh.userData.modifiers || [])),
         selection: { vertices, edges, faces: faceSelection },
         visible: mesh.visible,
@@ -1403,6 +1462,8 @@ export class SceneDocument {
           ? normalizeUVCornerOverrides(item.uvCornerOverrides, buffers.indices.length * 2) : null;
         const restoredUVSeams = item.uvSeamSignature === restoredUVCornerSignature
           ? normalizeUVSeamEdges(item.uvSeams, hem) : null;
+        const restoredUVPins = item.uvPinSignature === restoredUVCornerSignature
+          ? normalizeUVPinnedTriangles(item.uvPinnedTriangles, Math.floor(buffers.indices.length / 3)) : null;
         if (restoredUVCornerOverrides && geometry.getAttribute('uv')) {
           const expanded = applyUVCornerOverrides(THREE, geometry, restoredUVCornerOverrides);
           if (expanded) { geometry.dispose(); geometry = expanded; }
@@ -1525,6 +1586,10 @@ export class SceneDocument {
         if (restoredUVSeams?.length) {
           mesh.userData.bl3ndUVSeamEdges = restoredUVSeams;
           mesh.userData.bl3ndUVSeamSignature = restoredUVCornerSignature;
+        }
+        if (restoredUVPins?.length) {
+          mesh.userData.bl3ndUVPinnedTriangles = restoredUVPins;
+          mesh.userData.bl3ndUVPinSignature = restoredUVCornerSignature;
         }
         mesh.userData.selectionLocked = item.selectionLocked === true;
         stagedObjects.push(mesh);

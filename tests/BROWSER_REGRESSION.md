@@ -1666,3 +1666,23 @@ Planar UV generation uses one deterministic dominant-axis projection for the who
 ### Desktop Chrome / Edge
 Repeat the cube, checker-image, transform, duplicate, Separate Selection, Undo/Redo and refresh cases. Confirm material groups remain intact on a multi-slot tree/object and there are no console errors during generation or restore.
 
+
+## v0.1.178 — UV island pins and constrained packing
+
+### Android — Chrome / WebGPU
+
+1. Select a UV-mapped mesh and open **Scene → Material → UV Editor**. Tap an island in the 0–1 preview, then press **Pin Selected Island**. Confirm the island gets a cyan dashed outline and a `PIN` cue, and the button changes to **Unpin Selected Island**.
+2. Try dragging the pinned island. It must remain fixed. Confirm its per-island scale/rotation controls and **Apply Island Transform** are disabled while it is selected. Unpin it and confirm drag, scale and rotation become available again.
+3. Pin one island and press **Pack UV Islands**. Record its corner UV coordinates before packing; confirm they remain exactly unchanged afterward and every unpinned island is arranged around the pinned island with padding. The overlap diagnostic should report the resulting layout. Undo/Redo must restore the before/after layouts and pin state as one action each.
+4. Mark a mesh edge as a seam on a pinned island, then press **Cut & Pack Marked Seams**. Confirm each chart made from the pinned source triangles remains fixed while unpinned charts are repacked. Seam cuts must not change mesh vertices, edges or faces.
+5. Pin an island and confirm **Smart UV Unwrap** is disabled. Use **Unpin Selected Island** until no pins remain; Smart UV Unwrap should become available again. **Reset Island Edits** must clear both custom corner edits and all pin records.
+6. Duplicate a mesh with both pinned and unpinned islands. Confirm the duplicate carries valid pin state. Reload after pinning and after packing; confirm pins and UV coordinates recover locally. Then make a topology-changing mesh edit and confirm the old pin records are discarded rather than attached to new triangle IDs.
+7. Move a pinned island outside the 0–1 tile or create overlapping pinned bounds, then try Pack. Confirm packing rejects without changing any UV coordinates or pin records. Also test a set of pinned islands that leaves insufficient space for the other charts; rejection must be non-destructive.
+
+### Desktop — Chrome / Edge
+
+Repeat selection, pin/unpin, blocked drag/scale/rotation, pin-aware Pack and Cut & Pack, Smart UV refusal, Reset Island Edits, Undo/Redo, duplicate, reload recovery and topology invalidation with a mouse. Confirm the same visible PIN cue and that all pinned coordinates remain exactly fixed during successful packing.
+
+### Scope boundary
+
+Pins apply to whole UV islands identified by source triangle IDs, not individual UV vertices or conformal solver constraints. Smart UV Unwrap regenerates the complete chart layout and therefore requires pins to be cleared first. Pinned island bounds must be inside the 0–1 tile, separated by the requested padding and leave enough space for movable islands; unsupported layouts reject without mutation.

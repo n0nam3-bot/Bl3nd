@@ -131,6 +131,9 @@ export function describeHistoryAction(command, payload = {}) {
     const channel = channelLabels[payload.channel] || channelLabels.color;
     return withObjectContext(`Set ${channel} Image`, payload);
   }
+  if (key === 'object.set_uv_island_pin') {
+    return payload.pinned === false ? 'Unpin UV Island' : 'Pin UV Island';
+  }
   if (key === 'scene.structure.add') {
     const kind = titleWords(payload.kind || 'wall');
     return `Add ${kind}`;

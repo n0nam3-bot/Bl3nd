@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
-const [scene, main, html, worker, labels, handoff, regression, smart] = await Promise.all([
+const [scene, main, html, worker, labels, handoff, regression, smart, pins] = await Promise.all([
   read('../src/core/SceneDocument.js'), read('../src/main.js'), read('../index.html'),
-  read('../sw.js'), read('../src/core/HistoryLabel.js'), read('../HANDOFF.md'), read('./BROWSER_REGRESSION.md'), read('../src/core/UVSmartUnwrap.js')
+  read('../sw.js'), read('../src/core/HistoryLabel.js'), read('../HANDOFF.md'), read('./BROWSER_REGRESSION.md'), read('../src/core/UVSmartUnwrap.js'), read('../src/core/UVIslandPins.js')
 ]);
 
 test('SceneDocument supports generated, planar, box, cylinder and sphere UV mapping with reversible per-object transforms', () => {
@@ -89,7 +89,7 @@ test('UV islands can be selected, dragged, packed and committed as reversible co
   assert.match(main, /buildUVIslands\(geometry, 25000, seamCoordinates\)/);
   assert.match(main, /findUVIslandAtPoint\(geometry, state\.islands/);
   assert.match(main, /translateUVIslandCorners\(drag\.corners, drag\.island/);
-  assert.match(main, /packUVIslands\(corners, state\.islands\)/);
+  assert.match(main, /packUVIslandsWithPins\(corners, state\.islands/);
   assert.match(main, /transformUVIslandCorners\(corners, island/);
   assert.match(main, /analyzeUVOverlaps\(geometry, uvPreviewIslandCache\?\.islands/);
   assert.match(main, /overlapIslandIds\.has\(islandIndex\)/);
@@ -144,4 +144,27 @@ test('Smart UV unwrap is an undoable, cached Scene-panel command with bounded se
   assert.match(labels, /'object\.smart_uv_unwrap': 'Smart UV Unwrap'/);
   assert.match(handoff, /v0\.1\.176 adds bounded Smart UV Unwrap/);
   assert.match(regression, /Smart UV Unwrap/);
+});
+
+
+test('UV island pins persist by source triangle signature and constrain pack/transform tools', () => {
+  assert.match(scene, /setUVIslandPin\(triangleIndices, pinned = true, mesh = this\.activeObject\)/);
+  assert.match(scene, /bl3ndUVPinnedTriangles/);
+  assert.match(scene, /bl3ndUVPinSignature/);
+  assert.match(scene, /uvPinnedTriangles: mesh\.userData\.bl3ndUVPinnedTriangles/);
+  assert.match(scene, /uvPinSignature: mesh\.userData\.bl3ndUVPinSignature/);
+  assert.match(scene, /restoredUVPins = item\.uvPinSignature === restoredUVCornerSignature/);
+  assert.match(scene, /duplicate\.userData\.bl3ndUVPinnedTriangles = duplicatePins/);
+  assert.match(scene, /Unpin the UV islands before Smart UV Unwrap/);
+  assert.match(scene, /delete mesh\.userData\.bl3ndUVPinnedTriangles/);
+  assert.match(main, /commandBus\.register\('object\.set_uv_island_pin'/);
+  assert.match(main, /packUVIslandsWithPins\(corners, state\.islands, object\.userData\?\.bl3ndUVPinnedTriangles/);
+  assert.match(main, /Pin Selected Island/);
+  assert.match(main, /pinnedIslandIdsForObject\(state\.islands, sceneDocument\.activeObject\)/);
+  assert.match(main, /selectedIslandPinned/);
+  assert.match(html, /id="uv-pin-island"/);
+  assert.match(worker, /UVIslandPins\.js/);
+  assert.match(pins, /export function packUVIslandsWithPins/);
+  assert.match(handoff, /whole-island pinning/i);
+  assert.match(regression, /Pin Selected Island/);
 });

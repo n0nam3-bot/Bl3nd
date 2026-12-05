@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { detectCapabilities } from './core/DeviceCapabilities.js';
 import { materialColorInputValue } from './core/MaterialSettings.js';
 import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
-import { buildUVPreviewSegments, buildUVIslands, analyzeUVOverlaps, findUVIslandAtPoint, readUVCornerCoordinates, translateUVIslandCorners, transformUVIslandCorners, packUVIslands, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
+import { buildUVPreviewSegments, buildUVIslands, analyzeUVOverlaps, findUVIslandAtPoint, readUVCornerCoordinates, translateUVIslandCorners, transformUVIslandCorners, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
+import { getPinnedUVIslandIds, packUVIslandsWithPins } from './core/UVIslandPins.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLighting.js';
 import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
 import { isGroundObject, normalizeGroundSurfacePreset, readGroundSize } from './core/GroundObject.js';
@@ -1656,6 +1657,17 @@ function registerCommands() {
     refresh();
     return true;
   });
+  commandBus.register('object.set_uv_island_pin', ({ triangleIndices = [], pinned = true, object = sceneDocument.activeObject } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before pinning UV islands.', 'error');
+      return false;
+    }
+    const updated = sceneDocument.setUVIslandPin(triangleIndices, pinned, object);
+    if (!updated) return false;
+    notify(pinned ? 'UV island pinned · packing will keep its current position.' : 'UV island unpinned.');
+    refresh();
+    return true;
+  });
   commandBus.register('object.set_uv_seams', ({ edgePairs = [], action = 'mark', object = sceneDocument.activeObject } = {}) => {
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish or cancel the active operation before editing UV seams.', 'error');
@@ -2935,6 +2947,8 @@ function refreshUVPreview(cornerOverrides = null) {
   const preview = buildUVPreviewSegments(geometry, 3500);
   const islands = uvPreviewIslandCache?.islands || [];
   const overlapIslandIds = new Set(uvPreviewOverlapCache?.islandIds || []);
+  const pinnedTriangleIds = owner?.userData?.bl3ndUVPinnedTriangles || [];
+  const pinnedIslandIds = getPinnedUVIslandIds(islands, pinnedTriangleIds);
   const currentCorners = cornerOverrides || readUVCornerCoordinates(geometry);
   context.save();
   context.beginPath(); context.rect(x0, y0, size, size); context.clip();
@@ -2944,6 +2958,7 @@ function refreshUVPreview(cornerOverrides = null) {
       const island = islands[islandIndex];
       const selected = islandIndex === uvPreviewSelectedIsland;
       const overlapping = overlapIslandIds.has(islandIndex);
+      const pinned = pinnedIslandIds.has(island.id);
       context.beginPath();
       for (const triangle of island.triangleIndices) {
         if (triangle % sampleStep !== 0) continue;
@@ -2953,11 +2968,22 @@ function refreshUVPreview(cornerOverrides = null) {
         context.lineTo(x(currentCorners[(a + 2) * 2]), y(currentCorners[(a + 2) * 2 + 1]));
         context.closePath();
       }
-      context.fillStyle = selected ? 'rgba(255, 164, 78, 0.22)' : overlapping ? 'rgba(235, 91, 99, 0.22)' : `hsla(${(islandIndex * 137.508) % 360}, 45%, 68%, 0.09)`;
+      context.fillStyle = selected ? 'rgba(255, 164, 78, 0.22)' : overlapping ? 'rgba(235, 91, 99, 0.22)' : pinned ? 'rgba(83, 215, 237, 0.13)' : `hsla(${(islandIndex * 137.508) % 360}, 45%, 68%, 0.09)`;
       context.fill();
-      context.strokeStyle = selected ? '#ffc17d' : overlapping ? '#f06c75' : '#d8a77f';
-      context.lineWidth = selected ? 1.8 : overlapping ? 1.35 : 0.75;
+      context.strokeStyle = selected ? '#ffc17d' : pinned ? '#53d7ed' : overlapping ? '#f06c75' : '#d8a77f';
+      context.lineWidth = selected || pinned ? 1.8 : overlapping ? 1.35 : 0.75;
+      context.setLineDash(pinned ? [3, 2] : []);
       context.stroke();
+      context.setLineDash([]);
+      if (pinned && currentCorners) {
+        const centerU = (island.minU + island.maxU) * 0.5;
+        const centerV = (island.minV + island.maxV) * 0.5;
+        context.fillStyle = '#53d7ed';
+        context.font = 'bold 8px system-ui, sans-serif';
+        context.textAlign = 'center';
+        context.textBaseline = 'middle';
+        context.fillText('PIN', x(centerU), y(centerV));
+      }
     }
   } else {
     const segments = preview.segments;
@@ -2994,6 +3020,9 @@ function refreshUVPreview(cornerOverrides = null) {
   const islandStatus = $('#uv-island-status');
   const overlapStatus = $('#uv-overlap-status');
   const islandEditBlocked = Boolean(owner?.userData?.evaluatedGeometry || modifierStack?.isPreviewing);
+  const selectedIsland = islands[uvPreviewSelectedIsland] || null;
+  const selectedIslandPinned = Boolean(selectedIsland && pinnedIslandIds.has(selectedIsland.id));
+  const pinCount = pinnedIslandIds.size;
   if (islandStatus) islandStatus.textContent = islandEditBlocked
     ? 'UV island editing is unavailable while modifier output is active. Return to the base mesh first.'
     : uvPreviewIslandCache?.truncated
@@ -3001,7 +3030,7 @@ function refreshUVPreview(cornerOverrides = null) {
       : islands.length > 4096
         ? `${islands.length.toLocaleString()} islands detected · packing is limited to 4,096 islands.`
         : islands.length
-          ? `${islands.length.toLocaleString()} UV island${islands.length === 1 ? '' : 's'}${uvPreviewSelectedIsland >= 0 ? ` · Island ${uvPreviewSelectedIsland + 1} selected` : ''} · Tap to select, drag to move, or apply rotate/scale below.`
+          ? `${islands.length.toLocaleString()} UV island${islands.length === 1 ? '' : 's'} · ${pinCount} pinned${selectedIsland ? ` · Island ${uvPreviewSelectedIsland + 1}${selectedIslandPinned ? ' · PINNED' : ' selected'}` : ''}${selectedIslandPinned ? ' · This island stays fixed during packing; unpin it to move or transform it.' : ' · Tap to select, drag to move, or apply rotate/scale below.'}`
           : 'No UV islands to select yet.';
   if (overlapStatus) {
     if (cornerOverrides) overlapStatus.textContent = 'Overlap diagnostics update after the island drag is released.';
@@ -3009,7 +3038,13 @@ function refreshUVPreview(cornerOverrides = null) {
     else if (uvPreviewOverlapCache.overlappingTrianglePairs > 0) overlapStatus.textContent = `${uvPreviewOverlapCache.pairs.length.toLocaleString()} overlap relationship(s) · ${uvPreviewOverlapCache.overlappingTrianglePairs.toLocaleString()} triangle pair(s) · affected islands are highlighted red${uvPreviewOverlapCache.truncated ? ' · partial check due to safety cap' : ''}.`;
     else overlapStatus.textContent = `No positive-area UV overlaps detected${uvPreviewOverlapCache.truncated ? ' in the sampled triangles' : ''}.`;
   }
-  const selectedIslandAvailable = Boolean(owner && islands[uvPreviewSelectedIsland] && !islandEditBlocked && !uvPreviewIslandCache?.truncated);
+  const selectedIslandAvailable = Boolean(owner && selectedIsland && !selectedIslandPinned && !islandEditBlocked && !uvPreviewIslandCache?.truncated);
+  const pinButton = $('#uv-pin-island');
+  if (pinButton) {
+    pinButton.disabled = !owner || !selectedIsland || islandEditBlocked || Boolean(uvPreviewIslandCache?.truncated);
+    pinButton.textContent = selectedIslandPinned ? 'Unpin Selected Island' : 'Pin Selected Island';
+    pinButton.title = selectedIslandPinned ? 'Allow this island to move and be repacked.' : 'Keep this island fixed when packing the other islands.';
+  }
   const islandScale = $('#uv-island-scale');
   const islandRotation = $('#uv-island-rotation');
   const islandApply = $('#uv-apply-transform');
@@ -3017,9 +3052,9 @@ function refreshUVPreview(cornerOverrides = null) {
   if (islandRotation) islandRotation.disabled = !selectedIslandAvailable;
   if (islandApply) islandApply.disabled = !selectedIslandAvailable;
   const packButton = $('#uv-pack-islands');
-  if (packButton) packButton.disabled = !owner || islandEditBlocked || !islands.length || islands.length > 4096 || Boolean(uvPreviewIslandCache?.truncated);
+  if (packButton) packButton.disabled = !owner || islandEditBlocked || !islands.length || islands.length > 4096 || pinCount >= islands.length || Boolean(uvPreviewIslandCache?.truncated);
   const resetButton = $('#uv-reset-island-edits');
-  if (resetButton) resetButton.disabled = !owner?.userData?.bl3ndUVCornerOverrides || islandEditBlocked;
+  if (resetButton) resetButton.disabled = (!owner?.userData?.bl3ndUVCornerOverrides && !pinnedTriangleIds.length) || islandEditBlocked;
   const seamStatus = $('#uv-seam-status');
   const selectedSeams = getSelectedUVSeamEdges(owner);
   const seamKeys = new Set((owner?.userData?.bl3ndUVSeamEdges || []).map(pair => `${Math.min(pair[0], pair[1])}:${Math.max(pair[0], pair[1])}`));
@@ -3035,6 +3070,10 @@ function refreshUVPreview(cornerOverrides = null) {
   if (seamStatus) seamStatus.textContent = !owner
     ? 'Select a mesh to mark UV seams.'
     : `${seamCoordinates.length} seam edge(s) marked · ${selectedSeams.length} edge(s) selected${canMarkSeams ? ' · mark or clear the selected edges, then cut & pack' : ' · use Edit Mode → Edge Select to mark seams'}.`;
+}
+
+function pinnedIslandIdsForObject(islands, object) {
+  return getPinnedUVIslandIds(islands, object?.userData?.bl3ndUVPinnedTriangles || []);
 }
 
 function uvSettingsForSeams(owner) {
@@ -3428,7 +3467,11 @@ function refresh() {
             : 'No UV map yet. Generate Planar, Box, Cylinder or Sphere UVs to place images on this mesh.';
   const smartUnwrapButton = $('#uv-smart-unwrap');
   const uvEditBlocked = Boolean(materialMesh?.userData?.evaluatedGeometry || modifierStack?.isPreviewing);
-  if (smartUnwrapButton) smartUnwrapButton.disabled = !materialMesh || uvEditBlocked || uvSettings.triangles > (capabilities.tier === 'mobile' ? 6000 : 12000);
+  if (smartUnwrapButton) {
+    smartUnwrapButton.disabled = !materialMesh || uvEditBlocked || uvSettings.triangles > (capabilities.tier === 'mobile' ? 6000 : 12000) || uvSettings.pinnedTriangleCount > 0;
+    smartUnwrapButton.title = uvSettings.pinnedTriangleCount > 0
+      ? 'Unpin all UV islands before regenerating the complete layout.' : 'Generate a new Smart UV layout from the current mesh and seams.';
+  }
   const smartAngleInput = $('#uv-smart-angle');
   if (smartAngleInput) smartAngleInput.disabled = !materialMesh || uvEditBlocked;
   const smartAngleValue = $('#uv-smart-angle-value');
@@ -4111,6 +4154,10 @@ if (uvPreviewCanvas) {
     uvPreviewSelectedIsland = islandIndex;
     refreshUVPreview();
     if (islandIndex < 0) return;
+    if (pinnedIslandIdsForObject(state.islands, sceneDocument.activeObject).has(state.islands[islandIndex]?.id)) {
+      event.preventDefault();
+      return;
+    }
     const corners = readUVCornerCoordinates(geometry);
     if (!corners) return;
     uvPreviewDrag = {
@@ -4172,7 +4219,7 @@ $('#uv-apply-transform').addEventListener('click', async () => {
   const geometry = object?.geometry;
   const state = uvPreviewIslandCache;
   const island = state?.islands?.[uvPreviewSelectedIsland];
-  if (!object || !geometry || !island || state.truncated || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
+  if (!object || !geometry || !island || state.truncated || pinnedIslandIdsForObject(state.islands, object).has(island.id) || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
   const corners = readUVCornerCoordinates(geometry);
   const scale = Number($('#uv-island-scale')?.value ?? 1);
   const rotation = Number($('#uv-island-rotation')?.value ?? 0);
@@ -4196,12 +4243,24 @@ $('#uv-pack-islands').addEventListener('click', async () => {
   const state = uvPreviewIslandCache;
   if (!object || !geometry || !state?.islands?.length || state.truncated || state.islands.length > 4096 || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
   const corners = readUVCornerCoordinates(geometry);
-  const packed = packUVIslands(corners, state.islands);
+  const packed = packUVIslandsWithPins(corners, state.islands, object.userData?.bl3ndUVPinnedTriangles || []);
   if (!packed) {
-    notify('The current UV islands could not be packed within the 0–1 tile. Try resetting the mapping or reducing the number of islands.', 'error');
+    notify('The remaining UV islands could not fit around the pinned islands. Move or unpin an island, then pack again.', 'error');
     return;
   }
   await run('object.set_uv_corner_overrides', { cornerUVs: Array.from(packed), object });
+});
+$('#uv-pin-island').addEventListener('click', async () => {
+  const object = sceneDocument.activeObject;
+  const state = uvPreviewIslandCache;
+  const island = state?.islands?.[uvPreviewSelectedIsland];
+  if (!object || !island || state.truncated || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
+  const pinnedIds = pinnedIslandIdsForObject(state.islands, object);
+  await run('object.set_uv_island_pin', {
+    triangleIndices: island.triangleIndices,
+    pinned: !pinnedIds.has(island.id),
+    object
+  });
 });
 $('#uv-reset-island-edits').addEventListener('click', async () => {
   await run('object.set_uv_corner_overrides', { cornerUVs: null });
@@ -4226,9 +4285,9 @@ $('#uv-cut-pack-seams').addEventListener('click', async () => {
   const geometry = object?.geometry;
   if (!object || !geometry || !state?.islands?.length || !object.userData?.bl3ndUVSeamEdges?.length || state.truncated || state.islands.length > 4096 || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
   const corners = readUVCornerCoordinates(geometry);
-  const packed = packUVIslands(corners, state.islands);
+  const packed = packUVIslandsWithPins(corners, state.islands, object.userData?.bl3ndUVPinnedTriangles || []);
   if (!packed) {
-    notify('Marked seams could not be packed into the 0–1 tile. Reduce the number of islands or reset the mapping.', 'error');
+    notify('Marked seam islands could not fit around the pinned islands. Move or unpin an island, then cut & pack again.', 'error');
     return;
   }
   await run('object.set_uv_corner_overrides', { cornerUVs: Array.from(packed), object });
@@ -4239,6 +4298,11 @@ $('#uv-smart-angle').addEventListener('input', event => {
   if (output) output.textContent = `${Number(event.target.value).toFixed(0)}°`;
 });
 $('#uv-smart-unwrap').addEventListener('click', async () => {
+  const object = sceneDocument.activeObject;
+  if (object?.userData?.bl3ndUVPinnedTriangles?.length) {
+    notify('Unpin all UV islands before Smart UV Unwrap; the solver creates a complete new layout.', 'error');
+    return;
+  }
   const angleThreshold = Number($('#uv-smart-angle')?.value ?? 45);
   await run('object.smart_uv_unwrap', { angleThreshold });
 });
