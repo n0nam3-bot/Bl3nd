@@ -71,3 +71,9 @@ test('material image History labels distinguish the selected map channel', () =>
 test('Smart UV unwrap has an explicit readable history label', () => {
   assert.equal(describeHistoryAction('object.smart_uv_unwrap'), 'Smart UV Unwrap');
 });
+
+
+test('UV island alignment receives a distinct readable History label', () => {
+  assert.equal(describeHistoryAction('object.align_uv_island', { objectName: 'Cube' }), 'Align UV Island · Cube');
+  assert.equal(formatHistoryLabel('object.align_uv_island'), 'Align UV Island');
+});

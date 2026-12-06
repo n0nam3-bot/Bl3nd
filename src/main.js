@@ -4,6 +4,7 @@ import { materialColorInputValue } from './core/MaterialSettings.js';
 import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
 import { buildUVPreviewSegments, buildUVIslands, analyzeUVOverlaps, findUVIslandAtPoint, readUVCornerCoordinates, translateUVIslandCorners, transformUVIslandCorners, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
 import { getPinnedUVIslandIds, packUVIslandsWithPins } from './core/UVIslandPins.js';
+import { alignUVIslandToLongestBoundary } from './core/UVIslandAlignment.js';
 import { getUVVertexPinTriangleIndices } from './core/UVVertexPins.js';
 import { analyzeUVChartQuality, uvStretchHeatColor, uvCornerLayoutSignature } from './core/UVChartDiagnostics.js';
 import { normalizeAndPackUVTexelDensity } from './core/UVTexelDensity.js';
@@ -1667,6 +1668,17 @@ function registerCommands() {
     refresh();
     return true;
   });
+  commandBus.register('object.align_uv_island', ({ cornerUVs, object = sceneDocument.activeObject } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before aligning a UV island.', 'error');
+      return false;
+    }
+    const updated = sceneDocument.setUVCornerOverrides(cornerUVs, object);
+    if (!updated) return false;
+    notify('UV island aligned · longest boundary edge is horizontal.');
+    refresh();
+    return true;
+  });
   commandBus.register('object.normalize_uv_texel_density', ({ cornerUVs, object = sceneDocument.activeObject } = {}) => {
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish or cancel the active operation before normalizing UV texel density.', 'error');
@@ -3222,6 +3234,8 @@ function refreshUVPreview(cornerOverrides = null) {
   if (islandScale) islandScale.disabled = !selectedIslandAvailable;
   if (islandRotation) islandRotation.disabled = !selectedIslandAvailable;
   if (islandApply) islandApply.disabled = !selectedIslandAvailable;
+  const alignIslandButton = $('#uv-align-island');
+  if (alignIslandButton) alignIslandButton.disabled = !selectedIslandAvailable;
   const packButton = $('#uv-pack-islands');
   if (packButton) packButton.disabled = !owner || islandEditBlocked || !islands.length || islands.length > 4096 || fixedIslandIds.size >= islands.length || Boolean(uvPreviewIslandCache?.truncated);
   const resetButton = $('#uv-reset-island-edits');
@@ -4451,6 +4465,29 @@ $('#uv-apply-transform').addEventListener('click', async () => {
     $('#uv-island-rotation').value = '0';
     $('#uv-island-rotation-value').textContent = '0°';
   }
+});
+$('#uv-align-island').addEventListener('click', async () => {
+  const object = sceneDocument.activeObject;
+  const geometry = object?.geometry;
+  const state = uvPreviewIslandCache;
+  const island = state?.islands?.[uvPreviewSelectedIsland];
+  if (!object || !geometry || !island || state.truncated || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
+  const fixedTriangles = [
+    ...(object.userData?.bl3ndUVPinnedTriangles || []),
+    ...getUVVertexPinTriangleIndices(object.userData?.bl3ndUVVertexPins || [])
+  ];
+  const fixedIslandIds = getPinnedUVIslandIds(state.islands, fixedTriangles);
+  if (fixedIslandIds.has(island.id)) {
+    notify('Unpin this UV island or remove its vertex pins before aligning it.', 'error');
+    return;
+  }
+  const corners = readUVCornerCoordinates(geometry);
+  const aligned = alignUVIslandToLongestBoundary(corners, geometry, island);
+  if (!aligned) {
+    notify('The selected UV island has no safe, unambiguous boundary edge to align.', 'error');
+    return;
+  }
+  await run('object.align_uv_island', { cornerUVs: Array.from(aligned.cornerUVs), object });
 });
 $('#uv-pack-islands').addEventListener('click', async () => {
   const object = sceneDocument.activeObject;

@@ -2,6 +2,10 @@
 
 Bl3nd is a zero-build, mobile-first browser 3D modeling foundation. The app runs as static HTML/CSS/native JavaScript modules and uses Three.js from a pinned CDN import map.
 
+## v0.1.185 align UV island to its longest boundary edge
+
+Select a UV chart in Scene → Material → UV Editor and press **Align Longest Edge Horizontal**. Bl3nd finds the longest true chart-boundary edge, ignoring internal triangulation diagonals, and rotates the entire chart around its center so that edge lies horizontally. Scale, shape, winding and mesh topology remain unchanged. The operation is one Undo/Redo step. Whole-island and vertex-pinned charts remain protected and must be unpinned before alignment. The chart is not automatically repacked; use Pack UV Islands afterward if desired.
+
 ## v0.1.184 bounded MaxRects UV packing
 
 **Pack UV Islands** now compares the existing six deterministic shelf arrangements against a MaxRects short-side-fit layout for atlases containing up to 64 unpinned charts. It keeps the candidate with the largest feasible shared scale. A mixed-size regression atlas gains more than 10% scale over the shelf-only baseline. The rectangle search is bounded to 64 charts; larger atlases retain the six-strategy shelf fallback for predictable mobile cost. Whole-island and vertex-pinned layouts still use the established fixed-obstacle packing path and keep their anchors unchanged. This is rectangle-based, not exact polygon-silhouette packing.

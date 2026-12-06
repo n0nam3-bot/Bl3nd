@@ -1799,3 +1799,19 @@ Repeat mixed-size 8–64 chart packing, deterministic repeat, bounds/padding/no-
 ### Scope boundary
 v0.1.184 compares the six-order shelf baseline against a deterministic MaxRects short-side-fit candidate for up to 64 unpinned charts. Larger atlases keep the shelf fallback for bounded mobile cost; pinned charts continue through the fixed-obstacle packer. Rectangles represent chart bounds, so concave polygon nesting and exact silhouette-aware packing remain future work. Live browser acceptance is pending.
 
+
+
+## v0.1.185 — UV island edge alignment
+
+### Android — Chrome / WebGPU
+1. Select a UV-mapped mesh and open Scene → Material → UV Editor. Tap a chart to select it and press **Align Longest Edge Horizontal**. Confirm the longest true outer boundary edge becomes horizontal in the UV preview; internal triangle diagonals must not be selected as the alignment edge.
+2. Compare the chart before and after. Its area, scale, shape, winding and all pairwise corner distances must remain unchanged; only its orientation changes around the same bounds center. Charts outside the 0–1 tile may remain outside until Pack UV Islands is used.
+3. Confirm the button is disabled for whole-island and vertex-pinned charts, for missing/invalid selections and while a modifier preview is active. Remove pins and retry; alignment should work normally.
+4. Undo and Redo the alignment. Confirm exact UV coordinates recover, the History label reads **Align UV Island**, and local recovery restores the result after refresh. Confirm no mesh vertex, edge, face, material or seam changes.
+5. Test a chart made from multiple triangles and verify the shared internal triangulation edge is ignored. Test a degenerate chart and malformed partition; they must reject without changing UVs.
+
+### Desktop — Chrome / Edge
+Repeat alignment on a quad-derived chart, a curved multi-triangle chart and an irregular boundary. Confirm deterministic edge selection, no scale/shape changes, pin blocking, Undo/Redo and refresh recovery.
+
+### Scope boundary
+The first pass aligns the longest actual boundary edge to horizontal. It does not expose arbitrary edge picking, straighten curved chart boundaries, scale charts or auto-pack after alignment. Use Pack UV Islands as a separate step when a tile-bounded layout is needed.
