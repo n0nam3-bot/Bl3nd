@@ -86,6 +86,6 @@ test('UV boundary straightening receives a distinct readable History label', () 
 
 
 test('UV boundary circularization receives a distinct readable History label', () => {
-  assert.equal(describeHistoryAction('object.circularize_uv_boundary', { objectName: 'Cylinder' }), 'Circularize UV Boundary · Cylinder');
-  assert.equal(formatHistoryLabel('object.circularize_uv_boundary'), 'Circularize UV Boundary');
+  assert.equal(describeHistoryAction('object.circularize_uv_boundary', { objectName: 'Cylinder' }), 'Circularize UV Boundaries · Cylinder');
+  assert.equal(formatHistoryLabel('object.circularize_uv_boundary'), 'Circularize UV Boundaries');
 });

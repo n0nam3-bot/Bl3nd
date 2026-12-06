@@ -28,7 +28,7 @@ const LABELS = {
   'object.normalize_uv_texel_density': 'Normalize UV Texel Density',
   'object.align_uv_island': 'Align UV Island',
   'object.straighten_uv_boundary': 'Straighten UV Boundary',
-  'object.circularize_uv_boundary': 'Circularize UV Boundary',
+  'object.circularize_uv_boundary': 'Circularize UV Boundaries',
   'object.set_uv_seams': 'Edit UV Seams',
   'object.smart_uv_unwrap': 'Smart UV Unwrap',
   'scene.set_lighting': 'Adjust Scene Lighting',

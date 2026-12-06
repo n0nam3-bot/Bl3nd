@@ -4,7 +4,7 @@ import { materialColorInputValue } from './core/MaterialSettings.js';
 import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
 import { buildUVPreviewSegments, buildUVIslands, analyzeUVOverlaps, findUVIslandAtPoint, readUVCornerCoordinates, translateUVIslandCorners, transformUVIslandCorners, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
 import { getPinnedUVIslandIds, packUVIslandsWithPins } from './core/UVIslandPins.js';
-import { alignUVIslandToLongestBoundary, alignUVIslandToBoundaryEdge, findUVIslandBoundaryEdgeAtPoint, straightenUVIslandBoundaryChains, circularizeUVIslandBoundaryLoop } from './core/UVIslandAlignment.js';
+import { alignUVIslandToLongestBoundary, alignUVIslandToBoundaryEdge, findUVIslandBoundaryEdgeAtPoint, straightenUVIslandBoundaryChains, circularizeUVIslandBoundaryLoops } from './core/UVIslandAlignment.js';
 import { getUVVertexPinTriangleIndices } from './core/UVVertexPins.js';
 import { analyzeUVChartQuality, uvStretchHeatColor, uvCornerLayoutSignature } from './core/UVChartDiagnostics.js';
 import { normalizeAndPackUVTexelDensity } from './core/UVTexelDensity.js';
@@ -3318,7 +3318,7 @@ function refreshUVPreview(cornerOverrides = null) {
   const circularizeBoundaryButton = $('#uv-circularize-boundary');
   if (circularizeBoundaryButton) {
     circularizeBoundaryButton.disabled = !selectedIslandBoundaryAvailable || selectedBoundaryEdges.length < 4;
-    circularizeBoundaryButton.title = 'Circularize exactly one complete closed chart-boundary loop of at least four edges. Interior UV vertex pins remain exact anchors; pins on the selected loop are rejected. Whole-island pins still block the operation.';
+    circularizeBoundaryButton.title = 'Circularize one or more complete, separate closed chart-boundary loops of at least four edges each. Each loop keeps its own perimeter and winding; nesting must remain valid. Interior UV vertex pins remain exact anchors; pins on selected loops are rejected.';
   }
   const packButton = $('#uv-pack-islands');
   if (packButton) packButton.disabled = !owner || islandEditBlocked || !islands.length || islands.length > 4096 || fixedIslandIds.size >= islands.length || Boolean(uvPreviewIslandCache?.truncated);
@@ -4672,19 +4672,19 @@ $('#uv-circularize-boundary').addEventListener('click', async () => {
     || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
   const fixedIslandIds = getPinnedUVIslandIds(state.islands, object.userData?.bl3ndUVPinnedTriangles || []);
   if (fixedIslandIds.has(island.id)) {
-    notify('Unpin this complete UV island before circularizing its boundary.', 'error');
+    notify('Unpin this complete UV island before circularizing its boundaries.', 'error');
     return;
   }
   const corners = readUVCornerCoordinates(geometry);
   const pinnedCornerIndices = (object.userData?.bl3ndUVVertexPins || []).map(pin => Number(pin.cornerIndex));
-  const circularized = circularizeUVIslandBoundaryLoop(corners, geometry, island,
+  const circularized = circularizeUVIslandBoundaryLoops(corners, geometry, island,
     selectedEdges.map(edge => [edge.firstCorner, edge.secondCorner]), { pinnedCornerIndices });
   if (!circularized) {
-    notify('Select exactly one complete, non-degenerate closed UV boundary loop with at least four edges. Pins on that loop, open or branched selections, folds and collapsed UV triangles are rejected.', 'error');
+    notify('Select one or more complete, separate closed UV boundary loops with at least four edges each. Loop crossings, changed nesting, pins on selected loops, and unsafe or collapsed UV triangles are rejected.', 'error');
     return;
   }
   if (circularized.maxDisplacement <= 1e-6) {
-    notify('The selected UV boundary is already circular; no changes were made.');
+    notify('The selected UV boundary loops are already circular; no changes were made.');
     return;
   }
   const accepted = await run('object.circularize_uv_boundary', { cornerUVs: Array.from(circularized.cornerUVs), object });

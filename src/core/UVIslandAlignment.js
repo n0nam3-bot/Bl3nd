@@ -462,15 +462,68 @@ export function straightenUVIslandBoundaryChain(cornerUVs, geometry, island, sel
 }
 
 
+function polygonContainsPoint(point, polygon) {
+  let inside = false;
+  for (let index = 0, previous = polygon.length - 1; index < polygon.length; previous = index++) {
+    const [x1, y1] = polygon[previous];
+    const [x2, y2] = polygon[index];
+    const cross = (point[0] - x1) * (y2 - y1) - (point[1] - y1) * (x2 - x1);
+    const dot = (point[0] - x1) * (point[0] - x2) + (point[1] - y1) * (point[1] - y2);
+    if (Math.abs(cross) <= 1e-9 && dot <= 1e-9) return null;
+    if ((y1 > point[1]) !== (y2 > point[1])) {
+      const crossingX = x1 + ((point[1] - y1) * (x2 - x1)) / (y2 - y1);
+      if (point[0] < crossingX) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function segmentsIntersect(a, b, c, d) {
+  const orient = (first, second, point) => (second[0] - first[0]) * (point[1] - first[1])
+    - (second[1] - first[1]) * (point[0] - first[0]);
+  const onSegment = (first, second, point) => Math.abs(orient(first, second, point)) <= 1e-9
+    && point[0] >= Math.min(first[0], second[0]) - 1e-9 && point[0] <= Math.max(first[0], second[0]) + 1e-9
+    && point[1] >= Math.min(first[1], second[1]) - 1e-9 && point[1] <= Math.max(first[1], second[1]) + 1e-9;
+  const abC = orient(a, b, c), abD = orient(a, b, d);
+  const cdA = orient(c, d, a), cdB = orient(c, d, b);
+  if ((abC > 1e-9 && abD < -1e-9 || abC < -1e-9 && abD > 1e-9)
+    && (cdA > 1e-9 && cdB < -1e-9 || cdA < -1e-9 && cdB > 1e-9)) return true;
+  return onSegment(a, b, c) || onSegment(a, b, d) || onSegment(c, d, a) || onSegment(c, d, b);
+}
+
+function polygonSelfIntersects(polygon) {
+  for (let firstIndex = 0; firstIndex < polygon.length; firstIndex++) {
+    const a = polygon[firstIndex], b = polygon[(firstIndex + 1) % polygon.length];
+    for (let secondIndex = firstIndex + 1; secondIndex < polygon.length; secondIndex++) {
+      if (secondIndex === firstIndex || secondIndex === firstIndex + 1
+        || firstIndex === 0 && secondIndex === polygon.length - 1) continue;
+      const c = polygon[secondIndex], d = polygon[(secondIndex + 1) % polygon.length];
+      if (segmentsIntersect(a, b, c, d)) return true;
+    }
+  }
+  return false;
+}
+
+function polygonEdgesIntersect(first, second) {
+  for (let firstIndex = 0; firstIndex < first.length; firstIndex++) {
+    const a = first[firstIndex], b = first[(firstIndex + 1) % first.length];
+    for (let secondIndex = 0; secondIndex < second.length; secondIndex++) {
+      const c = second[secondIndex], d = second[(secondIndex + 1) % second.length];
+      if (segmentsIntersect(a, b, c, d)) return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Circularize one complete closed UV chart-boundary loop. Boundary nodes on the
- * selected loop are placed around a perimeter-preserving circle; every other
- * chart-boundary node remains fixed and interior nodes receive one bounded
- * weighted-harmonic relaxation. Interior UV vertex pins remain exact anchors.
- * Pins on the selected loop reject because circularization would move them.
- * Only UV corner coordinates are returned; mesh topology is never changed.
+ * Circularize one or more complete closed UV chart-boundary loops. Each loop
+ * keeps its own perimeter and winding; all loops share one bounded interior
+ * weighted-harmonic relaxation. Original nesting relationships must survive,
+ * and the generated loop polygons may not intersect. Interior UV vertex pins
+ * remain exact anchors; pins on any selected loop reject. Only UV corner
+ * coordinates are returned; mesh topology is never changed.
  */
-export function circularizeUVIslandBoundaryLoop(cornerUVs, geometry, island, selectedEdges, {
+export function circularizeUVIslandBoundaryLoops(cornerUVs, geometry, island, selectedEdges, {
   maxTriangles = 12000,
   maxNodes = 36000,
   iterations = 96,
@@ -487,7 +540,7 @@ export function circularizeUVIslandBoundaryLoop(cornerUVs, geometry, island, sel
   if (!boundaryEdges || !positions || !indices || !Number.isInteger(triangleLimit) || triangleLimit < 1
     || !Number.isInteger(nodeLimit) || nodeLimit < 4 || !Number.isInteger(iterationLimit) || iterationLimit < 1
     || !Number.isFinite(areaRatio) || areaRatio <= 0 || areaRatio > 0.25
-    || !Array.isArray(selectedEdges) || selectedEdges.length < 4 || selectedEdges.length > boundaryEdges.length
+    || !Array.isArray(selectedEdges) || selectedEdges.length < 4 || selectedEdges.length > Math.min(boundaryEdges.length, 2048)
     || !Array.isArray(pinnedCornerIndices) || pinnedCornerIndices.length > 512) return null;
 
   const pinnedCorners = new Set();
@@ -555,7 +608,7 @@ export function circularizeUVIslandBoundaryLoop(cornerUVs, geometry, island, sel
     nodes[second].boundary = true;
   }
 
-  // The selected edge graph must be exactly one connected, simple cycle.
+  // Every selected component must be a distinct, complete, simple cycle.
   const adjacency = new Map();
   const selectedNodeKeys = new Set();
   for (const edge of selected) {
@@ -570,74 +623,109 @@ export function circularizeUVIslandBoundaryLoop(cornerUVs, geometry, island, sel
     selectedNodeKeys.add(second);
   }
   if (selectedNodeKeys.size < 4 || [...adjacency.values()].some(neighbors => neighbors.size !== 2)) return null;
-  const startKey = [...selectedNodeKeys].sort()[0];
-  const firstOptions = [...adjacency.get(startKey)].sort();
-  const orderedKeys = [startKey];
-  let previousKey = startKey, currentKey = firstOptions[0];
-  const traversed = new Set();
-  while (currentKey !== startKey) {
-    const edgeKeyValue = previousKey < currentKey ? `${previousKey}~${currentKey}` : `${currentKey}~${previousKey}`;
-    if (traversed.has(edgeKeyValue)) return null;
-    traversed.add(edgeKeyValue);
-    orderedKeys.push(currentKey);
-    if (orderedKeys.length > selected.length) return null;
-    const options = [...adjacency.get(currentKey)].filter(key => key !== previousKey).sort();
-    if (options.length !== 1) return null;
-    previousKey = currentKey;
-    currentKey = options[0];
-  }
-  const closingKey = previousKey < startKey ? `${previousKey}~${startKey}` : `${startKey}~${previousKey}`;
-  if (traversed.has(closingKey)) return null;
-  traversed.add(closingKey);
-  if (traversed.size !== selected.length || orderedKeys.length !== selected.length
-    || orderedKeys.length !== selectedNodeKeys.size) return null;
 
-  let orderedNodes = orderedKeys.map(key => nodes[nodeIndexByKey.get(key)]);
-  if (orderedNodes.some(node => !node) || orderedNodes.some(node => !node.boundary || node.pinned)) return null;
-
-  let signedArea = 0, perimeter = 0, centerU = 0, centerV = 0;
-  for (let index = 0; index < orderedNodes.length; index++) {
-    const node = orderedNodes[index], next = orderedNodes[(index + 1) % orderedNodes.length];
-    signedArea += node.u * next.v - next.u * node.v;
-    perimeter += Math.hypot(next.u - node.u, next.v - node.v);
-    centerU += node.u;
-    centerV += node.v;
-  }
-  signedArea *= 0.5;
-  centerU /= orderedNodes.length;
-  centerV /= orderedNodes.length;
-  const radius = perimeter / (Math.PI * 2);
-  if (!Number.isFinite(signedArea) || Math.abs(signedArea) <= 1e-8
-    || !Number.isFinite(perimeter) || perimeter <= 1e-6 || !Number.isFinite(radius) || radius <= 1e-6 || radius > 16) return null;
-
-  // Rotate the cycle to a deterministic farthest vertex so its first radial
-  // direction is stable even for asymmetric loops whose centroid is near a node.
-  let startIndex = 0, startRadius = -1;
-  for (let index = 0; index < orderedNodes.length; index++) {
-    const node = orderedNodes[index];
-    const distance = Math.hypot(node.u - centerU, node.v - centerV);
-    if (distance > startRadius + 1e-10 || (Math.abs(distance - startRadius) <= 1e-10 && node.key < orderedNodes[startIndex].key)) {
-      startRadius = distance;
-      startIndex = index;
+  const remainingKeys = new Set(selectedNodeKeys);
+  const orderedLoops = [];
+  while (remainingKeys.size) {
+    const startKey = [...remainingKeys].sort()[0];
+    const componentKeys = new Set([startKey]);
+    const queue = [startKey];
+    for (let cursor = 0; cursor < queue.length; cursor++) {
+      const key = queue[cursor];
+      for (const next of adjacency.get(key) || []) {
+        if (!componentKeys.has(next)) { componentKeys.add(next); queue.push(next); }
+      }
     }
+    if (componentKeys.size < 4 || [...componentKeys].some(key => adjacency.get(key)?.size !== 2)) return null;
+    const firstOptions = [...adjacency.get(startKey)].sort();
+    const orderedKeys = [startKey];
+    let previousKey = startKey, currentKey = firstOptions[0];
+    while (currentKey !== startKey) {
+      if (orderedKeys.length >= componentKeys.size || !componentKeys.has(currentKey)) return null;
+      orderedKeys.push(currentKey);
+      const options = [...adjacency.get(currentKey)].filter(key => key !== previousKey).sort();
+      if (options.length !== 1) return null;
+      previousKey = currentKey;
+      currentKey = options[0];
+    }
+    if (orderedKeys.length !== componentKeys.size) return null;
+    const orderedNodes = orderedKeys.map(key => nodes[nodeIndexByKey.get(key)]);
+    if (orderedNodes.some(node => !node || !node.boundary || node.pinned)) return null;
+    for (const key of componentKeys) remainingKeys.delete(key);
+    orderedLoops.push(orderedNodes);
   }
-  orderedNodes = orderedNodes.slice(startIndex).concat(orderedNodes.slice(0, startIndex));
-  const startAngle = Math.atan2(orderedNodes[0].v - centerV, orderedNodes[0].u - centerU);
-  const direction = signedArea > 0 ? 1 : -1;
-  const cumulativeLengths = [0];
-  for (let index = 0; index + 1 < orderedNodes.length; index++) {
-    const a = orderedNodes[index], b = orderedNodes[index + 1];
-    const length = Math.hypot(b.u - a.u, b.v - a.v);
-    if (!Number.isFinite(length) || length <= 1e-8) return null;
-    cumulativeLengths.push(cumulativeLengths.at(-1) + length);
+  if (!orderedLoops.length || orderedLoops.reduce((sum, loop) => sum + loop.length, 0) !== selected.length) return null;
+
+  const loopRecords = [];
+  for (let loopIndex = 0; loopIndex < orderedLoops.length; loopIndex++) {
+    let orderedNodes = orderedLoops[loopIndex];
+    let signedArea = 0, perimeter = 0, centerU = 0, centerV = 0;
+    for (let index = 0; index < orderedNodes.length; index++) {
+      const node = orderedNodes[index], next = orderedNodes[(index + 1) % orderedNodes.length];
+      signedArea += node.u * next.v - next.u * node.v;
+      perimeter += Math.hypot(next.u - node.u, next.v - node.v);
+      centerU += node.u;
+      centerV += node.v;
+    }
+    signedArea *= 0.5;
+    centerU /= orderedNodes.length;
+    centerV /= orderedNodes.length;
+    const radius = perimeter / (Math.PI * 2);
+    if (!Number.isFinite(signedArea) || Math.abs(signedArea) <= 1e-8
+      || !Number.isFinite(perimeter) || perimeter <= 1e-6 || !Number.isFinite(radius) || radius <= 1e-6 || radius > 16) return null;
+
+    let startIndex = 0, startRadius = -1;
+    for (let index = 0; index < orderedNodes.length; index++) {
+      const node = orderedNodes[index];
+      const distance = Math.hypot(node.u - centerU, node.v - centerV);
+      if (distance > startRadius + 1e-10 || (Math.abs(distance - startRadius) <= 1e-10 && node.key < orderedNodes[startIndex].key)) {
+        startRadius = distance;
+        startIndex = index;
+      }
+    }
+    orderedNodes = orderedNodes.slice(startIndex).concat(orderedNodes.slice(0, startIndex));
+    const startAngle = Math.atan2(orderedNodes[0].v - centerV, orderedNodes[0].u - centerU);
+    const direction = signedArea > 0 ? 1 : -1;
+    const cumulativeLengths = [0];
+    for (let index = 0; index < orderedNodes.length - 1; index++) {
+      const a = orderedNodes[index], b = orderedNodes[index + 1];
+      const length = Math.hypot(b.u - a.u, b.v - a.v);
+      if (!Number.isFinite(length) || length <= 1e-8) return null;
+      cumulativeLengths.push(cumulativeLengths.at(-1) + length);
+    }
+    const originalPoints = orderedNodes.map(node => [node.u, node.v]);
+    if (polygonSelfIntersects(originalPoints)) return null;
+    const targetPoints = [];
+    for (let index = 0; index < orderedNodes.length; index++) {
+      const node = orderedNodes[index];
+      const angle = startAngle + direction * Math.PI * 2 * cumulativeLengths[index] / perimeter;
+      node.targetU = centerU + Math.cos(angle) * radius;
+      node.targetV = centerV + Math.sin(angle) * radius;
+      node.fixed = true;
+      targetPoints.push([node.targetU, node.targetV]);
+    }
+    if (polygonSelfIntersects(targetPoints)) return null;
+    loopRecords.push({ nodes: orderedNodes, originalPoints, targetPoints, centerU, centerV, perimeter, signedArea, radius });
   }
+
+  // The circularized loops must remain disjoint/nested in the same way as the
+  // original chart boundaries. This prevents independent circles from crossing
+  // even when each individual triangle would otherwise remain locally oriented.
   for (const node of nodes) if (node.boundary || node.pinned) node.fixed = true;
-  for (let index = 0; index < orderedNodes.length; index++) {
-    const node = orderedNodes[index];
-    const angle = startAngle + direction * Math.PI * 2 * cumulativeLengths[index] / perimeter;
-    node.targetU = centerU + Math.cos(angle) * radius;
-    node.targetV = centerV + Math.sin(angle) * radius;
-    node.fixed = true;
+  for (let firstIndex = 0; firstIndex < loopRecords.length; firstIndex++) {
+    const first = loopRecords[firstIndex];
+    for (let secondIndex = firstIndex + 1; secondIndex < loopRecords.length; secondIndex++) {
+      const second = loopRecords[secondIndex];
+      if (polygonEdgesIntersect(first.originalPoints, second.originalPoints)
+        || polygonEdgesIntersect(first.targetPoints, second.targetPoints)) return null;
+      const originalFirstInside = polygonContainsPoint(first.originalPoints[0], second.originalPoints);
+      const originalSecondInside = polygonContainsPoint(second.originalPoints[0], first.originalPoints);
+      const targetFirstInside = polygonContainsPoint(first.targetPoints[0], second.targetPoints);
+      const targetSecondInside = polygonContainsPoint(second.targetPoints[0], first.targetPoints);
+      if ([originalFirstInside, originalSecondInside, targetFirstInside, targetSecondInside].some(value => value === null)
+        || originalFirstInside !== targetFirstInside || originalSecondInside !== targetSecondInside
+        || originalFirstInside && originalSecondInside || targetFirstInside && targetSecondInside) return null;
+    }
   }
 
   let currentU = new Float64Array(nodes.map(node => node.fixed ? node.targetU ?? node.u : node.u));
@@ -706,15 +794,24 @@ export function circularizeUVIslandBoundaryLoop(cornerUVs, geometry, island, sel
     }
   }
   if ([...output].some(value => !Number.isFinite(value) || Math.abs(value) > 16)) return null;
+  const radii = loopRecords.map(loop => loop.radius);
   return {
     cornerUVs: output,
+    loopCount: loopRecords.length,
     edgeCount: selected.length,
-    boundaryVertexCount: orderedNodes.length,
+    boundaryVertexCount: loopRecords.reduce((sum, loop) => sum + loop.nodes.length, 0),
     movedVertexCount: movedNodes,
     pinnedAnchorCount: nodes.filter(node => node.pinned).length,
     maxDisplacement: maximumDisplacement,
     meanDisplacement: movedNodes ? Math.sqrt(squaredDisplacement / movedNodes) : 0,
     iterations: usedIterations,
-    radius
+    radius: radii.length === 1 ? radii[0] : null,
+    radii
   };
 }
+
+/** Backwards-compatible name; complete independent loops are also accepted. */
+export function circularizeUVIslandBoundaryLoop(cornerUVs, geometry, island, selectedEdges, options = {}) {
+  return circularizeUVIslandBoundaryLoops(cornerUVs, geometry, island, selectedEdges, options);
+}
+

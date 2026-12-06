@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alignUVIslandToLongestBoundary, alignUVIslandToBoundaryEdge, findUVIslandBoundaryEdgeAtPoint, getUVIslandBoundaryEdges, straightenUVIslandBoundaryChain, straightenUVIslandBoundaryChains, circularizeUVIslandBoundaryLoop } from '../src/core/UVIslandAlignment.js';
+import { alignUVIslandToLongestBoundary, alignUVIslandToBoundaryEdge, findUVIslandBoundaryEdgeAtPoint, getUVIslandBoundaryEdges, straightenUVIslandBoundaryChain, straightenUVIslandBoundaryChains, circularizeUVIslandBoundaryLoop, circularizeUVIslandBoundaryLoops } from '../src/core/UVIslandAlignment.js';
 import { readFile } from 'node:fs/promises';
 
 const mainSource = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
@@ -412,7 +412,7 @@ function closedTwoLoopAnnulusFixture() {
   };
   const geometry = makeGeometry(positions, indices);
   const boundary = getUVIslandBoundaryEdges(cornerUVs, geometry, island);
-  return { cornerUVs, island, geometry, boundary };
+  return { positions, indices, cornerUVs, island, geometry, boundary };
 }
 
 test('circularizes one complete closed UV boundary loop with perimeter-preserving radius and retained winding', () => {
@@ -453,6 +453,40 @@ test('circularizes one complete closed UV boundary loop with perimeter-preservin
   }
 });
 
+test('circularizes nested UV boundary loops independently while preserving triangle winding', () => {
+  const { indices, cornerUVs, island, geometry, boundary } = closedTwoLoopAnnulusFixture();
+  const result = circularizeUVIslandBoundaryLoops(cornerUVs, geometry, island,
+    boundary.map(edge => [edge.firstCorner, edge.secondCorner]));
+  assert.ok(result);
+  assert.equal(result.loopCount, 2);
+  const firstCornerByVertex = new Map();
+  for (let corner = 0; corner < indices.length; corner++) {
+    if (!firstCornerByVertex.has(indices[corner])) firstCornerByVertex.set(indices[corner], corner);
+  }
+  const radiusFor = vertices => {
+    const points = vertices.map(vertex => {
+      const corner = firstCornerByVertex.get(vertex);
+      return [result.cornerUVs[corner * 2], result.cornerUVs[corner * 2 + 1]];
+    });
+    const center = [2, 2];
+    const radii = points.map(point => Math.hypot(point[0] - center[0], point[1] - center[1]));
+    assert.ok(radii.every(radius => Math.abs(radius - radii[0]) < 1e-5));
+    return radii[0];
+  };
+  assert.ok(Math.abs(radiusFor([0, 1, 2, 3]) - 16 / (Math.PI * 2)) < 1e-5);
+  assert.ok(Math.abs(radiusFor([4, 5, 6, 7]) - 8 / (Math.PI * 2)) < 1e-5);
+  for (const triangle of island.triangleIndices) {
+    const base = triangle * 3;
+    const area = values => {
+      const a = [values[base * 2], values[base * 2 + 1]];
+      const b = [values[(base + 1) * 2], values[(base + 1) * 2 + 1]];
+      const c = [values[(base + 2) * 2], values[(base + 2) * 2 + 1]];
+      return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    };
+    assert.ok(area(cornerUVs) * area(result.cornerUVs) > 0, `triangle ${triangle} keeps its winding`);
+  }
+});
+
 test('circular UV boundary relaxation preserves interior pins but rejects pins on the selected loop', () => {
   const fixture = closedBoundaryFanFixture();
   const edges = fixture.boundary.map(edge => [edge.firstCorner, edge.secondCorner]);
@@ -477,15 +511,50 @@ test('closed-boundary circularization rejects open, disconnected, branched, inte
     { maxTriangles: 2 }), null);
   const annulus = closedTwoLoopAnnulusFixture();
   assert.equal(annulus.boundary.length, 8);
-  assert.equal(circularizeUVIslandBoundaryLoop(annulus.cornerUVs, annulus.geometry, annulus.island,
+  const result = circularizeUVIslandBoundaryLoops(annulus.cornerUVs, annulus.geometry, annulus.island,
+    annulus.boundary.map(edge => [edge.firstCorner, edge.secondCorner]));
+  assert.ok(result, 'two complete nested boundary loops circularize together');
+  assert.equal(result.loopCount, 2);
+  assert.equal(result.edgeCount, 8);
+  assert.equal(result.boundaryVertexCount, 8);
+  const sortedRadii = [...result.radii].sort((a, b) => a - b);
+  assert.ok(Math.abs(sortedRadii[0] - 8 / (Math.PI * 2)) < 1e-5);
+  assert.ok(Math.abs(sortedRadii[1] - 16 / (Math.PI * 2)) < 1e-5);
+  assert.equal(result.radius, null, 'multi-loop result reports per-loop radii');
+  assert.equal(circularizeUVIslandBoundaryLoops(annulus.cornerUVs, annulus.geometry, annulus.island,
+    annulus.boundary.map(edge => [edge.firstCorner, edge.secondCorner]),
+    { pinnedCornerIndices: [annulus.boundary[0].firstCorner] }), null,
+  'a pin on any selected loop rejects the complete multi-loop operation');
+
+  const outerEdges = annulus.boundary.filter(edge => annulus.indices[edge.firstCorner] < 4 && annulus.indices[edge.secondCorner] < 4);
+  const innerEdges = annulus.boundary.filter(edge => annulus.indices[edge.firstCorner] >= 4 && annulus.indices[edge.secondCorner] >= 4);
+  assert.equal(outerEdges.length, 4);
+  assert.equal(innerEdges.length, 4);
+  assert.equal(circularizeUVIslandBoundaryLoops(annulus.cornerUVs, annulus.geometry, annulus.island,
+    [...outerEdges, ...innerEdges.slice(0, 3)].map(edge => [edge.firstCorner, edge.secondCorner])), null,
+  'a complete loop plus an incomplete second loop rejects atomically');
+
+  const shiftedPositions = [
+    0, 0, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0,
+    0.1, 0.1, 0, 3.9, 0.1, 0, 3.9, 2.1, 0, 0.1, 2.1, 0
+  ];
+  const shiftedCorners = new Float32Array(annulus.indices.flatMap(vertex => [shiftedPositions[vertex * 3], shiftedPositions[vertex * 3 + 1]]));
+  assert.equal(circularizeUVIslandBoundaryLoops(shiftedCorners, makeGeometry(shiftedPositions, annulus.indices), annulus.island,
     annulus.boundary.map(edge => [edge.firstCorner, edge.secondCorner])), null,
-  'two separate closed loops in one chart cannot be treated as one selected loop');
+  'rejects circular target loops that would change original nesting');
+
+  const bowTie = closedBoundaryFanFixture();
+  const uvByVertex = [[0.8, 1.5], [0, 0], [3, 3], [0, 2], [2, 0]];
+  const crossingCorners = new Float32Array(bowTie.indices.flatMap(vertex => uvByVertex[vertex]));
+  assert.equal(circularizeUVIslandBoundaryLoops(crossingCorners, bowTie.geometry, bowTie.island,
+    bowTie.boundary.map(edge => [edge.firstCorner, edge.secondCorner])), null,
+  'rejects a self-intersecting source boundary instead of hiding the invalid UV chart');
 });
 
-test('UV Editor exposes closed-boundary circularization as a direct undoable action', () => {
+test('UV Editor exposes multi-loop circularization as a direct undoable action', () => {
   assert.ok(htmlSource.includes('id="uv-circularize-boundary"'));
-  assert.match(htmlSource, /Circularize Selected Boundary/);
-  assert.match(mainSource, /circularizeUVIslandBoundaryLoop\(/);
+  assert.match(htmlSource, /Circularize Selected Boundaries/);
+  assert.match(mainSource, /circularizeUVIslandBoundaryLoops\(/);
   assert.match(mainSource, /run\('object\.circularize_uv_boundary'/);
   assert.match(mainSource, /commandBus\.register\('object\.circularize_uv_boundary'/);
 });

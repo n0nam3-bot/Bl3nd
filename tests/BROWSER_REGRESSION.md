@@ -1909,9 +1909,9 @@ Repeat interior and endpoint anchors, pinned intermediate-point rejection, multi
 v0.1.190 treats up to 512 saved UV corner pins as exact Dirichlet anchors in the bounded interior harmonic solve. A pinned corner may be a selected chain endpoint, but a pinned intermediate chain node rejects because it cannot satisfy both the pin and straight-line constraints. Whole-island pins still protect the complete chart. Closed-boundary straightening and polygon-aware atlas packing remain future work; live Android and desktop acceptance is pending.
 
 
-### UV closed-boundary circularization (v0.1.191)
-- In Scene → Material → UV Editor, select a chart, enable Select Boundary Edge, then tap every segment of one complete true perimeter loop (at least four edges).
-- Run Circularize Selected Boundary. Confirm the selected loop becomes circular while retaining the original loop perimeter and winding; confirm interior points relax smoothly and all other chart boundaries remain fixed.
-- Verify disconnected loops, incomplete/open paths, branches, internal diagonals, a selected-loop UV vertex pin, unsafe folds and degenerate candidates reject without changing the source.
+### UV closed-boundary circularization (v0.1.192)
+- In Scene → Material → UV Editor, select a chart, enable Select Boundary Edge, then tap every segment of one or more complete true perimeter loops (at least four edges per loop).
+- Run Circularize Selected Boundaries. Confirm every selected loop becomes circular while retaining its own original perimeter and winding; annular charts should retain their outer/inner nesting. Interior points relax once against all loops and unselected chart boundaries stay fixed.
+- Verify incomplete/open paths, branches, internal diagonals, a complete loop mixed with an incomplete second loop, crossing/nesting-changing circular targets, a selected-loop UV vertex pin, unsafe folds and degenerate candidates reject without changing the source.
 - Pin one interior UV vertex and repeat; confirm its exact UV coordinate stays fixed while the rest of the interior relaxes. Confirm whole-island pins and modifier previews still block the operation.
-- Confirm mesh positions/topology/materials are unchanged and the operation is one History/Undo/Redo/local-recovery step on Android and desktop.
+- Confirm mesh positions/topology/materials are unchanged and multiple loops commit as one History/Undo/Redo/local-recovery step on Android and desktop.
