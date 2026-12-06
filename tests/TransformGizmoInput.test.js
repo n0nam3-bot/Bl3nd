@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canStartModalTransformPointer, isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGizmoHandle, resolveTransformGizmoHitTargets, resolveTransformGuidePointerEvents } from '../src/core/TransformGizmoInput.js';
+import { canStartModalTransformPointer, canStartTransformGesture, isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGizmoHandle, resolveTransformGizmoHitTargets, resolveTransformGuidePointerEvents } from '../src/core/TransformGizmoInput.js';
+import { readFile } from 'node:fs/promises';
+
+const viewportSource = await readFile(new URL('../src/ui/Viewport.js', import.meta.url), 'utf8');
 
 test('axis handles accept only the three canonical axes', () => {
   for (const axis of ['x', 'y', 'z']) {
@@ -119,4 +122,45 @@ test('hybrid touch hardware gets touch-sized targets and invalid capability valu
     resolveTransformGizmoHitTargets({ coarsePointer: false, maxTouchPoints: -1 }),
     resolveTransformGizmoHitTargets()
   );
+});
+
+
+test('only one primary pointer may own either modal transform entry path', () => {
+  const first = { pointerId: 7, button: 0, isPrimary: true, pointerType: 'touch' };
+  assert.equal(canStartTransformGesture(first), true);
+  assert.equal(canStartTransformGesture({ ...first, pointerId: 8 }, { modalPointerId: 7 }), false);
+  assert.equal(canStartTransformGesture({ ...first, pointerId: 8 }, { gizmoPointerId: 7 }), false);
+  assert.equal(canStartTransformGesture({ ...first, pointerId: 8 }, { modalPointerId: 7, gizmoPointerId: 7 }), false);
+});
+
+test('pointer ID zero remains a valid active owner and blocks a second contact', () => {
+  const second = { pointerId: 4, button: 0, isPrimary: true, pointerType: 'touch' };
+  assert.equal(canStartTransformGesture(second, { modalPointerId: 0 }), false);
+  assert.equal(canStartTransformGesture(second, { gizmoPointerId: 0 }), false);
+  assert.equal(canStartTransformGesture({ pointerId: 0, button: 0, isPrimary: true }), true);
+});
+
+test('cross-route arbitration still rejects secondary, non-left and malformed pointers', () => {
+  assert.equal(canStartTransformGesture({ pointerId: 3, button: 0, isPrimary: false }), false);
+  assert.equal(canStartTransformGesture({ pointerId: 3, button: 2, isPrimary: true }), false);
+  assert.equal(canStartTransformGesture({ pointerId: -1, button: 0, isPrimary: true }), false);
+  assert.equal(canStartTransformGesture({ pointerId: 3.5, button: 0, isPrimary: true }), false);
+  assert.equal(canStartTransformGesture({ button: 0, isPrimary: true }), false);
+});
+
+test('viewport canvas and SVG handle starts use the same cross-route pointer gate', () => {
+  const svgStart = viewportSource.slice(
+    viewportSource.indexOf('onTransformGuidePointerDown(event) {'),
+    viewportSource.indexOf('onTransformGuidePointerMove(event) {')
+  );
+  const canvasStart = viewportSource.slice(
+    viewportSource.indexOf('onPointerDown(event) {'),
+    viewportSource.indexOf('onPointerUp(event) {')
+  );
+  assert.match(svgStart, /canStartTransformGesture\(event,/);
+  assert.match(canvasStart, /canStartTransformGesture\(event,/);
+  for (const source of [svgStart, canvasStart]) {
+    assert.match(source, /modalPointerId:\s*this\.modalTransformPointerId/);
+    assert.match(source, /gizmoPointerId:\s*this\.gizmoPointer\?\.pointerId/);
+  }
 });

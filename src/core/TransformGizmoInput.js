@@ -37,6 +37,18 @@ export function canStartModalTransformPointer(event, activePointerId = null) {
   return true;
 }
 
+/**
+ * Arbitrate the two modal transform entry paths (blank viewport and SVG gizmo).
+ * A second contact must never re-anchor or change the constraint of a live drag.
+ */
+export function canStartTransformGesture(event, {
+  modalPointerId = null,
+  gizmoPointerId = null
+} = {}) {
+  if (modalPointerId !== null || gizmoPointerId !== null) return false;
+  return canStartModalTransformPointer(event);
+}
+
 export function isTransformPointerOwner(pointerId, event) {
   return Number.isInteger(pointerId) && pointerId >= 0 && Number.isInteger(event?.pointerId) && event.pointerId === pointerId;
 }

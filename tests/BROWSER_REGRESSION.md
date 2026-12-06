@@ -1815,3 +1815,14 @@ Repeat alignment on a quad-derived chart, a curved multi-triangle chart and an i
 
 ### Scope boundary
 The first pass aligns the longest actual boundary edge to horizontal. It does not expose arbitrary edge picking, straighten curved chart boundaries, scale charts or auto-pack after alignment. Use Pack UV Islands as a separate step when a tile-bounded layout is needed.
+
+
+## v0.1.186 — Single-pointer ownership across viewport and gizmo
+
+- With Move active, begin a blank-area drag well away from the center/axis/plane handles. While that first finger is still down, place a second finger on an axis arrow, plane square or center handle. The second contact must be ignored: it must not change the transform constraint, re-anchor the movement, or alter the first finger's live preview.
+- Repeat with Rotate and Scale. The original blank-area pointer must retain the free view-plane / trackball / uniform-scale behavior until it releases or is cancelled.
+- Start by dragging an axis arrow, rotation ring, plane square or center handle. While that gizmo pointer is down, touch an ordinary blank viewport area with a second finger. The second contact must not start a competing free drag or change the gizmo handle's constraint.
+- Repeat both directions with two simultaneous touch contacts, including pointer ID zero where the browser supplies it. Confirm a non-primary touch, right/middle mouse button or malformed pointer cannot claim either route.
+- Release the owning pointer, then start a new gesture. Confirm the new gesture works normally. Test Apply, Enter, Esc, one-step Undo/Redo and immediate return to one-finger orbit / two-finger pan-and-zoom.
+- Confirm a secondary contact never causes camera orbit, viewport picking, selection changes or a transform re-anchor while another pointer owns the modal operation. Repeat on a touch-capable hybrid device and a mouse-only desktop browser.
+- Automated coverage exercises the shared arbitration helper and verifies that both the canvas and SVG gizmo entry points use it. Live Android and desktop Chrome/Edge acceptance remains pending.

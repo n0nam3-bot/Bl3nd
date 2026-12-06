@@ -4,7 +4,7 @@ import { EditModeOverlay } from './EditModeOverlay.js';
 import { hasActiveEvaluatedModifiers } from '../core/EditOverlayStyle.js';
 import { chooseSelectionViewDirection } from '../core/SelectionView.js';
 import { buildTransformGuideGeometry } from '../core/TransformGuideGeometry.js';
-import { canStartModalTransformPointer, isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGizmoHandle, resolveTransformGizmoHitTargets, resolveTransformGuidePointerEvents } from '../core/TransformGizmoInput.js';
+import { canStartTransformGesture, isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGizmoHandle, resolveTransformGizmoHitTargets, resolveTransformGuidePointerEvents } from '../core/TransformGizmoInput.js';
 import { orbitOffsetBySteps, rotateViewUpByHorizontalSteps } from '../core/ViewportNavigation.js';
 import { cameraUnitsPerPixel, orthographicFrustum, orthographicViewHeight, perspectiveDistanceForViewHeight, perspectiveViewHeight } from '../core/CameraProjection.js';
 import { createRendererWithFallback } from '../core/RendererSelection.js';
@@ -452,10 +452,20 @@ export class Viewport {
   }
 
   onTransformGuidePointerDown(event) {
-    if (!this.modalOperationActive || !this.transformGuideState || this.gizmoPointer) return;
+    if (!this.modalOperationActive || !this.transformGuideState) return;
     const target = event.target?.closest?.('[data-gizmo-hit]');
     const handle = resolveTransformGizmoHandle(target);
     if (!handle) return;
+    if (!canStartTransformGesture(event, {
+      modalPointerId: this.modalTransformPointerId,
+      gizmoPointerId: this.gizmoPointer?.pointerId ?? null
+    })) {
+      // This handle is above the canvas. Consume competing contacts so they
+      // cannot fall through and trigger another viewport transform gesture.
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     const point = { x: event.clientX, y: event.clientY };
@@ -521,7 +531,10 @@ export class Viewport {
       // touch or non-primary mouse button must not steal or re-anchor it.
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (!canStartModalTransformPointer(event, this.modalTransformPointerId)) return;
+      if (!canStartTransformGesture(event, {
+        modalPointerId: this.modalTransformPointerId,
+        gizmoPointerId: this.gizmoPointer?.pointerId ?? null
+      })) return;
       this.lastPointer = { x: event.clientX, y: event.clientY };
       // Own the pointer by ID, not by its current DOM target. Some mobile
       // browsers retarget captured moves while a full-screen SVG guide is open.

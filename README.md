@@ -2,6 +2,10 @@
 
 Bl3nd is a zero-build, mobile-first browser 3D modeling foundation. The app runs as static HTML/CSS/native JavaScript modules and uses Three.js from a pinned CDN import map.
 
+## v0.1.186 single-pointer G/R/S transform ownership
+
+Blank-area viewport drags and the visible SVG gizmo now share one pointer-arbitration gate. Only one primary pointer may own a modal transform at a time, regardless of whether the gesture began on the viewport canvas or an axis/ring/plane/center handle. A second touch is consumed instead of re-anchoring the operation or changing its constraint. Mouse/touch transform math, handle geometry, pointer-ID ownership, and the existing Apply/Cancel/Undo path are unchanged. Automated regressions cover both entry routes; live Android and desktop browser acceptance remains pending.
+
 ## v0.1.185 align UV island to its longest boundary edge
 
 Select a UV chart in Scene → Material → UV Editor and press **Align Longest Edge Horizontal**. Bl3nd finds the longest true chart-boundary edge, ignoring internal triangulation diagonals, and rotates the entire chart around its center so that edge lies horizontally. Scale, shape, winding and mesh topology remain unchanged. The operation is one Undo/Redo step. Whole-island and vertex-pinned charts remain protected and must be unpinned before alignment. The chart is not automatically repacked; use Pack UV Islands afterward if desired.
