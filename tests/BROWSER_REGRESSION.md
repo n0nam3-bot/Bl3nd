@@ -1847,3 +1847,23 @@ Repeat selected-island selection, Edge Select toggle, precise boundary picking, 
 ### Scope boundary
 
 This selects and aligns one existing UV chart boundary edge. It does not straighten curved boundaries, weld separate islands, move/scale the chart, or pack it automatically. The selected boundary edge is an authoring aid; the source mesh topology and UV island partition remain unchanged. Live Android and desktop acceptance remains pending.
+
+
+## v0.1.188 — Straighten a selected UV boundary chain
+
+### Android — Chrome / Samsung Internet
+
+1. Select an editable mesh with a curved UV chart, open Scene → Material → UV Editor, select the chart and enable **Select Boundary Edge**.
+2. Tap at least two successive connected perimeter edges. Confirm every selected segment is highlighted cyan with endpoint markers and the selection count updates. Tap one selected segment again and confirm only that segment is removed. Internal triangulation diagonals must never be selected.
+3. Build one connected open chain and press **Straighten Selected Boundary**. Confirm its endpoints remain fixed, intermediate chain vertices lie on the endpoint chord with arc-length spacing, and interior UV vertices relax smoothly. Other perimeter vertices remain fixed. No mesh vertex, edge, face, index buffer or topology count may change.
+4. Confirm the UV change is one readable **Straighten UV Boundary** History entry. Undo, Redo and reload/local recovery must restore/reapply the complete chart layout in one step.
+5. Try disconnected edge groups, a closed perimeter loop, a branched chain, a duplicate/missing edge, an internal diagonal, and an extreme curve that would invert or collapse a chart triangle. Each must be rejected without partial UV mutation or a History entry.
+6. Confirm whole-island and per-vertex-pinned charts are protected. Modifier preview must also block UV editing. Turn Edge Select off and verify ordinary island dragging, vertex pinning and previous alignment controls still work.
+
+### Desktop — Chrome / Edge
+
+Repeat multi-edge selection, chain straightening, invalid-chain rejection, pin/preview guards, Undo/Redo and reload. Check that individual perimeter segments remain easy to select at common canvas zoom levels and that outside-canvas clicks do not change the selected chain.
+
+### Scope boundary
+
+This first pass straightens one simple open boundary chain at a time. It uses bounded inverse-edge-length weighted harmonic relaxation for interior UV vertices and strict per-triangle orientation/area validation. It is not a full conformal or globally minimum-stretch reparameterization solver; multiple chains, closed loops, polygon-aware atlas packing and curved-boundary straightening with fixed pinned vertices remain future work.

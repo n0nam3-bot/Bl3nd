@@ -77,3 +77,9 @@ test('UV island alignment receives a distinct readable History label', () => {
   assert.equal(describeHistoryAction('object.align_uv_island', { objectName: 'Cube' }), 'Align UV Island · Cube');
   assert.equal(formatHistoryLabel('object.align_uv_island'), 'Align UV Island');
 });
+
+
+test('UV boundary straightening receives a distinct readable History label', () => {
+  assert.equal(describeHistoryAction('object.straighten_uv_boundary', { objectName: 'Cube' }), 'Straighten UV Boundary · Cube');
+  assert.equal(formatHistoryLabel('object.straighten_uv_boundary'), 'Straighten UV Boundary');
+});

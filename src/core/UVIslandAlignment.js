@@ -69,6 +69,8 @@ export function getUVIslandBoundaryEdges(cornerUVs, geometry, island, { maxTrian
           count: 1,
           firstCorner,
           secondCorner,
+          firstKey: keys[edge],
+          secondKey: keys[next],
           firstU,
           firstV,
           secondU,
@@ -176,4 +178,234 @@ export function alignUVIslandToBoundaryEdge(cornerUVs, geometry, island, boundar
 
 export function alignUVIslandToLongestBoundary(cornerUVs, geometry, island, options = {}) {
   return alignUVIslandToBoundaryEdge(cornerUVs, geometry, island, null, options);
+}
+
+
+/**
+ * Straighten one selected, connected open chain of true UV chart-boundary edges.
+ * Chain vertices are constrained to the segment between the two endpoints using
+ * their original arc-length proportions. Other boundary vertices stay fixed;
+ * interior UV vertices receive a bounded weighted-harmonic displacement.
+ * The operation rejects disconnected/branched/closed chains and any candidate
+ * that flips or collapses a source triangle. Mesh topology is never changed.
+ */
+export function straightenUVIslandBoundaryChain(cornerUVs, geometry, island, selectedEdges, {
+  maxTriangles = 12000,
+  maxNodes = 36000,
+  iterations = 96,
+  minimumAreaRatio = 0.002
+} = {}) {
+  const boundaryEdges = getUVIslandBoundaryEdges(cornerUVs, geometry, island, { maxTriangles });
+  const position = geometry?.getAttribute?.('position');
+  const index = geometry?.getIndex?.() || geometry?.index;
+  const positions = position?.array;
+  const indices = index?.array || index;
+  const triangleLimit = Number(maxTriangles);
+  const nodeLimit = Number(maxNodes);
+  const iterationLimit = Number(iterations);
+  const areaRatio = Number(minimumAreaRatio);
+  if (!boundaryEdges || !positions || !indices || !Number.isInteger(triangleLimit) || triangleLimit < 1
+    || !Number.isInteger(nodeLimit) || nodeLimit < 3 || !Number.isInteger(iterationLimit) || iterationLimit < 1
+    || !Number.isFinite(areaRatio) || areaRatio <= 0 || areaRatio > 0.25
+    || !Array.isArray(selectedEdges) || selectedEdges.length < 2 || selectedEdges.length > boundaryEdges.length) return null;
+
+  const boundaryByCorners = new Map();
+  for (const edge of boundaryEdges) {
+    const key = edge.firstCorner < edge.secondCorner
+      ? `${edge.firstCorner}:${edge.secondCorner}` : `${edge.secondCorner}:${edge.firstCorner}`;
+    boundaryByCorners.set(key, edge);
+  }
+  const selected = [];
+  const selectedKeys = new Set();
+  for (const pair of selectedEdges) {
+    if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(Number.isInteger) || pair[0] === pair[1]) return null;
+    const key = pair[0] < pair[1] ? `${pair[0]}:${pair[1]}` : `${pair[1]}:${pair[0]}`;
+    const edge = boundaryByCorners.get(key);
+    if (!edge || selectedKeys.has(key)) return null;
+    selectedKeys.add(key);
+    selected.push(edge);
+  }
+
+  const nodeByKey = new Map();
+  const nodes = [];
+  const cornerNode = new Map();
+  const getNode = (vertex, cornerIndex) => {
+    const p = [Number(positions[vertex * 3]), Number(positions[vertex * 3 + 1]), Number(positions[vertex * 3 + 2])];
+    const uv = [Number(cornerUVs[cornerIndex * 2]), Number(cornerUVs[cornerIndex * 2 + 1])];
+    const key = endpointKey(p, uv);
+    if (!key) return -1;
+    let node = nodeByKey.get(key);
+    if (!node) {
+      if (nodes.length >= nodeLimit) return -1;
+      node = { key, index: nodes.length, u: uv[0], v: uv[1], corners: [], neighbors: new Set(), boundary: false, fixed: false };
+      nodeByKey.set(key, node);
+      nodes.push(node);
+    }
+    node.corners.push(cornerIndex);
+    cornerNode.set(cornerIndex, node.key);
+    return node.index;
+  };
+
+  for (const triangle of island.triangleIndices) {
+    const base = triangle * 3;
+    const vertexIds = [0, 1, 2].map(offset => Number(indices[base + offset]));
+    if (vertexIds.some(vertex => !Number.isInteger(vertex) || vertex < 0 || vertex >= positions.length / 3)) return null;
+    const nodeIds = vertexIds.map((vertex, offset) => getNode(vertex, base + offset));
+    if (nodeIds.some(node => node < 0)) return null;
+    for (let edge = 0; edge < 3; edge++) {
+      const first = nodes[nodeIds[edge]], second = nodes[nodeIds[(edge + 1) % 3]];
+      if (!first || !second || first === second) return null;
+      first.neighbors.add(nodeIds[(edge + 1) % 3]);
+      second.neighbors.add(nodeIds[edge]);
+    }
+  }
+  if (!nodes.length || cornerNode.size !== island.cornerIndices.length) return null;
+
+  const nodeIndexByKey = new Map(nodes.map((node, index) => [node.key, index]));
+  for (const edge of boundaryEdges) {
+    const first = nodeIndexByKey.get(edge.firstKey), second = nodeIndexByKey.get(edge.secondKey);
+    if (first === undefined || second === undefined) return null;
+    nodes[first].boundary = true;
+    nodes[second].boundary = true;
+  }
+
+  const chainAdjacency = new Map();
+  const chainEdgeKeys = new Set();
+  for (const edge of selected) {
+    const first = edge.firstKey, second = edge.secondKey;
+    const key = first < second ? `${first}~${second}` : `${second}~${first}`;
+    if (chainEdgeKeys.has(key)) return null;
+    chainEdgeKeys.add(key);
+    if (!chainAdjacency.has(first)) chainAdjacency.set(first, new Set());
+    if (!chainAdjacency.has(second)) chainAdjacency.set(second, new Set());
+    chainAdjacency.get(first).add(second);
+    chainAdjacency.get(second).add(first);
+  }
+  const endpoints = [...chainAdjacency.entries()].filter(([, neighbors]) => neighbors.size === 1).map(([key]) => key).sort();
+  if (endpoints.length !== 2 || [...chainAdjacency.values()].some(neighbors => neighbors.size < 1 || neighbors.size > 2)) return null;
+
+  const orderedKeys = [endpoints[0]];
+  const visitedEdges = new Set();
+  let previousKey = null, currentKey = endpoints[0];
+  while (true) {
+    const options = [...(chainAdjacency.get(currentKey) || [])].filter(next => {
+      const key = currentKey < next ? `${currentKey}~${next}` : `${next}~${currentKey}`;
+      return next !== previousKey && !visitedEdges.has(key);
+    }).sort();
+    if (!options.length) break;
+    if (options.length !== 1) return null;
+    const nextKey = options[0];
+    const edgeKeyValue = currentKey < nextKey ? `${currentKey}~${nextKey}` : `${nextKey}~${currentKey}`;
+    visitedEdges.add(edgeKeyValue);
+    previousKey = currentKey;
+    currentKey = nextKey;
+    orderedKeys.push(currentKey);
+    if (orderedKeys.length > selected.length + 1) return null;
+  }
+  if (visitedEdges.size !== selected.length || orderedKeys.length !== selected.length + 1 || orderedKeys.at(-1) !== endpoints[1]) return null;
+
+  const orderedNodes = orderedKeys.map(key => nodes[nodeIndexByKey.get(key)]);
+  if (orderedNodes.some(node => !node)) return null;
+  const edgeLengths = [];
+  let totalLength = 0;
+  for (let index = 0; index + 1 < orderedNodes.length; index++) {
+    const length = Math.hypot(orderedNodes[index + 1].u - orderedNodes[index].u, orderedNodes[index + 1].v - orderedNodes[index].v);
+    if (!Number.isFinite(length) || length <= 1e-8) return null;
+    edgeLengths.push(length);
+    totalLength += length;
+  }
+  const start = orderedNodes[0], end = orderedNodes.at(-1);
+  const chordLength = Math.hypot(end.u - start.u, end.v - start.v);
+  if (!Number.isFinite(chordLength) || chordLength <= Math.max(1e-8, totalLength * 0.005)) return null;
+
+  for (const node of nodes) {
+    if (node.boundary) node.fixed = true;
+  }
+  let cumulative = 0;
+  for (let index = 0; index < orderedNodes.length; index++) {
+    const node = orderedNodes[index];
+    const t = totalLength > 0 ? cumulative / totalLength : 0;
+    node.targetU = start.u + (end.u - start.u) * t;
+    node.targetV = start.v + (end.v - start.v) * t;
+    node.fixed = true;
+    if (index < edgeLengths.length) cumulative += edgeLengths[index];
+  }
+
+  let currentU = new Float64Array(nodes.map(node => node.fixed ? node.targetU ?? node.u : node.u));
+  let currentV = new Float64Array(nodes.map(node => node.fixed ? node.targetV ?? node.v : node.v));
+  let nextU = new Float64Array(currentU.length);
+  let nextV = new Float64Array(currentV.length);
+  const weights = nodes.map(node => [...node.neighbors].map(neighbor => {
+    const other = nodes[neighbor];
+    const distance = Math.hypot(node.u - other.u, node.v - other.v);
+    return { index: neighbor, weight: 1 / Math.max(1e-5, distance) };
+  }));
+  let usedIterations = 0;
+  for (let iteration = 0; iteration < Math.min(200, iterationLimit); iteration++) {
+    nextU.set(currentU);
+    nextV.set(currentV);
+    let maximumDelta = 0;
+    for (let nodeIndex = 0; nodeIndex < nodes.length; nodeIndex++) {
+      const node = nodes[nodeIndex];
+      if (node.fixed) continue;
+      let sumU = 0, sumV = 0, totalWeight = 0;
+      for (const neighbor of weights[nodeIndex]) {
+        sumU += currentU[neighbor.index] * neighbor.weight;
+        sumV += currentV[neighbor.index] * neighbor.weight;
+        totalWeight += neighbor.weight;
+      }
+      if (!Number.isFinite(totalWeight) || totalWeight <= 0) return null;
+      const u = sumU / totalWeight, v = sumV / totalWeight;
+      if (!Number.isFinite(u) || !Number.isFinite(v) || Math.abs(u) > 16 || Math.abs(v) > 16) return null;
+      maximumDelta = Math.max(maximumDelta, Math.hypot(u - currentU[nodeIndex], v - currentV[nodeIndex]));
+      nextU[nodeIndex] = u;
+      nextV[nodeIndex] = v;
+    }
+    const swapU = currentU; currentU = nextU; nextU = swapU;
+    const swapV = currentV; currentV = nextV; nextV = swapV;
+    usedIterations = iteration + 1;
+    if (maximumDelta <= 1e-7) break;
+  }
+
+  const minimumRatio = Math.max(1e-6, areaRatio);
+  let maximumDisplacement = 0, squaredDisplacement = 0, movedNodes = 0;
+  for (let nodeIndex = 0; nodeIndex < nodes.length; nodeIndex++) {
+    const node = nodes[nodeIndex];
+    const displacement = Math.hypot(currentU[nodeIndex] - node.u, currentV[nodeIndex] - node.v);
+    maximumDisplacement = Math.max(maximumDisplacement, displacement);
+    if (displacement > 1e-7) { movedNodes++; squaredDisplacement += displacement * displacement; }
+  }
+
+  for (const triangle of island.triangleIndices) {
+    const base = triangle * 3;
+    const ids = [0, 1, 2].map(offset => nodeIndexByKey.get(cornerNode.get(base + offset)));
+    if (ids.some(id => id === undefined)) return null;
+    const [a, b, c] = ids;
+    const oldA = Number(cornerUVs[(base + 0) * 2]), oldAV = Number(cornerUVs[(base + 0) * 2 + 1]);
+    const oldB = Number(cornerUVs[(base + 1) * 2]), oldBV = Number(cornerUVs[(base + 1) * 2 + 1]);
+    const oldC = Number(cornerUVs[(base + 2) * 2]), oldCV = Number(cornerUVs[(base + 2) * 2 + 1]);
+    const oldArea = (oldB - oldA) * (oldCV - oldAV) - (oldBV - oldAV) * (oldC - oldA);
+    const newArea = (currentU[b] - currentU[a]) * (currentV[c] - currentV[a])
+      - (currentV[b] - currentV[a]) * (currentU[c] - currentU[a]);
+    if (!Number.isFinite(oldArea) || !Number.isFinite(newArea) || Math.abs(oldArea) <= 1e-10
+      || oldArea * newArea <= 0 || Math.abs(newArea) < Math.max(1e-10, Math.abs(oldArea) * minimumRatio)) return null;
+  }
+
+  const output = new Float32Array(cornerUVs);
+  for (let nodeIndex = 0; nodeIndex < nodes.length; nodeIndex++) {
+    for (const corner of nodes[nodeIndex].corners) {
+      output[corner * 2] = currentU[nodeIndex];
+      output[corner * 2 + 1] = currentV[nodeIndex];
+    }
+  }
+  if ([...output].some(value => !Number.isFinite(value) || Math.abs(value) > 16)) return null;
+  return {
+    cornerUVs: output,
+    edgeCount: selected.length,
+    chainVertexCount: orderedNodes.length,
+    movedVertexCount: movedNodes,
+    maxDisplacement: maximumDisplacement,
+    meanDisplacement: movedNodes ? Math.sqrt(squaredDisplacement / movedNodes) : 0,
+    iterations: usedIterations
+  };
 }

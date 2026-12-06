@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alignUVIslandToLongestBoundary, alignUVIslandToBoundaryEdge, findUVIslandBoundaryEdgeAtPoint, getUVIslandBoundaryEdges } from '../src/core/UVIslandAlignment.js';
+import { alignUVIslandToLongestBoundary, alignUVIslandToBoundaryEdge, findUVIslandBoundaryEdgeAtPoint, getUVIslandBoundaryEdges, straightenUVIslandBoundaryChain } from '../src/core/UVIslandAlignment.js';
 import { readFile } from 'node:fs/promises';
 
 const mainSource = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
@@ -147,4 +147,108 @@ test('UV preview offers an explicit boundary-edge selection mode and selected-ed
   assert.match(mainSource, /findUVIslandBoundaryEdgeAtPoint\(corners, geometry, selectedIsland, point/);
   assert.match(mainSource, /alignUVIslandToBoundaryEdge\(corners, geometry, island, \[edge\.firstCorner, edge\.secondCorner\]\)/);
   assert.match(mainSource, /uvPreviewSelectedBoundaryEdge/);
+});
+
+function curvedGridFixture(bottom = [0, 0.3, 0.3, 0], middleY = 1, topY = 2) {
+  const width = 4, height = 3;
+  const positions = [];
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) positions.push(x, y === 0 ? bottom[x] : y === 1 ? middleY : topY, 0);
+  }
+  const indices = [];
+  for (let y = 0; y < height - 1; y++) {
+    for (let x = 0; x < width - 1; x++) {
+      const a = y * width + x, b = a + 1, d = (y + 1) * width + x, c = d + 1;
+      indices.push(a, b, c, a, c, d);
+    }
+  }
+  const cornerUVs = new Float32Array(indices.flatMap(vertex => [positions[vertex * 3], positions[vertex * 3 + 1]]));
+  const triangleIndices = Array.from({ length: indices.length / 3 }, (_, index) => index);
+  const island = {
+    id: 0,
+    triangleIndices,
+    cornerIndices: Array.from({ length: indices.length }, (_, index) => index),
+    minU: 0, maxU: width - 1, minV: Math.min(...bottom), maxV: 2
+  };
+  const geometry = makeGeometry(positions, indices);
+  const boundary = getUVIslandBoundaryEdges(cornerUVs, geometry, island);
+  const lowerBoundary = boundary.filter(edge => [indices[edge.firstCorner], indices[edge.secondCorner]].every(vertex => vertex < width));
+  return { positions, indices, cornerUVs, island, geometry, boundary, lowerBoundary };
+}
+
+test('straightens a connected curved boundary chain and relaxes the chart interior without changing topology', async () => {
+  const { positions, indices, cornerUVs, island, geometry, lowerBoundary } = curvedGridFixture();
+  const before = Array.from(cornerUVs);
+  const result = straightenUVIslandBoundaryChain(cornerUVs, geometry, island,
+    lowerBoundary.map(edge => [edge.firstCorner, edge.secondCorner]));
+  assert.ok(result);
+  assert.equal(result.edgeCount, 3);
+  assert.equal(result.chainVertexCount, 4);
+  assert.ok(result.movedVertexCount >= 4, 'the boundary plus interior vertices should receive displacement');
+  assert.ok(result.iterations > 1, 'the interior harmonic solve should converge over multiple passes');
+  assert.deepEqual(Array.from(cornerUVs), before, 'source UV data must remain unchanged');
+  assert.equal(indices.length, 36, 'the source triangle index buffer remains unchanged');
+  const cornerForVertex = new Map();
+  for (let corner = 0; corner < indices.length; corner++) if (!cornerForVertex.has(indices[corner])) cornerForVertex.set(indices[corner], corner);
+  const chain = [0, 1, 2, 3].map(vertex => {
+    const corner = cornerForVertex.get(vertex);
+    return [result.cornerUVs[corner * 2], result.cornerUVs[corner * 2 + 1]];
+  });
+  const [start, end] = [chain[0], chain.at(-1)];
+  for (const [u, v] of chain.slice(1, -1)) {
+    const cross = (u - start[0]) * (end[1] - start[1]) - (v - start[1]) * (end[0] - start[0]);
+    assert.ok(Math.abs(cross) < 1e-5, 'every selected boundary vertex should lie on the straight endpoint segment');
+  }
+  assert.deepEqual(chain[0], [0, 0]);
+  assert.deepEqual(chain.at(-1), [3, 0]);
+  assert.ok(result.cornerUVs.every(Number.isFinite));
+  for (let triangle = 0; triangle < island.triangleIndices.length; triangle++) {
+    const base = triangle * 3;
+    const area = values => {
+      const a = base * 2, b = (base + 1) * 2, c = (base + 2) * 2;
+      return (values[b] - values[a]) * (values[c + 1] - values[a + 1])
+        - (values[b + 1] - values[a + 1]) * (values[c] - values[a]);
+    };
+    assert.ok(area(cornerUVs) * area(result.cornerUVs) > 0, `triangle ${triangle} must not flip`);
+  }
+});
+
+test('straightening rejects disconnected, closed, duplicate, internal and under-selected edge sets', () => {
+  const fixture = curvedGridFixture();
+  const pair = edge => [edge.firstCorner, edge.secondCorner];
+  assert.equal(straightenUVIslandBoundaryChain(fixture.cornerUVs, fixture.geometry, fixture.island,
+    [pair(fixture.lowerBoundary[0])]), null);
+  assert.equal(straightenUVIslandBoundaryChain(fixture.cornerUVs, fixture.geometry, fixture.island,
+    [pair(fixture.lowerBoundary[0]), pair(fixture.lowerBoundary[2])]), null, 'disconnected edges are not one chain');
+  assert.equal(straightenUVIslandBoundaryChain(fixture.cornerUVs, fixture.geometry, fixture.island,
+    fixture.boundary.map(pair)), null, 'a closed boundary loop has no stable straightening endpoints');
+  assert.equal(straightenUVIslandBoundaryChain(fixture.cornerUVs, fixture.geometry, fixture.island,
+    [pair(fixture.lowerBoundary[0]), pair(fixture.lowerBoundary[0])]), null);
+  const internal = fixture.indices.findIndex((vertex, corner) => corner % 3 === 0 && vertex === 0);
+  assert.ok(internal >= 0);
+  assert.equal(straightenUVIslandBoundaryChain(fixture.cornerUVs, fixture.geometry, fixture.island,
+    [[0, 2], pair(fixture.lowerBoundary[0])]), null, 'internal diagonals cannot join the boundary chain');
+});
+
+test('straightening rejects a candidate that would invert or collapse chart triangles', () => {
+  const fixture = curvedGridFixture([0, 3, -2.5, 0], 2.7, 5);
+  const result = straightenUVIslandBoundaryChain(fixture.cornerUVs, fixture.geometry, fixture.island,
+    fixture.lowerBoundary.map(edge => [edge.firstCorner, edge.secondCorner]));
+  assert.equal(result, null, 'a boundary displacement that folds the chart must be rejected');
+});
+
+test('straightening enforces bounded triangle and node budgets', () => {
+  const fixture = curvedGridFixture();
+  const edges = fixture.lowerBoundary.map(edge => [edge.firstCorner, edge.secondCorner]);
+  assert.equal(straightenUVIslandBoundaryChain(fixture.cornerUVs, fixture.geometry, fixture.island, edges, { maxTriangles: 1 }), null);
+  assert.equal(straightenUVIslandBoundaryChain(fixture.cornerUVs, fixture.geometry, fixture.island, edges, { maxNodes: 2 }), null);
+});
+
+test('UV Editor exposes the connected-boundary straightening action through CommandBus', () => {
+  assert.ok(htmlSource.includes('id="uv-straighten-boundary"'));
+  assert.match(htmlSource, /Straighten Selected Boundary/);
+  assert.match(mainSource, /uvPreviewSelectedBoundaryEdges/);
+  assert.match(mainSource, /straightenUVIslandBoundaryChain\(/);
+  assert.match(mainSource, /commandBus\.register\('object\.straighten_uv_boundary'/);
+  assert.match(mainSource, /run\('object\.straighten_uv_boundary'/);
 });
