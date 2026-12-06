@@ -2,9 +2,13 @@
 
 Bl3nd is a zero-build, mobile-first browser 3D modeling foundation. The app runs as static HTML/CSS/native JavaScript modules and uses Three.js from a pinned CDN import map.
 
+## v0.1.184 bounded MaxRects UV packing
+
+**Pack UV Islands** now compares the existing six deterministic shelf arrangements against a MaxRects short-side-fit layout for atlases containing up to 64 unpinned charts. It keeps the candidate with the largest feasible shared scale. A mixed-size regression atlas gains more than 10% scale over the shelf-only baseline. The rectangle search is bounded to 64 charts; larger atlases retain the six-strategy shelf fallback for predictable mobile cost. Whole-island and vertex-pinned layouts still use the established fixed-obstacle packing path and keep their anchors unchanged. This is rectangle-based, not exact polygon-silhouette packing.
+
 ## v0.1.183 improved UV atlas packing
 
-**Pack UV Islands** now evaluates six deterministic chart orderings: longest side, chart area, width, height, aspect ratio and perimeter. Each ordering is packed with the existing 0/90-degree chart rotation choices, then the arrangement with the largest feasible shared scale is kept. This reduces wasted space on mixed-size atlas layouts where the former single ordering could leave large gaps or reject a layout prematurely. Chart coordinates are copied into a new result; source UVs are not mutated. Whole-island and per-vertex pin behavior remains unchanged: pinned chart coordinates stay fixed and the existing fixed-obstacle packer is used when pins are present. This is still a bounded shelf-based heuristic, not a globally optimal polygon packer; chart silhouettes are represented by their rectangular bounds.
+**Pack UV Islands** began evaluating six deterministic chart orderings: longest side, chart area, width, height, aspect ratio and perimeter. Each ordering uses 0/90-degree chart rotations, then the arrangement with the largest feasible shared scale wins. Chart coordinates are copied into a new result; source UVs are not mutated. The v0.1.184 MaxRects candidate extends this heuristic for smaller unpinned atlases. Chart silhouettes are still represented by rectangular bounds.
 
 ## v0.1.182 UV texel-density normalization
 

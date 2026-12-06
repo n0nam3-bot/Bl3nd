@@ -782,16 +782,17 @@ export function analyzeUVOverlaps(geometry, islands, {
 }
 
 /**
- * Pack UV island bounds into the 0–1 tile using several deterministic shelf
- * orderings. The best feasible uniform scale wins, avoiding the single-order
- * failure modes of the original shelf pass while keeping work O(strategies ×
- * iterations × islands) and the result reproducible on mobile devices.
+ * Pack UV island bounds into the 0–1 tile using six deterministic shelf
+ * orderings plus a bounded MaxRects short-side-fit candidate for up to 64
+ * charts. The largest feasible uniform scale wins; larger atlases retain the
+ * six-order shelf search to keep work bounded on mobile devices.
  */
 export function packUVIslands(cornerUVs, islands, {
   padding = 0.018,
   maxIslands = 4096,
   maxStrategies = 6,
-  maxIterations = 24
+  maxIterations = 24,
+  maxRectsIslands = 64
 } = {}) {
   if ((!Array.isArray(cornerUVs) && !ArrayBuffer.isView(cornerUVs)) || cornerUVs.length < 6
     || cornerUVs.length % 2 !== 0 || !Array.isArray(islands) || !islands.length || islands.length > maxIslands) return null;
@@ -883,6 +884,102 @@ export function packUVIslands(cornerUVs, islands, {
       best = { scale: low, placements: candidate.placements, score };
     }
   }
+
+  // MaxRects can use gaps between differently shaped chart bounds that a shelf
+  // layout leaves empty. Keep it to a small deterministic chart budget so its
+  // free-rectangle splitting/pruning stays responsive on touch devices. The
+  // shelf search remains the baseline and is never replaced by a worse result.
+  const maxRectsIslandLimit = clamp(Math.floor(finite(maxRectsIslands, 64)), 0, 64);
+  if (items.length <= maxRectsIslandLimit) {
+    const ordered = [...items].sort(strategies[0]);
+    const intersects = (a, b) => a.x < b.x + b.w - 1e-9 && a.x + a.w > b.x + 1e-9
+      && a.y < b.y + b.h - 1e-9 && a.y + a.h > b.y + 1e-9;
+    const splitFreeRectangles = (freeRectangles, used) => {
+      const split = [];
+      for (const free of freeRectangles) {
+        if (!intersects(free, used)) { split.push(free); continue; }
+        if (used.x > free.x + 1e-9) split.push({ x: free.x, y: free.y, w: used.x - free.x, h: free.h });
+        if (used.x + used.w < free.x + free.w - 1e-9) {
+          split.push({ x: used.x + used.w, y: free.y, w: free.x + free.w - used.x - used.w, h: free.h });
+        }
+        if (used.y > free.y + 1e-9) split.push({ x: free.x, y: free.y, w: free.w, h: used.y - free.y });
+        if (used.y + used.h < free.y + free.h - 1e-9) {
+          split.push({ x: free.x, y: used.y + used.h, w: free.w, h: free.y + free.h - used.y - used.h });
+        }
+      }
+      const nonEmpty = split.filter(rect => rect.w > 1e-8 && rect.h > 1e-8);
+      const pruned = [];
+      for (let index = 0; index < nonEmpty.length; index++) {
+        const candidate = nonEmpty[index];
+        let contained = false;
+        for (let other = 0; other < nonEmpty.length; other++) {
+          if (other === index) continue;
+          const rect = nonEmpty[other];
+          const inside = candidate.x >= rect.x - 1e-9 && candidate.y >= rect.y - 1e-9
+            && candidate.x + candidate.w <= rect.x + rect.w + 1e-9
+            && candidate.y + candidate.h <= rect.y + rect.h + 1e-9;
+          if (!inside) continue;
+          const same = Math.abs(candidate.x - rect.x) <= 1e-9 && Math.abs(candidate.y - rect.y) <= 1e-9
+            && Math.abs(candidate.w - rect.w) <= 1e-9 && Math.abs(candidate.h - rect.h) <= 1e-9;
+          if (!same || other < index) { contained = true; break; }
+        }
+        if (!contained) pruned.push(candidate);
+      }
+      return pruned;
+    };
+    const placeRect = (freeRectangles, width, height) => {
+      let candidate = null;
+      for (const free of freeRectangles) {
+        for (const rotated of [false, true]) {
+          const widthUsed = rotated ? height : width;
+          const heightUsed = rotated ? width : height;
+          if (widthUsed > free.w + 1e-9 || heightUsed > free.h + 1e-9) continue;
+          const leftoverW = free.w - widthUsed, leftoverH = free.h - heightUsed;
+          const score = [Math.min(leftoverW, leftoverH), Math.max(leftoverW, leftoverH), free.y, free.x, rotated ? 1 : 0];
+          const better = !candidate || score.some((value, index) => value < candidate.score[index] - 1e-9
+            && score.slice(0, index).every((prior, priorIndex) => Math.abs(prior - candidate.score[priorIndex]) <= 1e-9));
+          if (better) candidate = { x: free.x, y: free.y, w: widthUsed, h: heightUsed, rotated, score };
+        }
+      }
+      return candidate;
+    };
+    const attemptMaxRects = scale => {
+      let free = [{ x: 0, y: 0, w: 1, h: 1 }];
+      const placements = new Map();
+      let maxX = 0, maxY = 0;
+      for (const item of ordered) {
+        const packedWidth = item.width * scale + gap;
+        const packedHeight = item.height * scale + gap;
+        const used = placeRect(free, packedWidth, packedHeight);
+        if (!used) return null;
+        placements.set(item.island.id, {
+          x: used.x + safePadding,
+          y: used.y + safePadding,
+          rotated: used.rotated
+        });
+        maxX = Math.max(maxX, used.x + used.w);
+        maxY = Math.max(maxY, used.y + used.h);
+        free = splitFreeRectangles(free, used);
+        if (!free.length) return null;
+      }
+      return { placements, usedWidth: maxX, usedHeight: maxY };
+    };
+    let low = 0, high = 4, candidate = null;
+    for (let iteration = 0; iteration < iterations; iteration++) {
+      const middle = (low + high) * 0.5;
+      const result = attemptMaxRects(middle);
+      if (result) { low = middle; candidate = result; }
+      else high = middle;
+    }
+    if (candidate && low > 1e-8) {
+      const score = [low, -candidate.usedHeight, -candidate.usedWidth, 1];
+      if (!best || score.some((value, index) => value > best.score[index] + 1e-9
+        && score.slice(0, index).every((prior, priorIndex) => Math.abs(prior - best.score[priorIndex]) <= 1e-9))) {
+        best = { scale: low, placements: candidate.placements, score };
+      }
+    }
+  }
+
   if (!best) return null;
 
   const output = new Float32Array(cornerUVs.length);

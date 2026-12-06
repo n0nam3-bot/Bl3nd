@@ -143,3 +143,29 @@ test('strategy and iteration limits are clamped and single-strategy mode remains
   assert.deepEqual(Array.from(first), Array.from(second));
   assert.equal(packUVIslands(data.corners, data.islands, { maxIslands: 2 }), null);
 });
+
+
+test('bounded MaxRects placement improves a mixed-size atlas beyond the six shelf orderings', () => {
+  const data = makeFixture([
+    [0.179, 0.152], [0.082, 0.300], [0.042, 0.191], [0.309, 0.064],
+    [0.206, 0.225], [0.052, 0.154], [0.251, 0.176], [0.258, 0.087]
+  ]);
+  const shelf = packUVIslands(data.corners, data.islands, { padding: 0.018, maxRectsIslands: 0 });
+  const improved = packUVIslands(data.corners, data.islands, { padding: 0.018 });
+  assert.ok(shelf instanceof Float32Array);
+  assert.ok(improved instanceof Float32Array);
+  const shelfScale = packedScale(data.corners, shelf, data.islands[0]);
+  const improvedScale = packedScale(data.corners, improved, data.islands[0]);
+  assert.ok(improvedScale > shelfScale * 1.1,
+    `expected MaxRects scale ${improvedScale.toFixed(4)} to beat shelf ${shelfScale.toFixed(4)} by at least 10%`);
+  assert.ok(improved.every(value => Number.isFinite(value) && value >= 0 && value <= 1));
+});
+
+test('MaxRects stays off for larger atlases and retains the bounded shelf fallback', () => {
+  const rectangles = Array.from({ length: 65 }, (_, index) => [0.055 + (index % 3) * 0.002, 0.061 + (index % 4) * 0.001]);
+  const data = makeFixture(rectangles);
+  const standard = packUVIslands(data.corners, data.islands, { padding: 0.006 });
+  const shelfOnly = packUVIslands(data.corners, data.islands, { padding: 0.006, maxRectsIslands: 64 });
+  assert.ok(standard instanceof Float32Array);
+  assert.deepEqual(Array.from(standard), Array.from(shelfOnly));
+});

@@ -1783,3 +1783,19 @@ Repeat unpinned, mixed-size, pinned, seam-cut and texel-density packing. Confirm
 
 ### Scope boundary
 The packer compares six deterministic shelf sort strategies and selects the best uniform-scale result. It still packs chart rectangles rather than exact chart silhouettes and does not claim a globally optimal polygon pack. Pinned charts continue to use the fixed-obstacle packer.
+
+## v0.1.184 — bounded MaxRects UV atlas packing
+
+### Android — Chrome / WebGPU
+1. Select a mesh with 8–64 UV islands of mixed sizes/aspect ratios and open Scene → Material → UV Editor. Run **Pack UV Islands**. Confirm the arrangement stays inside the 0–1 tile, maintains the requested padding, and introduces no positive-area overlaps.
+2. Repeat packing after Undo. Confirm the result is deterministic. Verify each chart keeps its shape, winding and texture orientation; 90-degree rotations are allowed, mirroring is not.
+3. Repeat with whole-island and per-vertex pins. Confirm pinned charts keep every UV coordinate exactly fixed and the unpinned charts pack around the reserved rectangles. Confirm Cut & Pack Marked Seams and Normalize Texel Density & Pack still work.
+4. Use an atlas with more than 64 charts. Confirm it remains responsive and uses the shelf fallback rather than the MaxRects search. Test malformed/duplicate chart IDs and invalid bounds; reject without a partial UV change.
+5. Undo/Redo and refresh after packing. Confirm exact UV coordinates and History state recover.
+
+### Desktop — Chrome / Edge
+Repeat mixed-size 8–64 chart packing, deterministic repeat, bounds/padding/no-overlap checks, pin preservation, >64 chart fallback, seam cut, density normalization and Undo/Redo/reload recovery.
+
+### Scope boundary
+v0.1.184 compares the six-order shelf baseline against a deterministic MaxRects short-side-fit candidate for up to 64 unpinned charts. Larger atlases keep the shelf fallback for bounded mobile cost; pinned charts continue through the fixed-obstacle packer. Rectangles represent chart bounds, so concave polygon nesting and exact silhouette-aware packing remain future work. Live browser acceptance is pending.
+
