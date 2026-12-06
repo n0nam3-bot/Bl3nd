@@ -3220,9 +3220,9 @@ function refreshUVPreview(cornerOverrides = null) {
     : null;
   if (uvPreviewEdgeSelectMode && islandStatus) {
     islandStatus.textContent = selectedBoundaryEdges.length
-      ? `${selectedBoundaryEdges.length} boundary edge${selectedBoundaryEdges.length === 1 ? '' : 's'} selected on Island ${uvPreviewSelectedIsland + 1} · Align applies to the last edge; Straighten supports separate open chains.`
+      ? `${selectedBoundaryEdges.length} boundary edge${selectedBoundaryEdges.length === 1 ? '' : 's'} selected on Island ${uvPreviewSelectedIsland + 1} · Align applies to the last edge; Straighten supports separate open chains. UV vertex pins stay fixed.`
       : selectedIsland
-        ? 'EDGE SELECT ON · Select one or more separate open chains from true chart-boundary segments. Tap a selected segment again to remove it; internal diagonals are ignored.'
+        ? 'EDGE SELECT ON · Select one or more separate open chains from true chart-boundary segments. Vertex pins stay fixed; do not include a pinned corner inside a chain. Tap a selected segment again to remove it; internal diagonals are ignored.'
         : 'EDGE SELECT ON · Tap an island to select it, then tap successive boundary segments.';
   }
   if (overlapStatus) {
@@ -3265,6 +3265,7 @@ function refreshUVPreview(cornerOverrides = null) {
       : 'Run a complete UV quality analysis first; partial or invalid analyses cannot be normalized.';
   }
   const selectedIslandAvailable = Boolean(owner && selectedIsland && !selectedIslandPinned && !selectedIslandVertexPinned && !islandEditBlocked && !uvPreviewIslandCache?.truncated);
+  const selectedIslandBoundaryAvailable = Boolean(owner && selectedIsland && !selectedIslandPinned && !islandEditBlocked && !uvPreviewIslandCache?.truncated);
   const pinButton = $('#uv-pin-island');
   if (pinButton) {
     pinButton.disabled = !owner || !selectedIsland || (!selectedIslandPinned && selectedIslandVertexPinned) || islandEditBlocked || Boolean(uvPreviewIslandCache?.truncated);
@@ -3287,7 +3288,7 @@ function refreshUVPreview(cornerOverrides = null) {
   if (islandApply) islandApply.disabled = !selectedIslandAvailable;
   const edgeSelectButton = $('#uv-edge-select');
   if (edgeSelectButton) {
-    edgeSelectButton.disabled = !uvPreviewEdgeSelectMode && !selectedIslandAvailable;
+    edgeSelectButton.disabled = !uvPreviewEdgeSelectMode && !selectedIslandBoundaryAvailable;
     edgeSelectButton.setAttribute('aria-pressed', String(uvPreviewEdgeSelectMode));
     edgeSelectButton.textContent = uvPreviewEdgeSelectMode ? 'Edge Select · ON' : 'Select Boundary Edge';
     edgeSelectButton.title = uvPreviewEdgeSelectMode
@@ -3300,8 +3301,8 @@ function refreshUVPreview(cornerOverrides = null) {
   if (alignSelectedEdgeButton) alignSelectedEdgeButton.disabled = !selectedIslandAvailable || !selectedBoundaryEdge;
   const straightenBoundaryButton = $('#uv-straighten-boundary');
   if (straightenBoundaryButton) {
-    straightenBoundaryButton.disabled = !selectedIslandAvailable || selectedBoundaryEdges.length < 2 || selectedIslandPinned || selectedIslandVertexPinned;
-    straightenBoundaryButton.title = 'Straighten multiple separate open chains of selected true boundary edges together. The island interior relaxes once; invalid or flipped UV triangles reject the complete result.';
+    straightenBoundaryButton.disabled = !selectedIslandBoundaryAvailable || selectedBoundaryEdges.length < 2;
+    straightenBoundaryButton.title = 'Straighten multiple separate open chains together. Existing UV vertex pins remain fixed anchors during interior relaxation; a pinned corner cannot be an intermediate point of a selected chain. Whole-island pins still block the operation.';
   }
   const packButton = $('#uv-pack-islands');
   if (packButton) packButton.disabled = !owner || islandEditBlocked || !islands.length || islands.length > 4096 || fixedIslandIds.size >= islands.length || Boolean(uvPreviewIslandCache?.truncated);
@@ -4620,20 +4621,17 @@ $('#uv-straighten-boundary').addEventListener('click', async () => {
   const island = state?.islands?.[uvPreviewSelectedIsland];
   if (!object || !geometry || !island || state.truncated || !uvPreviewEdgeSelectMode || selectedEdges.length < 2
     || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
-  const fixedTriangles = [
-    ...(object.userData?.bl3ndUVPinnedTriangles || []),
-    ...getUVVertexPinTriangleIndices(object.userData?.bl3ndUVVertexPins || [])
-  ];
-  const fixedIslandIds = getPinnedUVIslandIds(state.islands, fixedTriangles);
+  const fixedIslandIds = getPinnedUVIslandIds(state.islands, object.userData?.bl3ndUVPinnedTriangles || []);
   if (fixedIslandIds.has(island.id)) {
-    notify('Unpin this UV island or remove its vertex pins before straightening its boundary.', 'error');
+    notify('Unpin this complete UV island before straightening its boundary.', 'error');
     return;
   }
   const corners = readUVCornerCoordinates(geometry);
+  const pinnedCornerIndices = (object.userData?.bl3ndUVVertexPins || []).map(pin => Number(pin.cornerIndex));
   const straightened = straightenUVIslandBoundaryChains(corners, geometry, island,
-    selectedEdges.map(edge => [edge.firstCorner, edge.secondCorner]));
+    selectedEdges.map(edge => [edge.firstCorner, edge.secondCorner]), { pinnedCornerIndices });
   if (!straightened) {
-    notify('Select one or more separate open boundary chains, each with at least two edges. Branches, closed loops and unsafe or flipped UV triangles are rejected.', 'error');
+    notify('Select separate open boundary chains with at least two edges each. Existing vertex pins stay fixed; a pinned corner cannot be an intermediate chain point. Branches, closed loops and unsafe or flipped UV triangles are rejected.', 'error');
     return;
   }
   if (straightened.maxDisplacement <= 1e-6) {

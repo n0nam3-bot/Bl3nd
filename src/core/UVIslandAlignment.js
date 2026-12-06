@@ -193,7 +193,8 @@ export function straightenUVIslandBoundaryChains(cornerUVs, geometry, island, se
   maxTriangles = 12000,
   maxNodes = 36000,
   iterations = 96,
-  minimumAreaRatio = 0.002
+  minimumAreaRatio = 0.002,
+  pinnedCornerIndices = []
 } = {}) {
   const boundaryEdges = getUVIslandBoundaryEdges(cornerUVs, geometry, island, { maxTriangles });
   const position = geometry?.getAttribute?.('position');
@@ -207,7 +208,13 @@ export function straightenUVIslandBoundaryChains(cornerUVs, geometry, island, se
   if (!boundaryEdges || !positions || !indices || !Number.isInteger(triangleLimit) || triangleLimit < 1
     || !Number.isInteger(nodeLimit) || nodeLimit < 3 || !Number.isInteger(iterationLimit) || iterationLimit < 1
     || !Number.isFinite(areaRatio) || areaRatio <= 0 || areaRatio > 0.25
-    || !Array.isArray(selectedEdges) || selectedEdges.length < 2 || selectedEdges.length > boundaryEdges.length) return null;
+    || !Array.isArray(selectedEdges) || selectedEdges.length < 2 || selectedEdges.length > boundaryEdges.length
+    || !Array.isArray(pinnedCornerIndices) || pinnedCornerIndices.length > 512) return null;
+  const pinnedCornerSet = new Set();
+  for (const corner of pinnedCornerIndices) {
+    if (!Number.isInteger(corner) || corner < 0 || corner >= cornerUVs.length / 2 || pinnedCornerSet.has(corner)) return null;
+    pinnedCornerSet.add(corner);
+  }
 
   const boundaryByCorners = new Map();
   for (const edge of boundaryEdges) {
@@ -237,10 +244,11 @@ export function straightenUVIslandBoundaryChains(cornerUVs, geometry, island, se
     let node = nodeByKey.get(key);
     if (!node) {
       if (nodes.length >= nodeLimit) return -1;
-      node = { key, index: nodes.length, u: uv[0], v: uv[1], corners: [], neighbors: new Set(), boundary: false, fixed: false };
+      node = { key, index: nodes.length, u: uv[0], v: uv[1], corners: [], neighbors: new Set(), boundary: false, fixed: false, pinned: false };
       nodeByKey.set(key, node);
       nodes.push(node);
     }
+    if (pinnedCornerSet.has(cornerIndex)) node.pinned = true;
     node.corners.push(cornerIndex);
     cornerNode.set(cornerIndex, node.key);
     return node.index;
@@ -328,6 +336,9 @@ export function straightenUVIslandBoundaryChains(cornerUVs, geometry, island, se
 
     const orderedNodes = orderedKeys.map(key => nodes[nodeIndexByKey.get(key)]);
     if (orderedNodes.some(node => !node)) return null;
+    // A pinned chain endpoint is safe because it is already a fixed chord
+    // endpoint. A pinned intermediate point cannot be moved onto that chord.
+    if (orderedNodes.slice(1, -1).some(node => node.pinned)) return null;
     const edgeLengths = [];
     let totalLength = 0;
     for (let index = 0; index + 1 < orderedNodes.length; index++) {
@@ -343,9 +354,12 @@ export function straightenUVIslandBoundaryChains(cornerUVs, geometry, island, se
   }
   if (!components.length) return null;
 
-  // All chart perimeter nodes are fixed, then selected chain nodes receive
-  // their own endpoint/chord targets. Separate chains share one interior solve.
-  for (const node of nodes) if (node.boundary) node.fixed = true;
+  // All chart perimeter nodes and explicit UV anchors stay fixed. Selected
+  // chain nodes receive endpoint/chord targets; separate chains share one
+  // interior solve while interior vertex pins remain exact Dirichlet anchors.
+  for (const node of nodes) {
+    if (node.boundary || node.pinned) node.fixed = true;
+  }
   let totalChainVertices = 0, totalChainEdges = 0;
   for (const component of components) {
     let cumulative = 0;
@@ -435,6 +449,7 @@ export function straightenUVIslandBoundaryChains(cornerUVs, geometry, island, se
     edgeCount: totalChainEdges,
     chainVertexCount: totalChainVertices,
     movedVertexCount: movedNodes,
+    pinnedAnchorCount: nodes.filter(node => node.pinned).length,
     maxDisplacement: maximumDisplacement,
     meanDisplacement: movedNodes ? Math.sqrt(squaredDisplacement / movedNodes) : 0,
     iterations: usedIterations

@@ -1887,3 +1887,23 @@ Repeat two/three independent chains, uneven edge lengths, chain deselection, str
 
 v0.1.189 straightens multiple disjoint open chains on one chart using independent endpoint constraints and one shared weighted-harmonic interior solve. Every selected component must be an open non-branching path of at least two edges. It still does not relax around fixed UV vertex pins, straighten closed loops, or perform exact polygon-silhouette atlas packing. Live Android and desktop acceptance remains pending.
 
+
+
+## v0.1.190 — UV boundary straightening with vertex-pin anchors
+
+### Android — Chrome / Samsung Internet
+
+1. Create or select a UV chart with a visibly curved open boundary and at least one interior UV corner. In the UV Editor, pin an interior UV corner using **Pin Selected UV Vertex**; confirm the cyan anchor marker is visible.
+2. Turn on **Select Boundary Edge**, select an open boundary chain of at least two edges that does not pass through the pinned corner, and press **Straighten Selected Boundary**.
+3. Confirm the pinned UV corner remains at its exact coordinate, the selected chain straightens, and unpinned interior vertices relax around the anchor. Mesh geometry/topology must not change.
+4. Repeat with the pinned corner as a chain endpoint; the operation may proceed because the endpoint is already fixed. Then select a chain that passes through a pinned corner as an intermediate point; the entire operation must reject without a UV or History change.
+5. Add a second disjoint chain and verify both chains relax together while every pin stays fixed. Test more than one pin, Undo/Redo and refresh/local recovery.
+6. Pin the complete island and confirm boundary straightening remains disabled/rejected. Remove the complete island pin and confirm edge selection/straightening become available again even when vertex pins remain.
+
+### Desktop — Chrome / Edge
+
+Repeat interior and endpoint anchors, pinned intermediate-point rejection, multiple open chains, whole-island pin protection, Undo/Redo and reload. Confirm pinned coordinates are bit-for-bit preserved and the UV result does not invert/collapse any source triangle.
+
+### Scope boundary
+
+v0.1.190 treats up to 512 saved UV corner pins as exact Dirichlet anchors in the bounded interior harmonic solve. A pinned corner may be a selected chain endpoint, but a pinned intermediate chain node rejects because it cannot satisfy both the pin and straight-line constraints. Whole-island pins still protect the complete chart. Closed-boundary straightening and polygon-aware atlas packing remain future work; live Android and desktop acceptance is pending.

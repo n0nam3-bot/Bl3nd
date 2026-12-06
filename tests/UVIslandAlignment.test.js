@@ -280,6 +280,85 @@ test('straightening enforces bounded triangle and node budgets', () => {
   assert.equal(straightenUVIslandBoundaryChain(fixture.cornerUVs, fixture.geometry, fixture.island, edges, { maxNodes: 2 }), null);
 });
 
+
+test('straightens boundary chains around exact interior UV vertex pins', () => {
+  const fixture = curvedGridFixture();
+  const cornersByVertex = new Map();
+  for (let corner = 0; corner < fixture.indices.length; corner++) {
+    if (!cornersByVertex.has(fixture.indices[corner])) cornersByVertex.set(fixture.indices[corner], corner);
+  }
+  const pinnedCorner = cornersByVertex.get(5); // interior vertex in the 4x3 grid
+  const beforePin = [fixture.cornerUVs[pinnedCorner * 2], fixture.cornerUVs[pinnedCorner * 2 + 1]];
+  const result = straightenUVIslandBoundaryChains(fixture.cornerUVs, fixture.geometry, fixture.island,
+    fixture.lowerBoundary.map(edge => [edge.firstCorner, edge.secondCorner]), { pinnedCornerIndices: [pinnedCorner] });
+  assert.ok(result);
+  assert.equal(result.pinnedAnchorCount, 1);
+  assert.deepEqual([result.cornerUVs[pinnedCorner * 2], result.cornerUVs[pinnedCorner * 2 + 1]], beforePin,
+    'the exact pinned UV coordinate must not move');
+  const movedInteriorCorners = [...cornersByVertex.entries()]
+    .filter(([vertex]) => vertex !== 5 && vertex >= 4 && vertex <= 7)
+    .map(([, corner]) => corner);
+  assert.ok(movedInteriorCorners.some(corner => Math.hypot(
+    result.cornerUVs[corner * 2] - fixture.cornerUVs[corner * 2],
+    result.cornerUVs[corner * 2 + 1] - fixture.cornerUVs[corner * 2 + 1]) > 1e-6),
+  'un-pinned interior vertices should still relax around the fixed anchor');
+});
+
+
+test('keeps multiple independent UV vertex pins fixed during one shared relaxation', () => {
+  const fixture = curvedGridFixture();
+  const cornersByVertex = new Map();
+  for (let corner = 0; corner < fixture.indices.length; corner++) {
+    if (!cornersByVertex.has(fixture.indices[corner])) cornersByVertex.set(fixture.indices[corner], corner);
+  }
+  const pins = [cornersByVertex.get(5), cornersByVertex.get(6)];
+  const anchorPositions = pins.map(corner => [fixture.cornerUVs[corner * 2], fixture.cornerUVs[corner * 2 + 1]]);
+  const result = straightenUVIslandBoundaryChains(fixture.cornerUVs, fixture.geometry, fixture.island,
+    fixture.lowerBoundary.map(edge => [edge.firstCorner, edge.secondCorner]), { pinnedCornerIndices: pins });
+  assert.ok(result);
+  assert.equal(result.pinnedAnchorCount, 2);
+  pins.forEach((corner, index) => {
+    assert.deepEqual([result.cornerUVs[corner * 2], result.cornerUVs[corner * 2 + 1]], anchorPositions[index]);
+  });
+});
+
+test('allows a pinned boundary-chain endpoint but rejects a pinned intermediate chain corner', () => {
+  const fixture = curvedGridFixture();
+  const cornersByVertex = new Map();
+  for (let corner = 0; corner < fixture.indices.length; corner++) {
+    if (!cornersByVertex.has(fixture.indices[corner])) cornersByVertex.set(fixture.indices[corner], corner);
+  }
+  const edges = fixture.lowerBoundary.map(edge => [edge.firstCorner, edge.secondCorner]);
+  const endpoint = cornersByVertex.get(0);
+  const endpointResult = straightenUVIslandBoundaryChains(fixture.cornerUVs, fixture.geometry, fixture.island, edges,
+    { pinnedCornerIndices: [endpoint] });
+  assert.ok(endpointResult, 'a fixed chain endpoint already lies at its own chord endpoint');
+  assert.deepEqual([endpointResult.cornerUVs[endpoint * 2], endpointResult.cornerUVs[endpoint * 2 + 1]], [0, 0]);
+
+  const intermediate = cornersByVertex.get(1);
+  assert.equal(straightenUVIslandBoundaryChains(fixture.cornerUVs, fixture.geometry, fixture.island, edges,
+    { pinnedCornerIndices: [intermediate] }), null,
+  'a pinned intermediate chain node cannot be moved onto the endpoint chord');
+});
+
+test('rejects malformed or duplicate UV pin corner constraints', () => {
+  const fixture = curvedGridFixture();
+  const edges = fixture.lowerBoundary.map(edge => [edge.firstCorner, edge.secondCorner]);
+  assert.equal(straightenUVIslandBoundaryChains(fixture.cornerUVs, fixture.geometry, fixture.island, edges,
+    { pinnedCornerIndices: [fixture.cornerUVs.length / 2] }), null);
+  assert.equal(straightenUVIslandBoundaryChains(fixture.cornerUVs, fixture.geometry, fixture.island, edges,
+    { pinnedCornerIndices: [4, 4] }), null);
+  assert.equal(straightenUVIslandBoundaryChains(fixture.cornerUVs, fixture.geometry, fixture.island, edges,
+    { pinnedCornerIndices: [1.5] }), null);
+});
+
+test('UV Editor enables boundary-chain straightening on vertex-pinned charts and passes anchors to the solver', () => {
+  assert.match(mainSource, /selectedIslandBoundaryAvailable/);
+  assert.match(mainSource, /straightenUVIslandBoundaryChains\([\s\S]{0,500}pinnedCornerIndices/);
+  assert.match(mainSource, /getPinnedUVIslandIds\(state\.islands, object\.userData\?\.bl3ndUVPinnedTriangles \|\| \[\]\)/);
+  assert.match(htmlSource, /Vertex pins stay at their exact UV coordinates as hard anchors during boundary straightening/);
+});
+
 test('UV Editor exposes the connected-boundary straightening action through CommandBus', () => {
   assert.ok(htmlSource.includes('id="uv-straighten-boundary"'));
   assert.match(htmlSource, /Straighten Selected Boundary/);
