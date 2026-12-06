@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alignUVIslandToLongestBoundary } from '../src/core/UVIslandAlignment.js';
+import { alignUVIslandToLongestBoundary, alignUVIslandToBoundaryEdge, findUVIslandBoundaryEdgeAtPoint, getUVIslandBoundaryEdges } from '../src/core/UVIslandAlignment.js';
+import { readFile } from 'node:fs/promises';
+
+const mainSource = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
+const htmlSource = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 
 function makeGeometry(positions, indices) {
   return {
@@ -88,4 +92,59 @@ test('rotation is deterministic and leaves corners outside the selected island u
   assert.ok(first && second);
   assert.deepEqual(Array.from(first.cornerUVs), Array.from(second.cornerUVs));
   assert.deepEqual(Array.from(first.cornerUVs.slice(12)), Array.from(allCorners.slice(12)));
+});
+
+
+test('boundary-edge picking returns only true chart boundaries and ignores the triangulation diagonal', () => {
+  const { geometry, corners, island } = quadFixture();
+  const edges = getUVIslandBoundaryEdges(corners, geometry, island);
+  assert.ok(edges);
+  assert.equal(edges.length, 4, 'the two-triangle quad has four perimeter edges');
+  assert.equal(edges.some(edge =>
+    (edge.firstCorner === 2 && edge.secondCorner === 3)
+    || (edge.firstCorner === 3 && edge.secondCorner === 2)), false);
+
+  const hit = findUVIslandBoundaryEdgeAtPoint(corners, geometry, island, { u: 0.5, v: 0.575 }, { tileSize: 100, radius: 4 });
+  assert.ok(hit);
+  assert.deepEqual([hit.firstCorner, hit.secondCorner], [4, 5]);
+  assert.ok(hit.distancePixels < 1e-6);
+
+  const diagonalHit = findUVIslandBoundaryEdgeAtPoint(corners, geometry, island, { u: 0.425, v: 0.425 }, { tileSize: 100, radius: 3 });
+  assert.equal(diagonalHit, null, 'an internal diagonal must not become a selectable edge');
+});
+
+test('a specifically selected shorter boundary edge aligns horizontally instead of the longest edge', () => {
+  const { geometry, corners, island } = quadFixture();
+  const before = Array.from(corners);
+  const result = alignUVIslandToBoundaryEdge(corners, geometry, island, [4, 5]);
+  assert.ok(result);
+  assert.deepEqual(result.boundaryEdgeCorners, [4, 5]);
+  const du = result.cornerUVs[10] - result.cornerUVs[8];
+  const dv = result.cornerUVs[11] - result.cornerUVs[9];
+  assert.ok(Math.abs(dv) < 1e-6, `selected boundary edge should be horizontal, got dv=${dv}`);
+  assert.ok(Math.abs(du) > 0.1);
+  assert.deepEqual(Array.from(corners), before);
+});
+
+test('specific alignment rejects an internal diagonal and malformed edge selections', () => {
+  const { geometry, corners, island } = quadFixture();
+  assert.equal(alignUVIslandToBoundaryEdge(corners, geometry, island, [2, 3]), null);
+  assert.equal(alignUVIslandToBoundaryEdge(corners, geometry, island, [0, 0]), null);
+  assert.equal(alignUVIslandToBoundaryEdge(corners, geometry, island, [0, 99]), null);
+  assert.equal(alignUVIslandToBoundaryEdge(corners, geometry, island, [0]), null);
+});
+
+test('boundary-edge hit testing rejects malformed points and points outside the touch radius', () => {
+  const { geometry, corners, island } = quadFixture();
+  assert.equal(findUVIslandBoundaryEdgeAtPoint(corners, geometry, island, { u: NaN, v: 0.5 }), null);
+  assert.equal(findUVIslandBoundaryEdgeAtPoint(corners, geometry, island, { u: 0.5, v: 0.5 }, { radius: -1 }), null);
+  assert.equal(findUVIslandBoundaryEdgeAtPoint(corners, geometry, island, { u: 0.1, v: 0.95 }, { tileSize: 100, radius: 0.1 }), null);
+});
+
+test('UV preview offers an explicit boundary-edge selection mode and selected-edge alignment action', () => {
+  assert.match(htmlSource, /id="uv-edge-select"/);
+  assert.match(htmlSource, /id="uv-align-selected-edge"/);
+  assert.match(mainSource, /findUVIslandBoundaryEdgeAtPoint\(corners, geometry, selectedIsland, point/);
+  assert.match(mainSource, /alignUVIslandToBoundaryEdge\(corners, geometry, island, \[edge\.firstCorner, edge\.secondCorner\]\)/);
+  assert.match(mainSource, /uvPreviewSelectedBoundaryEdge/);
 });

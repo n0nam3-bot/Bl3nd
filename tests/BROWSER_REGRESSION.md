@@ -1826,3 +1826,24 @@ The first pass aligns the longest actual boundary edge to horizontal. It does no
 - Release the owning pointer, then start a new gesture. Confirm the new gesture works normally. Test Apply, Enter, Esc, one-step Undo/Redo and immediate return to one-finger orbit / two-finger pan-and-zoom.
 - Confirm a secondary contact never causes camera orbit, viewport picking, selection changes or a transform re-anchor while another pointer owns the modal operation. Repeat on a touch-capable hybrid device and a mouse-only desktop browser.
 - Automated coverage exercises the shared arbitration helper and verifies that both the canvas and SVG gizmo entry points use it. Live Android and desktop Chrome/Edge acceptance remains pending.
+
+
+## v0.1.187 — Choose and align a specific UV boundary edge
+
+### Android — Chrome / Samsung Internet
+
+1. Select an editable mesh with UVs, open Scene → Material → UV Editor and tap a UV island. Press **Select Boundary Edge**. The button should show Edge Select ON and island move/vertex-pin gestures should no longer start from preview taps.
+2. Tap a visible perimeter segment. Confirm that exact segment is highlighted cyan with endpoint markers and the **Align Selected Edge Horizontal** button becomes enabled. Tap another perimeter edge and confirm the highlight moves to the new segment.
+3. Tap an internal triangulation diagonal inside a multi-triangle chart. It must not be selected or highlighted. Tapping inside another chart changes the selected chart; tap one of its edges to select that edge.
+4. Press **Align Selected Edge Horizontal**. Confirm the chosen segment becomes horizontal, the rest of the chart rotates rigidly around its bounds center, and chart scale/shape/area/winding remain unchanged. It must not auto-pack or change mesh topology. Undo and Redo must restore/reapply the exact UV layout in one step.
+5. Turn Edge Select off. Confirm island drag, vertex selection/pinning, scale/rotation controls and **Align Longest Edge Horizontal** work as before. Toggle Edge Select back on and confirm the current chart's boundary can be chosen again.
+6. Pin a whole island and test a vertex-pinned island. Edge picking may show the segment, but both alignment actions must remain disabled/reject without mutation. Return to an unpinned island and confirm normal operation. Repeat with modifier preview active; UV editing must remain unavailable.
+7. Refresh/reload after selected-edge alignment and confirm the committed UV coordinates recover. Test a chart with multiple seams and check that each independent UV boundary segment is targetable.
+
+### Desktop — Chrome / Edge
+
+Repeat selected-island selection, Edge Select toggle, precise boundary picking, internal diagonal rejection, selected-edge alignment, longest-edge alignment, pins, modifier preview, undo/redo and reload. Confirm the edge highlight is visible at common desktop zoom levels and clicks outside the UV canvas do not activate the tool.
+
+### Scope boundary
+
+This selects and aligns one existing UV chart boundary edge. It does not straighten curved boundaries, weld separate islands, move/scale the chart, or pack it automatically. The selected boundary edge is an authoring aid; the source mesh topology and UV island partition remain unchanged. Live Android and desktop acceptance remains pending.

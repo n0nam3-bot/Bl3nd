@@ -4,7 +4,7 @@ import { materialColorInputValue } from './core/MaterialSettings.js';
 import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
 import { buildUVPreviewSegments, buildUVIslands, analyzeUVOverlaps, findUVIslandAtPoint, readUVCornerCoordinates, translateUVIslandCorners, transformUVIslandCorners, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
 import { getPinnedUVIslandIds, packUVIslandsWithPins } from './core/UVIslandPins.js';
-import { alignUVIslandToLongestBoundary } from './core/UVIslandAlignment.js';
+import { alignUVIslandToLongestBoundary, alignUVIslandToBoundaryEdge, findUVIslandBoundaryEdgeAtPoint } from './core/UVIslandAlignment.js';
 import { getUVVertexPinTriangleIndices } from './core/UVVertexPins.js';
 import { analyzeUVChartQuality, uvStretchHeatColor, uvCornerLayoutSignature } from './core/UVChartDiagnostics.js';
 import { normalizeAndPackUVTexelDensity } from './core/UVTexelDensity.js';
@@ -357,6 +357,8 @@ let activeMaterialImageChannel = 'color';
 let uvPreviewOwner = null;
 let uvPreviewSelectedIsland = -1;
 let uvPreviewSelectedVertex = null;
+let uvPreviewEdgeSelectMode = false;
+let uvPreviewSelectedBoundaryEdge = null;
 let uvPreviewGeometryCache = null;
 let uvPreviewSeamCacheKey = null;
 let uvPreviewIslandCache = null;
@@ -1675,7 +1677,7 @@ function registerCommands() {
     }
     const updated = sceneDocument.setUVCornerOverrides(cornerUVs, object);
     if (!updated) return false;
-    notify('UV island aligned · longest boundary edge is horizontal.');
+    notify('UV chart aligned · chosen boundary edge is horizontal.');
     refresh();
     return true;
   });
@@ -2964,6 +2966,8 @@ function refreshUVPreview(cornerOverrides = null) {
     uvPreviewOwner = owner;
     uvPreviewSelectedIsland = -1;
     uvPreviewSelectedVertex = null;
+    uvPreviewEdgeSelectMode = false;
+    uvPreviewSelectedBoundaryEdge = null;
     uvPreviewDrag = null;
     $('#uv-island-scale') && ($('#uv-island-scale').value = '1');
     $('#uv-island-scale-value') && ($('#uv-island-scale-value').textContent = '1.00×');
@@ -2983,6 +2987,7 @@ function refreshUVPreview(cornerOverrides = null) {
   const seamCacheKey = (owner?.userData?.bl3ndUVSeamEdges || []).map(pair => `${pair[0]}:${pair[1]}`).join('|');
   if (geometry !== uvPreviewGeometryCache || seamCacheKey !== uvPreviewSeamCacheKey) {
     uvPreviewSelectedVertex = null;
+    uvPreviewSelectedBoundaryEdge = null;
     if (seamCacheKey !== uvPreviewSeamCacheKey) {
       uvPreviewSelectedIsland = -1;
       $('#uv-island-scale') && ($('#uv-island-scale').value = '1');
@@ -3126,6 +3131,26 @@ function refreshUVPreview(cornerOverrides = null) {
       context.fillStyle = '#53d7ed'; context.fill();
       context.strokeStyle = '#10151b'; context.lineWidth = 1.1; context.stroke();
     }
+    const selectedBoundaryEdge = uvPreviewSelectedBoundaryEdge;
+    if (selectedBoundaryEdge && selectedBoundaryEdge.islandIndex === uvPreviewSelectedIsland) {
+      const first = selectedBoundaryEdge.firstCorner * 2;
+      const second = selectedBoundaryEdge.secondCorner * 2;
+      const u1 = Number(currentCorners[first]), v1 = Number(currentCorners[first + 1]);
+      const u2 = Number(currentCorners[second]), v2 = Number(currentCorners[second + 1]);
+      if ([u1, v1, u2, v2].every(Number.isFinite)) {
+        context.save();
+        context.lineCap = 'round';
+        context.beginPath(); context.moveTo(x(u1), y(v1)); context.lineTo(x(u2), y(v2));
+        context.strokeStyle = '#10151b'; context.lineWidth = 7; context.stroke();
+        context.strokeStyle = '#62e8ff'; context.lineWidth = 4; context.stroke();
+        for (const [u, v] of [[u1, v1], [u2, v2]]) {
+          context.beginPath(); context.arc(x(u), y(v), 3.5, 0, Math.PI * 2);
+          context.fillStyle = '#e4fbff'; context.fill();
+          context.strokeStyle = '#087b9b'; context.lineWidth = 1.4; context.stroke();
+        }
+        context.restore();
+      }
+    }
   } else {
     const segments = preview.segments;
     context.beginPath();
@@ -3174,6 +3199,16 @@ function refreshUVPreview(cornerOverrides = null) {
         : islands.length
           ? `${islands.length.toLocaleString()} UV island${islands.length === 1 ? '' : 's'} · ${pinCount} island pin(s) · ${vertexPins.length} vertex pin(s)${selectedIsland ? ` · Island ${uvPreviewSelectedIsland + 1}${selectedIslandPinned ? ' · PINNED' : selectedIslandVertexPinned ? ' · VERTEX-PINNED' : ' selected'}` : ''}${selectedIslandPinned ? ' · This island stays fixed during packing; unpin it to edit.' : selectedIslandVertexPinned ? ' · This chart stays anchored during Smart Unwrap and packing; remove its vertex pins to move or transform it.' : ' · Tap an island to select/move it, or tap a vertex dot to pin that UV point.'}`
           : 'No UV islands to select yet.';
+  const selectedBoundaryEdge = uvPreviewSelectedBoundaryEdge?.islandIndex === uvPreviewSelectedIsland
+    ? uvPreviewSelectedBoundaryEdge
+    : null;
+  if (uvPreviewEdgeSelectMode && islandStatus) {
+    islandStatus.textContent = selectedBoundaryEdge
+      ? `UV boundary edge selected on Island ${uvPreviewSelectedIsland + 1} · Align Selected Edge Horizontal will rotate the chart without changing its size.`
+      : selectedIsland
+        ? 'EDGE SELECT ON · Tap a true chart boundary segment. Internal triangulation diagonals cannot be selected.'
+        : 'EDGE SELECT ON · Tap an island to select it, then tap one of its boundary segments.';
+  }
   if (overlapStatus) {
     if (cornerOverrides) overlapStatus.textContent = 'Overlap diagnostics update after the island drag is released.';
     else if (!uvPreviewOverlapCache) overlapStatus.textContent = uvPreviewIslandCache?.truncated ? 'Overlap diagnostics are unavailable above the 25,000-triangle island limit.' : 'No UV overlap data available.';
@@ -3234,8 +3269,19 @@ function refreshUVPreview(cornerOverrides = null) {
   if (islandScale) islandScale.disabled = !selectedIslandAvailable;
   if (islandRotation) islandRotation.disabled = !selectedIslandAvailable;
   if (islandApply) islandApply.disabled = !selectedIslandAvailable;
+  const edgeSelectButton = $('#uv-edge-select');
+  if (edgeSelectButton) {
+    edgeSelectButton.disabled = !uvPreviewEdgeSelectMode && !selectedIslandAvailable;
+    edgeSelectButton.setAttribute('aria-pressed', String(uvPreviewEdgeSelectMode));
+    edgeSelectButton.textContent = uvPreviewEdgeSelectMode ? 'Edge Select · ON' : 'Select Boundary Edge';
+    edgeSelectButton.title = uvPreviewEdgeSelectMode
+      ? 'Tap a true chart boundary segment; tap again to leave edge selection.'
+      : 'Choose a specific chart boundary segment to align horizontally.';
+  }
   const alignIslandButton = $('#uv-align-island');
   if (alignIslandButton) alignIslandButton.disabled = !selectedIslandAvailable;
+  const alignSelectedEdgeButton = $('#uv-align-selected-edge');
+  if (alignSelectedEdgeButton) alignSelectedEdgeButton.disabled = !selectedIslandAvailable || !selectedBoundaryEdge;
   const packButton = $('#uv-pack-islands');
   if (packButton) packButton.disabled = !owner || islandEditBlocked || !islands.length || islands.length > 4096 || fixedIslandIds.size >= islands.length || Boolean(uvPreviewIslandCache?.truncated);
   const resetButton = $('#uv-reset-island-edits');
@@ -4362,15 +4408,48 @@ if (uvPreviewCanvas) {
     const point = uvPreviewPoint(event);
     if (!state || state.truncated || !geometry || !point || sceneDocument.activeObject?.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
     const corners = readUVCornerCoordinates(geometry);
+    if (uvPreviewEdgeSelectMode) {
+      const selectedIsland = state.islands[uvPreviewSelectedIsland];
+      if (selectedIsland && corners) {
+        const tileSize = Math.min(uvPreviewCanvas.width - 32, uvPreviewCanvas.height - 32);
+        const edgeHit = findUVIslandBoundaryEdgeAtPoint(corners, geometry, selectedIsland, point, { tileSize, radius: 12 });
+        if (edgeHit) {
+          uvPreviewSelectedBoundaryEdge = {
+            islandIndex: uvPreviewSelectedIsland,
+            firstCorner: edgeHit.firstCorner,
+            secondCorner: edgeHit.secondCorner
+          };
+          uvPreviewSelectedVertex = null;
+          refreshUVPreview();
+          event.preventDefault();
+          return;
+        }
+      }
+      const islandIndex = findUVIslandAtPoint(geometry, state.islands, point.u, point.v);
+      if (islandIndex !== uvPreviewSelectedIsland) {
+        $('#uv-island-scale').value = '1';
+        $('#uv-island-scale-value').textContent = '1.00×';
+        $('#uv-island-rotation').value = '0';
+        $('#uv-island-rotation-value').textContent = '0°';
+      }
+      uvPreviewSelectedIsland = islandIndex;
+      uvPreviewSelectedVertex = null;
+      uvPreviewSelectedBoundaryEdge = null;
+      refreshUVPreview();
+      event.preventDefault();
+      return;
+    }
     const vertexHit = findUVVertexAtPoint(geometry, state.islands, point.u, point.v, corners);
     if (vertexHit) {
       uvPreviewSelectedIsland = vertexHit.islandIndex;
       uvPreviewSelectedVertex = { cornerIndex: vertexHit.cornerIndex, vertex: vertexHit.vertex };
+      uvPreviewSelectedBoundaryEdge = null;
       refreshUVPreview();
       event.preventDefault();
       return;
     }
     uvPreviewSelectedVertex = null;
+    uvPreviewSelectedBoundaryEdge = null;
     const islandIndex = findUVIslandAtPoint(geometry, state.islands, point.u, point.v);
     if (islandIndex !== uvPreviewSelectedIsland) {
       $('#uv-island-scale').value = '1';
@@ -4465,6 +4544,41 @@ $('#uv-apply-transform').addEventListener('click', async () => {
     $('#uv-island-rotation').value = '0';
     $('#uv-island-rotation-value').textContent = '0°';
   }
+});
+$('#uv-edge-select').addEventListener('click', () => {
+  const selectedIsland = uvPreviewIslandCache?.islands?.[uvPreviewSelectedIsland];
+  if (!selectedIsland || uvPreviewIslandCache?.truncated) return;
+  uvPreviewEdgeSelectMode = !uvPreviewEdgeSelectMode;
+  uvPreviewSelectedBoundaryEdge = null;
+  uvPreviewSelectedVertex = null;
+  refreshUVPreview();
+});
+$('#uv-align-selected-edge').addEventListener('click', async () => {
+  const object = sceneDocument.activeObject;
+  const geometry = object?.geometry;
+  const state = uvPreviewIslandCache;
+  const edge = uvPreviewSelectedBoundaryEdge;
+  const island = state?.islands?.[edge?.islandIndex] || null;
+  if (!object || !geometry || !island || edge.islandIndex !== uvPreviewSelectedIsland || state.truncated
+    || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
+  const fixedTriangles = [
+    ...(object.userData?.bl3ndUVPinnedTriangles || []),
+    ...getUVVertexPinTriangleIndices(object.userData?.bl3ndUVVertexPins || [])
+  ];
+  const fixedIslandIds = getPinnedUVIslandIds(state.islands, fixedTriangles);
+  if (fixedIslandIds.has(island.id)) {
+    notify('Unpin this UV island or remove its vertex pins before aligning it.', 'error');
+    return;
+  }
+  const corners = readUVCornerCoordinates(geometry);
+  const aligned = alignUVIslandToBoundaryEdge(corners, geometry, island, [edge.firstCorner, edge.secondCorner]);
+  if (!aligned) {
+    notify('The selected chart edge is no longer a valid boundary. Select it again.', 'error');
+    uvPreviewSelectedBoundaryEdge = null;
+    refreshUVPreview();
+    return;
+  }
+  await run('object.align_uv_island', { cornerUVs: Array.from(aligned.cornerUVs), object });
 });
 $('#uv-align-island').addEventListener('click', async () => {
   const object = sceneDocument.activeObject;
