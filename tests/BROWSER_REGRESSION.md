@@ -1915,3 +1915,13 @@ v0.1.190 treats up to 512 saved UV corner pins as exact Dirichlet anchors in the
 - Verify incomplete/open paths, branches, internal diagonals, a complete loop mixed with an incomplete second loop, crossing/nesting-changing circular targets, a selected-loop UV vertex pin, unsafe folds and degenerate candidates reject without changing the source.
 - Pin one interior UV vertex and repeat; confirm its exact UV coordinate stays fixed while the rest of the interior relaxes. Confirm whole-island pins and modifier previews still block the operation.
 - Confirm mesh positions/topology/materials are unchanged and multiple loops commit as one History/Undo/Redo/local-recovery step on Android and desktop.
+
+
+## v0.1.193 — bounded polygon-silhouette UV atlas packing
+
+1. Create or unwrap a small atlas with a concave UV chart (for example, an L-shaped chart) and another chart small enough to fit in its empty concavity. Run **Pack UV Islands**. Confirm the second chart can occupy the empty region even though the chart bounds overlap, while the rendered triangle silhouettes remain separated by the requested padding.
+2. Compare with the rectangle-only fallback by using a larger atlas or more than 16 charts. Confirm the app remains responsive and the result stays deterministic.
+3. Repeat on an atlas with 16 or fewer charts and no more than 1,200 triangles. Confirm charts may rotate by 90 degrees but do not mirror, triangle winding is unchanged, all UV coordinates remain within 0–1 and Undo/Redo restores the previous/new layouts.
+4. Pin an island and pack the remaining charts. Confirm pinned coordinates remain exactly unchanged; the fixed-obstacle rectangle path remains in use for pinned charts.
+
+The v0.1.193 packer retains shelf and MaxRects as the fallback/baseline. For small unpinned charts with valid triangle ownership, it adds a deterministic placement candidate that allows chart bounds to overlap only where the actual UV triangle silhouettes leave enough clearance. Inter-chart distance is checked between actual triangles, not approximated from bounding boxes. The search is limited to 16 charts, 1,200 total triangles, 900 candidate placements per chart and a bounded triangle-pair budget. It is heuristic, may fall back when a layout is difficult, and is not a globally optimal polygon packer. Pinned layouts still use fixed padded bounds. Live Android/desktop acceptance remains pending.

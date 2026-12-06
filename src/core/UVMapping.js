@@ -781,18 +781,241 @@ export function analyzeUVOverlaps(geometry, islands, {
   };
 }
 
+
+function polygonPackShape(item, cornerUVs, triangleLimit) {
+  const island = item.island;
+  if (!Array.isArray(island.triangleIndices) || !island.triangleIndices.length
+    || island.triangleIndices.length > triangleLimit) return null;
+  const expected = new Set();
+  const triangles = [];
+  const pointMap = new Map();
+  const minU = Number(island.minU), minV = Number(island.minV);
+  for (const triangle of island.triangleIndices) {
+    if (!Number.isInteger(triangle) || triangle < 0 || triangle * 6 + 5 >= cornerUVs.length) return null;
+    const ids = [triangle * 3, triangle * 3 + 1, triangle * 3 + 2];
+    for (const corner of ids) {
+      if (expected.has(corner)) return null;
+      expected.add(corner);
+      const x = Number(cornerUVs[corner * 2]) - minU;
+      const y = Number(cornerUVs[corner * 2 + 1]) - minV;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+      const key = `${Math.round(x * 1e6)},${Math.round(y * 1e6)}`;
+      if (!pointMap.has(key)) pointMap.set(key, { x, y });
+    }
+    const points = ids.map(corner => ({
+      x: Number(cornerUVs[corner * 2]) - minU,
+      y: Number(cornerUVs[corner * 2 + 1]) - minV
+    }));
+    const area = (points[1].x - points[0].x) * (points[2].y - points[0].y)
+      - (points[1].y - points[0].y) * (points[2].x - points[0].x);
+    if (!Number.isFinite(area) || Math.abs(area) <= 1e-12) return null;
+    triangles.push(points);
+  }
+  if (expected.size !== island.cornerIndices.length
+    || island.cornerIndices.some(corner => !expected.has(corner))) return null;
+  const allPoints = [...pointMap.values()].sort((a, b) => a.y - b.y || a.x - b.x);
+  const sampled = [];
+  const sampleLimit = 24;
+  if (allPoints.length <= sampleLimit) sampled.push(...allPoints);
+  else {
+    for (let index = 0; index < sampleLimit; index++) {
+      const point = allPoints[Math.floor(index * (allPoints.length - 1) / (sampleLimit - 1))];
+      if (!sampled.length || point !== sampled[sampled.length - 1]) sampled.push(point);
+    }
+  }
+  return { triangles, points: sampled };
+}
+
+function polygonPointSegmentDistanceSquared(point, first, second) {
+  const dx = second.x - first.x, dy = second.y - first.y;
+  const lengthSquared = dx * dx + dy * dy;
+  const t = lengthSquared > 1e-16
+    ? Math.max(0, Math.min(1, ((point.x - first.x) * dx + (point.y - first.y) * dy) / lengthSquared)) : 0;
+  const x = first.x + dx * t, y = first.y + dy * t;
+  return (point.x - x) ** 2 + (point.y - y) ** 2;
+}
+
+function polygonOrientation(a, b, c) {
+  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+function polygonSegmentsIntersect(a, b, c, d) {
+  const abC = polygonOrientation(a, b, c), abD = polygonOrientation(a, b, d);
+  const cdA = polygonOrientation(c, d, a), cdB = polygonOrientation(c, d, b);
+  const epsilon = 1e-11;
+  if (((abC > epsilon && abD < -epsilon) || (abC < -epsilon && abD > epsilon))
+    && ((cdA > epsilon && cdB < -epsilon) || (cdA < -epsilon && cdB > epsilon))) return true;
+  const onSegment = (p, q, r) => Math.abs(polygonOrientation(p, q, r)) <= epsilon
+    && r.x >= Math.min(p.x, q.x) - epsilon && r.x <= Math.max(p.x, q.x) + epsilon
+    && r.y >= Math.min(p.y, q.y) - epsilon && r.y <= Math.max(p.y, q.y) + epsilon;
+  return onSegment(a, b, c) || onSegment(a, b, d) || onSegment(c, d, a) || onSegment(c, d, b);
+}
+
+function polygonPointInTriangle(point, triangle) {
+  const [a, b, c] = triangle;
+  const first = polygonOrientation(a, b, point);
+  const second = polygonOrientation(b, c, point);
+  const third = polygonOrientation(c, a, point);
+  const epsilon = 1e-11;
+  return (first >= -epsilon && second >= -epsilon && third >= -epsilon)
+    || (first <= epsilon && second <= epsilon && third <= epsilon);
+}
+
+function polygonTriangleDistanceSquared(first, second) {
+  if (polygonPointInTriangle(first[0], second) || polygonPointInTriangle(second[0], first)) return 0;
+  let minimum = Infinity;
+  for (let a = 0; a < 3; a++) {
+    const firstA = first[a], firstB = first[(a + 1) % 3];
+    for (let b = 0; b < 3; b++) {
+      const secondA = second[b], secondB = second[(b + 1) % 3];
+      if (polygonSegmentsIntersect(firstA, firstB, secondA, secondB)) return 0;
+      minimum = Math.min(minimum,
+        polygonPointSegmentDistanceSquared(firstA, secondA, secondB),
+        polygonPointSegmentDistanceSquared(firstB, secondA, secondB),
+        polygonPointSegmentDistanceSquared(secondA, firstA, firstB),
+        polygonPointSegmentDistanceSquared(secondB, firstA, firstB));
+    }
+  }
+  return minimum;
+}
+
+function transformPolygonShape(shape, item, scale, rotated) {
+  const transform = point => ({
+    x: (rotated ? point.y : point.x) * scale,
+    y: (rotated ? item.width - point.x : point.y) * scale
+  });
+  const triangles = shape.triangles.map(triangle => {
+    const points = triangle.map(transform);
+    return {
+      points,
+      minX: Math.min(...points.map(point => point.x)),
+      maxX: Math.max(...points.map(point => point.x)),
+      minY: Math.min(...points.map(point => point.y)),
+      maxY: Math.max(...points.map(point => point.y))
+    };
+  });
+  return {
+    triangles,
+    points: shape.points.map(transform),
+    width: (rotated ? item.height : item.width) * scale,
+    height: (rotated ? item.width : item.height) * scale
+  };
+}
+
+function polygonPlacementCollides(candidate, x, y, placed, gap, budget) {
+  const gapSquared = gap * gap;
+  for (const other of placed) {
+    const dx = Math.max(other.x - (x + candidate.width), x - (other.x + other.width), 0);
+    const dy = Math.max(other.y - (y + candidate.height), y - (other.y + other.height), 0);
+    if (dx * dx + dy * dy >= gapSquared - 1e-12) continue;
+    for (const first of candidate.triangles) {
+      const firstMinX = first.minX + x, firstMaxX = first.maxX + x;
+      const firstMinY = first.minY + y, firstMaxY = first.maxY + y;
+      for (const second of other.triangles) {
+        if (--budget.remaining < 0) return true;
+        const secondMinX = second.minX, secondMaxX = second.maxX;
+        const secondMinY = second.minY, secondMaxY = second.maxY;
+        const separationX = Math.max(secondMinX - firstMaxX, firstMinX - secondMaxX, 0);
+        const separationY = Math.max(secondMinY - firstMaxY, firstMinY - secondMaxY, 0);
+        if (separationX * separationX + separationY * separationY >= gapSquared - 1e-12) continue;
+        const shifted = first.points.map(point => ({ x: point.x + x, y: point.y + y }));
+        if (polygonTriangleDistanceSquared(shifted, second.points) < gapSquared - 1e-12) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function polygonPlacementCandidates(shape, placed, padding, limit = 900) {
+  const candidates = new Map();
+  const add = (x, y) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < padding - 1e-9 || y < padding - 1e-9) return;
+    const key = `${Math.round(x * 1e5)},${Math.round(y * 1e5)}`;
+    if (!candidates.has(key)) candidates.set(key, { x, y });
+  };
+  add(padding, padding);
+  for (const other of placed) {
+    add(other.x + other.width + padding * 2, other.y);
+    add(other.x, other.y + other.height + padding * 2);
+    for (const existingPoint of other.points) {
+      for (const candidatePoint of shape.points) {
+        const dx = existingPoint.x - candidatePoint.x;
+        const dy = existingPoint.y - candidatePoint.y;
+        add(dx + padding * 2, dy);
+        add(dx, dy + padding * 2);
+        add(dx + padding * 2, dy + padding * 2);
+        add(dx - padding * 2, dy);
+        add(dx, dy - padding * 2);
+      }
+    }
+  }
+  return [...candidates.values()].sort((a, b) => a.y - b.y || a.x - b.x).slice(0, limit);
+}
+
+function attemptPolygonPacking(ordered, shapes, scale, padding, pairCheckLimit) {
+  const placed = [];
+  const placements = new Map();
+  const budget = { remaining: pairCheckLimit };
+  for (const item of ordered) {
+    const sourceShape = shapes.get(item.island.id);
+    if (!sourceShape) return null;
+    let chosen = null;
+    for (const rotated of [false, true]) {
+      const candidateShape = transformPolygonShape(sourceShape, item, scale, rotated);
+      const candidates = polygonPlacementCandidates(candidateShape, placed, padding);
+      for (const point of candidates) {
+        if (point.x + candidateShape.width > 1 - padding + 1e-9
+          || point.y + candidateShape.height > 1 - padding + 1e-9) continue;
+        if (polygonPlacementCollides(candidateShape, point.x, point.y, placed, padding * 2, budget)) {
+          if (budget.remaining < 0) return null;
+          continue;
+        }
+        chosen = {
+          islandId: item.island.id,
+          x: point.x,
+          y: point.y,
+          rotated,
+          width: candidateShape.width,
+          height: candidateShape.height,
+          triangles: candidateShape.triangles.map(triangle => ({
+            points: triangle.points.map(vertex => ({ x: vertex.x + point.x, y: vertex.y + point.y })),
+            minX: triangle.minX + point.x,
+            maxX: triangle.maxX + point.x,
+            minY: triangle.minY + point.y,
+            maxY: triangle.maxY + point.y
+          })),
+          points: candidateShape.points.map(vertex => ({ x: vertex.x + point.x, y: vertex.y + point.y }))
+        };
+        break;
+      }
+      if (chosen) break;
+    }
+    if (!chosen) return null;
+    placed.push(chosen);
+    placements.set(item.island.id, { x: chosen.x, y: chosen.y, rotated: chosen.rotated });
+  }
+  return {
+    placements,
+    usedWidth: Math.max(...placed.map(item => item.x + item.width)),
+    usedHeight: Math.max(...placed.map(item => item.y + item.height))
+  };
+}
+
 /**
- * Pack UV island bounds into the 0–1 tile using six deterministic shelf
- * orderings plus a bounded MaxRects short-side-fit candidate for up to 64
- * charts. The largest feasible uniform scale wins; larger atlases retain the
- * six-order shelf search to keep work bounded on mobile devices.
+ * Pack UV islands into the 0–1 tile using deterministic shelf orderings and a
+ * bounded MaxRects short-side-fit candidate, plus an actual-triangle silhouette
+ * candidate for small unpinned atlases. The largest feasible uniform scale wins; larger or
+ * unsupported atlases retain rectangle-based fallbacks to bound mobile work.
  */
 export function packUVIslands(cornerUVs, islands, {
   padding = 0.018,
   maxIslands = 4096,
   maxStrategies = 6,
   maxIterations = 24,
-  maxRectsIslands = 64
+  maxRectsIslands = 64,
+  maxPolygonIslands = 16,
+  maxPolygonTriangles = 1200,
+  maxPolygonPairChecks = 180000
 } = {}) {
   if ((!Array.isArray(cornerUVs) && !ArrayBuffer.isView(cornerUVs)) || cornerUVs.length < 6
     || cornerUVs.length % 2 !== 0 || !Array.isArray(islands) || !islands.length || islands.length > maxIslands) return null;
@@ -976,6 +1199,45 @@ export function packUVIslands(cornerUVs, islands, {
       if (!best || score.some((value, index) => value > best.score[index] + 1e-9
         && score.slice(0, index).every((prior, priorIndex) => Math.abs(prior - best.score[priorIndex]) <= 1e-9))) {
         best = { scale: low, placements: candidate.placements, score };
+      }
+    }
+  }
+
+  // For small triangle-backed atlases, evaluate a second candidate using the
+  // actual UV triangle silhouettes. This can place one chart inside a concave
+  // gap in another chart's bounds, unlike rectangle-only shelf/MaxRects. The
+  // exact triangle-distance guard enforces the requested padding; strict chart
+  // and triangle budgets keep the extra search bounded on mobile.
+  const polygonIslandLimit = clamp(Math.floor(finite(maxPolygonIslands, 16)), 0, 16);
+  const polygonTriangleLimit = clamp(Math.floor(finite(maxPolygonTriangles, 1200)), 0, 1200);
+  const pairCheckLimit = clamp(Math.floor(finite(maxPolygonPairChecks, 180000)), 1000, 180000);
+  if (items.length <= polygonIslandLimit && polygonTriangleLimit > 0) {
+    const shapes = new Map();
+    let triangleTotal = 0;
+    let validShapes = true;
+    for (const item of items) {
+      const shape = polygonPackShape(item, cornerUVs, polygonTriangleLimit);
+      if (!shape) { validShapes = false; break; }
+      triangleTotal += shape.triangles.length;
+      if (triangleTotal > polygonTriangleLimit) { validShapes = false; break; }
+      shapes.set(item.island.id, shape);
+    }
+    if (validShapes) {
+      const ordered = [...items].sort(strategies[0]);
+      let polygonLow = 0, polygonHigh = 4, polygonCandidate = null;
+      const polygonIterations = Math.min(iterations, 14);
+      for (let iteration = 0; iteration < polygonIterations; iteration++) {
+        const middle = (polygonLow + polygonHigh) * 0.5;
+        const result = attemptPolygonPacking(ordered, shapes, middle, safePadding, pairCheckLimit);
+        if (result) { polygonLow = middle; polygonCandidate = result; }
+        else polygonHigh = middle;
+      }
+      if (polygonCandidate && polygonLow > 1e-8) {
+        const score = [polygonLow, -polygonCandidate.usedHeight, -polygonCandidate.usedWidth, 2];
+        if (!best || score.some((value, index) => value > best.score[index] + 1e-9
+          && score.slice(0, index).every((prior, priorIndex) => Math.abs(prior - best.score[priorIndex]) <= 1e-9))) {
+          best = { scale: polygonLow, placements: polygonCandidate.placements, score, polygonal: true };
+        }
       }
     }
   }
