@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alignUVIslandToLongestBoundary, alignUVIslandToBoundaryEdge, findUVIslandBoundaryEdgeAtPoint, getUVIslandBoundaryEdges, straightenUVIslandBoundaryChain } from '../src/core/UVIslandAlignment.js';
+import { alignUVIslandToLongestBoundary, alignUVIslandToBoundaryEdge, findUVIslandBoundaryEdgeAtPoint, getUVIslandBoundaryEdges, straightenUVIslandBoundaryChain, straightenUVIslandBoundaryChains } from '../src/core/UVIslandAlignment.js';
 import { readFile } from 'node:fs/promises';
 
 const mainSource = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
@@ -173,7 +173,8 @@ function curvedGridFixture(bottom = [0, 0.3, 0.3, 0], middleY = 1, topY = 2) {
   const geometry = makeGeometry(positions, indices);
   const boundary = getUVIslandBoundaryEdges(cornerUVs, geometry, island);
   const lowerBoundary = boundary.filter(edge => [indices[edge.firstCorner], indices[edge.secondCorner]].every(vertex => vertex < width));
-  return { positions, indices, cornerUVs, island, geometry, boundary, lowerBoundary };
+  const upperBoundary = boundary.filter(edge => [indices[edge.firstCorner], indices[edge.secondCorner]].every(vertex => vertex >= (height - 1) * width));
+  return { positions, indices, cornerUVs, island, geometry, boundary, lowerBoundary, upperBoundary };
 }
 
 test('straightens a connected curved boundary chain and relaxes the chart interior without changing topology', async () => {
@@ -213,6 +214,41 @@ test('straightens a connected curved boundary chain and relaxes the chart interi
   }
 });
 
+test('straightens multiple separate open boundary chains in one shared interior relaxation', () => {
+  const { indices, cornerUVs, island, geometry, lowerBoundary, upperBoundary } = curvedGridFixture();
+  const selected = [...lowerBoundary, ...upperBoundary].map(edge => [edge.firstCorner, edge.secondCorner]);
+  const result = straightenUVIslandBoundaryChains(cornerUVs, geometry, island, selected);
+  assert.ok(result);
+  assert.equal(result.chainCount, 2);
+  assert.equal(result.edgeCount, 6);
+  assert.equal(result.chainVertexCount, 8);
+  assert.ok(result.movedVertexCount >= 4, 'the two boundary constraints should relax the shared interior');
+
+  const cornersByVertex = new Map();
+  for (let corner = 0; corner < indices.length; corner++) {
+    if (!cornersByVertex.has(indices[corner])) cornersByVertex.set(indices[corner], corner);
+  }
+  for (const vertices of [[0, 1, 2, 3], [8, 9, 10, 11]]) {
+    const points = vertices.map(vertex => {
+      const corner = cornersByVertex.get(vertex);
+      return [result.cornerUVs[corner * 2], result.cornerUVs[corner * 2 + 1]];
+    });
+    const start = points[0], end = points.at(-1);
+    for (const [u, v] of points.slice(1, -1)) {
+      const cross = (u - start[0]) * (end[1] - start[1]) - (v - start[1]) * (end[0] - start[0]);
+      assert.ok(Math.abs(cross) < 1e-5, 'each selected chain must lie on its own endpoint chord');
+    }
+  }
+  assert.equal(result.cornerUVs.length, cornerUVs.length);
+});
+
+test('multiple-chain straightening rejects a valid chain combined with an isolated edge', () => {
+  const fixture = curvedGridFixture();
+  const pair = edge => [edge.firstCorner, edge.secondCorner];
+  const branch = [pair(fixture.lowerBoundary[0]), pair(fixture.lowerBoundary[1]), pair(fixture.upperBoundary[0])];
+  assert.equal(straightenUVIslandBoundaryChains(fixture.cornerUVs, fixture.geometry, fixture.island, branch), null);
+});
+
 test('straightening rejects disconnected, closed, duplicate, internal and under-selected edge sets', () => {
   const fixture = curvedGridFixture();
   const pair = edge => [edge.firstCorner, edge.secondCorner];
@@ -248,7 +284,7 @@ test('UV Editor exposes the connected-boundary straightening action through Comm
   assert.ok(htmlSource.includes('id="uv-straighten-boundary"'));
   assert.match(htmlSource, /Straighten Selected Boundary/);
   assert.match(mainSource, /uvPreviewSelectedBoundaryEdges/);
-  assert.match(mainSource, /straightenUVIslandBoundaryChain\(/);
+  assert.match(mainSource, /straightenUVIslandBoundaryChains\(/);
   assert.match(mainSource, /commandBus\.register\('object\.straighten_uv_boundary'/);
   assert.match(mainSource, /run\('object\.straighten_uv_boundary'/);
 });

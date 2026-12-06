@@ -182,14 +182,14 @@ export function alignUVIslandToLongestBoundary(cornerUVs, geometry, island, opti
 
 
 /**
- * Straighten one selected, connected open chain of true UV chart-boundary edges.
- * Chain vertices are constrained to the segment between the two endpoints using
- * their original arc-length proportions. Other boundary vertices stay fixed;
- * interior UV vertices receive a bounded weighted-harmonic displacement.
- * The operation rejects disconnected/branched/closed chains and any candidate
- * that flips or collapses a source triangle. Mesh topology is never changed.
+ * Straighten one or more disjoint open chains of true UV chart-boundary edges.
+ * Each chain is constrained to its endpoint segment using original arc-length
+ * proportions. Other boundary vertices stay fixed; interior UV vertices receive
+ * one shared bounded weighted-harmonic relaxation. Closed/branched components,
+ * one-edge fragments and candidates that flip/collapse a triangle are rejected.
+ * Mesh topology is never changed.
  */
-export function straightenUVIslandBoundaryChain(cornerUVs, geometry, island, selectedEdges, {
+export function straightenUVIslandBoundaryChains(cornerUVs, geometry, island, selectedEdges, {
   maxTriangles = 12000,
   maxNodes = 36000,
   iterations = 96,
@@ -269,6 +269,8 @@ export function straightenUVIslandBoundaryChain(cornerUVs, geometry, island, sel
     nodes[second].boundary = true;
   }
 
+  // Split the selected edge graph into independent components. Every component
+  // must be an open, non-branching path with its own stable pair of endpoints.
   const chainAdjacency = new Map();
   const chainEdgeKeys = new Set();
   for (const edge of selected) {
@@ -281,54 +283,82 @@ export function straightenUVIslandBoundaryChain(cornerUVs, geometry, island, sel
     chainAdjacency.get(first).add(second);
     chainAdjacency.get(second).add(first);
   }
-  const endpoints = [...chainAdjacency.entries()].filter(([, neighbors]) => neighbors.size === 1).map(([key]) => key).sort();
-  if (endpoints.length !== 2 || [...chainAdjacency.values()].some(neighbors => neighbors.size < 1 || neighbors.size > 2)) return null;
 
-  const orderedKeys = [endpoints[0]];
-  const visitedEdges = new Set();
-  let previousKey = null, currentKey = endpoints[0];
-  while (true) {
-    const options = [...(chainAdjacency.get(currentKey) || [])].filter(next => {
-      const key = currentKey < next ? `${currentKey}~${next}` : `${next}~${currentKey}`;
-      return next !== previousKey && !visitedEdges.has(key);
-    }).sort();
-    if (!options.length) break;
-    if (options.length !== 1) return null;
-    const nextKey = options[0];
-    const edgeKeyValue = currentKey < nextKey ? `${currentKey}~${nextKey}` : `${nextKey}~${currentKey}`;
-    visitedEdges.add(edgeKeyValue);
-    previousKey = currentKey;
-    currentKey = nextKey;
-    orderedKeys.push(currentKey);
-    if (orderedKeys.length > selected.length + 1) return null;
-  }
-  if (visitedEdges.size !== selected.length || orderedKeys.length !== selected.length + 1 || orderedKeys.at(-1) !== endpoints[1]) return null;
+  const components = [];
+  const unseen = new Set(chainAdjacency.keys());
+  while (unseen.size) {
+    const seed = [...unseen].sort()[0];
+    const stack = [seed];
+    const componentNodes = new Set();
+    while (stack.length) {
+      const key = stack.pop();
+      if (componentNodes.has(key)) continue;
+      componentNodes.add(key);
+      unseen.delete(key);
+      for (const next of chainAdjacency.get(key) || []) if (!componentNodes.has(next)) stack.push(next);
+    }
+    const componentEdges = selected.filter(edge => componentNodes.has(edge.firstKey) && componentNodes.has(edge.secondKey));
+    if (componentEdges.length < 2) return null;
+    const endpoints = [...componentNodes].filter(key => chainAdjacency.get(key)?.size === 1).sort();
+    if (endpoints.length !== 2 || [...componentNodes].some(key => {
+      const degree = chainAdjacency.get(key)?.size || 0;
+      return degree < 1 || degree > 2;
+    })) return null;
 
-  const orderedNodes = orderedKeys.map(key => nodes[nodeIndexByKey.get(key)]);
-  if (orderedNodes.some(node => !node)) return null;
-  const edgeLengths = [];
-  let totalLength = 0;
-  for (let index = 0; index + 1 < orderedNodes.length; index++) {
-    const length = Math.hypot(orderedNodes[index + 1].u - orderedNodes[index].u, orderedNodes[index + 1].v - orderedNodes[index].v);
-    if (!Number.isFinite(length) || length <= 1e-8) return null;
-    edgeLengths.push(length);
-    totalLength += length;
-  }
-  const start = orderedNodes[0], end = orderedNodes.at(-1);
-  const chordLength = Math.hypot(end.u - start.u, end.v - start.v);
-  if (!Number.isFinite(chordLength) || chordLength <= Math.max(1e-8, totalLength * 0.005)) return null;
+    const orderedKeys = [endpoints[0]];
+    const visitedEdges = new Set();
+    let previousKey = null, currentKey = endpoints[0];
+    while (true) {
+      const options = [...(chainAdjacency.get(currentKey) || [])].filter(next => {
+        const key = currentKey < next ? `${currentKey}~${next}` : `${next}~${currentKey}`;
+        return next !== previousKey && !visitedEdges.has(key);
+      }).sort();
+      if (!options.length) break;
+      if (options.length !== 1) return null;
+      const nextKey = options[0];
+      const edgeKeyValue = currentKey < nextKey ? `${currentKey}~${nextKey}` : `${nextKey}~${currentKey}`;
+      visitedEdges.add(edgeKeyValue);
+      previousKey = currentKey;
+      currentKey = nextKey;
+      orderedKeys.push(currentKey);
+      if (orderedKeys.length > componentEdges.length + 1) return null;
+    }
+    if (visitedEdges.size !== componentEdges.length || orderedKeys.length !== componentEdges.length + 1
+      || orderedKeys.at(-1) !== endpoints[1]) return null;
 
-  for (const node of nodes) {
-    if (node.boundary) node.fixed = true;
+    const orderedNodes = orderedKeys.map(key => nodes[nodeIndexByKey.get(key)]);
+    if (orderedNodes.some(node => !node)) return null;
+    const edgeLengths = [];
+    let totalLength = 0;
+    for (let index = 0; index + 1 < orderedNodes.length; index++) {
+      const length = Math.hypot(orderedNodes[index + 1].u - orderedNodes[index].u, orderedNodes[index + 1].v - orderedNodes[index].v);
+      if (!Number.isFinite(length) || length <= 1e-8) return null;
+      edgeLengths.push(length);
+      totalLength += length;
+    }
+    const start = orderedNodes[0], end = orderedNodes.at(-1);
+    const chordLength = Math.hypot(end.u - start.u, end.v - start.v);
+    if (!Number.isFinite(chordLength) || chordLength <= Math.max(1e-8, totalLength * 0.005)) return null;
+    components.push({ orderedNodes, edgeCount: componentEdges.length, totalLength, edgeLengths, start, end });
   }
-  let cumulative = 0;
-  for (let index = 0; index < orderedNodes.length; index++) {
-    const node = orderedNodes[index];
-    const t = totalLength > 0 ? cumulative / totalLength : 0;
-    node.targetU = start.u + (end.u - start.u) * t;
-    node.targetV = start.v + (end.v - start.v) * t;
-    node.fixed = true;
-    if (index < edgeLengths.length) cumulative += edgeLengths[index];
+  if (!components.length) return null;
+
+  // All chart perimeter nodes are fixed, then selected chain nodes receive
+  // their own endpoint/chord targets. Separate chains share one interior solve.
+  for (const node of nodes) if (node.boundary) node.fixed = true;
+  let totalChainVertices = 0, totalChainEdges = 0;
+  for (const component of components) {
+    let cumulative = 0;
+    for (let index = 0; index < component.orderedNodes.length; index++) {
+      const node = component.orderedNodes[index];
+      const t = component.totalLength > 0 ? cumulative / component.totalLength : 0;
+      node.targetU = component.start.u + (component.end.u - component.start.u) * t;
+      node.targetV = component.start.v + (component.end.v - component.start.v) * t;
+      node.fixed = true;
+      if (index < component.edgeLengths.length) cumulative += component.edgeLengths[index];
+    }
+    totalChainVertices += component.orderedNodes.length;
+    totalChainEdges += component.edgeCount;
   }
 
   let currentU = new Float64Array(nodes.map(node => node.fixed ? node.targetU ?? node.u : node.u));
@@ -401,11 +431,17 @@ export function straightenUVIslandBoundaryChain(cornerUVs, geometry, island, sel
   if ([...output].some(value => !Number.isFinite(value) || Math.abs(value) > 16)) return null;
   return {
     cornerUVs: output,
-    edgeCount: selected.length,
-    chainVertexCount: orderedNodes.length,
+    chainCount: components.length,
+    edgeCount: totalChainEdges,
+    chainVertexCount: totalChainVertices,
     movedVertexCount: movedNodes,
     maxDisplacement: maximumDisplacement,
     meanDisplacement: movedNodes ? Math.sqrt(squaredDisplacement / movedNodes) : 0,
     iterations: usedIterations
   };
+}
+
+/** Backwards-compatible singular API; multiple components are also accepted. */
+export function straightenUVIslandBoundaryChain(cornerUVs, geometry, island, selectedEdges, options = {}) {
+  return straightenUVIslandBoundaryChains(cornerUVs, geometry, island, selectedEdges, options);
 }

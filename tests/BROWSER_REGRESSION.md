@@ -1867,3 +1867,23 @@ Repeat multi-edge selection, chain straightening, invalid-chain rejection, pin/p
 ### Scope boundary
 
 This first pass straightens one simple open boundary chain at a time. It uses bounded inverse-edge-length weighted harmonic relaxation for interior UV vertices and strict per-triangle orientation/area validation. It is not a full conformal or globally minimum-stretch reparameterization solver; multiple chains, closed loops, polygon-aware atlas packing and curved-boundary straightening with fixed pinned vertices remain future work.
+
+## v0.1.189 — Multiple simultaneous UV boundary chains
+
+### Android — Chrome / Samsung Internet
+
+1. Select an editable mesh with a UV chart that has at least two separated curved/open perimeter sections. In Scene → Material → UV Editor, select the chart and enable **Select Boundary Edge**.
+2. Select two or more successive edges on the first open boundary section, then select two or more successive edges on a separate section of the same chart. Confirm both chains remain cyan-highlighted. Tap a selected segment to remove just that segment.
+3. Press **Straighten Selected Boundary**. Confirm each independent chain is laid onto its own endpoint chord using its original arc-length proportions. The chart interior should relax once against both chain constraints; unselected perimeter vertices remain fixed. Confirm the operation changes UV coordinates only.
+4. Select a valid open chain plus one isolated edge, two isolated edges, or a closed perimeter loop. Confirm the whole operation is rejected and no UV coordinate or History entry is changed. Also test a candidate that would flip/collapse a triangle.
+5. Confirm the complete multi-chain operation creates exactly one **Straighten UV Boundary** History entry. Undo and Redo must restore/reapply all chain and interior coordinates together; refresh/local recovery must restore the committed result.
+6. Repeat with whole-island pins, vertex pins and modifier preview active. Protected charts and preview output must remain unchanged. Turn Edge Select off and verify island drag, vertex pinning and alignment controls still work.
+
+### Desktop — Chrome / Edge
+
+Repeat two/three independent chains, uneven edge lengths, chain deselection, stray single-edge rejection, closed-loop rejection, triangle-flip rejection, pins, modifier preview, one-step Undo/Redo and reload. Confirm no console errors and no mesh topology changes.
+
+### Scope boundary
+
+v0.1.189 straightens multiple disjoint open chains on one chart using independent endpoint constraints and one shared weighted-harmonic interior solve. Every selected component must be an open non-branching path of at least two edges. It still does not relax around fixed UV vertex pins, straighten closed loops, or perform exact polygon-silhouette atlas packing. Live Android and desktop acceptance remains pending.
+

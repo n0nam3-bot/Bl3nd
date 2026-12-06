@@ -4,7 +4,7 @@ import { materialColorInputValue } from './core/MaterialSettings.js';
 import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
 import { buildUVPreviewSegments, buildUVIslands, analyzeUVOverlaps, findUVIslandAtPoint, readUVCornerCoordinates, translateUVIslandCorners, transformUVIslandCorners, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
 import { getPinnedUVIslandIds, packUVIslandsWithPins } from './core/UVIslandPins.js';
-import { alignUVIslandToLongestBoundary, alignUVIslandToBoundaryEdge, findUVIslandBoundaryEdgeAtPoint, straightenUVIslandBoundaryChain } from './core/UVIslandAlignment.js';
+import { alignUVIslandToLongestBoundary, alignUVIslandToBoundaryEdge, findUVIslandBoundaryEdgeAtPoint, straightenUVIslandBoundaryChains } from './core/UVIslandAlignment.js';
 import { getUVVertexPinTriangleIndices } from './core/UVVertexPins.js';
 import { analyzeUVChartQuality, uvStretchHeatColor, uvCornerLayoutSignature } from './core/UVChartDiagnostics.js';
 import { normalizeAndPackUVTexelDensity } from './core/UVTexelDensity.js';
@@ -3220,9 +3220,9 @@ function refreshUVPreview(cornerOverrides = null) {
     : null;
   if (uvPreviewEdgeSelectMode && islandStatus) {
     islandStatus.textContent = selectedBoundaryEdges.length
-      ? `${selectedBoundaryEdges.length} boundary edge${selectedBoundaryEdges.length === 1 ? '' : 's'} selected on Island ${uvPreviewSelectedIsland + 1} · Align applies to the last edge; Straighten uses the connected open chain.`
+      ? `${selectedBoundaryEdges.length} boundary edge${selectedBoundaryEdges.length === 1 ? '' : 's'} selected on Island ${uvPreviewSelectedIsland + 1} · Align applies to the last edge; Straighten supports separate open chains.`
       : selectedIsland
-        ? 'EDGE SELECT ON · Tap successive true chart-boundary segments to build an open connected chain. Tap a selected segment again to remove it; internal diagonals are ignored.'
+        ? 'EDGE SELECT ON · Select one or more separate open chains from true chart-boundary segments. Tap a selected segment again to remove it; internal diagonals are ignored.'
         : 'EDGE SELECT ON · Tap an island to select it, then tap successive boundary segments.';
   }
   if (overlapStatus) {
@@ -3301,7 +3301,7 @@ function refreshUVPreview(cornerOverrides = null) {
   const straightenBoundaryButton = $('#uv-straighten-boundary');
   if (straightenBoundaryButton) {
     straightenBoundaryButton.disabled = !selectedIslandAvailable || selectedBoundaryEdges.length < 2 || selectedIslandPinned || selectedIslandVertexPinned;
-    straightenBoundaryButton.title = 'Straighten one connected open chain of selected true boundary edges. The island interior relaxes smoothly; invalid or flipped UV triangles are rejected.';
+    straightenBoundaryButton.title = 'Straighten multiple separate open chains of selected true boundary edges together. The island interior relaxes once; invalid or flipped UV triangles reject the complete result.';
   }
   const packButton = $('#uv-pack-islands');
   if (packButton) packButton.disabled = !owner || islandEditBlocked || !islands.length || islands.length > 4096 || fixedIslandIds.size >= islands.length || Boolean(uvPreviewIslandCache?.truncated);
@@ -4630,10 +4630,10 @@ $('#uv-straighten-boundary').addEventListener('click', async () => {
     return;
   }
   const corners = readUVCornerCoordinates(geometry);
-  const straightened = straightenUVIslandBoundaryChain(corners, geometry, island,
+  const straightened = straightenUVIslandBoundaryChains(corners, geometry, island,
     selectedEdges.map(edge => [edge.firstCorner, edge.secondCorner]));
   if (!straightened) {
-    notify('Select one connected, open chain of at least two boundary edges. The chart must retain valid, non-flipped UV triangles.', 'error');
+    notify('Select one or more separate open boundary chains, each with at least two edges. Branches, closed loops and unsafe or flipped UV triangles are rejected.', 'error');
     return;
   }
   if (straightened.maxDisplacement <= 1e-6) {
