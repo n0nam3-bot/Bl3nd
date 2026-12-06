@@ -4,7 +4,7 @@ import { materialColorInputValue } from './core/MaterialSettings.js';
 import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
 import { buildUVPreviewSegments, buildUVIslands, analyzeUVOverlaps, findUVIslandAtPoint, readUVCornerCoordinates, translateUVIslandCorners, transformUVIslandCorners, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
 import { getPinnedUVIslandIds, packUVIslandsWithPins } from './core/UVIslandPins.js';
-import { alignUVIslandToLongestBoundary, alignUVIslandToBoundaryEdge, findUVIslandBoundaryEdgeAtPoint, straightenUVIslandBoundaryChains } from './core/UVIslandAlignment.js';
+import { alignUVIslandToLongestBoundary, alignUVIslandToBoundaryEdge, findUVIslandBoundaryEdgeAtPoint, straightenUVIslandBoundaryChains, circularizeUVIslandBoundaryLoop } from './core/UVIslandAlignment.js';
 import { getUVVertexPinTriangleIndices } from './core/UVVertexPins.js';
 import { analyzeUVChartQuality, uvStretchHeatColor, uvCornerLayoutSignature } from './core/UVChartDiagnostics.js';
 import { normalizeAndPackUVTexelDensity } from './core/UVTexelDensity.js';
@@ -1693,6 +1693,17 @@ function registerCommands() {
     refresh();
     return true;
   });
+  commandBus.register('object.circularize_uv_boundary', ({ cornerUVs, object = sceneDocument.activeObject } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before circularizing a UV boundary.', 'error');
+      return false;
+    }
+    const updated = sceneDocument.setUVCornerOverrides(cornerUVs, object);
+    if (!updated) return false;
+    notify('UV boundary circularized · perimeter preserved and interior relaxed.');
+    refresh();
+    return true;
+  });
   commandBus.register('object.normalize_uv_texel_density', ({ cornerUVs, object = sceneDocument.activeObject } = {}) => {
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish or cancel the active operation before normalizing UV texel density.', 'error');
@@ -3220,9 +3231,9 @@ function refreshUVPreview(cornerOverrides = null) {
     : null;
   if (uvPreviewEdgeSelectMode && islandStatus) {
     islandStatus.textContent = selectedBoundaryEdges.length
-      ? `${selectedBoundaryEdges.length} boundary edge${selectedBoundaryEdges.length === 1 ? '' : 's'} selected on Island ${uvPreviewSelectedIsland + 1} · Align applies to the last edge; Straighten supports separate open chains. UV vertex pins stay fixed.`
+      ? `${selectedBoundaryEdges.length} boundary edge${selectedBoundaryEdges.length === 1 ? '' : 's'} selected on Island ${uvPreviewSelectedIsland + 1} · Align applies to the last edge; Straighten handles open chains and Circularize handles one closed loop. UV vertex pins stay fixed.`
       : selectedIsland
-        ? 'EDGE SELECT ON · Select one or more separate open chains from true chart-boundary segments. Vertex pins stay fixed; do not include a pinned corner inside a chain. Tap a selected segment again to remove it; internal diagonals are ignored.'
+        ? 'EDGE SELECT ON · Select one or more open chains or one complete closed boundary loop. Straighten handles open chains; Circularize handles a single closed loop. Interior vertex pins stay fixed, but a pinned vertex on the circularized loop is rejected. Tap selected segments again to remove them; internal diagonals are ignored.'
         : 'EDGE SELECT ON · Tap an island to select it, then tap successive boundary segments.';
   }
   if (overlapStatus) {
@@ -3303,6 +3314,11 @@ function refreshUVPreview(cornerOverrides = null) {
   if (straightenBoundaryButton) {
     straightenBoundaryButton.disabled = !selectedIslandBoundaryAvailable || selectedBoundaryEdges.length < 2;
     straightenBoundaryButton.title = 'Straighten multiple separate open chains together. Existing UV vertex pins remain fixed anchors during interior relaxation; a pinned corner cannot be an intermediate point of a selected chain. Whole-island pins still block the operation.';
+  }
+  const circularizeBoundaryButton = $('#uv-circularize-boundary');
+  if (circularizeBoundaryButton) {
+    circularizeBoundaryButton.disabled = !selectedIslandBoundaryAvailable || selectedBoundaryEdges.length < 4;
+    circularizeBoundaryButton.title = 'Circularize exactly one complete closed chart-boundary loop of at least four edges. Interior UV vertex pins remain exact anchors; pins on the selected loop are rejected. Whole-island pins still block the operation.';
   }
   const packButton = $('#uv-pack-islands');
   if (packButton) packButton.disabled = !owner || islandEditBlocked || !islands.length || islands.length > 4096 || fixedIslandIds.size >= islands.length || Boolean(uvPreviewIslandCache?.truncated);
@@ -4639,6 +4655,39 @@ $('#uv-straighten-boundary').addEventListener('click', async () => {
     return;
   }
   const accepted = await run('object.straighten_uv_boundary', { cornerUVs: Array.from(straightened.cornerUVs), object });
+  if (accepted) {
+    uvPreviewSelectedBoundaryEdge = null;
+    uvPreviewSelectedBoundaryEdges = [];
+    uvPreviewSelectedVertex = null;
+    refreshUVPreview();
+  }
+});
+$('#uv-circularize-boundary').addEventListener('click', async () => {
+  const object = sceneDocument.activeObject;
+  const geometry = object?.geometry;
+  const state = uvPreviewIslandCache;
+  const selectedEdges = uvPreviewSelectedBoundaryEdges.filter(edge => edge.islandIndex === uvPreviewSelectedIsland);
+  const island = state?.islands?.[uvPreviewSelectedIsland];
+  if (!object || !geometry || !island || state.truncated || !uvPreviewEdgeSelectMode || selectedEdges.length < 4
+    || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
+  const fixedIslandIds = getPinnedUVIslandIds(state.islands, object.userData?.bl3ndUVPinnedTriangles || []);
+  if (fixedIslandIds.has(island.id)) {
+    notify('Unpin this complete UV island before circularizing its boundary.', 'error');
+    return;
+  }
+  const corners = readUVCornerCoordinates(geometry);
+  const pinnedCornerIndices = (object.userData?.bl3ndUVVertexPins || []).map(pin => Number(pin.cornerIndex));
+  const circularized = circularizeUVIslandBoundaryLoop(corners, geometry, island,
+    selectedEdges.map(edge => [edge.firstCorner, edge.secondCorner]), { pinnedCornerIndices });
+  if (!circularized) {
+    notify('Select exactly one complete, non-degenerate closed UV boundary loop with at least four edges. Pins on that loop, open or branched selections, folds and collapsed UV triangles are rejected.', 'error');
+    return;
+  }
+  if (circularized.maxDisplacement <= 1e-6) {
+    notify('The selected UV boundary is already circular; no changes were made.');
+    return;
+  }
+  const accepted = await run('object.circularize_uv_boundary', { cornerUVs: Array.from(circularized.cornerUVs), object });
   if (accepted) {
     uvPreviewSelectedBoundaryEdge = null;
     uvPreviewSelectedBoundaryEdges = [];

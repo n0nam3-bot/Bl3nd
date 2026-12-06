@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alignUVIslandToLongestBoundary, alignUVIslandToBoundaryEdge, findUVIslandBoundaryEdgeAtPoint, getUVIslandBoundaryEdges, straightenUVIslandBoundaryChain, straightenUVIslandBoundaryChains } from '../src/core/UVIslandAlignment.js';
+import { alignUVIslandToLongestBoundary, alignUVIslandToBoundaryEdge, findUVIslandBoundaryEdgeAtPoint, getUVIslandBoundaryEdges, straightenUVIslandBoundaryChain, straightenUVIslandBoundaryChains, circularizeUVIslandBoundaryLoop } from '../src/core/UVIslandAlignment.js';
 import { readFile } from 'node:fs/promises';
 
 const mainSource = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
@@ -356,7 +356,7 @@ test('UV Editor enables boundary-chain straightening on vertex-pinned charts and
   assert.match(mainSource, /selectedIslandBoundaryAvailable/);
   assert.match(mainSource, /straightenUVIslandBoundaryChains\([\s\S]{0,500}pinnedCornerIndices/);
   assert.match(mainSource, /getPinnedUVIslandIds\(state\.islands, object\.userData\?\.bl3ndUVPinnedTriangles \|\| \[\]\)/);
-  assert.match(htmlSource, /Vertex pins stay at their exact UV coordinates as hard anchors during boundary straightening/);
+  assert.match(htmlSource, /Vertex pins stay at their exact UV coordinates as hard anchors during relaxation/);
 });
 
 test('UV Editor exposes the connected-boundary straightening action through CommandBus', () => {
@@ -366,4 +366,126 @@ test('UV Editor exposes the connected-boundary straightening action through Comm
   assert.match(mainSource, /straightenUVIslandBoundaryChains\(/);
   assert.match(mainSource, /commandBus\.register\('object\.straighten_uv_boundary'/);
   assert.match(mainSource, /run\('object\.straighten_uv_boundary'/);
+});
+
+
+function closedBoundaryFanFixture() {
+  const positions = [
+    1, 1, 0,
+    0, 0, 0,
+    2.4, 0.1, 0,
+    2, 2.2, 0,
+    -0.2, 1.6, 0
+  ];
+  const indices = [0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1];
+  const cornerUVs = new Float32Array(indices.flatMap(vertex => [positions[vertex * 3], positions[vertex * 3 + 1]]));
+  const triangleIndices = [0, 1, 2, 3];
+  const island = {
+    id: 0,
+    triangleIndices,
+    cornerIndices: Array.from({ length: indices.length }, (_, index) => index),
+    minU: -0.2, maxU: 2.4, minV: 0, maxV: 2.2
+  };
+  const geometry = makeGeometry(positions, indices);
+  const boundary = getUVIslandBoundaryEdges(cornerUVs, geometry, island);
+  return { positions, indices, cornerUVs, island, geometry, boundary };
+}
+
+
+function closedTwoLoopAnnulusFixture() {
+  const positions = [
+    0, 0, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0,
+    1, 1, 0, 3, 1, 0, 3, 3, 0, 1, 3, 0
+  ];
+  const indices = [];
+  for (let corner = 0; corner < 4; corner++) {
+    const next = (corner + 1) % 4;
+    const outerA = corner, outerB = next, innerA = 4 + corner, innerB = 4 + next;
+    indices.push(outerA, outerB, innerB, outerA, innerB, innerA);
+  }
+  const cornerUVs = new Float32Array(indices.flatMap(vertex => [positions[vertex * 3], positions[vertex * 3 + 1]]));
+  const island = {
+    id: 0,
+    triangleIndices: Array.from({ length: indices.length / 3 }, (_, index) => index),
+    cornerIndices: Array.from({ length: indices.length }, (_, index) => index),
+    minU: 0, maxU: 4, minV: 0, maxV: 4
+  };
+  const geometry = makeGeometry(positions, indices);
+  const boundary = getUVIslandBoundaryEdges(cornerUVs, geometry, island);
+  return { cornerUVs, island, geometry, boundary };
+}
+
+test('circularizes one complete closed UV boundary loop with perimeter-preserving radius and retained winding', () => {
+  const { positions, indices, cornerUVs, island, geometry, boundary } = closedBoundaryFanFixture();
+  assert.equal(boundary.length, 4);
+  const before = Array.from(cornerUVs);
+  const originalPerimeter = boundary.reduce((sum, edge) => sum + Math.hypot(edge.du, edge.dv), 0);
+  const result = circularizeUVIslandBoundaryLoop(cornerUVs, geometry, island,
+    boundary.map(edge => [edge.firstCorner, edge.secondCorner]));
+  assert.ok(result);
+  assert.equal(result.edgeCount, 4);
+  assert.equal(result.boundaryVertexCount, 4);
+  assert.ok(result.movedVertexCount >= 4);
+  assert.ok(Math.abs(result.radius - originalPerimeter / (Math.PI * 2)) < 1e-6);
+  assert.deepEqual(Array.from(cornerUVs), before, 'source UV coordinates remain immutable');
+
+  const firstCornerForVertex = new Map();
+  for (let corner = 0; corner < indices.length; corner++) if (!firstCornerForVertex.has(indices[corner])) firstCornerForVertex.set(indices[corner], corner);
+  const boundaryVertices = [1, 2, 3, 4].map(vertex => {
+    const corner = firstCornerForVertex.get(vertex);
+    return [result.cornerUVs[corner * 2], result.cornerUVs[corner * 2 + 1]];
+  });
+  const center = [
+    [1, 2, 3, 4].reduce((sum, vertex) => sum + positions[vertex * 3], 0) / 4,
+    [1, 2, 3, 4].reduce((sum, vertex) => sum + positions[vertex * 3 + 1], 0) / 4
+  ];
+  const radii = boundaryVertices.map(point => Math.hypot(point[0] - center[0], point[1] - center[1]));
+  assert.ok(radii.every(radius => Math.abs(radius - result.radius) < 1e-5), 'loop vertices lie on one circle');
+
+  for (const triangle of island.triangleIndices) {
+    const base = triangle * 3;
+    const old = [0, 1, 2].map(offset => [before[(base + offset) * 2], before[(base + offset) * 2 + 1]]);
+    const next = [0, 1, 2].map(offset => [result.cornerUVs[(base + offset) * 2], result.cornerUVs[(base + offset) * 2 + 1]]);
+    const cross = points => (points[1][0] - points[0][0]) * (points[2][1] - points[0][1])
+      - (points[1][1] - points[0][1]) * (points[2][0] - points[0][0]);
+    assert.ok(cross(old) * cross(next) > 0, 'triangle winding remains unchanged');
+    assert.ok(Math.abs(cross(next)) >= Math.abs(cross(old)) * 0.002, 'triangle retains its minimum area');
+  }
+});
+
+test('circular UV boundary relaxation preserves interior pins but rejects pins on the selected loop', () => {
+  const fixture = closedBoundaryFanFixture();
+  const edges = fixture.boundary.map(edge => [edge.firstCorner, edge.secondCorner]);
+  const centerCorner = 0;
+  const result = circularizeUVIslandBoundaryLoop(fixture.cornerUVs, fixture.geometry, fixture.island, edges,
+    { pinnedCornerIndices: [centerCorner] });
+  assert.ok(result);
+  assert.deepEqual([result.cornerUVs[centerCorner * 2], result.cornerUVs[centerCorner * 2 + 1]], [1, 1]);
+  const boundaryCorner = fixture.boundary[0].firstCorner;
+  assert.equal(circularizeUVIslandBoundaryLoop(fixture.cornerUVs, fixture.geometry, fixture.island, edges,
+    { pinnedCornerIndices: [boundaryCorner] }), null);
+});
+
+test('closed-boundary circularization rejects open, disconnected, branched, internal and malformed selections', () => {
+  const fixture = closedBoundaryFanFixture();
+  const edges = fixture.boundary.map(edge => [edge.firstCorner, edge.secondCorner]);
+  assert.equal(circularizeUVIslandBoundaryLoop(fixture.cornerUVs, fixture.geometry, fixture.island, edges.slice(0, 3)), null);
+  assert.equal(circularizeUVIslandBoundaryLoop(fixture.cornerUVs, fixture.geometry, fixture.island, [edges[0], edges[1], edges[2], edges[0]]), null);
+  assert.equal(circularizeUVIslandBoundaryLoop(fixture.cornerUVs, fixture.geometry, fixture.island, [...edges, [0, 2]]), null);
+  assert.equal(circularizeUVIslandBoundaryLoop(fixture.cornerUVs, fixture.geometry, fixture.island, [[0, 2], ...edges.slice(0, 3)]), null);
+  assert.equal(circularizeUVIslandBoundaryLoop(fixture.cornerUVs, fixture.geometry, fixture.island, edges,
+    { maxTriangles: 2 }), null);
+  const annulus = closedTwoLoopAnnulusFixture();
+  assert.equal(annulus.boundary.length, 8);
+  assert.equal(circularizeUVIslandBoundaryLoop(annulus.cornerUVs, annulus.geometry, annulus.island,
+    annulus.boundary.map(edge => [edge.firstCorner, edge.secondCorner])), null,
+  'two separate closed loops in one chart cannot be treated as one selected loop');
+});
+
+test('UV Editor exposes closed-boundary circularization as a direct undoable action', () => {
+  assert.ok(htmlSource.includes('id="uv-circularize-boundary"'));
+  assert.match(htmlSource, /Circularize Selected Boundary/);
+  assert.match(mainSource, /circularizeUVIslandBoundaryLoop\(/);
+  assert.match(mainSource, /run\('object\.circularize_uv_boundary'/);
+  assert.match(mainSource, /commandBus\.register\('object\.circularize_uv_boundary'/);
 });
