@@ -902,23 +902,40 @@ function transformPolygonShape(shape, item, scale, rotated) {
   };
 }
 
+function lowerBoundTriangleMinX(triangles, value) {
+  let low = 0, high = triangles.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (triangles[middle].minX < value) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
 function polygonPlacementCollides(candidate, x, y, placed, gap, budget) {
   const gapSquared = gap * gap;
   for (const other of placed) {
     const dx = Math.max(other.x - (x + candidate.width), x - (other.x + other.width), 0);
     const dy = Math.max(other.y - (y + candidate.height), y - (other.y + other.height), 0);
     if (dx * dx + dy * dy >= gapSquared - 1e-12) continue;
+    const otherTriangles = other.trianglesByMinX;
+    const widestTriangle = other.maxTriangleWidth;
     for (const first of candidate.triangles) {
       const firstMinX = first.minX + x, firstMaxX = first.maxX + x;
       const firstMinY = first.minY + y, firstMaxY = first.maxY + y;
-      for (const second of other.triangles) {
-        if (--budget.remaining < 0) return true;
-        const secondMinX = second.minX, secondMaxX = second.maxX;
-        const secondMinY = second.minY, secondMaxY = second.maxY;
-        const separationX = Math.max(secondMinX - firstMaxX, firstMinX - secondMaxX, 0);
-        const separationY = Math.max(secondMinY - firstMaxY, firstMinY - secondMaxY, 0);
+      // Every triangle is sorted by minimum X. The maximum source triangle
+      // width lets us skip earlier entries that cannot reach this candidate.
+      const start = lowerBoundTriangleMinX(otherTriangles, firstMinX - gap - widestTriangle);
+      const shifted = first.points.map(point => ({ x: point.x + x, y: point.y + y }));
+      for (let index = start; index < otherTriangles.length; index++) {
+        const second = otherTriangles[index];
+        if (second.minX > firstMaxX + gap) break;
+        if (--budget.broadphaseRemaining < 0) return true;
+        const separationX = Math.max(second.minX - firstMaxX, firstMinX - second.maxX, 0);
+        if (separationX * separationX >= gapSquared - 1e-12) continue;
+        const separationY = Math.max(second.minY - firstMaxY, firstMinY - second.maxY, 0);
         if (separationX * separationX + separationY * separationY >= gapSquared - 1e-12) continue;
-        const shifted = first.points.map(point => ({ x: point.x + x, y: point.y + y }));
+        if (--budget.remaining < 0) return true;
         if (polygonTriangleDistanceSquared(shifted, second.points) < gapSquared - 1e-12) return true;
       }
     }
@@ -952,10 +969,10 @@ function polygonPlacementCandidates(shape, placed, padding, limit = 900) {
   return [...candidates.values()].sort((a, b) => a.y - b.y || a.x - b.x).slice(0, limit);
 }
 
-function attemptPolygonPacking(ordered, shapes, scale, padding, pairCheckLimit) {
+function attemptPolygonPacking(ordered, shapes, scale, padding, pairCheckLimit, broadphaseCheckLimit) {
   const placed = [];
   const placements = new Map();
-  const budget = { remaining: pairCheckLimit };
+  const budget = { remaining: pairCheckLimit, broadphaseRemaining: broadphaseCheckLimit };
   for (const item of ordered) {
     const sourceShape = shapes.get(item.island.id);
     if (!sourceShape) return null;
@@ -967,7 +984,7 @@ function attemptPolygonPacking(ordered, shapes, scale, padding, pairCheckLimit) 
         if (point.x + candidateShape.width > 1 - padding + 1e-9
           || point.y + candidateShape.height > 1 - padding + 1e-9) continue;
         if (polygonPlacementCollides(candidateShape, point.x, point.y, placed, padding * 2, budget)) {
-          if (budget.remaining < 0) return null;
+          if (budget.remaining < 0 || budget.broadphaseRemaining < 0) return null;
           continue;
         }
         chosen = {
@@ -986,6 +1003,8 @@ function attemptPolygonPacking(ordered, shapes, scale, padding, pairCheckLimit) 
           })),
           points: candidateShape.points.map(vertex => ({ x: vertex.x + point.x, y: vertex.y + point.y }))
         };
+        chosen.trianglesByMinX = [...chosen.triangles].sort((a, b) => a.minX - b.minX || a.minY - b.minY || a.maxX - b.maxX);
+        chosen.maxTriangleWidth = chosen.triangles.reduce((maximum, triangle) => Math.max(maximum, triangle.maxX - triangle.minX), 0);
         break;
       }
       if (chosen) break;
@@ -1014,8 +1033,9 @@ export function packUVIslands(cornerUVs, islands, {
   maxIterations = 24,
   maxRectsIslands = 64,
   maxPolygonIslands = 16,
-  maxPolygonTriangles = 1200,
-  maxPolygonPairChecks = 180000
+  maxPolygonTriangles = 2400,
+  maxPolygonPairChecks = 180000,
+  maxPolygonBroadphaseChecks = 350000
 } = {}) {
   if ((!Array.isArray(cornerUVs) && !ArrayBuffer.isView(cornerUVs)) || cornerUVs.length < 6
     || cornerUVs.length % 2 !== 0 || !Array.isArray(islands) || !islands.length || islands.length > maxIslands) return null;
@@ -1209,8 +1229,9 @@ export function packUVIslands(cornerUVs, islands, {
   // exact triangle-distance guard enforces the requested padding; strict chart
   // and triangle budgets keep the extra search bounded on mobile.
   const polygonIslandLimit = clamp(Math.floor(finite(maxPolygonIslands, 16)), 0, 16);
-  const polygonTriangleLimit = clamp(Math.floor(finite(maxPolygonTriangles, 1200)), 0, 1200);
+  const polygonTriangleLimit = clamp(Math.floor(finite(maxPolygonTriangles, 2400)), 0, 2400);
   const pairCheckLimit = clamp(Math.floor(finite(maxPolygonPairChecks, 180000)), 1000, 180000);
+  const broadphaseCheckLimit = clamp(Math.floor(finite(maxPolygonBroadphaseChecks, 350000)), 10000, 350000);
   if (items.length <= polygonIslandLimit && polygonTriangleLimit > 0) {
     const shapes = new Map();
     let triangleTotal = 0;
@@ -1228,7 +1249,7 @@ export function packUVIslands(cornerUVs, islands, {
       const polygonIterations = Math.min(iterations, 14);
       for (let iteration = 0; iteration < polygonIterations; iteration++) {
         const middle = (polygonLow + polygonHigh) * 0.5;
-        const result = attemptPolygonPacking(ordered, shapes, middle, safePadding, pairCheckLimit);
+        const result = attemptPolygonPacking(ordered, shapes, middle, safePadding, pairCheckLimit, broadphaseCheckLimit);
         if (result) { polygonLow = middle; polygonCandidate = result; }
         else polygonHigh = middle;
       }

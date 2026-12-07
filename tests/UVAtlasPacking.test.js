@@ -261,3 +261,65 @@ test('polygon silhouette packing is deterministic across repeated runs', () => {
   assert.ok(first instanceof Float32Array);
   assert.deepEqual(Array.from(first), Array.from(second));
 });
+
+function makeDenseLShapeFixture() {
+  const triangles = [];
+  const appendGridRectangle = (x0, y0, x1, y1, columns, rows) => {
+    for (let row = 0; row < rows; row++) {
+      const lowY = y0 + (y1 - y0) * row / rows;
+      const highY = y0 + (y1 - y0) * (row + 1) / rows;
+      for (let column = 0; column < columns; column++) {
+        const lowX = x0 + (x1 - x0) * column / columns;
+        const highX = x0 + (x1 - x0) * (column + 1) / columns;
+        const lowerLeft = [lowX, lowY], lowerRight = [highX, lowY];
+        const upperRight = [highX, highY], upperLeft = [lowX, highY];
+        triangles.push([lowerLeft, lowerRight, upperRight], [lowerLeft, upperRight, upperLeft]);
+      }
+    }
+  };
+  appendGridRectangle(0, 0, 0.6, 0.2, 30, 10);
+  appendGridRectangle(0, 0.2, 0.2, 0.6, 10, 20);
+  const firstCount = triangles.length;
+  appendGridRectangle(1.1, 0, 1.44, 0.34, 20, 20);
+  const corners = new Float32Array(triangles.flat(2));
+  const makeIsland = (id, firstTriangle, triangleCount, minU, maxU, minV, maxV) => {
+    const triangleIndices = Array.from({ length: triangleCount }, (_, index) => firstTriangle + index);
+    const cornerIndices = triangleIndices.flatMap(index => [index * 3, index * 3 + 1, index * 3 + 2]);
+    return { id, triangleIndices, cornerIndices, minU, maxU, minV, maxV, width: maxU - minU, height: maxV - minV };
+  };
+  return {
+    corners,
+    islands: [
+      makeIsland(0, 0, firstCount, 0, 0.6, 0, 0.6),
+      makeIsland(1, firstCount, triangles.length - firstCount, 1.1, 1.44, 0, 0.34)
+    ],
+    triangleTotal: triangles.length
+  };
+}
+
+test('polygon silhouette broadphase expands the bounded triangle budget for dense concave charts', () => {
+  const data = makeDenseLShapeFixture();
+  assert.equal(data.triangleTotal, 1800);
+  const rectangleOnly = packUVIslands(data.corners, data.islands, { padding: 0.015, maxPolygonIslands: 0 });
+  const polygonal = packUVIslands(data.corners, data.islands, { padding: 0.015 });
+  assert.ok(rectangleOnly instanceof Float32Array);
+  assert.ok(polygonal instanceof Float32Array, '1,800 triangles must remain inside the expanded polygon budget');
+  const firstBounds = bounds(polygonal, data.islands[0]);
+  const secondBounds = bounds(polygonal, data.islands[1]);
+  const boundsOverlap = firstBounds.minU < secondBounds.maxU && firstBounds.maxU > secondBounds.minU
+    && firstBounds.minV < secondBounds.maxV && firstBounds.maxV > secondBounds.minV;
+  assert.ok(boundsOverlap, 'dense chart should still use the L-shaped empty region');
+  assert.ok(polygonal.every(value => Number.isFinite(value) && value >= 0 && value <= 1));
+  const fallbackAtOldLimit = packUVIslands(data.corners, data.islands, {
+    padding: 0.015, maxPolygonTriangles: 1200
+  });
+  assert.ok(fallbackAtOldLimit instanceof Float32Array);
+  assert.deepEqual(Array.from(fallbackAtOldLimit), Array.from(rectangleOnly),
+    'explicitly lowering the triangle cap should preserve rectangle fallback behavior');
+  const fallbackAtTightBroadphaseBudget = packUVIslands(data.corners, data.islands, {
+    padding: 0.015, maxPolygonBroadphaseChecks: 10000
+  });
+  assert.ok(fallbackAtTightBroadphaseBudget instanceof Float32Array);
+  assert.deepEqual(Array.from(fallbackAtTightBroadphaseBudget), Array.from(rectangleOnly),
+    'broadphase budget exhaustion should abandon only polygon packing and keep the deterministic fallback');
+});
