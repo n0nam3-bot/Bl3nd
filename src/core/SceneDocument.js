@@ -18,6 +18,7 @@ import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKin
 import { TREE_DEFAULTS, normalizeTreeKind, generateTreeScatterLayout, normalizeTreeScatterOptions, isTreeObject, createTreeGeometry, createTreeMaterials, applyTreeMaterialGroups, readTreeMaterialColors } from './TreeObject.js';
 import { createGrassGeometry, generateGrassScatterLayout, isGrassObject, normalizeGrassScatterOptions } from './GrassObject.js';
 import { ROCK_DEFAULTS, createRockGeometry, generateRockScatterLayout, isRockObject, normalizeRockKind, normalizeRockScatterOptions, rockMaterialColor } from './RockObject.js';
+import { FLOWER_DEFAULTS, applyFlowerMaterialGroups, createFlowerGeometry, createFlowerMaterials, generateFlowerScatterLayout, isFlowerObject, normalizeFlowerKind, normalizeFlowerScatterOptions } from './FlowerObject.js';
 import { VEGETATION_WIND_DEFAULTS, deriveVegetationWindSeed, readVegetationWindSettings, setVegetationWindSettings } from './VegetationWind.js';
 import { createEnvironmentMaterial, applyEnvironmentTextureSet, getEnvironmentTextureSet, normalizeEnvironmentPattern, normalizeEnvironmentTextureScale, applyEnvironmentUVs } from './EnvironmentMaterials.js';
 import { applyBoxUVs, applyCylinderUVs, applyPlanarUVs, applySphereUVs, applyUVCornerOverrides, applyUVTransform, calculateBoxUVBounds, calculateCylinderUVBounds, calculatePlanarUVBounds, calculateSphereUVBounds, normalizeBoxUVBounds, normalizeCylinderUVBounds, normalizePlanarUVBounds, normalizeSphereUVBounds, normalizeUVCornerOverrides, normalizeUVMapping, normalizeUVTransform, retargetUVCornerTransform, readUVCornerCoordinates, isDefaultUVTransform } from './UVMapping.js';
@@ -305,7 +306,7 @@ export class SceneDocument {
   }
 
   setVegetationWind(object = this.activeObject, settings = {}) {
-    if (!this.objects.includes(object) || (!isTreeObject(object) && !isGrassObject(object))) return false;
+    if (!this.objects.includes(object) || (!isTreeObject(object) && !isGrassObject(object) && !isFlowerObject(object))) return false;
     return setVegetationWindSettings(object, settings);
   }
 
@@ -637,12 +638,119 @@ export class SceneDocument {
     return { trees: created, count: created.length, requestedCount: settings.count, skippedOutsideGround, radius: settings.radius, kind: settings.kind, seed: settings.seed };
   }
 
+  addFlower(kind = 'daisy', { seed = Date.now(), at = this.cursor, groundSurface = null } = {}) {
+    if (this.mode !== 'object') this.setMode('object');
+    const flowerKind = normalizeFlowerKind(kind);
+    const definition = FLOWER_DEFAULTS[flowerKind];
+    const safeSeed = Number.isFinite(Number(seed)) ? (Math.trunc(Number(seed)) >>> 0) : 1;
+    const geometry = createFlowerGeometry(THREE, { kind: flowerKind, seed: safeSeed });
+    const cursor = at?.toArray?.() || at || [0, 0, 0];
+    const x = Number.isFinite(Number(cursor[0])) ? Number(cursor[0]) : 0;
+    const y = Number.isFinite(Number(cursor[1])) ? Number(cursor[1]) : 0;
+    const cursorZ = Number.isFinite(Number(cursor[2])) ? Number(cursor[2]) : 0;
+    const fallbackZ = cursorZ - GROUND_CONTACT_OFFSET;
+    const surface = groundSurface || sampleGroundSurfaceAt(THREE, this.objects, x, y, { fallbackZ });
+    const position = new THREE.Vector3(x, y, surface.hit ? surface.height : (surface.height ?? fallbackZ));
+    const material = createFlowerMaterials(THREE, flowerKind);
+    const name = makeUniqueObjectName(definition.label, [...this.objects, ...this.cameras, ...this.lights]);
+    let flower;
+    try {
+      flower = this.addMeshFromGeometry(geometry, name, position, material);
+    } catch (error) {
+      geometry.dispose?.();
+      for (const item of material) item?.dispose?.();
+      throw error;
+    }
+    flower.userData.bl3ndEnvironmentType = 'flower';
+    flower.userData.bl3ndFlowerKind = flowerKind;
+    flower.userData.bl3ndFlowerSeed = safeSeed;
+    flower.userData.bl3ndSurfacePattern = 'foliage';
+    setVegetationWindSettings(flower, VEGETATION_WIND_DEFAULTS);
+    flower.userData.bl3ndVegetationWindSeed = safeSeed;
+    flower.castShadow = true;
+    flower.receiveShadow = true;
+    const up = new THREE.Vector3(0, 0, 1);
+    const normal = surface.hit && surface.normal ? surface.normal.clone().normalize() : up;
+    const align = new THREE.Quaternion().setFromUnitVectors(up, normal);
+    const yaw = new THREE.Quaternion().setFromAxisAngle(normal, (safeSeed / 0x100000000) * Math.PI * 2);
+    flower.quaternion.copy(yaw.multiply(align));
+    flower.updateMatrixWorld(true);
+    return flower;
+  }
+
+  addFlowerScatter(options = {}, { at = this.cursor } = {}) {
+    const settings = normalizeFlowerScatterOptions(options);
+    const layout = generateFlowerScatterLayout(settings);
+    const cursor = at?.toArray?.() || at || [0, 0, 0];
+    const center = [0, 1, 2].map(axis => Number.isFinite(Number(cursor[axis])) ? Number(cursor[axis]) : 0);
+    const originalObjects = new Set(this.objects);
+    const originalSelection = new Set(this.selectedObjects);
+    const originalActive = this.activeObject;
+    const originalSelectionKind = this.activeSelectionKind;
+    const originalMode = this.mode;
+    const originalSelectionMode = this.selectionMode;
+    const originalNameCounter = this.nameCounter;
+    const created = [];
+    let skippedOutsideGround = 0;
+
+    try {
+      if (this.mode !== 'object') this.setMode('object');
+      for (const item of layout) {
+        const x = center[0] + item.x;
+        const y = center[1] + item.y;
+        const surface = sampleGroundSurfaceAt(THREE, this.objects, x, y, { fallbackZ: center[2] - GROUND_CONTACT_OFFSET });
+        if (surface.foundGround && !surface.hit) { skippedOutsideGround++; continue; }
+        const flower = this.addFlower(item.kind, { seed: item.seed, at: [x, y, center[2]], groundSurface: surface });
+        const normal = surface.hit && surface.normal ? surface.normal.clone().normalize() : new THREE.Vector3(0, 0, 1);
+        const align = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+        const yaw = new THREE.Quaternion().setFromAxisAngle(normal, item.rotation);
+        flower.quaternion.copy(yaw.multiply(align));
+        flower.scale.setScalar(item.scale);
+        flower.updateMatrixWorld(true);
+        created.push(flower);
+      }
+      if (created.length) {
+        this.setActive(created[0]);
+        for (const flower of created.slice(1)) this.setActive(flower, { additive: true });
+      } else {
+        this.mode = originalMode;
+        this.selectionMode = originalSelectionMode;
+        this.selectedObjects = originalSelection;
+        this.activeObject = originalActive;
+        this.activeSelectionKind = originalSelectionKind;
+        this.syncObjectSelectionAppearance();
+        this.syncLightSelectionAppearance();
+      }
+    } catch (error) {
+      const added = this.objects.filter(mesh => !originalObjects.has(mesh));
+      for (const mesh of added) {
+        this.removeSelectionHelper(mesh);
+        this.content.remove(mesh);
+        mesh.geometry?.dispose?.();
+        for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) material?.dispose?.();
+      }
+      this.objects = this.objects.filter(mesh => originalObjects.has(mesh));
+      this.selectedObjects = originalSelection;
+      this.activeObject = originalActive;
+      this.activeSelectionKind = originalSelectionKind;
+      this.mode = originalMode;
+      this.selectionMode = originalSelectionMode;
+      this.nameCounter = originalNameCounter;
+      this.syncObjectSelectionAppearance();
+      this.syncLightSelectionAppearance();
+      throw error;
+    }
+
+    return { flowers: created, count: created.length, requestedCount: settings.count, skippedOutsideGround, radius: settings.radius, kind: settings.kind, seed: settings.seed };
+  }
+
   addMeshFromGeometry(geometry, name = 'Mesh', at = this.cursor, material = null) {
     const hem = HalfEdgeMesh.fromBufferGeometry(geometry);
     hem.setSelectionMode(this.selectionMode);
     const treeKind = geometry.userData?.bl3ndTreeKind || null;
+    const flowerKind = geometry.userData?.bl3ndFlowerKind || null;
     const surfacePattern = geometry.userData?.bl3ndSurfacePattern || null;
-    const renderGeometry = this.geometryFromHem(hem, { treeKind, surfacePattern, inheritActive: false });
+    const renderGeometry = this.geometryFromHem(hem, { treeKind, flowerKind, surfacePattern, inheritActive: false });
     const renderMaterial = material || DEFAULT_MATERIAL();
     // Edit Mode transforms can legitimately fold adjacent polygons through
     // their shared vertices. Keep both sides visible in the modeling viewport
@@ -659,7 +767,7 @@ export class SceneDocument {
     return mesh;
   }
 
-  geometryFromHem(hem, { treeKind = null, surfacePattern = null, textureScale = 1, uvMapping = null, uvBounds = null, uvTransform = null, uvCornerOverrides = null, inheritActive = true } = {}) {
+  geometryFromHem(hem, { treeKind = null, flowerKind = null, surfacePattern = null, textureScale = 1, uvMapping = null, uvBounds = null, uvTransform = null, uvCornerOverrides = null, inheritActive = true } = {}) {
     if (inheritActive && !treeKind && isTreeObject(this.activeObject)) treeKind = this.activeObject.userData.bl3ndTreeKind;
     if (inheritActive && !surfacePattern && this.activeObject?.userData?.bl3ndSurfacePattern) surfacePattern = this.activeObject.userData.bl3ndSurfacePattern;
     const data = hem.toBufferGeometry(); let geometry = new THREE.BufferGeometry();
@@ -668,6 +776,9 @@ export class SceneDocument {
     if (treeKind && Object.prototype.hasOwnProperty.call(TREE_DEFAULTS, treeKind)) {
       applyTreeMaterialGroups(geometry, data.positions, data.indices, treeKind);
       applyEnvironmentUVs(THREE, geometry, data.positions, { pattern: 'bark', kind: 'tree', scale: textureScale });
+    } else if (flowerKind && Object.prototype.hasOwnProperty.call(FLOWER_DEFAULTS, flowerKind)) {
+      applyFlowerMaterialGroups(geometry, data.positions, data.indices, flowerKind);
+      applyEnvironmentUVs(THREE, geometry, data.positions, { pattern: 'foliage', kind: 'surface', scale: textureScale });
     } else if (surfacePattern) {
       applyEnvironmentUVs(THREE, geometry, data.positions, { pattern: surfacePattern, kind: 'surface', scale: textureScale });
     }
@@ -719,6 +830,7 @@ export class SceneDocument {
     }
     const previous = mesh.geometry; mesh.geometry = this.geometryFromHem(mesh.userData.hem, {
       treeKind: isTreeObject(mesh) ? mesh.userData.bl3ndTreeKind : null,
+      flowerKind: isFlowerObject(mesh) ? mesh.userData.bl3ndFlowerKind : null,
       surfacePattern: mesh.userData.bl3ndSurfacePattern || null,
       textureScale: mesh.userData.bl3ndTextureScale || 1,
       uvMapping: mesh.userData.bl3ndUVMapping || null,
@@ -1286,6 +1398,7 @@ export class SceneDocument {
     if (!mesh || !this.objects.includes(mesh)) return [];
     const targets = materialTargets(mesh.material);
     if (isTreeObject(mesh)) return ['Bark', 'Foliage', 'Foliage Accent'].slice(0, targets.length);
+    if (isFlowerObject(mesh)) return ['Stem & Leaves', 'Petals', 'Flower Center'].slice(0, targets.length);
     return targets.map((item, index) => String(item?.name || '').trim() || `Material ${index + 1}`);
   }
 
@@ -1545,6 +1658,16 @@ export class SceneDocument {
         setVegetationWindSettings(duplicate, readVegetationWindSettings(source));
         duplicate.userData.bl3ndVegetationWindSeed = deriveVegetationWindSeed(duplicate);
       }
+      else if (isFlowerObject(source)) {
+        duplicate.userData.bl3ndEnvironmentType = 'flower';
+        duplicate.userData.bl3ndFlowerKind = source.userData.bl3ndFlowerKind;
+        duplicate.userData.bl3ndFlowerSeed = Number(source.userData.bl3ndFlowerSeed) >>> 0;
+        duplicate.userData.bl3ndSurfacePattern = 'foliage';
+        setVegetationWindSettings(duplicate, readVegetationWindSettings(source));
+        duplicate.userData.bl3ndVegetationWindSeed = deriveVegetationWindSeed(duplicate);
+        duplicate.castShadow = true;
+        duplicate.receiveShadow = true;
+      }
       else if (isRockObject(source)) {
         duplicate.userData.bl3ndEnvironmentType = 'rock';
         duplicate.userData.bl3ndRockKind = source.userData.bl3ndRockKind;
@@ -1778,8 +1901,10 @@ export class SceneDocument {
         grassSeed: isGrassObject(mesh) ? Number(mesh.userData.bl3ndGrassSeed) >>> 0 : null,
         rockKind: isRockObject(mesh) ? mesh.userData.bl3ndRockKind : null,
         rockSeed: isRockObject(mesh) ? Number(mesh.userData.bl3ndRockSeed) >>> 0 : null,
-        vegetationWind: isTreeObject(mesh) || isGrassObject(mesh) ? readVegetationWindSettings(mesh) : null,
-        vegetationWindSeed: isTreeObject(mesh) || isGrassObject(mesh) ? deriveVegetationWindSeed(mesh) : null,
+        flowerKind: isFlowerObject(mesh) ? mesh.userData.bl3ndFlowerKind : null,
+        flowerSeed: isFlowerObject(mesh) ? Number(mesh.userData.bl3ndFlowerSeed) >>> 0 : null,
+        vegetationWind: isTreeObject(mesh) || isGrassObject(mesh) || isFlowerObject(mesh) ? readVegetationWindSettings(mesh) : null,
+        vegetationWindSeed: isTreeObject(mesh) || isGrassObject(mesh) || isFlowerObject(mesh) ? deriveVegetationWindSeed(mesh) : null,
         selectionLocked: mesh.userData.selectionLocked === true
       };
       if (shouldYield()) await yieldControl();
@@ -1853,12 +1978,17 @@ export class SceneDocument {
         geometry.setIndex(new THREE.BufferAttribute(buffers.indices, 1));
         const restoredTreeKind = item.environmentType === 'tree' && Object.prototype.hasOwnProperty.call(TREE_DEFAULTS, item.treeKind)
           ? normalizeTreeKind(item.treeKind) : null;
+        const restoredFlowerKind = item.environmentType === 'flower' && Object.prototype.hasOwnProperty.call(FLOWER_DEFAULTS, item.flowerKind)
+          ? normalizeFlowerKind(item.flowerKind) : null;
         if (restoredTreeKind) {
           applyTreeMaterialGroups(geometry, buffers.positions, buffers.indices, restoredTreeKind);
           applyEnvironmentUVs(THREE, geometry, buffers.positions, { pattern: 'bark', kind: 'tree', scale: materialSettings.textureScale });
+        } else if (restoredFlowerKind) {
+          applyFlowerMaterialGroups(geometry, buffers.positions, buffers.indices, restoredFlowerKind);
+          applyEnvironmentUVs(THREE, geometry, buffers.positions, { pattern: 'foliage', kind: 'surface', scale: materialSettings.textureScale });
         }
-        const restoredSurfacePattern = normalizeEnvironmentPattern(item.surfacePattern || (item.environmentType === 'ground' ? item.groundSurfacePattern : item.environmentType === 'water' ? 'water' : item.environmentType === 'structure' ? (item.structureKind === 'platform' ? 'wood' : item.structureKind === 'wall' ? 'masonry' : 'stone') : item.environmentType === 'rock' ? 'stone' : ''), 'soil');
-        if (!restoredTreeKind && (item.surfacePattern || ['ground', 'water', 'structure', 'rock'].includes(item.environmentType))) {
+        const restoredSurfacePattern = normalizeEnvironmentPattern(item.surfacePattern || (item.environmentType === 'ground' ? item.groundSurfacePattern : item.environmentType === 'water' ? 'water' : item.environmentType === 'structure' ? (item.structureKind === 'platform' ? 'wood' : item.structureKind === 'wall' ? 'masonry' : 'stone') : item.environmentType === 'rock' ? 'stone' : ['grass', 'flower'].includes(item.environmentType) ? 'foliage' : ''), 'soil');
+        if (!restoredTreeKind && !restoredFlowerKind && (item.surfacePattern || ['ground', 'water', 'structure', 'rock'].includes(item.environmentType))) {
           applyEnvironmentUVs(THREE, geometry, buffers.positions, { pattern: restoredSurfacePattern, kind: 'surface', scale: materialSettings.textureScale });
         }
         if (item.uvMapping === 'planar' || item.uvMapping === 'smart') applyPlanarUVs(THREE, geometry, buffers.positions, item.uvBounds);
@@ -1898,6 +2028,8 @@ export class SceneDocument {
           material = createEnvironmentMaterial(THREE, surfacePattern, { ...materialSettings, flatShading: true });
         } else if (restoredTreeKind) {
           material = createTreeMaterials(THREE, restoredTreeKind, item.treeMaterialColors || {}, materialSettings);
+        } else if (restoredFlowerKind) {
+          material = createFlowerMaterials(THREE, restoredFlowerKind, materialSettings);
         } else if (item.environmentType === 'grass') {
           material = createEnvironmentMaterial(THREE, 'foliage', { ...materialSettings, flatShading: true });
         } else if (item.environmentType === 'rock') {
@@ -1925,7 +2057,7 @@ export class SceneDocument {
         else if (item.environmentType === 'ground') fallbackPattern = item.groundSurfacePattern || 'soil';
         else if (item.environmentType === 'water') fallbackPattern = 'water';
         else if (item.environmentType === 'structure') fallbackPattern = item.structureKind === 'platform' ? 'wood' : item.structureKind === 'wall' ? 'masonry' : 'stone';
-        else if (item.environmentType === 'grass') fallbackPattern = 'foliage';
+        else if (item.environmentType === 'grass' || item.environmentType === 'flower') fallbackPattern = 'foliage';
         else if (item.environmentType === 'rock') fallbackPattern = 'stone';
         for (const imageChannel of MATERIAL_IMAGE_CHANNELS) {
           const records = Array.isArray(savedImageChannels[imageChannel]) ? savedImageChannels[imageChannel] : [];
@@ -1990,6 +2122,16 @@ export class SceneDocument {
         else if (item.environmentType === 'grass') {
           mesh.userData.bl3ndEnvironmentType = 'grass';
           mesh.userData.bl3ndGrassSeed = Number(item.grassSeed) >>> 0;
+          mesh.userData.bl3ndSurfacePattern = 'foliage';
+          setVegetationWindSettings(mesh, item.vegetationWind || VEGETATION_WIND_DEFAULTS);
+          mesh.userData.bl3ndVegetationWindSeed = Number.isSafeInteger(Number(item.vegetationWindSeed)) ? Number(item.vegetationWindSeed) >>> 0 : deriveVegetationWindSeed(mesh);
+          mesh.castShadow = item.castShadow !== false;
+          mesh.receiveShadow = item.receiveShadow !== false;
+        }
+        else if (item.environmentType === 'flower') {
+          mesh.userData.bl3ndEnvironmentType = 'flower';
+          mesh.userData.bl3ndFlowerKind = restoredFlowerKind || normalizeFlowerKind(item.flowerKind);
+          mesh.userData.bl3ndFlowerSeed = Number.isFinite(Number(item.flowerSeed)) ? (Math.trunc(Number(item.flowerSeed)) >>> 0) : 1;
           mesh.userData.bl3ndSurfacePattern = 'foliage';
           setVegetationWindSettings(mesh, item.vegetationWind || VEGETATION_WIND_DEFAULTS);
           mesh.userData.bl3ndVegetationWindSeed = Number.isSafeInteger(Number(item.vegetationWindSeed)) ? Number(item.vegetationWindSeed) >>> 0 : deriveVegetationWindSeed(mesh);

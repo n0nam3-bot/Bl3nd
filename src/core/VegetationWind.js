@@ -12,14 +12,14 @@ export const VEGETATION_WIND_LIMITS = Object.freeze({
 
 export function isVegetationWindObject(object) {
   const type = object?.userData?.bl3ndEnvironmentType;
-  return type === 'tree' || type === 'grass';
+  return type === 'tree' || type === 'grass' || type === 'flower';
 }
 
 export function deriveVegetationWindSeed(object) {
   if (!isVegetationWindObject(object)) return 1;
   const saved = Number(object.userData?.bl3ndVegetationWindSeed);
   if (Number.isSafeInteger(saved) && saved >= 0 && saved <= 0xffffffff) return saved >>> 0;
-  const label = `${object.userData.bl3ndEnvironmentType}:${object.userData.bl3ndTreeKind || ''}:${object.name || ''}`;
+  const label = `${object.userData.bl3ndEnvironmentType}:${object.userData.bl3ndTreeKind || object.userData.bl3ndFlowerKind || ''}:${object.name || ''}:${Number(object.userData.bl3ndFlowerSeed) || 0}`;
   let hash = 2166136261;
   for (let index = 0; index < label.length; index++) {
     hash ^= label.charCodeAt(index);
@@ -108,6 +108,27 @@ function treeFoliageWeights(mesh, positions) {
   return weights;
 }
 
+function flowerPetalWeights(mesh, positions) {
+  const vertexCount = positions.length / 3;
+  const weights = new Float32Array(vertexCount);
+  const index = mesh.geometry?.getIndex?.()?.array || mesh.geometry?.index?.array;
+  const groups = Array.isArray(mesh.geometry?.groups) ? mesh.geometry.groups : [];
+  if (!index || !groups.length) return weights;
+  for (const group of groups) {
+    if (Number(group.materialIndex) !== 1) continue;
+    const start = Math.max(0, Math.floor(Number(group.start) || 0));
+    const end = Math.min(index.length, start + Math.max(0, Math.floor(Number(group.count) || 0)));
+    for (let cursor = start; cursor < end; cursor++) {
+      const vertex = Number(index[cursor]);
+      if (!Number.isInteger(vertex) || vertex < 0 || vertex >= vertexCount) continue;
+      const radial = Math.hypot(positions[vertex * 3], positions[vertex * 3 + 1]);
+      const tipWeight = Math.max(0, Math.min(1, (radial - 0.1) / 0.39));
+      if (tipWeight > weights[vertex]) weights[vertex] = tipWeight;
+    }
+  }
+  return weights;
+}
+
 function grassBladeWeights(positions) {
   const vertexCount = positions.length / 3;
   const weights = new Float32Array(vertexCount);
@@ -131,9 +152,11 @@ export function captureVegetationWindBaseline(mesh) {
   const values = readPositionValues(positions);
   if (!values) return null;
   const base = new Float32Array(values);
-  const weights = mesh.userData.bl3ndEnvironmentType === 'grass'
+  const type = mesh.userData.bl3ndEnvironmentType;
+  const weights = type === 'grass'
     ? grassBladeWeights(base)
-    : treeFoliageWeights(mesh, base);
+    : type === 'flower' ? flowerPetalWeights(mesh, base)
+      : treeFoliageWeights(mesh, base);
   let influenced = 0;
   for (const weight of weights) if (weight > 0) influenced++;
   if (!influenced) return null;
@@ -155,7 +178,7 @@ export function applyVegetationWind(positionAttribute, baseline, {
   const settings = normalizeVegetationWindSettings({ speed, strength });
   const time = Number.isFinite(Number(timeSeconds)) ? Number(timeSeconds) : 0;
   const phaseSeed = (Number(seed) >>> 0) / 4294967296 * Math.PI * 2;
-  const amplitude = settings.strength * (kind === 'tree' ? 0.42 : 1.35);
+  const amplitude = settings.strength * (kind === 'tree' ? 0.42 : kind === 'flower' ? 0.72 : 1.35);
   let maximumDisplacement = 0;
   for (let vertex = 0; vertex < weights.length; vertex++) {
     const offset = vertex * 3;

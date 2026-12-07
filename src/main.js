@@ -17,6 +17,7 @@ import { isStructureObject, readStructureDimensions } from './core/StructureObje
 import { isTreeObject, readTreeMaterialColors } from './core/TreeObject.js';
 import { isVegetationWindObject, readVegetationWindSettings } from './core/VegetationWind.js';
 import { normalizeRockKind } from './core/RockObject.js';
+import { normalizeFlowerKind } from './core/FlowerObject.js';
 import { CommandBus } from './core/CommandBus.js';
 import { SceneDocument } from './core/SceneDocument.js';
 import { SceneAutosave } from './core/SceneAutosave.js';
@@ -1418,6 +1419,35 @@ function registerCommands() {
     refresh();
     viewport.frameObjects(scatter.rocks);
     status(`Scattered ${scatter.count} ${scatter.kind === 'mixed' ? 'mixed' : scatter.kind} rocks${scatter.skippedOutsideGround ? ` · ${scatter.skippedOutsideGround} outside Ground omitted` : ''} · individually editable · one Undo step`);
+    return scatter;
+  });
+
+  commandBus.register('scene.flower.add', ({ kind = 'daisy', seed = Date.now() } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the active operation before adding a flower.', 'error');
+      return false;
+    }
+    const flower = sceneDocument.addFlower(kind, { seed });
+    refresh();
+    viewport.frame(flower);
+    status(`Added ${flower.name} · editable wildflower with three material slots`);
+    return flower;
+  });
+  commandBus.register('scene.flower.scatter', (payload = {}) => {
+    const { count = 16, radius = 18, kind = 'mixed', seed = Date.now() } = payload;
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the active operation before scattering flowers.', 'error');
+      return false;
+    }
+    const scatter = sceneDocument.addFlowerScatter({ count, radius, kind, seed });
+    if (!scatter?.flowers?.length) {
+      if (scatter?.skippedOutsideGround) notify('No flower scatter points landed inside a visible Ground surface.', 'error');
+      return false;
+    }
+    payload.count = scatter.count;
+    refresh();
+    viewport.frameObjects(scatter.flowers);
+    status(`Scattered ${scatter.count} ${scatter.kind === 'mixed' ? 'mixed' : scatter.kind} flowers${scatter.skippedOutsideGround ? ` · ${scatter.skippedOutsideGround} outside Ground omitted` : ''} · petals sway in wind · one Undo step`);
     return scatter;
   });
 
@@ -3991,7 +4021,7 @@ const PIE_MENU_DEFINITIONS = {
     ['Camera','add_camera',3], ['Surface','add_surface_menu',4], ['Edit Mode','toggle_mode',5], ['3D Cursor','cursor_center',6], ['Light','add_light_menu',7]
   ] },
   'surface-types': { title: 'SURFACE', entries: [
-    ['Plane','add_plane',0], ['Water','add_water',2], ['Ground','add_ground',4], ['Structure','add_structure_menu',6], ['Trees','add_tree_menu',7], ['Grass','add_grass_menu',1], ['Rocks','add_rock_menu',3]
+    ['Plane','add_plane',0], ['Water','add_water',2], ['Ground','add_ground',4], ['Structure','add_structure_menu',6], ['Trees','add_tree_menu',7], ['Grass','add_grass_menu',1], ['Rocks','add_rock_menu',3], ['Flowers','add_flower_menu',5]
   ] },
   'structure-types': { title: 'STRUCTURE', entries: [
     ['Wall','add_structure_wall',0], ['Platform','add_structure_platform',2], ['Pillar','add_structure_pillar',4]
@@ -4004,6 +4034,9 @@ const PIE_MENU_DEFINITIONS = {
   ] },
   'rock-types': { title: 'ROCKS', entries: [
     ['Boulder','add_rock_boulder',0], ['Slab','add_rock_slab',2], ['Pebble','add_rock_pebble',4], ['Scatter','add_rock_scatter',6]
+  ] },
+  'flower-types': { title: 'FLOWERS', entries: [
+    ['Daisy','add_flower_daisy',0], ['Tulip','add_flower_tulip',2], ['Poppy','add_flower_poppy',4], ['Scatter','add_flower_scatter',6]
   ] },
   'light-types': { title: 'LIGHT', entries: [
     ['Point','add_light_point',0], ['Spot','add_light_spot',2], ['Area','add_light_area',4]
@@ -4581,6 +4614,23 @@ $('#rock-create').addEventListener('click', () => run('scene.rock.add', {
   seed: Math.floor(Math.random() * 0xffffffff)
 }));
 $('#rock-scatter-create').addEventListener('click', () => run('scene.rock.scatter', readRockScatterOptions()));
+const readFlowerScatterOptions = () => ({
+  count: Number($('#flower-scatter-count').value),
+  radius: Number($('#flower-scatter-radius').value),
+  kind: normalizeFlowerKind($('#flower-scatter-kind').value, 'daisy') === $('#flower-scatter-kind').value ? $('#flower-scatter-kind').value : 'mixed',
+  seed: Math.floor(Math.random() * 0xffffffff)
+});
+for (const [id, valueId, suffix] of [
+  ['flower-scatter-count', 'flower-scatter-count-value', ' flowers'],
+  ['flower-scatter-radius', 'flower-scatter-radius-value', ' units']
+]) {
+  $(`#${id}`).addEventListener('input', event => { $(`#${valueId}`).textContent = `${Number(event.target.value)}${suffix}`; });
+}
+$('#flower-create').addEventListener('click', () => run('scene.flower.add', {
+  kind: $('#flower-scatter-kind').value === 'mixed' ? 'daisy' : $('#flower-scatter-kind').value,
+  seed: Math.floor(Math.random() * 0xffffffff)
+}));
+$('#flower-scatter-create').addEventListener('click', () => run('scene.flower.scatter', readFlowerScatterOptions()));
 for (const slot of ['bark', 'foliage']) {
   $(`#tree-${slot}-color`).addEventListener('change', event => run('object.set_tree_material_color', {
     object: sceneDocument.activeObject, slot, color: event.target.value
@@ -5265,13 +5315,14 @@ $('#pie-menu').addEventListener('click',async event=>{
   const command=button.dataset.command;
   if(command==='select_tools'){ui.openPie('selection-tools');return;}
   if(command==='selection_actions'){ui.openPie('selection-actions');return;}
-  if(command==='pie_back'){ui.openPie(['structure-types','tree-types','grass-types','rock-types'].includes(radialPieMenu.kind)?'surface-types':(['light-types','surface-types'].includes(radialPieMenu.kind)?'add':'selection'));return;}
+  if(command==='pie_back'){ui.openPie(['structure-types','tree-types','grass-types','rock-types','flower-types'].includes(radialPieMenu.kind)?'surface-types':(['light-types','surface-types'].includes(radialPieMenu.kind)?'add':'selection'));return;}
   if(command==='add_light_menu'){ui.openPie('light-types');return;}
   if(command==='add_surface_menu'){ui.openPie('surface-types');return;}
   if(command==='add_structure_menu'){ui.openPie('structure-types');return;}
   if(command==='add_tree_menu'){ui.openPie('tree-types');return;}
   if(command==='add_grass_menu'){ui.openPie('grass-types');return;}
   if(command==='add_rock_menu'){ui.openPie('rock-types');return;}
+  if(command==='add_flower_menu'){ui.openPie('flower-types');return;}
   ui.closePie();
   if(command==='add_camera') await run('scene.camera.add');
   else if(command==='add_ground') await run('scene.ground.add');
@@ -5281,6 +5332,8 @@ $('#pie-menu').addEventListener('click',async event=>{
   else if(command==='add_grass_scatter') await run('scene.grass.scatter', readGrassScatterOptions());
   else if(command==='add_grass_tuft') await run('scene.grass.add', { seed: Math.floor(Math.random() * 0xffffffff) });
   else if(command==='add_rock_scatter') await run('scene.rock.scatter', readRockScatterOptions());
+  else if(command==='add_flower_scatter') await run('scene.flower.scatter', readFlowerScatterOptions());
+  else if(command.startsWith('add_flower_')) await run('scene.flower.add', { kind: command.slice('add_flower_'.length), seed: Math.floor(Math.random() * 0xffffffff) });
   else if(command.startsWith('add_rock_')) await run('scene.rock.add', { kind: command.slice('add_rock_'.length), seed: Math.floor(Math.random() * 0xffffffff) });
   else if(command.startsWith('add_tree_')) await run('scene.tree.add',{kind:command.slice('add_tree_'.length)});
   else if(command.startsWith('add_light_')) await run('scene.light.add',{type:command.slice('add_light_'.length)});

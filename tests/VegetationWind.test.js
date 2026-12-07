@@ -44,7 +44,7 @@ function makeMesh(type, positions, { indices = null, groups = [], name = 'Vegeta
     visible: true,
     parent: {},
     geometry,
-    userData: { bl3ndEnvironmentType: type, bl3ndTreeKind: type === 'tree' ? 'oak' : undefined, bl3ndGrassSeed: type === 'grass' ? 18 : undefined }
+    userData: { bl3ndEnvironmentType: type, bl3ndTreeKind: type === 'tree' ? 'oak' : undefined, bl3ndGrassSeed: type === 'grass' ? 18 : undefined, bl3ndFlowerKind: type === 'flower' ? 'daisy' : undefined, bl3ndFlowerSeed: type === 'flower' ? 23 : undefined }
   };
 }
 
@@ -57,7 +57,7 @@ test('wind settings clamp speed and strength while preserving a valid enabled fl
   assert.equal(normalizeVegetationWindSettings({ speed: 0.9, strength: 0.13 }).speed, 0.9);
 });
 
-test('per-object wind settings are read, normalized and written only for Tree and Grass', () => {
+test('per-object wind settings are read, normalized and written only for Tree, Grass and Flowers', () => {
   const grass = makeMesh('grass', [0, 0, 0, 1, 0, 0, 0, 1, 1]);
   assert.equal(isVegetationWindObject(grass), true);
   assert.deepEqual(readVegetationWindSettings(grass), VEGETATION_WIND_DEFAULTS);
@@ -113,6 +113,49 @@ test('Tree wind bends foliage groups but leaves bark geometry rigid', () => {
   assert.equal(attribute.array[11], source[11]);
 });
 
+
+test('Flower wind bends only petal tips while keeping the stalk, petal roots and flower center fixed', () => {
+  const flower = makeMesh('flower', [
+    0, 0, 0, 0, 0, 1.13, 0.035, 0, 1.13,
+    0.055, 0, 1.08, 0.22, 0.06, 1.12, 0.46, 0, 1.15,
+    0.105, 0, 1.16, 0, 0.105, 1.16, 0, 0, 1.235
+  ], {
+    indices: [0, 1, 2, 3, 4, 5, 6, 7, 8],
+    groups: [
+      { start: 0, count: 3, materialIndex: 0 },
+      { start: 3, count: 3, materialIndex: 1 },
+      { start: 6, count: 3, materialIndex: 2 }
+    ]
+  });
+  const attribute = flower.geometry.getAttribute('position');
+  const baseline = captureVegetationWindBaseline(flower);
+  assert.ok(baseline);
+  assert.equal(baseline.weights[3], 0, 'petal root should remain anchored to the center');
+  const source = Array.from(attribute.array);
+  const result = applyVegetationWind(attribute, baseline, { timeSeconds: 1.4, strength: 0.5, seed: 21, kind: 'flower' });
+  assert.equal(result.vertexCount, 9);
+  assert.notEqual(attribute.array[12], source[12], 'petal middle should sway');
+  assert.notEqual(attribute.array[15], source[15], 'petal tip should sway');
+  for (const vertex of [0, 1, 2, 3, 6, 7, 8]) {
+    const offset = vertex * 3;
+    assert.equal(attribute.array[offset], source[offset], `vertex ${vertex} X should remain fixed`);
+    assert.equal(attribute.array[offset + 1], source[offset + 1], `vertex ${vertex} Y should remain fixed`);
+  }
+  for (let index = 2; index < attribute.array.length; index += 3) assert.equal(attribute.array[index], source[index]);
+  restoreVegetationWindBaseline(attribute, baseline);
+  assert.deepEqual(Array.from(attribute.array), source);
+});
+
+test('flower wind seeds stay stable by identity and honor saved phase seeds', () => {
+  const a = makeMesh('flower', [0, 0, 0, 0.2, 0, 1, 0.4, 0, 1.2], { name: 'Daisy.001' });
+  const b = makeMesh('flower', [0, 0, 0, 0.2, 0, 1, 0.4, 0, 1.2], { name: 'Daisy.001' });
+  const c = makeMesh('flower', [0, 0, 0, 0.2, 0, 1, 0.4, 0, 1.2], { name: 'Daisy.002' });
+  assert.equal(deriveVegetationWindSeed(a), deriveVegetationWindSeed(b));
+  assert.notEqual(deriveVegetationWindSeed(a), deriveVegetationWindSeed(c));
+  a.userData.bl3ndVegetationWindSeed = 77;
+  assert.equal(deriveVegetationWindSeed(a), 77);
+});
+
 test('wind restore returns render positions to the exact captured source and tolerates invalid buffers', () => {
   const grass = makeMesh('grass', [0, 0, 0, 0.1, 0.2, 0.2, 0.2, 0.1, 1]);
   const attribute = grass.geometry.getAttribute('position');
@@ -148,8 +191,10 @@ test('SceneDocument persists wind settings and seed through add, duplicate, snap
   assert.match(sceneSource, /setVegetationWind\(object = this\.activeObject, settings = \{\}\)/);
   assert.match(sceneSource, /setVegetationWindSettings\(tree, VEGETATION_WIND_DEFAULTS\)/);
   assert.match(sceneSource, /setVegetationWindSettings\(grass, VEGETATION_WIND_DEFAULTS\)/);
-  assert.match(sceneSource, /vegetationWind: isTreeObject\(mesh\) \|\| isGrassObject\(mesh\) \? readVegetationWindSettings\(mesh\) : null/);
-  assert.match(sceneSource, /vegetationWindSeed: isTreeObject\(mesh\) \|\| isGrassObject\(mesh\) \? deriveVegetationWindSeed\(mesh\) : null/);
+  assert.match(sceneSource, /setVegetationWindSettings\(flower, VEGETATION_WIND_DEFAULTS\)/);
+  assert.match(sceneSource, /vegetationWind: isTreeObject\(mesh\) \|\| isGrassObject\(mesh\) \|\| isFlowerObject\(mesh\) \? readVegetationWindSettings\(mesh\) : null/);
+  assert.match(sceneSource, /vegetationWindSeed: isTreeObject\(mesh\) \|\| isGrassObject\(mesh\) \|\| isFlowerObject\(mesh\) \? deriveVegetationWindSeed\(mesh\) : null/);
+  assert.match(sceneSource, /else if \(isFlowerObject\(source\)\)[\s\S]*?duplicate\.userData\.bl3ndFlowerKind = source\.userData\.bl3ndFlowerKind[\s\S]*?setVegetationWindSettings\(duplicate, readVegetationWindSettings\(source\)\)/);
   assert.match(sceneSource, /setVegetationWindSettings\(mesh, item\.vegetationWind \|\| VEGETATION_WIND_DEFAULTS\)/);
   assert.match(sceneSource, /mesh\.userData\.bl3ndVegetationWindSeed = Number\.isSafeInteger/);
   assert.match(sceneSource, /setVegetationWindSettings\(duplicate, readVegetationWindSettings\(source\)\)/);
@@ -180,8 +225,8 @@ test('Scene controls expose per-object Animate Wind, Speed and Strength settings
 
 test('wind module is in the offline app shell and the release/help markers agree', () => {
   assert.match(workerSource, /\.\/src\/core\/VegetationWind\.js/);
-  assert.match(workerSource, /0\.1\.208/);
-  assert.match(htmlSource, /APP_RELEASE = '0\.1\.208'/);
+  assert.match(workerSource, /0\.1\.209/);
+  assert.match(htmlSource, /APP_RELEASE = '0\.1\.209'/);
   assert.match(handoffSource, /v0\.1\.207.*vegetation wind/i);
-  assert.equal(JSON.parse(versionSource).version, '0.1.208');
+  assert.equal(JSON.parse(versionSource).version, '0.1.209');
 });

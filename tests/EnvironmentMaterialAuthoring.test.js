@@ -23,7 +23,7 @@ test('texture settings survive edit rebuilds, duplication, separation and scene 
   assert.ok(scene.includes('materialSettings,\n        materialSlotSettings: readMaterialSlotSettingsList(mesh.material),'));
   assert.match(scene, /materialSlotSettings: readMaterialSlotSettingsList\(mesh\.material\)/);
   assert.match(scene, /scale: materialSettings\.textureScale/);
-  assert.match(scene, /!restoredTreeKind && \(item\.surfacePattern \|\| \['ground', 'water', 'structure', 'rock'\]\.includes\(item\.environmentType\)\)/);
+  assert.match(scene, /!restoredTreeKind && !restoredFlowerKind && \(item\.surfacePattern \|\| \['ground', 'water', 'structure', 'rock'\]\.includes\(item\.environmentType\)\)/);
   assert.match(scene, /mesh\.userData\.bl3ndTextureScale = normalizeEnvironmentTextureScale\(materialSettings\.textureScale, 1\)/);
   assert.match(scene, /createEnvironmentMaterial\(THREE, surfacePattern, \{ \.\.\.materialSettings/);
   assert.match(scene, /createTreeMaterials\(THREE, restoredTreeKind, item\.treeMaterialColors \|\| \{\}, materialSettings\)/);

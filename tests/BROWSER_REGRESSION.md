@@ -1,4 +1,20 @@
-## Current candidate acceptance — v0.1.208 editable rocks and stone scatter
+## Current candidate acceptance — v0.1.209 editable wildflowers and scatter
+
+### Android Chrome / WebGPU
+1. Open Add → Surface → Flowers. Add Daisy, Tulip and Poppy individually. Each should create one planted, Z-up low-poly flower with a separate Stem & Leaves, Petals and Flower Center material slot.
+2. In Scene → Wildflowers, scatter Mixed, Daisy-only, Tulip-only and Poppy-only sets at 4/16/36 flowers and 3/18/48 unit radii. Confirm seeded layouts are repeatable, count/radius bounds are respected and the result is one selected/framed multi-object set.
+3. On visible rotated, sloped or Edit Mode-modified Ground, confirm the stalks align to the sampled world-space surface normal. Points outside every visible Ground footprint are skipped and status/history report the actual created count. Hidden Ground is ignored; with no visible Ground, cursor-plane fallback remains. If every point misses, no partial flowers or selection changes remain.
+4. Select one flower and edit Stem & Leaves, Petals and Flower Center independently. Recolor, adjust roughness/metalness/texture scale, rename, transform, hide/show, duplicate, enter Edit Mode, export and delete it. Confirm sibling materials/meshes are unaffected and the three groups survive duplicate, Undo/Redo and refresh/local recovery.
+5. Enable Animate Wind. Only petal tips should move; each petal root, stalk, leaves and flower center remain fixed. Change Speed/Strength, pause/resume, and verify the rest pose is exact when disabled. Enter Edit Mode and export while the preview is moving; both must use the exact saved source mesh, then the preview may resume without a jump.
+6. Stress 36 flowers alongside Grass and Trees. The shared wind preview remains capped at 48 visible objects, 12,000 total vertices and 20 Hz; objects beyond the budget remain static.
+
+### Desktop Chrome / Edge — WebGL2
+Repeat all three flower types, individual material slots, mixed/single-type scatter, terrain alignment/skipping, group transform, all-miss behavior, Undo/Redo, recovery and wind/Edit Mode/export checks. Compare petal silhouette, material separation, normal response and wind motion with Android WebGPU.
+
+### Scope boundary
+v0.1.209 adds bounded stylized low-poly flower meshes (Daisy, Tulip and Poppy) and terrain-aware 4–36-object scatter. Petal-only motion reuses the CPU viewport wind preview; stalks/leaves/centers remain rigid and the source Half-Edge mesh never deforms. Flower placement samples Ground only at creation time; it does not dynamically follow later terrain edits. This is not a botanical growth model, flower-field instancer, particle system, or animated model export.
+
+## Previous candidate acceptance — v0.1.208 editable rocks and stone scatter
 
 ### Android Chrome / WebGPU
 1. Open Add → Surface → Rocks. Add Boulder, Stone Slab and Pebble individually; each should create a faceted, ground-contacting editable mesh with a Stone surface pattern and normal cast/receive shadows.

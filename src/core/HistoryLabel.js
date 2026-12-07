@@ -54,6 +54,8 @@ const LABELS = {
   'scene.grass.scatter': 'Scatter Grass Tufts',
   'scene.rock.add': 'Add Rock',
   'scene.rock.scatter': 'Scatter Rocks',
+  'scene.flower.add': 'Add Wildflower',
+  'scene.flower.scatter': 'Scatter Wildflowers',
   'object.set_tree_material_color': 'Change Tree Material Color',
   'object.set_structure_dimensions': 'Adjust Structure Dimensions',
   'object.set_selection_lock': 'Change Object Lock',
@@ -159,6 +161,15 @@ export function describeHistoryAction(command, payload = {}) {
   if (key === 'scene.rock.add') {
     const kind = titleWords(payload.kind || 'boulder');
     return `Add ${kind}`;
+  }
+  if (key === 'scene.flower.add') {
+    const kind = titleWords(payload.kind || 'daisy');
+    return `Add ${kind}`;
+  }
+  if (key === 'scene.flower.scatter') {
+    const count = Math.max(0, Math.min(36, Math.round(Number(payload.count) || 0)));
+    const kind = payload.kind === 'mixed' || !payload.kind ? 'Mixed' : titleWords(payload.kind);
+    return `Scatter ${count} ${kind} Flowers`;
   }
   if (key === 'scene.grass.scatter') return `Scatter ${Math.max(0, Math.trunc(Number(payload.count) || 0))} Grass Tufts`;
   if (key === 'scene.rock.scatter') {

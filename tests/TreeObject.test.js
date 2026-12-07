@@ -234,12 +234,12 @@ test('SceneDocument places trees on the Ground contact plane and stores their tr
   assert.match(sceneSource, /tree\.castShadow = true/);
   assert.match(sceneSource, /tree\.receiveShadow = true/);
   assert.match(sceneSource, /createTreeMaterials\(THREE, treeKind\)/);
-  assert.match(sceneSource, /geometryFromHem\(hem, \{ treeKind, surfacePattern, inheritActive: false \}\)/);
+  assert.match(sceneSource, /geometryFromHem\(hem, \{ treeKind, flowerKind, surfacePattern, inheritActive: false \}\)/);
   assert.match(sceneSource, /if \(inheritActive && !treeKind && isTreeObject\(this\.activeObject\)\)/);
   assert.match(sceneSource, /applyTreeMaterialGroups\(geometry, buffers\.positions, buffers\.indices, restoredTreeKind\)/);
   assert.match(sceneSource, /applyEnvironmentUVs\(THREE, geometry, buffers\.positions, \{ pattern: 'bark', kind: 'tree', scale: materialSettings\.textureScale \}\)/);
   assert.match(sceneSource, /createTreeMaterials\(THREE, treeKind\)/);
-  assert.match(sceneSource, /geometryFromHem\(hem, \{ treeKind, surfacePattern, inheritActive: false \}\)/);
+  assert.match(sceneSource, /geometryFromHem\(hem, \{ treeKind, flowerKind, surfacePattern, inheritActive: false \}\)/);
   assert.match(sceneSource, /if \(inheritActive && !treeKind && isTreeObject\(this\.activeObject\)\)/);
 });
 
@@ -283,7 +283,7 @@ test('trees have nested Scene help, readable History labels and service-worker p
   assert.match(historySource, /Add \$\{kind\} Tree/);
   assert.match(historySource, /Set Tree/);
   assert.match(workerSource, /\.\/src\/core\/TreeObject\.js/);
-  assert.match(workerSource, /0\.1\.208/);
+  assert.match(workerSource, /0\.1\.209/);
   assert.match(handoffSource, /Improve environmental realism in staged increments/);
   assert.match(handoffSource, /owner confirms \(2026-12-03\) this removed the duplicate\/offset silhouette/);
 });

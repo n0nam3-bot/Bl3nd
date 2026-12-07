@@ -178,7 +178,7 @@ test('Scene panel, Add radial menu and Help expose direct Rock creation and scat
   assert.match(htmlSource, /Editable rocks and stone scatter/);
   assert.match(materialSource, /case 'stone'/);
   assert.match(workerSource, /\.\/src\/core\/RockObject\.js/);
-  assert.match(workerSource, /0\.1\.208/);
+  assert.match(workerSource, /0\.1\.209/);
   assert.match(handoffSource, /v0\.1\.208.*editable rocks/i);
 });
 

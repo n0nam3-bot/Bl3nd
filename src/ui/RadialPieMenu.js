@@ -58,14 +58,14 @@ export class RadialPieMenu {
     core.textContent = title || 'BL3ND';
     core.setAttribute('aria-hidden', 'true');
     this.element.append(core);
-    if (kind === 'selection-tools' || kind === 'selection-actions' || kind === 'light-types' || kind === 'surface-types' || kind === 'tree-types') {
+    if (kind === 'selection-tools' || kind === 'selection-actions' || kind === 'light-types' || kind === 'surface-types' || kind === 'tree-types' || kind === 'flower-types') {
       const back = document.createElement('button');
       back.type = 'button';
       back.className = 'pie-center-action';
       back.dataset.command = 'pie_back';
       back.textContent = '← BACK';
       back.setAttribute('role', 'menuitem');
-      back.setAttribute('aria-label', kind === 'tree-types' ? 'Back to Surface menu' : (kind === 'light-types' || kind === 'surface-types' ? 'Back to Add menu' : 'Back to selection menu'));
+      back.setAttribute('aria-label', kind === 'tree-types' || kind === 'flower-types' ? 'Back to Surface menu' : (kind === 'light-types' || kind === 'surface-types' ? 'Back to Add menu' : 'Back to selection menu'));
       this.element.append(back);
     }
 
