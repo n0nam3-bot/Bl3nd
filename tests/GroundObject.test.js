@@ -8,7 +8,8 @@ import {
   GROUND_TERRAIN_HEIGHT_MIN, GROUND_TERRAIN_HEIGHT_MAX, normalizeGroundTerrainShape, normalizeGroundTerrainHeight,
   normalizeGroundTerrainSettings, getGroundTerrainDefaults, evaluateGroundTerrainRelief, applyGroundTerrainRelief,
   GROUND_REPOSITIONABLE_ENVIRONMENT_TYPES, isGroundRepositionableObject, buildGroundRepositionPlan,
-  GROUND_SURFACE_PRESETS, GROUND_SURFACE_LAYER_PROFILES, normalizeGroundSurfaceLayerProfile, normalizeGroundSurfaceLayerStrength,
+  GROUND_SURFACE_PRESETS, GROUND_SURFACE_LAYER_PROFILES, GROUND_SURFACE_LAYER_CONTROL_DEFAULTS,
+  normalizeGroundSurfaceLayerProfile, normalizeGroundSurfaceLayerStrength, normalizeGroundSurfaceLayerControls,
   normalizeGroundSurfaceLayerSettings, buildGroundSurfaceLayerColors, normalizeGroundSize, normalizeGroundSurfacePreset, inferGroundSurfacePreset, getGroundSurfacePreset,
   getGroundPlacement, getGroundSurfaceSegments, evaluateGroundTerrainHeight, applyGroundTerrainDisplacement,
   isGroundObject, readGroundSize, resizeGroundObject, sampleGroundSurfaceAt
@@ -42,6 +43,55 @@ test('Ground terrain layer profiles normalize safely and keep strength inside th
   assert.equal(normalizeGroundSurfaceLayerStrength(0.876), 0.88);
   assert.equal(normalizeGroundSurfaceLayerStrength('invalid'), 1);
   assert.deepEqual(normalizeGroundSurfaceLayerSettings('Alpine', 0.5), { profile: 'alpine', strength: 0.5 });
+});
+
+test('Ground layer controls normalize safely and preserve the v0.1.215 default appearance', () => {
+  assert.deepEqual(GROUND_SURFACE_LAYER_CONTROL_DEFAULTS, {
+    rockExposure: 0.5, snowLine: 0.795, transitionSoftness: 1, detailScale: 1
+  });
+  assert.deepEqual(normalizeGroundSurfaceLayerControls(), GROUND_SURFACE_LAYER_CONTROL_DEFAULTS);
+  assert.deepEqual(normalizeGroundSurfaceLayerControls({
+    rockExposure: 2, snowLine: 0.1, transitionSoftness: 5, detailScale: 0.1
+  }), { rockExposure: 1, snowLine: 0.55, transitionSoftness: 2, detailScale: 0.5 });
+  assert.deepEqual(normalizeGroundSurfaceLayerControls({
+    rockExposure: null, snowLine: '', transitionSoftness: undefined, detailScale: 'invalid'
+  }), GROUND_SURFACE_LAYER_CONTROL_DEFAULTS);
+  const positions = new Float32Array([
+    -5, -5, 0, 0, -5, 0, 5, -5, 0,
+    -5, 5, 5, 0, 5, 5, 5, 5, 5
+  ]);
+  const normals = new Float32Array([
+    0.65, 0, 0.76, 0.65, 0, 0.76, 0.65, 0, 0.76,
+    0.65, 0, 0.76, 0.65, 0, 0.76, 0.65, 0, 0.76
+  ]);
+  const implicit = buildGroundSurfaceLayerColors(positions, normals, { profile: 'alpine', strength: 1 });
+  const explicit = buildGroundSurfaceLayerColors(positions, normals, {
+    profile: 'alpine', strength: 1, ...GROUND_SURFACE_LAYER_CONTROL_DEFAULTS
+  });
+  assert.deepEqual([...implicit], [...explicit], 'default controls must not alter the deployed v0.1.215 layer field');
+});
+
+test('Ground layer controls independently adjust rock exposure, alpine snow elevation, transition width and detail scale', () => {
+  const positions = new Float32Array([
+    -8, -8, 0, 0, -8, 1, 8, -8, 2,
+    -8, 0, 2.5, 0, 0, 4, 8, 0, 5,
+    -8, 8, 6, 0, 8, 7, 8, 8, 8
+  ]);
+  const slopedNormals = new Float32Array(positions.length);
+  for (let index = 0; index < slopedNormals.length; index += 3) {
+    slopedNormals[index] = 0.65;
+    slopedNormals[index + 1] = 0.04;
+    slopedNormals[index + 2] = 0.76;
+  }
+  const colors = (profile, controls) => buildGroundSurfaceLayerColors(positions, slopedNormals, {
+    profile, strength: 1, size: 20, ...controls
+  });
+  assert.notDeepEqual([...colors('natural', { rockExposure: 0 })], [...colors('natural', { rockExposure: 1 })]);
+  assert.notDeepEqual([...colors('alpine', { snowLine: 0.55 })], [...colors('alpine', { snowLine: 0.95 })]);
+  assert.notDeepEqual([...colors('natural', { transitionSoftness: 0.5 })], [...colors('natural', { transitionSoftness: 2 })]);
+  assert.notDeepEqual([...colors('rocky', { detailScale: 0.5 })], [...colors('rocky', { detailScale: 2.5 })]);
+  assert.ok([...colors('alpine', { snowLine: 0.55, rockExposure: 1, transitionSoftness: 2, detailScale: 2.5 })]
+    .every(value => Number.isFinite(value) && value >= 0.35 && value <= 1.6));
 });
 
 test('Ground terrain layer colors are deterministic, bounded multipliers and never mutate editable positions or normals', () => {
@@ -99,14 +149,23 @@ test('Ground terrain layer generation rejects malformed geometry and malformed n
 });
 
 test('Ground terrain layer controls and snapshot restoration are directly wired to the Ground panel', () => {
-  for (const id of ['ground-surface-layer-profile', 'ground-surface-layer-strength', 'ground-surface-layer-strength-value']) {
+  for (const id of [
+    'ground-surface-layer-profile', 'ground-surface-layer-strength', 'ground-surface-layer-strength-value',
+    'ground-rock-exposure', 'ground-snow-line', 'ground-layer-softness', 'ground-layer-detail-scale'
+  ]) {
     assert.match(indexSource, new RegExp(`id=["']${id}["']`));
   }
   assert.match(mainSource, /object\.set_ground_surface_layers/);
   assert.match(sceneSource, /setGroundSurfaceLayers\(profile, strength/);
   assert.match(sceneSource, /groundSurfaceLayerProfile:/);
   assert.match(sceneSource, /groundSurfaceLayerStrength:/);
+  assert.match(sceneSource, /groundSurfaceLayerControls:/);
+  assert.match(sceneSource, /bl3ndGroundSurfaceLayerControls = normalizeGroundSurfaceLayerControls/);
   assert.match(sceneSource, /bl3ndGroundSurfaceLayerProfile = groundSurfaceLayers\.profile/);
+  assert.match(sceneSource, /duplicate\.userData\.bl3ndGroundSurfaceLayerControls/);
+  assert.match(sceneSource, /normalizeGroundSurfaceLayerControls\(\{ \.\.\.currentControls, \.\.\.controls \}\)/);
+  assert.match(mainSource, /ground-snow-line/);
+  assert.match(mainSource, /transitionSoftness/);
   assert.match(sceneSource, /buildGroundSurfaceLayerColors\(/);
   assert.match(sceneSource, /vertexColors: groundSurfaceLayers\.profile !== 'off'/);
 });
@@ -648,5 +707,5 @@ test('Surface submenu remains reachable by mouse, touch and its Add-menu Back ac
   assert.match(mainSource, /'surface-types': \{ title: 'SURFACE'/);
   assert.match(mainSource, /\['Ground','add_ground',4\]/);
   assert.match(workerSource, /\.\/src\/core\/GroundObject\.js/);
-  assert.match(workerSource, /0\.1\.215/);
+  assert.match(workerSource, /0\.1\.216/);
 });

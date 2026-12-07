@@ -11,7 +11,7 @@ import { normalizeAndPackUVTexelDensity } from './core/UVTexelDensity.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLighting.js';
 import { prepareEnvironmentMapFile } from './core/EnvironmentMapAsset.js';
 import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
-import { getGroundTerrainDefaults, isGroundObject, normalizeGroundSurfaceLayerSettings, normalizeGroundSurfacePreset, normalizeGroundTerrainShape, normalizeGroundTerrainSettings, readGroundSize } from './core/GroundObject.js';
+import { getGroundTerrainDefaults, isGroundObject, normalizeGroundSurfaceLayerControls, normalizeGroundSurfaceLayerSettings, normalizeGroundSurfacePreset, normalizeGroundTerrainShape, normalizeGroundTerrainSettings, readGroundSize } from './core/GroundObject.js';
 import { isWaterObject, readWaterAnimationSettings, readWaterSize, normalizeWaterWaveSpeed } from './core/WaterObject.js';
 import { isStructureObject, readStructureDimensions } from './core/StructureObject.js';
 import { isTreeObject, readTreeMaterialColors } from './core/TreeObject.js';
@@ -1351,9 +1351,9 @@ function registerCommands() {
     status(`Ground preset · ${updated.label} · Base Color / Roughness only`);
     return updated;
   });
-  commandBus.register('object.set_ground_surface_layers', ({ object = sceneDocument.activeObject, profile = 'off', strength = 1 } = {}) => {
+  commandBus.register('object.set_ground_surface_layers', ({ object = sceneDocument.activeObject, profile = 'off', strength = 1, controls = null } = {}) => {
     if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
-    const updated = sceneDocument.setGroundSurfaceLayers(profile, strength, object);
+    const updated = sceneDocument.setGroundSurfaceLayers(profile, strength, object, controls);
     if (!updated) return false;
     refresh();
     status(`Ground terrain layers · ${updated.label} · ${updated.strength.toFixed(2)}× blend`);
@@ -3737,10 +3737,13 @@ function refresh() {
   const groundLayerProfile = $('#ground-surface-layer-profile');
   const groundLayerStrength = $('#ground-surface-layer-strength');
   const groundLayerStrengthValue = $('#ground-surface-layer-strength-value');
-  const groundLayerSettings = activeGround ? normalizeGroundSurfaceLayerSettings(
-    activeGround.userData.bl3ndGroundSurfaceLayerProfile,
-    activeGround.userData.bl3ndGroundSurfaceLayerStrength
-  ) : null;
+  const groundLayerSettings = activeGround ? {
+    ...normalizeGroundSurfaceLayerSettings(
+      activeGround.userData.bl3ndGroundSurfaceLayerProfile,
+      activeGround.userData.bl3ndGroundSurfaceLayerStrength
+    ),
+    ...normalizeGroundSurfaceLayerControls(activeGround.userData.bl3ndGroundSurfaceLayerControls)
+  } : null;
   if (groundLayerProfile) {
     if (document.activeElement !== groundLayerProfile && groundLayerSettings) groundLayerProfile.value = groundLayerSettings.profile;
     groundLayerProfile.disabled = !activeGround;
@@ -3751,6 +3754,22 @@ function refresh() {
   }
   if (groundLayerStrengthValue) groundLayerStrengthValue.textContent = groundLayerSettings
     ? `${groundLayerSettings.strength.toFixed(2)}×` : '—';
+  const layerControlRows = [
+    ['rock-exposure', 'rockExposure', value => value.toFixed(2), true],
+    ['snow-line', 'snowLine', value => `${Math.round(value * 100)}%`, groundLayerSettings?.profile === 'alpine'],
+    ['layer-softness', 'transitionSoftness', value => `${value.toFixed(2)}×`, true],
+    ['layer-detail-scale', 'detailScale', value => `${value.toFixed(2)}×`, true]
+  ];
+  for (const [id, key, format, profileAllowed] of layerControlRows) {
+    const input = $(`#ground-${id}`);
+    const readout = $(`#ground-${id}-value`);
+    const value = groundLayerSettings?.[key];
+    if (input) {
+      if (document.activeElement !== input && value !== undefined) input.value = String(value);
+      input.disabled = !activeGround || groundLayerSettings?.profile === 'off' || (key === 'snowLine' && !profileAllowed);
+    }
+    if (readout) readout.textContent = value !== undefined ? format(value) : '—';
+  }
   const groundTerrainShape = $('#ground-terrain-shape');
   const groundTerrainHeight = $('#ground-terrain-height');
   const groundTerrainHeightValue = $('#ground-terrain-height-value');
@@ -4652,16 +4671,45 @@ $('#light-shadow-normal-bias').addEventListener('change', event => run('scene.li
 $('#light-shadow-radius').addEventListener('change', event => run('scene.light.set', { light: sceneDocument.activeLight, settings: { shadowRadius: Number(event.target.value) } }));
 $('#ground-size').addEventListener('change', event => run('object.set_ground_size', { object: sceneDocument.activeObject, size: Number(event.target.value) }));
 $('#ground-surface-preset').addEventListener('change', event => run('object.set_ground_surface_preset', { object: sceneDocument.activeObject, preset: event.target.value }));
-$('#ground-surface-layer-profile').addEventListener('change', event => run('object.set_ground_surface_layers', {
-  object: sceneDocument.activeObject, profile: event.target.value, strength: Number($('#ground-surface-layer-strength').value)
-}));
+function readGroundSurfaceLayerControls() {
+  return {
+    rockExposure: Number($('#ground-rock-exposure').value),
+    snowLine: Number($('#ground-snow-line').value),
+    transitionSoftness: Number($('#ground-layer-softness').value),
+    detailScale: Number($('#ground-layer-detail-scale').value)
+  };
+}
+function updateGroundSurfaceLayers(profile, strength) {
+  return run('object.set_ground_surface_layers', {
+    object: sceneDocument.activeObject, profile, strength, controls: readGroundSurfaceLayerControls()
+  });
+}
+$('#ground-surface-layer-profile').addEventListener('change', event => updateGroundSurfaceLayers(
+  event.target.value, Number($('#ground-surface-layer-strength').value)
+));
 $('#ground-surface-layer-strength').addEventListener('input', event => {
   const settings = normalizeGroundSurfaceLayerSettings($('#ground-surface-layer-profile').value, event.target.value);
   $('#ground-surface-layer-strength-value').textContent = `${settings.strength.toFixed(2)}×`;
 });
-$('#ground-surface-layer-strength').addEventListener('change', event => run('object.set_ground_surface_layers', {
-  object: sceneDocument.activeObject, profile: $('#ground-surface-layer-profile').value, strength: Number(event.target.value)
-}));
+$('#ground-surface-layer-strength').addEventListener('change', event => updateGroundSurfaceLayers(
+  $('#ground-surface-layer-profile').value, Number(event.target.value)
+));
+for (const [id, key, format] of [
+  ['ground-rock-exposure', 'rockExposure', value => value.toFixed(2)],
+  ['ground-snow-line', 'snowLine', value => `${Math.round(value * 100)}%`],
+  ['ground-layer-softness', 'transitionSoftness', value => `${value.toFixed(2)}×`],
+  ['ground-layer-detail-scale', 'detailScale', value => `${value.toFixed(2)}×`]
+]) {
+  const input = $(`#${id}`);
+  input?.addEventListener('input', event => {
+    const normalized = normalizeGroundSurfaceLayerControls({ [key]: event.target.value });
+    const readout = $(`#${id}-value`);
+    if (readout) readout.textContent = format(normalized[key]);
+  });
+  input?.addEventListener('change', () => {
+    updateGroundSurfaceLayers($('#ground-surface-layer-profile').value, Number($('#ground-surface-layer-strength').value));
+  });
+}
 $('#ground-terrain-shape').addEventListener('change', event => {
   const defaults = getGroundTerrainDefaults(normalizeGroundTerrainShape(event.target.value));
   const height = $('#ground-terrain-height');

@@ -56,6 +56,23 @@ test('Ground texture rasterizer rejects off profiles, malformed normals and inva
   assert.equal(buildGroundSurfaceLayerTextureField(square.positions, square.normals, repeatedLargeTriangles, { profile: 'natural', size: 256 }), null, 'repeated large projected triangles exceed the deterministic CPU work cap');
 });
 
+test('Ground texture mask responds to the custom rock, snow, softness and detail controls', () => {
+  const build = controls => buildGroundSurfaceLayerTextureField(
+    square.positions, square.normals, square.indices,
+    { profile: 'alpine', strength: 1, size: 64, ...controls }
+  );
+  const defaultField = build({});
+  const lowExposure = build({ rockExposure: 0 });
+  const highExposure = build({ rockExposure: 1 });
+  const lowSnow = build({ snowLine: 0.55 });
+  const highSnow = build({ snowLine: 0.95 });
+  const fineDetail = build({ detailScale: 2.5 });
+  assert.ok(defaultField && lowExposure && highExposure && lowSnow && highSnow && fineDetail);
+  assert.notDeepEqual([...lowExposure.values], [...highExposure.values]);
+  assert.notDeepEqual([...lowSnow.values], [...highSnow.values]);
+  assert.notDeepEqual([...defaultField.values], [...fineDetail.values]);
+});
+
 test('Ground base texture reader handles DataTexture pixels without canvas access', () => {
   const data = new Uint8Array([20, 40, 60, 255, 80, 100, 120, 128]);
   const pixels = readGroundBaseTexturePixels({ image: { data, width: 2, height: 1 }, flipY: false });

@@ -1,4 +1,22 @@
-## Current candidate acceptance — v0.1.215 Texture-Driven Ground Surface Masks
+## Current candidate acceptance — v0.1.216 Ground Surface Layer Controls
+
+### Android Chrome / WebGPU
+1. Create Ground, enable each Natural/Alpine/Arid/Rocky profile, and confirm all four controls appear below Blend Strength. Compare default settings against v0.1.215: Rock Exposure 0.50, Snow Line 79.5%, Boundary Softness 1× and Layer Detail Scale 1× must reproduce the prior look.
+2. Set Rock Exposure to 0, 0.50 and 1.0. Higher values should increase exposed rock along slopes without changing the Ground mesh or base surface texture.
+3. Set Snow Line to 55%, 79.5% and 95% while Alpine is selected. Lower values should move snow bands down; higher values should move them up. Switch to Natural/Arid/Rocky and verify Snow Line is disabled but its saved value remains unchanged; return to Alpine and confirm it is restored.
+4. Set Boundary Softness to 0.5×, 1× and 2×. Narrow transitions should be sharper and broad transitions softer. Set Layer Detail Scale to 0.5×, 1× and 2.5×; coarse/fine terrain variation should change frequency without creating hard seams or unstable pixels.
+5. Exercise all four controls with the 256×256 composite active and with a deliberately over-budget/unreadable base-map case that uses the vertex-color fallback. The same normalized controls must influence both rendering paths.
+6. Change one control at a time and confirm the other readouts/values remain unchanged. Undo/Redo each change; duplicate a Ground and tune each copy independently; refresh/IndexedDB recovery must restore all four values. Older scene records without the new fields must receive the exact defaults.
+7. Switch profiles, Surface Presets and Custom Base Color while controls are active. Confirm no accumulated tint, stale source image or unexpected changes to source Base Color, Normal, Roughness, Metallic maps, UV0, UV1 mapping, editable Ground topology, transforms or shadow reception.
+8. Repeat on Flat/Rolling Hills/Hills/Mountains and min/max relief, with rotated/scaled/multiple Grounds. Record backend, Ground vertex/triangle count and control-update latency.
+
+### Desktop Chrome / Edge — WebGL2
+Repeat the Android control-range, profile-gating, default-equivalence, partial-update, Undo/Redo, duplicate, recovery, texture-composite/fallback, source-map, UV0/UV1 and maximum-geometry checks. Compare appearance and update latency with Android WebGPU.
+
+### Scope boundary
+v0.1.216 adds four per-Ground controls to the existing deterministic surface-layer field: Rock Exposure shifts the slope-to-rock threshold, Alpine Snow Line shifts the snow elevation threshold, Boundary Softness changes transition widths, and Layer Detail Scale changes the coarse/fine noise frequencies in both rendering paths. Defaults preserve v0.1.215 exactly. This is still deterministic, render-only material layering rather than freeform texture painting or dynamic biome simulation. Live Android/desktop appearance and performance acceptance remains pending.
+
+## Previous candidate acceptance — v0.1.215 Texture-Driven Ground Surface Masks
 
 ### Android Chrome / WebGPU
 1. Create Ground with Flat, Rolling Hills, Hills and Mountains profiles. In Scene → Ground Settings, enable Natural, Alpine, Arid and Rocky one at a time. Confirm the 256×256 mask follows the actual edited mesh rather than a fixed height formula and blends below the editable vertex spacing without hard triangle seams.

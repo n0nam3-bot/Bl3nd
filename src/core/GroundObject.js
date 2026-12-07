@@ -36,6 +36,30 @@ export const GROUND_SURFACE_LAYER_PROFILES = Object.freeze({
 export const GROUND_SURFACE_LAYER_STRENGTH_MIN = 0;
 export const GROUND_SURFACE_LAYER_STRENGTH_MAX = 1.5;
 export const GROUND_SURFACE_LAYER_STRENGTH_DEFAULT = 1;
+export const GROUND_SURFACE_LAYER_CONTROL_DEFAULTS = Object.freeze({
+  rockExposure: 0.5,
+  snowLine: 0.795,
+  transitionSoftness: 1,
+  detailScale: 1
+});
+
+export function normalizeGroundSurfaceLayerControls(value = {}) {
+  const source = value && typeof value === 'object' ? value : {};
+  const clamp = (candidate, fallback, minimum, maximum, digits = 3) => {
+    if (candidate === null || candidate === undefined || candidate === '') return fallback;
+    const numeric = Number(candidate);
+    const safe = Number.isFinite(numeric) ? numeric : fallback;
+    const bounded = Math.max(minimum, Math.min(maximum, safe));
+    const factor = 10 ** digits;
+    return Math.round(bounded * factor) / factor;
+  };
+  return {
+    rockExposure: clamp(source.rockExposure, GROUND_SURFACE_LAYER_CONTROL_DEFAULTS.rockExposure, 0, 1),
+    snowLine: clamp(source.snowLine, GROUND_SURFACE_LAYER_CONTROL_DEFAULTS.snowLine, 0.55, 0.95),
+    transitionSoftness: clamp(source.transitionSoftness, GROUND_SURFACE_LAYER_CONTROL_DEFAULTS.transitionSoftness, 0.5, 2),
+    detailScale: clamp(source.detailScale, GROUND_SURFACE_LAYER_CONTROL_DEFAULTS.detailScale, 0.5, 2.5)
+  };
+}
 
 const GROUND_SURFACE_LAYER_TINTS = Object.freeze({
   natural: Object.freeze({
@@ -95,27 +119,36 @@ function smoothstep(edge0, edge1, value) {
   return t * t * (3 - 2 * t);
 }
 
-function groundSurfaceLayerWeights(profile, height, slope, noise) {
+function softenedStep(edge0, edge1, value, softness = 1) {
+  const center = (edge0 + edge1) * 0.5;
+  const halfWidth = Math.max(1e-4, (edge1 - edge0) * Math.max(0.5, softness) * 0.5);
+  return smoothstep(center - halfWidth, center + halfWidth, value);
+}
+
+function groundSurfaceLayerWeights(profile, height, slope, noise, controls) {
   const elevation = Math.max(0, Math.min(1, height + (noise - 0.5) * 0.14));
   const incline = Math.max(0, Math.min(1, slope + (noise - 0.5) * 0.12));
   let grass = 1, soil = 0, rock = 0, snow = 0, sand = 0;
+  const step = (low, high, sample) => softenedStep(low, high, sample, controls.transitionSoftness);
+  const rockSlope = incline + (controls.rockExposure - GROUND_SURFACE_LAYER_CONTROL_DEFAULTS.rockExposure) * 0.6;
+  const snowElevation = elevation + (GROUND_SURFACE_LAYER_CONTROL_DEFAULTS.snowLine - controls.snowLine);
   if (profile === 'natural') {
-    rock = Math.max(smoothstep(0.46, 0.72, incline), smoothstep(0.72, 0.94, elevation) * 0.38);
-    soil = smoothstep(0.39, 0.64, elevation) * (1 - rock) * 0.68;
+    rock = Math.max(step(0.46, 0.72, rockSlope), step(0.72, 0.94, elevation) * 0.38);
+    soil = step(0.39, 0.64, elevation) * (1 - rock) * 0.68;
     grass = Math.max(0, 1 - rock - soil);
   } else if (profile === 'alpine') {
-    rock = Math.max(smoothstep(0.40, 0.68, incline), smoothstep(0.57, 0.82, elevation) * 0.52);
-    snow = smoothstep(0.68, 0.91, elevation) * (1 - rock * 0.62);
-    soil = smoothstep(0.30, 0.53, elevation) * Math.max(0, 1 - rock - snow) * 0.58;
+    rock = Math.max(step(0.40, 0.68, rockSlope), step(0.57, 0.82, elevation) * 0.52);
+    snow = step(0.68, 0.91, snowElevation) * (1 - rock * 0.62);
+    soil = step(0.30, 0.53, elevation) * Math.max(0, 1 - rock - snow) * 0.58;
     grass = Math.max(0, 1 - rock - snow - soil);
   } else if (profile === 'arid') {
-    rock = smoothstep(0.58, 0.84, incline + elevation * 0.12);
-    soil = smoothstep(0.34, 0.64, elevation) * (1 - rock) * 0.24;
+    rock = step(0.58, 0.84, rockSlope + elevation * 0.12);
+    soil = step(0.34, 0.64, elevation) * (1 - rock) * 0.24;
     sand = Math.max(0, 1 - rock - soil);
     grass = 0;
   } else if (profile === 'rocky') {
-    rock = Math.max(smoothstep(0.34, 0.63, incline), smoothstep(0.67, 0.9, elevation) * 0.46);
-    soil = smoothstep(0.40, 0.66, elevation) * (1 - rock) * 0.36;
+    rock = Math.max(step(0.34, 0.63, rockSlope), step(0.67, 0.9, elevation) * 0.46);
+    soil = step(0.40, 0.66, elevation) * (1 - rock) * 0.36;
     grass = Math.max(0, 1 - rock - soil);
   }
   const total = grass + soil + rock + snow + sand;
@@ -128,12 +161,12 @@ function groundSurfaceLayerWeights(profile, height, slope, noise) {
  * The output multiplies the selected Ground material, retaining its base color,
  * generated texture maps, UVs and editable Half-Edge positions/topology.
  */
-export function buildGroundSurfaceLayerColors(positions, normals, {
-  profile = 'off', strength = GROUND_SURFACE_LAYER_STRENGTH_DEFAULT, size = GROUND_DEFAULT_SIZE
-} = {}) {
+export function buildGroundSurfaceLayerColors(positions, normals, options = {}) {
+  const { profile = 'off', strength = GROUND_SURFACE_LAYER_STRENGTH_DEFAULT, size = GROUND_DEFAULT_SIZE } = options;
   const values = positions?.array || positions;
   const normalValues = normals?.array || normals;
   const settings = normalizeGroundSurfaceLayerSettings(profile, strength);
+  const controls = normalizeGroundSurfaceLayerControls(options);
   if (settings.profile === 'off' || settings.strength <= 0 || !values || typeof values.length !== 'number' || values.length < 3 || values.length % 3 !== 0) return null;
   if (normalValues) {
     if (normalValues.length !== values.length) return null;
@@ -170,10 +203,10 @@ export function buildGroundSurfaceLayerColors(positions, normals, {
     }
     const slope = Math.max(0, Math.min(1, Math.hypot(nx, ny)));
     const u = x / span + 0.5, v = y / span + 0.5;
-    const coarseNoise = groundTileNoise(u, v, 5, 223);
-    const fineNoise = groundTileNoise(u, v, 13, 227);
+    const coarseNoise = groundTileNoise(u, v, Math.max(1, Math.round(5 * controls.detailScale)), 223);
+    const fineNoise = groundTileNoise(u, v, Math.max(1, Math.round(13 * controls.detailScale)), 227);
     const noise = coarseNoise * 0.72 + fineNoise * 0.28;
-    const weights = groundSurfaceLayerWeights(settings.profile, height, slope, noise);
+    const weights = groundSurfaceLayerWeights(settings.profile, height, slope, noise, controls);
     const keys = ['grass', 'soil', 'rock', 'snow', 'sand'];
     const tint = [1, 1, 1];
     for (const key of keys) {

@@ -1,4 +1,4 @@
-import { buildGroundSurfaceLayerColors, normalizeGroundSurfaceLayerSettings } from './GroundObject.js';
+import { GROUND_DEFAULT_SIZE, buildGroundSurfaceLayerColors, normalizeGroundSize, normalizeGroundSurfaceLayerControls, normalizeGroundSurfaceLayerSettings } from './GroundObject.js';
 
 export const GROUND_SURFACE_LAYER_TEXTURE_SIZE = 256;
 export const GROUND_SURFACE_LAYER_MAX_VERTICES = 50_000;
@@ -47,13 +47,12 @@ function tileNoise(u, v, cells, salt) {
  * field. The source Half-Edge positions/topology remain untouched. The map is
  * regenerated from the current geometry after every Ground rebuild.
  */
-export function buildGroundSurfaceLayerTextureField(positions, normals, indices, {
-  profile = 'off', strength = 1, size = GROUND_SURFACE_LAYER_TEXTURE_SIZE
-} = {}) {
+export function buildGroundSurfaceLayerTextureField(positions, normals, indices, options = {}) {
+  const { profile = 'off', strength = 1, size = GROUND_SURFACE_LAYER_TEXTURE_SIZE } = options;
   const values = positions?.array || positions;
   const normalValues = normals?.array || normals;
   const indexValues = indices?.array || indices;
-  const settings = normalizeGroundSurfaceLayerSettings(profile, strength);
+  const settings = { ...normalizeGroundSurfaceLayerSettings(profile, strength), ...normalizeGroundSurfaceLayerControls(options), size: normalizeGroundSize(options.size ?? GROUND_DEFAULT_SIZE) };
   const side = Math.max(32, Math.min(512, Math.floor(Number(size) || GROUND_SURFACE_LAYER_TEXTURE_SIZE)));
   if (settings.profile === 'off' || settings.strength <= 0 || !values || values.length < 9 || values.length % 3 !== 0
     || !indexValues || indexValues.length < 3 || indexValues.length % 3 !== 0) return null;
@@ -76,6 +75,7 @@ export function buildGroundSurfaceLayerTextureField(positions, normals, indices,
   if (!vertexColors) return null;
 
   const field = new Float32Array(side * side * 3);
+  const layerControls = normalizeGroundSurfaceLayerControls(options);
   field.fill(1);
   const covered = new Uint8Array(side * side);
   let coveredCount = 0;
@@ -112,9 +112,9 @@ export function buildGroundSurfaceLayerTextureField(positions, normals, indices,
         const wb = ((cy - ay) * (u - cx) + (ax - cx) * (v - cy)) / denominator;
         const wc = 1 - wa - wb;
         if (wa < -1e-6 || wb < -1e-6 || wc < -1e-6) continue;
-        const detailNoise = tileNoise(u, v, 43, 307) * 0.50
-          + tileNoise(u, v, 97, 311) * 0.32
-          + tileNoise(u, v, 181, 313) * 0.18;
+        const detailNoise = tileNoise(u, v, Math.max(1, Math.round(43 * layerControls.detailScale)), 307) * 0.50
+          + tileNoise(u, v, Math.max(1, Math.round(97 * layerControls.detailScale)), 311) * 0.32
+          + tileNoise(u, v, Math.max(1, Math.round(181 * layerControls.detailScale)), 313) * 0.18;
         const fineGrain = 0.94 + detailNoise * 0.12;
         const offset = pixel * 3;
         for (let channel = 0; channel < 3; channel++) {
