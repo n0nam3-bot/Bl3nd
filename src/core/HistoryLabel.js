@@ -44,6 +44,7 @@ const LABELS = {
   'scene.camera.remove': 'Delete Camera',
   'scene.water.add': 'Add Water Surface',
   'object.set_water_size': 'Resize Water Surface',
+  'object.set_water_animation': 'Adjust Water Wave Motion',
   'object.set_ground_surface_preset': 'Set Ground Surface Preset',
   'scene.structure.add': 'Add Blockout Structure',
   'scene.tree.add': 'Add Tree',

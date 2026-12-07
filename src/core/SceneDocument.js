@@ -13,7 +13,7 @@ import { normalizeCameraObjectSettings, sameCameraObjectSettings, serializeCamer
 import { normalizeSceneLightSettings, resolveSceneLightShadowSettings, sameSceneLightSettings, serializeSceneLight } from './SceneLightObject.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { GROUND_CONTACT_OFFSET, GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, GROUND_TERRAIN_PROFILE, applyGroundTerrainDisplacement, getGroundPlacement, getGroundSurfacePreset, getGroundSurfaceSegments, inferGroundSurfacePreset, isGroundObject, normalizeGroundSize, normalizeGroundSurfacePreset, readGroundSize, resizeGroundObject } from './GroundObject.js';
-import { WATER_DEFAULT_SIZE, WATER_MATERIAL_COLOR, applyWaterWaveDisplacement, getWaterPlacement, getWaterSurfaceSegments, isWaterObject, normalizeWaterSize, readWaterSize, resizeWaterObject } from './WaterObject.js';
+import { WATER_ANIMATION_DEFAULT_ENABLED, WATER_ANIMATION_DEFAULT_SPEED, WATER_DEFAULT_SIZE, WATER_MATERIAL_COLOR, applyWaterWaveDisplacement, getWaterPlacement, getWaterSurfaceSegments, isWaterObject, normalizeWaterSize, readWaterAnimationSettings, readWaterSize, resizeWaterObject, setWaterAnimationSettings } from './WaterObject.js';
 import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKind, isStructureObject, readStructureDimensions, resizeStructureObject } from './StructureObject.js';
 import { TREE_DEFAULTS, normalizeTreeKind, isTreeObject, createTreeGeometry, createTreeMaterials, applyTreeMaterialGroups, readTreeMaterialColors } from './TreeObject.js';
 import { createEnvironmentMaterial, applyEnvironmentTextureSet, getEnvironmentTextureSet, normalizeEnvironmentPattern, normalizeEnvironmentTextureScale, applyEnvironmentUVs } from './EnvironmentMaterials.js';
@@ -282,6 +282,8 @@ export class SceneDocument {
     water.userData.bl3ndEnvironmentType = 'water';
     water.userData.bl3ndWaterBaseSize = waterSize;
     water.userData.bl3ndWaterWaveProfile = 'static-ripple-v1';
+    water.userData.bl3ndWaterAnimated = WATER_ANIMATION_DEFAULT_ENABLED;
+    water.userData.bl3ndWaterWaveSpeed = WATER_ANIMATION_DEFAULT_SPEED;
     water.userData.bl3ndSurfacePattern = 'water';
     return water;
   }
@@ -292,6 +294,11 @@ export class SceneDocument {
     if (!result) return false;
     this.syncObjectSelectionAppearance();
     return { size: readWaterSize(water) };
+  }
+
+  setWaterAnimation(water = this.activeObject, settings = {}) {
+    if (!this.objects.includes(water) || !isWaterObject(water)) return false;
+    return setWaterAnimationSettings(water, settings);
   }
 
   addStructure(kind = 'wall', { dimensions = {}, at = this.cursor } = {}) {
@@ -1231,6 +1238,9 @@ export class SceneDocument {
       } else if (source.userData.bl3ndEnvironmentType === 'water') {
         duplicate.userData.bl3ndEnvironmentType = 'water';
         duplicate.userData.bl3ndWaterBaseSize = Number(source.userData.bl3ndWaterBaseSize) || WATER_DEFAULT_SIZE;
+        const waterAnimation = readWaterAnimationSettings(source);
+        duplicate.userData.bl3ndWaterAnimated = waterAnimation?.enabled ?? WATER_ANIMATION_DEFAULT_ENABLED;
+        duplicate.userData.bl3ndWaterWaveSpeed = waterAnimation?.speed ?? WATER_ANIMATION_DEFAULT_SPEED;
         duplicate.castShadow = false;
         duplicate.receiveShadow = true;
       }
@@ -1464,6 +1474,8 @@ export class SceneDocument {
         groundSurfacePattern: mesh.userData.bl3ndEnvironmentType === 'ground' ? normalizeEnvironmentPattern(mesh.userData.bl3ndGroundSurfacePattern, 'soil') : null,
         surfacePattern: mesh.userData.bl3ndSurfacePattern ? normalizeEnvironmentPattern(mesh.userData.bl3ndSurfacePattern) : null,
         waterBaseSize: mesh.userData.bl3ndEnvironmentType === 'water' ? (Number(mesh.userData.bl3ndWaterBaseSize) || WATER_DEFAULT_SIZE) : null,
+        waterAnimated: mesh.userData.bl3ndEnvironmentType === 'water' ? (readWaterAnimationSettings(mesh)?.enabled ?? WATER_ANIMATION_DEFAULT_ENABLED) : null,
+        waterWaveSpeed: mesh.userData.bl3ndEnvironmentType === 'water' ? (readWaterAnimationSettings(mesh)?.speed ?? WATER_ANIMATION_DEFAULT_SPEED) : null,
         structureKind: isStructureObject(mesh) ? mesh.userData.bl3ndStructureKind : null,
         structureBaseDimensions: isStructureObject(mesh) ? { ...mesh.userData.bl3ndStructureBaseDimensions } : null,
         treeKind: isTreeObject(mesh) ? mesh.userData.bl3ndTreeKind : null,
@@ -1642,6 +1654,12 @@ export class SceneDocument {
         } else if (item.environmentType === 'water') {
           mesh.userData.bl3ndEnvironmentType = 'water';
           mesh.userData.bl3ndWaterBaseSize = normalizeWaterSize(item.waterBaseSize);
+          const waterAnimation = setWaterAnimationSettings(mesh, {
+            enabled: typeof item.waterAnimated === 'boolean' ? item.waterAnimated : WATER_ANIMATION_DEFAULT_ENABLED,
+            speed: item.waterWaveSpeed === undefined ? WATER_ANIMATION_DEFAULT_SPEED : item.waterWaveSpeed
+          });
+          mesh.userData.bl3ndWaterAnimated = waterAnimation.enabled;
+          mesh.userData.bl3ndWaterWaveSpeed = waterAnimation.speed;
           mesh.userData.bl3ndSurfacePattern = 'water';
           mesh.castShadow = false;
           mesh.receiveShadow = true;

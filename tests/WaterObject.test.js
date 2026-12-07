@@ -4,14 +4,21 @@ import { readFile } from 'node:fs/promises';
 import { GROUND_CONTACT_OFFSET } from '../src/core/GroundObject.js';
 import {
   WATER_DEFAULT_SIZE, WATER_MIN_SIZE, WATER_MAX_SIZE, WATER_CONTACT_OFFSET,
-  WATER_WAVE_HEIGHT_LIMIT, WATER_WAVE_CENTER_OFFSET, normalizeWaterSize, getWaterPlacement, getWaterSurfaceSegments,
-  evaluateWaterWaveHeight, applyWaterWaveDisplacement, isWaterObject, readWaterSize, resizeWaterObject
+  WATER_WAVE_HEIGHT_LIMIT, WATER_WAVE_CENTER_OFFSET, WATER_ANIMATION_DEFAULT_ENABLED, WATER_ANIMATION_DEFAULT_SPEED,
+  WATER_ANIMATION_MAX_SURFACES, WATER_ANIMATION_VERTEX_BUDGET, WATER_ANIMATION_FRAME_INTERVAL_MS,
+  normalizeWaterSize, normalizeWaterWaveSpeed, advanceWaterAnimationClockState, getWaterPlacement, getWaterSurfaceSegments,
+  evaluateWaterWaveHeight, evaluateAnimatedWaterWaveHeight, applyWaterWaveDisplacement, applyAnimatedWaterWaveDisplacement,
+  captureWaterSurfaceBaseHeights, restoreWaterSurfaceBaseHeights,
+  isWaterObject, readWaterSize, readWaterAnimationSettings, setWaterAnimationSettings, selectAnimatedWaterMeshes, resizeWaterObject
 } from '../src/core/WaterObject.js';
 
 const sceneSource = await readFile(new URL('../src/core/SceneDocument.js', import.meta.url), 'utf8');
 const mainSource = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
 const indexSource = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 const workerSource = await readFile(new URL('../sw.js', import.meta.url), 'utf8');
+const viewportSource = await readFile(new URL('../src/ui/Viewport.js', import.meta.url), 'utf8');
+const modelIOSource = await readFile(new URL('../src/io/ModelIO.js', import.meta.url), 'utf8');
+const historySource = await readFile(new URL('../src/core/HistoryLabel.js', import.meta.url), 'utf8');
 
 function water({ x = 1, y = 1, z = 1, base = WATER_DEFAULT_SIZE } = {}) {
   return {
@@ -90,6 +97,123 @@ test('Water wave profile is deterministic, layered and clamped to a safe displac
   assert.equal(evaluateWaterWaveHeight(NaN, 0), 0);
 });
 
+
+test('Water wave speed stays finite and inside the mobile-safe range', () => {
+  assert.equal(normalizeWaterWaveSpeed(NaN), WATER_ANIMATION_DEFAULT_SPEED);
+  assert.equal(normalizeWaterWaveSpeed(Infinity), WATER_ANIMATION_DEFAULT_SPEED);
+  assert.equal(normalizeWaterWaveSpeed(0), 0.25);
+  assert.equal(normalizeWaterWaveSpeed(9), 2);
+  assert.equal(normalizeWaterWaveSpeed(1.15), 1.15);
+});
+
+test('animated wave phases move layered crests while preserving the static height envelope', () => {
+  const samples = [];
+  for (let row = 0; row <= 12; row++) {
+    for (let column = 0; column <= 12; column++) {
+      const x = (column / 12 - 0.5) * WATER_DEFAULT_SIZE;
+      const y = (row / 12 - 0.5) * WATER_DEFAULT_SIZE;
+      const base = evaluateWaterWaveHeight(x, y, WATER_DEFAULT_SIZE);
+      const atZero = evaluateAnimatedWaterWaveHeight(x, y, WATER_DEFAULT_SIZE, 0, 1);
+      const later = evaluateAnimatedWaterWaveHeight(x, y, WATER_DEFAULT_SIZE, 2.4, 1);
+      assert.equal(atZero, base);
+      assert.ok(Number.isFinite(later));
+      assert.ok(Math.abs(later) <= WATER_WAVE_HEIGHT_LIMIT);
+      samples.push(Math.abs(later - base));
+    }
+  }
+  assert.ok(samples.some(value => value > 0.015), 'a later phase must visibly change the source crest/trough positions');
+  assert.equal(evaluateAnimatedWaterWaveHeight(NaN, 0, 20, 1), 0);
+  assert.equal(evaluateAnimatedWaterWaveHeight(0, 0, 20, Infinity), evaluateWaterWaveHeight(0, 0, 20));
+});
+
+
+test('per-object Water animation clocks accumulate speed changes without phase jumps and pause cleanly', () => {
+  let clock = advanceWaterAnimationClockState(null, 1000, true, 0.7);
+  assert.equal(clock.phaseSeconds, 0);
+  clock = advanceWaterAnimationClockState(clock, 2000, true, 0.7);
+  assert.ok(Math.abs(clock.phaseSeconds - 0.7) < 1e-9);
+  clock = advanceWaterAnimationClockState(clock, 3000, true, 2);
+  assert.ok(Math.abs(clock.phaseSeconds - 1.4) < 1e-9, 'the interval before the speed change uses the previous speed');
+  clock = advanceWaterAnimationClockState(clock, 4000, true, 2);
+  assert.ok(Math.abs(clock.phaseSeconds - 3.4) < 1e-9);
+  clock = advanceWaterAnimationClockState(clock, 5000, false, 2);
+  clock = advanceWaterAnimationClockState(clock, 9000, false, 0.25);
+  assert.ok(Math.abs(clock.phaseSeconds - 3.4) < 1e-9, 'disabled time does not advance the phase');
+  clock = advanceWaterAnimationClockState(clock, 10000, true, 0.25);
+  assert.ok(Math.abs(clock.phaseSeconds - 3.65) < 1e-9, 'the paused interval is excluded and resumed motion uses the newly selected speed');
+});
+
+test('animated water deformation changes only Z, restores the baked pose at time zero and rejects malformed data atomically', () => {
+  const source = new Float32Array([-10, -10, 0, 10, -10, 0, -10, 10, 0, 10, 10, 0]);
+  const attribute = { array: source, needsUpdate: false };
+  const xy = [source[0], source[1], source[3], source[4], source[6], source[7], source[9], source[10]];
+  const moved = applyAnimatedWaterWaveDisplacement(attribute, 20, 1.75, 0.8);
+  assert.equal(moved.vertexCount, 4);
+  assert.equal(attribute.needsUpdate, true);
+  assert.deepEqual([source[0], source[1], source[3], source[4], source[6], source[7], source[9], source[10]], xy);
+  const animatedZ = [source[2], source[5], source[8], source[11]];
+  assert.ok(animatedZ.some(value => Math.abs(value) > 0.005));
+  const restored = applyAnimatedWaterWaveDisplacement(attribute, 20, 0, 0.8);
+  assert.ok(restored);
+  const expected = new Float32Array([-10, -10, 0, 10, -10, 0, -10, 10, 0, 10, 10, 0]);
+  applyWaterWaveDisplacement(expected, 20);
+  assert.deepEqual(Array.from(source), Array.from(expected));
+  const malformed = new Float32Array([0, 0, 0, 1, 1, 1, NaN, 0, 0]);
+  const original = Array.from(malformed);
+  assert.equal(applyAnimatedWaterWaveDisplacement(malformed, 20, 1), false);
+  assert.deepEqual(Array.from(malformed), original);
+});
+
+test('Water animation settings default on for legacy objects and remain independently editable', () => {
+  const object = water();
+  assert.deepEqual(readWaterAnimationSettings(object), { enabled: WATER_ANIMATION_DEFAULT_ENABLED, speed: WATER_ANIMATION_DEFAULT_SPEED });
+  assert.deepEqual(setWaterAnimationSettings(object, { enabled: false, speed: 1.25 }), { enabled: false, speed: 1.25 });
+  assert.deepEqual(readWaterAnimationSettings(object), { enabled: false, speed: 1.25 });
+  assert.deepEqual(setWaterAnimationSettings(object, { speed: 99 }), { enabled: false, speed: 2 });
+  assert.equal(setWaterAnimationSettings({ userData: {} }, { enabled: true }), false);
+});
+
+
+test('Water animation restores each object’s exact saved vertex profile, including legacy flat and baked-wave meshes', () => {
+  for (const initialZ of [0, -0.035, 0.028]) {
+    const source = new Float32Array([-1, -1, initialZ, 1, -1, initialZ, -1, 1, initialZ, 1, 1, initialZ]);
+    const attribute = { array: source, needsUpdate: false };
+    const baseline = captureWaterSurfaceBaseHeights(attribute);
+    const storedZ = Math.fround(initialZ);
+    assert.deepEqual(Array.from(baseline), [storedZ, storedZ, storedZ, storedZ]);
+    applyAnimatedWaterWaveDisplacement(attribute, 20, 1.7, 1.2);
+    assert.ok([source[2], source[5], source[8], source[11]].some(value => Math.abs(value - storedZ) > 0.001));
+    const restored = restoreWaterSurfaceBaseHeights(attribute, baseline);
+    assert.equal(restored.vertexCount, 4);
+    assert.equal(attribute.needsUpdate, true);
+    assert.deepEqual([source[2], source[5], source[8], source[11]], [storedZ, storedZ, storedZ, storedZ]);
+  }
+  const malformed = new Float32Array([0, 0, 0, 1, 1, 1, NaN, 0, 0]);
+  assert.equal(captureWaterSurfaceBaseHeights(malformed), false);
+  const valid = new Float32Array([0, 0, 0, 1, 1, 1, 0, 1, 0]);
+  const before = Array.from(valid);
+  assert.equal(restoreWaterSurfaceBaseHeights(valid, [0, Infinity, 0]), false);
+  assert.deepEqual(Array.from(valid), before, 'malformed saved positions must reject before changing the buffer');
+});
+
+test('Water animation candidate selection enforces per-frame surface and total vertex budgets', () => {
+  const make = (count, enabled = true, visible = true) => ({
+    visible, userData: { bl3ndEnvironmentType: 'water', bl3ndWaterAnimated: enabled },
+    geometry: { getAttribute: () => ({ count }) }
+  });
+  const candidates = [make(3000), make(3000), make(3000), make(20), make(10, false), make(10, true, false)];
+  const selected = selectAnimatedWaterMeshes(candidates);
+  assert.equal(WATER_ANIMATION_MAX_SURFACES, 3);
+  assert.equal(WATER_ANIMATION_VERTEX_BUDGET, 8192);
+  assert.equal(selected.length, 3, 'the remaining budget may still admit a later smaller surface');
+  assert.equal(selected[0], candidates[0]);
+  assert.equal(selected[1], candidates[1]);
+  assert.equal(selected[2], candidates[3]);
+  assert.ok(selected.reduce((sum, mesh) => sum + mesh.geometry.getAttribute('position').count, 0) <= WATER_ANIMATION_VERTEX_BUDGET);
+  assert.equal(WATER_ANIMATION_FRAME_INTERVAL_MS, 50);
+  assert.deepEqual(selectAnimatedWaterMeshes([make(9000)]), []);
+});
+
 test('Water wave displacement modifies only local Z and validates the full attribute before mutation', () => {
   const source = new Float32Array([
     -10, -10, 0,  10, -10, 0,  -10, 10, 0,
@@ -122,12 +246,17 @@ test('SceneDocument creates Water as an editable, subdivided and wave-shaped glo
   assert.match(sceneSource, /water\.receiveShadow = true/);
   assert.match(sceneSource, /water\.userData\.bl3ndEnvironmentType = 'water'/);
   assert.match(sceneSource, /water\.userData\.bl3ndWaterBaseSize = waterSize/);
+  assert.match(sceneSource, /water\.userData\.bl3ndWaterAnimated = WATER_ANIMATION_DEFAULT_ENABLED/);
   assert.match(sceneSource, /setWaterSize\(water = this\.activeObject/);
+  assert.match(sceneSource, /setWaterAnimation\(water = this\.activeObject/);
 });
 
 test('Water type and bounded base footprint survive duplicate, snapshot and restore', () => {
   assert.match(sceneSource, /duplicate\.userData\.bl3ndEnvironmentType = 'water'/);
   assert.match(sceneSource, /duplicate\.userData\.bl3ndWaterBaseSize/);
+  assert.match(sceneSource, /duplicate\.userData\.bl3ndWaterAnimated = waterAnimation\?\.enabled/);
+  assert.match(sceneSource, /waterAnimated: mesh\.userData\.bl3ndEnvironmentType === 'water'/);
+  assert.match(sceneSource, /typeof item\.waterAnimated === 'boolean' \? item\.waterAnimated : WATER_ANIMATION_DEFAULT_ENABLED/);
   assert.match(sceneSource, /waterBaseSize: mesh\.userData\.bl3ndEnvironmentType === 'water'/);
   assert.match(sceneSource, /if \(item\.environmentType === 'water'\)/);
   assert.match(sceneSource, /mesh\.userData\.bl3ndWaterBaseSize = normalizeWaterSize\(item\.waterBaseSize\)/);
@@ -138,8 +267,37 @@ test('Water is exposed through Add, selectable Scene size controls and offline a
   assert.match(mainSource, /commandBus\.register\('object\.set_water_size'/);
   assert.match(mainSource, /isWaterObject\(sceneDocument\.activeObject\)/);
   assert.match(mainSource, /#water-size'\)\.addEventListener\('change'/);
+  assert.match(mainSource, /commandBus\.register\('object\.set_water_animation'/);
+  assert.match(mainSource, /advanceAnimatedWaterClock\(object, performance\.now\(\), previousSettings\.enabled, previousSettings\.speed\)/);
+  assert.match(mainSource, /#water-animate'\)\.addEventListener\('change'/);
+  assert.match(mainSource, /#water-wave-speed'\)\.addEventListener\('change'/);
   assert.match(indexSource, /Add → Surface → Water/);
   assert.match(indexSource, /id="water-size"[^>]+min="4"[^>]+max="200"/);
   assert.match(indexSource, /id="water-settings" hidden/);
+  assert.match(indexSource, /id="water-animate" type="checkbox"/);
+  assert.match(indexSource, /id="water-wave-speed"[^>]+min="0\.25"[^>]+max="2"/);
   assert.match(workerSource, /\.\/src\/core\/WaterObject\.js/);
+  assert.match(viewportSource, /updateAnimatedWaterSurfaces\(performance\.now\(\)\)/);
+  assert.match(viewportSource, /computeVertexNormals/);
+  assert.match(viewportSource, /WATER_ANIMATION_FRAME_INTERVAL_MS/);
+  assert.match(viewportSource, /WATER_ANIMATION_VERTEX_BUDGET/);
+  assert.match(viewportSource, /updated \+ positions\.count > WATER_ANIMATION_VERTEX_BUDGET/);
+  assert.match(viewportSource, /prepareAnimatedWaterSurface\(mesh\)/);
+  assert.match(viewportSource, /waterAnimationBasePositions = new WeakMap\(\)/);
+  assert.match(viewportSource, /waterAnimationDeformedGeometries = new WeakSet\(\)/);
+  assert.match(viewportSource, /waterAnimationDeformedGeometries\.delete\(geometry\)/);
+  assert.match(viewportSource, /waterAnimationDeformedGeometries\.add\(geometry\)/);
+  assert.match(viewportSource, /advanceWaterAnimationClockState/);
+  assert.match(viewportSource, /previousMeshes = new Set\(this\.waterAnimationMeshes\)/);
+  assert.match(viewportSource, /captureWaterSurfaceBaseHeights/);
+  assert.match(viewportSource, /restoreWaterSurfaceBaseHeights/);
+  assert.match(viewportSource, /if \(!this\.editOverlay\) this\.resetAllWaterSurfacesToSourcePose\(\)/);
+  assert.match(viewportSource, /this\.resetAllWaterSurfacesToSourcePose\(\);/);
+  assert.match(viewportSource, /pauseWaterAnimationsForExport/);
+  assert.match(viewportSource, /resetAllWaterSurfacesToSourcePose\(\)/);
+  assert.match(modelIOSource, /pauseWaterAnimationsForExport/);
+  assert.match(modelIOSource, /finally \{\s*resumeWaterAnimation\?\.\(\);/);
+  assert.match(historySource, /'object\.set_water_animation': 'Adjust Water Wave Motion'/);
+  assert.match(indexSource, /APP_RELEASE = '0\.1\.203'/);
+  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.203'/);
 });

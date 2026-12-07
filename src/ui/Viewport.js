@@ -13,6 +13,7 @@ import { chooseGroundGridDetail, STUDIO_KEY_CASTS_SHADOWS, VIEWPORT_STUDIO_LIGHT
 import { DEFAULT_SCENE_LIGHTING, STUDIO_ENVIRONMENT_WIDTH, STUDIO_ENVIRONMENT_HEIGHT, createStudioEnvironmentPixels, normalizeSceneLighting, sameSceneLighting } from '../core/SceneLighting.js';
 import { resolveViewportScenePick } from '../core/ViewportScenePick.js';
 import { decodeEnvironmentMapData, inspectRadianceHDRHeader } from '../core/EnvironmentMapAsset.js';
+import { WATER_ANIMATION_BOUND_PADDING, WATER_ANIMATION_DEFAULT_SPEED, WATER_ANIMATION_FRAME_INTERVAL_MS, WATER_ANIMATION_MAX_SURFACES, WATER_ANIMATION_VERTEX_BUDGET, advanceWaterAnimationClockState, applyAnimatedWaterWaveDisplacement, captureWaterSurfaceBaseHeights, isWaterObject, readWaterAnimationSettings, restoreWaterSurfaceBaseHeights, selectAnimatedWaterMeshes } from '../core/WaterObject.js';
 
 function createRadianceEnvironmentTexture(data) {
   const buffer = decodeEnvironmentMapData(data);
@@ -224,7 +225,16 @@ export class Viewport {
     this.activeTouchPointers = new Set();
     this.lastPointer = null;
     this.raycaster = new THREE.Raycaster(); this.pointer = new THREE.Vector2();
-    this.clock = new THREE.Clock(); this.running = true;
+    this.clock = new THREE.Clock();
+    this.waterAnimationMeshes = [];
+    this.waterAnimationLastScan = -Infinity;
+    this.waterAnimationLastUpdate = -Infinity;
+    this.waterAnimationExportPaused = false;
+    this.waterAnimationExpandedGeometries = new WeakSet();
+    this.waterAnimationBasePositions = new WeakMap();
+    this.waterAnimationDeformedGeometries = new WeakSet();
+    this.waterAnimationClocks = new WeakMap();
+    this.running = true;
     this.setupStage(); this.resizeObserver = new ResizeObserver(() => this.resize()); this.resizeObserver.observe(container); this.resize();
     this.trackPointer = event => {
       // During a transform modal, only its initiating pointer may update
@@ -346,6 +356,145 @@ export class Viewport {
     return true;
   }
 
+  advanceAnimatedWaterClock(mesh, timestamp, enabled, speed) {
+    const next = advanceWaterAnimationClockState(this.waterAnimationClocks.get(mesh), timestamp, enabled, speed);
+    this.waterAnimationClocks.set(mesh, next);
+    return next.phaseSeconds;
+  }
+
+  resetAnimatedWaterClockTimestamps(timestamp = performance.now()) {
+    for (const mesh of this.waterAnimationMeshes) {
+      const clock = this.waterAnimationClocks.get(mesh);
+      if (clock) this.waterAnimationClocks.set(mesh, { ...clock, lastTimestamp: timestamp });
+    }
+  }
+
+  prepareAnimatedWaterSurface(mesh) {
+    const geometry = mesh?.geometry;
+    if (!geometry || !this.captureAnimatedWaterBaseline(mesh)) return false;
+    if (!this.waterAnimationExpandedGeometries.has(geometry)) {
+      if (!geometry.boundingSphere) geometry.computeBoundingSphere?.();
+      if (geometry.boundingSphere) geometry.boundingSphere.radius += WATER_ANIMATION_BOUND_PADDING;
+      this.waterAnimationExpandedGeometries.add(geometry);
+    }
+    return true;
+  }
+
+  refreshAnimatedWaterSurfaceRegistry(timestamp = performance.now()) {
+    const now = Number.isFinite(Number(timestamp)) ? Number(timestamp) : performance.now();
+    if (now - this.waterAnimationLastScan < 500) return this.waterAnimationMeshes;
+    this.waterAnimationLastScan = now;
+    const candidates = [];
+    this.scene.traverse(object => {
+      if (!object?.isMesh || !isWaterObject(object)) return;
+      let visible = true;
+      for (let parent = object; parent; parent = parent.parent) {
+        if (parent.visible === false) { visible = false; break; }
+      }
+      if (visible) candidates.push(object);
+    });
+    const previousMeshes = new Set(this.waterAnimationMeshes);
+    this.waterAnimationMeshes = selectAnimatedWaterMeshes(candidates, {
+      maxSurfaces: WATER_ANIMATION_MAX_SURFACES,
+      vertexBudget: WATER_ANIMATION_VERTEX_BUDGET
+    });
+    for (const mesh of this.waterAnimationMeshes) {
+      if (!previousMeshes.has(mesh)) {
+        const clock = this.waterAnimationClocks.get(mesh);
+        if (clock) this.waterAnimationClocks.set(mesh, { ...clock, lastTimestamp: now });
+      }
+      this.prepareAnimatedWaterSurface(mesh);
+    }
+    return this.waterAnimationMeshes;
+  }
+
+  captureAnimatedWaterBaseline(mesh) {
+    if (!isWaterObject(mesh)) return null;
+    const geometry = mesh.geometry;
+    if (!geometry || this.waterAnimationBasePositions.has(geometry)) return this.waterAnimationBasePositions.get(geometry) || null;
+    const positions = geometry.getAttribute?.('position');
+    if (!positions || positions.itemSize !== 3 || !positions.array) return null;
+    const baseline = captureWaterSurfaceBaseHeights(positions);
+    if (!baseline) return null;
+    this.waterAnimationBasePositions.set(geometry, baseline);
+    return baseline;
+  }
+
+  resetAnimatedWaterSurface(mesh) {
+    if (!isWaterObject(mesh)) return false;
+    const geometry = mesh.geometry;
+    if (!geometry || !this.waterAnimationDeformedGeometries.has(geometry)) return false;
+    const positions = geometry.getAttribute?.('position');
+    const baseline = this.waterAnimationBasePositions.get(geometry);
+    if (!positions || !baseline || baseline.length !== positions.count) return false;
+    const result = restoreWaterSurfaceBaseHeights(positions, baseline);
+    if (!result) return false;
+    this.waterAnimationDeformedGeometries.delete(geometry);
+    geometry.computeVertexNormals?.();
+    return result;
+  }
+
+  invalidateAnimatedWaterSurfaces() {
+    this.waterAnimationLastScan = -Infinity;
+  }
+
+  resetAllWaterSurfacesToSourcePose(timestamp = performance.now()) {
+    for (const mesh of this.waterAnimationMeshes) {
+      const settings = readWaterAnimationSettings(mesh);
+      this.advanceAnimatedWaterClock(mesh, timestamp, settings?.enabled === true, settings?.speed ?? WATER_ANIMATION_DEFAULT_SPEED);
+    }
+    let restored = 0;
+    this.scene.traverse(object => {
+      if (object?.isMesh && isWaterObject(object) && this.resetAnimatedWaterSurface(object)) restored++;
+    });
+    return restored;
+  }
+
+  pauseWaterAnimationsForExport() {
+    const wasPaused = this.waterAnimationExportPaused;
+    this.waterAnimationExportPaused = true;
+    // Exporters may traverse objects outside the currently budgeted/visible preview set.
+    // Reset every Water render mesh so hidden or over-budget surfaces also export consistently.
+    this.resetAllWaterSurfacesToSourcePose();
+    return () => {
+      this.waterAnimationExportPaused = wasPaused;
+      this.waterAnimationLastUpdate = -Infinity;
+      this.resetAnimatedWaterClockTimestamps();
+    };
+  }
+
+  updateAnimatedWaterSurfaces(timestamp = performance.now()) {
+    const now = Number.isFinite(Number(timestamp)) ? Number(timestamp) : performance.now();
+    this.refreshAnimatedWaterSurfaceRegistry(now);
+    if (!this.running || this.waterAnimationExportPaused || this.editOverlay
+        || now - this.waterAnimationLastUpdate < WATER_ANIMATION_FRAME_INTERVAL_MS) return 0;
+    this.waterAnimationLastUpdate = now;
+    let updated = 0;
+    for (const mesh of this.waterAnimationMeshes) {
+      if (!mesh.parent || !isWaterObject(mesh)) continue;
+      const settings = readWaterAnimationSettings(mesh);
+      let visible = true;
+      for (let parent = mesh; parent; parent = parent.parent) {
+        if (parent.visible === false) { visible = false; break; }
+      }
+      const phaseSeconds = this.advanceAnimatedWaterClock(mesh, now, visible && settings?.enabled === true, settings?.speed ?? WATER_ANIMATION_DEFAULT_SPEED);
+      if (!visible || !settings?.enabled) continue;
+      const geometry = mesh.geometry;
+      const positions = geometry?.getAttribute?.('position');
+      if (!positions || updated + positions.count > WATER_ANIMATION_VERTEX_BUDGET) continue;
+      const size = Number(mesh.userData?.bl3ndWaterBaseSize) || 20;
+      // A geometry rebuild can replace the buffer between the 500ms registry scans.
+      // Prepare its saved source profile and culling bounds before the first deformation.
+      if (!this.prepareAnimatedWaterSurface(mesh)) continue;
+      const result = applyAnimatedWaterWaveDisplacement(positions, size, phaseSeconds, 1);
+      if (!result) continue;
+      this.waterAnimationDeformedGeometries.add(geometry);
+      geometry.computeVertexNormals?.();
+      updated += result.vertexCount;
+    }
+    return updated;
+  }
+
   updateGroundGridDetail(force = false) {
     if (!this.camera || !this.gridFine || !this.gridCoarse) return false;
     const next = chooseGroundGridDetail(
@@ -411,8 +560,13 @@ export class Viewport {
   }
 
   clearEditOverlay() {
+    const wasEditing = Boolean(this.editOverlay);
     this.editOverlay?.dispose();
     this.editOverlay = null;
+    if (wasEditing) {
+      this.waterAnimationLastUpdate = -Infinity;
+      this.resetAnimatedWaterClockTimestamps();
+    }
   }
 
   updateTransformGuide(state = null) {
@@ -641,6 +795,7 @@ export class Viewport {
 
   updateEditOverlay(mesh, selectionMode = 'face') {
     if (!mesh?.userData?.hem) { this.clearEditOverlay(); return; }
+    if (!this.editOverlay) this.resetAllWaterSurfacesToSourcePose();
     if (this.editOverlay?.mesh !== mesh) {
       this.clearEditOverlay();
       this.editOverlay = new EditModeOverlay(mesh);
@@ -1095,6 +1250,7 @@ export class Viewport {
     requestAnimationFrame(this.animate);
     this.controls.update();
     this.updateGroundGridDetail();
+    this.updateAnimatedWaterSurfaces(performance.now());
     if (this.selectionOutlinesDirty) this.updateSelectionOutlines();
     this.renderer.render(this.scene,this.camera);
   };

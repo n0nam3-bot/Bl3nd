@@ -12,7 +12,7 @@ import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLigh
 import { prepareEnvironmentMapFile } from './core/EnvironmentMapAsset.js';
 import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
 import { isGroundObject, normalizeGroundSurfacePreset, readGroundSize } from './core/GroundObject.js';
-import { isWaterObject, readWaterSize } from './core/WaterObject.js';
+import { isWaterObject, readWaterAnimationSettings, readWaterSize, normalizeWaterWaveSpeed } from './core/WaterObject.js';
 import { isStructureObject, readStructureDimensions } from './core/StructureObject.js';
 import { isTreeObject, readTreeMaterialColors } from './core/TreeObject.js';
 import { CommandBus } from './core/CommandBus.js';
@@ -589,7 +589,7 @@ viewport.onBeforePick = () => {
 };
 $('#modifier-cancel-btn').addEventListener('click', () => modifierStack.cancel('Cancelled by user. The previous evaluated mesh was kept.'));
 syncModifierBusyControls();
-const modelIO = new ModelIO(sceneDocument, notify);
+const modelIO = new ModelIO(sceneDocument, notify, viewport);
 loadingProgress(50, 'Scene document, undo history and model I/O are initialized…');
 
 async function run(name, payload = {}) {
@@ -1348,6 +1348,20 @@ function registerCommands() {
     if (!updated) return false;
     refresh();
     status(`Water size · ${updated.size.toFixed(0)} × ${updated.size.toFixed(0)} units`);
+    return updated;
+  });
+  commandBus.register('object.set_water_animation', ({ object = sceneDocument.activeObject, enabled, speed } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
+    const previousSettings = readWaterAnimationSettings(object);
+    if (previousSettings && viewport.waterAnimationMeshes.includes(object)) {
+      viewport.advanceAnimatedWaterClock(object, performance.now(), previousSettings.enabled, previousSettings.speed);
+    }
+    const updated = sceneDocument.setWaterAnimation(object, { enabled, speed });
+    if (!updated) return false;
+    if (!updated.enabled) viewport.resetAnimatedWaterSurface(object);
+    viewport.invalidateAnimatedWaterSurfaces();
+    refresh();
+    status(updated.enabled ? `Water waves · animated at ${updated.speed.toFixed(2)}× speed` : 'Water waves · paused');
     return updated;
   });
   commandBus.register('scene.structure.add', ({ kind = 'wall', dimensions } = {}) => {
@@ -3554,6 +3568,19 @@ function refresh() {
     waterSize.disabled = !activeWater;
   }
   if (waterSizeValue) waterSizeValue.textContent = activeWater ? `${readWaterSize(activeWater).toFixed(0)} × ${readWaterSize(activeWater).toFixed(0)}` : '—';
+  const waterAnimation = activeWater ? readWaterAnimationSettings(activeWater) : null;
+  const waterAnimated = $('#water-animate');
+  const waterWaveSpeed = $('#water-wave-speed');
+  const waterWaveSpeedValue = $('#water-wave-speed-value');
+  if (waterAnimated) {
+    waterAnimated.checked = waterAnimation?.enabled === true;
+    waterAnimated.disabled = !activeWater;
+  }
+  if (waterWaveSpeed) {
+    if (document.activeElement !== waterWaveSpeed && waterAnimation) waterWaveSpeed.value = String(waterAnimation.speed);
+    waterWaveSpeed.disabled = !activeWater;
+  }
+  if (waterWaveSpeedValue) waterWaveSpeedValue.textContent = waterAnimation ? `${waterAnimation.speed.toFixed(2)}×` : '—';
   const activeStructure = sceneDocument.activeSelectionKind === 'mesh' && isStructureObject(sceneDocument.activeObject) ? sceneDocument.activeObject : null;
   const structureSettings = $('#structure-settings');
   const structureDimensions = activeStructure ? readStructureDimensions(activeStructure) : null;
@@ -4364,6 +4391,9 @@ $('#light-shadow-radius').addEventListener('change', event => run('scene.light.s
 $('#ground-size').addEventListener('change', event => run('object.set_ground_size', { object: sceneDocument.activeObject, size: Number(event.target.value) }));
 $('#ground-surface-preset').addEventListener('change', event => run('object.set_ground_surface_preset', { object: sceneDocument.activeObject, preset: event.target.value }));
 $('#water-size').addEventListener('change', event => run('object.set_water_size', { object: sceneDocument.activeObject, size: Number(event.target.value) }));
+$('#water-animate').addEventListener('change', event => run('object.set_water_animation', { object: sceneDocument.activeObject, enabled: event.target.checked }));
+$('#water-wave-speed').addEventListener('input', event => { $('#water-wave-speed-value').textContent = `${normalizeWaterWaveSpeed(event.target.value).toFixed(2)}×`; });
+$('#water-wave-speed').addEventListener('change', event => run('object.set_water_animation', { object: sceneDocument.activeObject, speed: Number(event.target.value) }));
 for (const slot of ['bark', 'foliage']) {
   $(`#tree-${slot}-color`).addEventListener('change', event => run('object.set_tree_material_color', {
     object: sceneDocument.activeObject, slot, color: event.target.value

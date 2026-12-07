@@ -5,28 +5,149 @@ export const WATER_CONTACT_OFFSET = 1.01;
 export const WATER_MATERIAL_COLOR = 0x247f8a;
 export const WATER_WAVE_HEIGHT_LIMIT = 0.04;
 export const WATER_WAVE_CENTER_OFFSET = 0.04;
+export const WATER_ANIMATION_DEFAULT_ENABLED = true;
+export const WATER_ANIMATION_DEFAULT_SPEED = 0.7;
+export const WATER_ANIMATION_MIN_SPEED = 0.25;
+export const WATER_ANIMATION_MAX_SPEED = 2;
+export const WATER_ANIMATION_MAX_SURFACES = 3;
+export const WATER_ANIMATION_VERTEX_BUDGET = 8192;
+export const WATER_ANIMATION_FRAME_INTERVAL_MS = 50;
+export const WATER_ANIMATION_BOUND_PADDING = 0.08;
 
 /** Keep the generated wave mesh modest for the mobile half-edge/edit pipeline. */
 export function getWaterSurfaceSegments(value = WATER_DEFAULT_SIZE) {
   return Math.max(24, Math.min(48, Math.round(normalizeWaterSize(value) * 0.8)));
 }
 
-/** Deterministic, layered low-amplitude wave relief in the plane's local XY space. */
-export function evaluateWaterWaveHeight(x, y, size = WATER_DEFAULT_SIZE) {
+/** Validate the per-object motion rate; animation remains a local viewport preference. */
+export function normalizeWaterWaveSpeed(value, fallback = WATER_ANIMATION_DEFAULT_SPEED) {
+  const fallbackNumber = Number(fallback);
+  const safeFallback = Number.isFinite(fallbackNumber)
+    ? Math.min(WATER_ANIMATION_MAX_SPEED, Math.max(WATER_ANIMATION_MIN_SPEED, fallbackNumber))
+    : WATER_ANIMATION_DEFAULT_SPEED;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return safeFallback;
+  return Math.min(WATER_ANIMATION_MAX_SPEED, Math.max(WATER_ANIMATION_MIN_SPEED, number));
+}
+
+/** Advance one object's accumulated wave phase without retroactively changing speed. */
+export function advanceWaterAnimationClockState(state, timestamp, enabled, speed) {
+  const now = Number.isFinite(Number(timestamp)) ? Number(timestamp) : 0;
+  const nextSpeed = normalizeWaterWaveSpeed(speed);
+  if (!state || !Number.isFinite(Number(state.lastTimestamp)) || !Number.isFinite(Number(state.phaseSeconds))) {
+    return { phaseSeconds: 0, lastTimestamp: now, speed: nextSpeed };
+  }
+  const elapsed = Math.max(0, (now - Number(state.lastTimestamp)) / 1000);
+  return {
+    phaseSeconds: Number(state.phaseSeconds) + (enabled ? elapsed * normalizeWaterWaveSpeed(state.speed) : 0),
+    lastTimestamp: now,
+    speed: nextSpeed
+  };
+}
+
+export function readWaterAnimationSettings(object) {
+  if (!isWaterObject(object)) return null;
+  return {
+    enabled: object.userData?.bl3ndWaterAnimated !== false,
+    speed: normalizeWaterWaveSpeed(object.userData?.bl3ndWaterWaveSpeed)
+  };
+}
+
+export function setWaterAnimationSettings(object, settings = {}) {
+  if (!isWaterObject(object)) return false;
+  const current = readWaterAnimationSettings(object);
+  const next = {
+    enabled: typeof settings.enabled === 'boolean' ? settings.enabled : current.enabled,
+    speed: settings.speed === undefined ? current.speed : normalizeWaterWaveSpeed(settings.speed)
+  };
+  object.userData.bl3ndWaterAnimated = next.enabled;
+  object.userData.bl3ndWaterWaveSpeed = next.speed;
+  return next;
+}
+
+/** Deterministic layered waves. At time zero this exactly matches the baked source relief. */
+export function evaluateAnimatedWaterWaveHeight(x, y, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1) {
   const px = Number(x), py = Number(y);
   if (!Number.isFinite(px) || !Number.isFinite(py)) return 0;
   const span = normalizeWaterSize(size);
+  const time = Number.isFinite(Number(timeSeconds)) ? Number(timeSeconds) * normalizeWaterWaveSpeed(speed, 1) : 0;
   const u = px / span + 0.5;
   const v = py / span + 0.5;
   const tau = Math.PI * 2;
-  const swell = Math.sin(tau * (u * 2.35 + v * 0.92)) * 0.074;
-  const crossWave = Math.cos(tau * (v * 4.55 - u * 1.62) + 0.42) * 0.033;
-  const fineRipple = Math.sin(tau * (u * 7.15 + v * 5.25) + Math.cos(v * tau * 1.15) * 0.16) * 0.012;
+  const swell = Math.sin(tau * (u * 2.35 + v * 0.92) - time * 0.42) * 0.074;
+  const crossWave = Math.cos(tau * (v * 4.55 - u * 1.62) + 0.42 + time * 0.71) * 0.033;
+  const fineRipple = Math.sin(tau * (u * 7.15 + v * 5.25) + Math.cos(v * tau * 1.15 + time * 0.24) * 0.16 - time * 1.23) * 0.012;
   const layered = swell + crossWave + fineRipple;
-  // Center troughs and crests around the object origin. getWaterPlacement()
-  // lifts that origin by the same bounded amplitude, keeping the full mesh
-  // above the separate Ground receiver without flattening negative troughs.
   return Math.max(-WATER_WAVE_HEIGHT_LIMIT, Math.min(WATER_WAVE_HEIGHT_LIMIT, layered / 0.119 * WATER_WAVE_HEIGHT_LIMIT));
+}
+
+/** Backwards-compatible static profile used when creating/editing the source mesh. */
+export function evaluateWaterWaveHeight(x, y, size = WATER_DEFAULT_SIZE) {
+  return evaluateAnimatedWaterWaveHeight(x, y, size, 0, 1);
+}
+
+/** Update only local Z. The validated height envelope preserves Ground clearance. */
+export function applyAnimatedWaterWaveDisplacement(positionAttribute, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1) {
+  const values = positionAttribute?.array || positionAttribute;
+  if (!values || typeof values.length !== 'number' || values.length < 9 || values.length % 3 !== 0) return false;
+  for (let index = 0; index < values.length; index++) {
+    if (!Number.isFinite(Number(values[index]))) return false;
+  }
+  const span = normalizeWaterSize(size);
+  const animationSpeed = normalizeWaterWaveSpeed(speed, 1);
+  const time = Number.isFinite(Number(timeSeconds)) ? Number(timeSeconds) : 0;
+  let minimum = Infinity, maximum = -Infinity;
+  for (let index = 0; index < values.length; index += 3) {
+    const displacement = evaluateAnimatedWaterWaveHeight(values[index], values[index + 1], span, time, animationSpeed);
+    values[index + 2] = displacement;
+    minimum = Math.min(minimum, displacement);
+    maximum = Math.max(maximum, displacement);
+  }
+  if (positionAttribute?.array) positionAttribute.needsUpdate = true;
+  return { vertexCount: values.length / 3, minimumDisplacement: minimum, maximumDisplacement: maximum };
+}
+
+/** Capture the exact saved local Z profile before the viewport deforms a Water mesh. */
+export function captureWaterSurfaceBaseHeights(positionAttribute) {
+  const values = positionAttribute?.array || positionAttribute;
+  if (!values || typeof values.length !== 'number' || values.length < 9 || values.length % 3 !== 0) return false;
+  for (let index = 0; index < values.length; index++) if (!Number.isFinite(Number(values[index]))) return false;
+  const heights = new Float32Array(values.length / 3);
+  for (let index = 0; index < heights.length; index++) heights[index] = values[index * 3 + 2];
+  return heights;
+}
+
+/** Restore the captured source-mesh Z profile without changing XY or topology. */
+export function restoreWaterSurfaceBaseHeights(positionAttribute, baseHeights) {
+  const values = positionAttribute?.array || positionAttribute;
+  if (!values || typeof values.length !== 'number' || values.length < 9 || values.length % 3 !== 0
+      || !baseHeights || baseHeights.length !== values.length / 3) return false;
+  for (let index = 0; index < values.length; index++) if (!Number.isFinite(Number(values[index]))) return false;
+  for (let index = 0; index < baseHeights.length; index++) if (!Number.isFinite(Number(baseHeights[index]))) return false;
+  for (let index = 0; index < baseHeights.length; index++) values[index * 3 + 2] = baseHeights[index];
+  if (positionAttribute?.array) positionAttribute.needsUpdate = true;
+  return { vertexCount: baseHeights.length };
+}
+
+/** Deterministic scene-order work selection prevents unbounded per-frame geometry work. */
+export function selectAnimatedWaterMeshes(meshes, {
+  maxSurfaces = WATER_ANIMATION_MAX_SURFACES,
+  vertexBudget = WATER_ANIMATION_VERTEX_BUDGET
+} = {}) {
+  if (!Array.isArray(meshes)) return [];
+  const surfaceLimit = Math.max(0, Math.floor(Number(maxSurfaces) || 0));
+  const vertexLimit = Math.max(0, Math.floor(Number(vertexBudget) || 0));
+  const selected = [];
+  let vertices = 0;
+  for (const mesh of meshes) {
+    if (!isWaterObject(mesh) || mesh.visible === false || readWaterAnimationSettings(mesh)?.enabled !== true) continue;
+    const count = Number(mesh.geometry?.getAttribute?.('position')?.count ?? mesh.geometry?.attributes?.position?.count);
+    if (!Number.isInteger(count) || count < 3 || count > vertexLimit || vertices + count > vertexLimit) continue;
+    if (selected.length >= surfaceLimit) break;
+    selected.push(mesh);
+    vertices += count;
+  }
+  return selected;
 }
 
 /** Apply wave relief to a new PlaneGeometry position attribute without changing XY. */

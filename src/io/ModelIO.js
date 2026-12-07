@@ -14,7 +14,7 @@ function downloadBlob(blob, filename) {
 function extension(name) { return (name.split('.').pop() || '').toLowerCase(); }
 
 export class ModelIO {
-  constructor(document, notify) { this.document=document; this.notify=notify; }
+  constructor(document, notify, viewport = null) { this.document=document; this.notify=notify; this.viewport=viewport; }
 
   async importFile(file) {
     const ext = extension(file.name); let imported;
@@ -45,17 +45,22 @@ export class ModelIO {
   async exportFile(format='glb') {
     const group=this.document.content; if (!this.document.objects.length) throw new Error('Add or import a mesh before exporting.');
     let blob,filename;
-    if (format === 'glb' || format === 'gltf') {
-      const exporter=new GLTFExporter();
-      const result=await new Promise((resolve,reject)=>exporter.parse(group,resolve,reject,{binary:format==='glb',onlyVisible:true,trs:false}));
-      blob=format==='glb' ? new Blob([result],{type:'model/gltf-binary'}) : new Blob([JSON.stringify(result,null,2)],{type:'model/gltf+json'});
-      filename=`bl3nd-export.${format}`;
-    } else if (format === 'obj') {
-      blob=new Blob([new OBJExporter().parse(group)],{type:'text/plain'}); filename='bl3nd-export.obj';
-    } else if (format === 'stl') {
-      const output=new STLExporter().parse(group,{binary:true});
-      blob=new Blob([output],{type:'model/stl'}); filename='bl3nd-export.stl';
-    } else throw new Error('Unsupported export format.');
-    downloadBlob(blob,filename); this.notify?.(`Exported ${filename}`,'success');
+    const resumeWaterAnimation = this.viewport?.pauseWaterAnimationsForExport?.();
+    try {
+      if (format === 'glb' || format === 'gltf') {
+        const exporter=new GLTFExporter();
+        const result=await new Promise((resolve,reject)=>exporter.parse(group,resolve,reject,{binary:format==='glb',onlyVisible:true,trs:false}));
+        blob=format==='glb' ? new Blob([result],{type:'model/gltf-binary'}) : new Blob([JSON.stringify(result,null,2)],{type:'model/gltf+json'});
+        filename=`bl3nd-export.${format}`;
+      } else if (format === 'obj') {
+        blob=new Blob([new OBJExporter().parse(group)],{type:'text/plain'}); filename='bl3nd-export.obj';
+      } else if (format === 'stl') {
+        const output=new STLExporter().parse(group,{binary:true});
+        blob=new Blob([output],{type:'model/stl'}); filename='bl3nd-export.stl';
+      } else throw new Error('Unsupported export format.');
+      downloadBlob(blob,filename); this.notify?.(`Exported ${filename}`,'success');
+    } finally {
+      resumeWaterAnimation?.();
+    }
   }
 }
