@@ -72,3 +72,28 @@ export function resolveTransformGizmoHitTargets({ coarsePointer = false, maxTouc
     ? { axisStroke: 40, ringStroke: 40, planeStroke: 28, freeRadius: 20 }
     : { axisStroke: 24, ringStroke: 24, planeStroke: 16, freeRadius: 15 };
 }
+
+
+/**
+ * Resolve browser events that invalidate an in-progress modal transform drag.
+ * Pointer events must match the active owner; lifecycle events interrupt only
+ * while a pointer is actually owned, leaving idle modal/numeric workflows alone.
+ */
+export function resolveTransformGestureInterruption(event, {
+  modalPointerId = null,
+  gizmoPointerId = null,
+  visibilityState = 'visible'
+} = {}) {
+  const type = String(event?.type || '');
+  const activeIds = [...new Set([modalPointerId, gizmoPointerId]
+    .filter(pointerId => Number.isInteger(pointerId) && pointerId >= 0))];
+
+  if (type === 'blur' || (type === 'visibilitychange' && visibilityState === 'hidden')) {
+    return activeIds.length ? { pointerIds: activeIds, reason: type } : null;
+  }
+
+  if (type !== 'pointercancel' && type !== 'lostpointercapture') return null;
+  const pointerId = event?.pointerId;
+  if (!Number.isInteger(pointerId) || pointerId < 0 || !activeIds.includes(pointerId)) return null;
+  return { pointerIds: [pointerId], reason: type };
+}

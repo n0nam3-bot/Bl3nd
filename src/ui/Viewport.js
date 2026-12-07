@@ -4,7 +4,7 @@ import { EditModeOverlay } from './EditModeOverlay.js';
 import { hasActiveEvaluatedModifiers } from '../core/EditOverlayStyle.js';
 import { chooseSelectionViewDirection } from '../core/SelectionView.js';
 import { buildTransformGuideGeometry } from '../core/TransformGuideGeometry.js';
-import { canStartTransformGesture, isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGizmoHandle, resolveTransformGizmoHitTargets, resolveTransformGuidePointerEvents } from '../core/TransformGizmoInput.js';
+import { canStartTransformGesture, isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGestureInterruption, resolveTransformGizmoHandle, resolveTransformGizmoHitTargets, resolveTransformGuidePointerEvents } from '../core/TransformGizmoInput.js';
 import { orbitOffsetBySteps, rotateViewUpByHorizontalSteps } from '../core/ViewportNavigation.js';
 import { cameraUnitsPerPixel, orthographicFrustum, orthographicViewHeight, perspectiveDistanceForViewHeight, perspectiveViewHeight } from '../core/CameraProjection.js';
 import { createRendererWithFallback } from '../core/RendererSelection.js';
@@ -127,6 +127,7 @@ export class Viewport {
     this.transformGuidePointerUp = event => this.onTransformGuidePointerUp(event);
     this.transformGuidePointerCancel = event => this.onTransformGuidePointerCancel(event);
     this.modalTransformPointerId = null;
+    this.gizmoPointer = null;
     this.modalTransformPointerMove = event => {
       if (!this.modalOperationActive || !isTransformPointerOwner(this.modalTransformPointerId, event)) return;
       event.preventDefault();
@@ -135,13 +136,36 @@ export class Viewport {
     this.modalTransformPointerEnd = event => {
       if (isTransformPointerOwner(this.modalTransformPointerId, event)) this.modalTransformPointerId = null;
     };
+    this.transformGestureInterrupted = event => {
+      const interruption = resolveTransformGestureInterruption(event, {
+        modalPointerId: this.modalTransformPointerId,
+        gizmoPointerId: this.gizmoPointer?.pointerId ?? null,
+        visibilityState: document.visibilityState
+      });
+      if (!interruption) return;
+      if (interruption.reason === 'blur' || interruption.reason === 'visibilitychange') {
+        this.resetTransformPointerOwners();
+        for (const pointerId of interruption.pointerIds) this.activeTouchPointers?.delete(pointerId);
+        if (interruption.pointerIds.some(pointerId => this.downPoint?.pointerId === pointerId)) this.downPoint = null;
+      } else {
+        const pointerId = interruption.pointerIds[0];
+        this.resetTransformPointerOwners(pointerId);
+        this.activeTouchPointers?.delete(pointerId);
+        if (this.downPoint?.pointerId === pointerId) this.downPoint = null;
+      }
+      this.onTransformGestureInterrupted?.(interruption);
+    };
     window.addEventListener('pointermove', this.transformGuidePointerMove, { passive: false });
     // Capture at window level so another overlay cannot swallow a viewport drag.
     window.addEventListener('pointermove', this.modalTransformPointerMove, { capture: true, passive: false });
     window.addEventListener('pointerup', this.transformGuidePointerUp);
     window.addEventListener('pointerup', this.modalTransformPointerEnd, true);
     window.addEventListener('pointercancel', this.transformGuidePointerCancel);
-    window.addEventListener('pointercancel', this.modalTransformPointerEnd, true);
+    // Route cancelled/lost captures from either gesture path through one rollback handler.
+    window.addEventListener('pointercancel', this.transformGestureInterrupted, true);
+    window.addEventListener('lostpointercapture', this.transformGestureInterrupted, true);
+    window.addEventListener('blur', this.transformGestureInterrupted);
+    document.addEventListener('visibilitychange', this.transformGestureInterrupted);
     this.container.appendChild(this.transformGuideSvg);
     this.transformGuideState = null;
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -449,6 +473,29 @@ export class Viewport {
     // only the explicit SVG handles above may override this pointer transparency.
     svg.style.pointerEvents = 'none';
     svg.removeAttribute('hidden');
+  }
+
+  /**
+   * Clear gesture ownership before releasing captures so a resulting
+   * lostpointercapture event cannot recursively cancel the same operation.
+   */
+  resetTransformPointerOwners(pointerId = null) {
+    const modalId = this.modalTransformPointerId;
+    const gizmoId = this.gizmoPointer?.pointerId ?? null;
+    const clearModal = modalId !== null && (pointerId === null || pointerId === modalId);
+    const clearGizmo = gizmoId !== null && (pointerId === null || pointerId === gizmoId);
+    if (clearModal) this.modalTransformPointerId = null;
+    if (clearGizmo) this.gizmoPointer = null;
+
+    const release = (element, id) => {
+      if (id === null || id === undefined) return;
+      try {
+        if (element?.hasPointerCapture?.(id)) element.releasePointerCapture(id);
+      } catch { /* The browser may already have released capture. */ }
+    };
+    if (clearModal) release(this.renderer?.domElement, modalId);
+    if (clearGizmo) release(this.transformGuideSvg, gizmoId);
+    return Number(clearModal) + Number(clearGizmo);
   }
 
   onTransformGuidePointerDown(event) {

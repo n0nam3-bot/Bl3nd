@@ -558,6 +558,18 @@ viewport.onTransformGizmoStart = ({ handle, point }) => {
   return (modalTransform.setAxis(handle.axis, false, point), true);
 };
 viewport.onModalTransformPointerStart = point => modalTransform.reanchorPointer(point);
+viewport.onTransformGestureInterrupted = ({ reason } = {}) => {
+  if (!modalTransform.active) return;
+  const label = ({
+    pointercancel: 'pointer cancelled',
+    lostpointercapture: 'pointer capture lost',
+    blur: 'window focus lost',
+    visibilitychange: 'app hidden'
+  })[reason] || 'input interrupted';
+  run('transform.modal_cancel').then(() => {
+    status('Transform cancelled · ' + label + ' · original state restored');
+  });
+};
 viewport.onModalTransformPointerMove = point => {
   commandBus.dispatch('transform.modal_update', { point });
   ui.refreshModal();
@@ -2346,6 +2358,7 @@ function registerCommands() {
   commandBus.register('transform.modal_start', async ({ type, pointer }) =>
     beginTransformModal(type, pointer), { recordUndo: false });
   commandBus.register('transform.modal_confirm', async () => {
+    viewport.resetTransformPointerOwners();
     const targetKind = modalTransform.targetKind;
     const result = await modalTransform.commit();
     viewport.modalOperationActive = false;
@@ -2356,6 +2369,7 @@ function registerCommands() {
     return result;
   }, { recordUndo: false, branchSensitive: true });
   commandBus.register('transform.modal_cancel', async () => {
+    viewport.resetTransformPointerOwners();
     const targetKind = modalTransform.targetKind;
     const result = await modalTransform.cancel();
     viewport.modalOperationActive = false;

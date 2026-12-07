@@ -1,5 +1,26 @@
 # Bl3nd Desktop / Mobile Browser Regression
 
+## Current candidate acceptance — v0.1.195 interrupted G/R/S gesture recovery
+
+### Android Chrome / WebGPU
+1. Start Move on a selected mesh and begin a blank-viewport drag. While the finger is still down, switch to another app or lock the screen, then return. The partial preview must roll back to the exact starting transform; no Undo entry should be created.
+2. Repeat with an axis arrow, plane square, rotation ring and center handle. Interrupt each drag by switching apps/locking the screen. The same original-state rollback must occur for SVG-handle and blank-area entry paths.
+3. Trigger browser/pointer cancellation where possible. Confirm only the currently owning pointer can cancel the gesture; a second contact or unrelated pointer ID must not affect it.
+4. After each interruption, confirm the numeric pad still works, the transform can be started again, and one-finger orbit plus two-finger pan/zoom work immediately. Verify no stale pointer capture blocks the next gesture.
+5. Repeat Move, Rotate and Scale in Object Mode and Edit Mode, with proportional editing on/off and multiple selected objects. Confirm normal pointer release, Enter Apply, Esc Cancel, Undo and Redo remain unchanged.
+6. Open the page in another tab and return while a transform drag is active. The interrupted transform must not resume when the document becomes visible again.
+
+### Desktop Chrome / Edge
+1. Begin a blank-area G/R/S drag and an SVG-handle drag separately. While holding the mouse button, Alt+Tab to another application or change browser focus. Return and confirm the preview is restored and no transform remains active.
+2. Repeat with the tab backgrounded and restored. Confirm focus/visibility recovery does not trigger when no transform pointer is currently owned.
+3. Recheck normal axis/ring/plane/center drags, numeric entry, snapping, Apply, Esc, Undo/Redo and free viewport navigation.
+
+### Scope boundary
+v0.1.195 routes matching pointercancel / lostpointercapture, window blur and hidden-document transitions through one pointer-owner cleanup and the existing transactional transform.modal_cancel command. Pointer ownership is cleared before capture release, preventing recursive loss events. Normal pointerup, handle taps, numeric input and idle modal states do not invoke interruption recovery. Live-device acceptance remains pending.
+
+---
+
+
 ## Current candidate acceptance — v0.1.177 touch-friendly G/R/S gizmo hit targets
 
 ### Android Chrome / WebGPU

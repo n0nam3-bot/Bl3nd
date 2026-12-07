@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canStartModalTransformPointer, canStartTransformGesture, isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGizmoHandle, resolveTransformGizmoHitTargets, resolveTransformGuidePointerEvents } from '../src/core/TransformGizmoInput.js';
+import { canStartModalTransformPointer, canStartTransformGesture, isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGestureInterruption, resolveTransformGizmoHandle, resolveTransformGizmoHitTargets, resolveTransformGuidePointerEvents } from '../src/core/TransformGizmoInput.js';
 import { readFile } from 'node:fs/promises';
 
 const viewportSource = await readFile(new URL('../src/ui/Viewport.js', import.meta.url), 'utf8');
+const mainSource = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
 
 test('axis handles accept only the three canonical axes', () => {
   for (const axis of ['x', 'y', 'z']) {
@@ -163,4 +164,56 @@ test('viewport canvas and SVG handle starts use the same cross-route pointer gat
     assert.match(source, /modalPointerId:\s*this\.modalTransformPointerId/);
     assert.match(source, /gizmoPointerId:\s*this\.gizmoPointer\?\.pointerId/);
   }
+});
+
+
+test('pointercancel and lost capture interrupt only the pointer that owns a transform route', () => {
+  assert.deepEqual(
+    resolveTransformGestureInterruption({ type: 'pointercancel', pointerId: 7 }, { modalPointerId: 7 }),
+    { pointerIds: [7], reason: 'pointercancel' }
+  );
+  assert.deepEqual(
+    resolveTransformGestureInterruption({ type: 'lostpointercapture', pointerId: 0 }, { gizmoPointerId: 0 }),
+    { pointerIds: [0], reason: 'lostpointercapture' }
+  );
+  assert.equal(resolveTransformGestureInterruption({ type: 'pointercancel', pointerId: 8 }, { modalPointerId: 7 }), null);
+  assert.equal(resolveTransformGestureInterruption({ type: 'lostpointercapture', pointerId: -1 }, { gizmoPointerId: 0 }), null);
+});
+
+test('blur and hidden-document transitions recover active owners but ignore idle modal states', () => {
+  assert.deepEqual(
+    resolveTransformGestureInterruption({ type: 'blur' }, { modalPointerId: 3 }),
+    { pointerIds: [3], reason: 'blur' }
+  );
+  assert.deepEqual(
+    resolveTransformGestureInterruption({ type: 'visibilitychange' }, { gizmoPointerId: 4, visibilityState: 'hidden' }),
+    { pointerIds: [4], reason: 'visibilitychange' }
+  );
+  assert.deepEqual(
+    resolveTransformGestureInterruption({ type: 'blur' }, { modalPointerId: 3, gizmoPointerId: 4 }),
+    { pointerIds: [3, 4], reason: 'blur' }
+  );
+  assert.equal(resolveTransformGestureInterruption({ type: 'blur' }), null);
+  assert.equal(
+    resolveTransformGestureInterruption({ type: 'visibilitychange' }, { modalPointerId: 3, visibilityState: 'visible' }),
+    null
+  );
+});
+
+test('viewport routes cancellation, lost capture, blur and hidden state through shared recovery', () => {
+  assert.ok(viewportSource.includes("window.addEventListener('pointercancel', this.transformGestureInterrupted, true)"));
+  assert.ok(viewportSource.includes("window.addEventListener('lostpointercapture', this.transformGestureInterrupted, true)"));
+  assert.ok(viewportSource.includes("window.addEventListener('blur', this.transformGestureInterrupted)"));
+  assert.ok(viewportSource.includes("document.addEventListener('visibilitychange', this.transformGestureInterrupted)"));
+  assert.ok(viewportSource.includes('resetTransformPointerOwners(pointerId = null)'));
+  assert.ok(viewportSource.includes('this.onTransformGestureInterrupted?.(interruption)'));
+});
+
+test('interrupted G/R/S recovery dispatches the normal transactional Cancel command', () => {
+  assert.ok(mainSource.includes('viewport.onTransformGestureInterrupted = ({ reason } = {}) => {'));
+  assert.ok(mainSource.includes("run('transform.modal_cancel').then"));
+  const confirm = mainSource.slice(mainSource.indexOf("commandBus.register('transform.modal_confirm'"), mainSource.indexOf("commandBus.register('transform.modal_cancel'"));
+  const cancel = mainSource.slice(mainSource.indexOf("commandBus.register('transform.modal_cancel'"), mainSource.indexOf("commandBus.register('transform.modal_update'"));
+  assert.ok(confirm.includes('viewport.resetTransformPointerOwners()'));
+  assert.ok(cancel.includes('viewport.resetTransformPointerOwners()'));
 });
