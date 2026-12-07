@@ -271,22 +271,25 @@ export class SceneDocument {
     return { ...settings, label: getGroundTerrainDefaults(settings.shape).label, vertexCount: result.vertexCount, minimumDisplacement: result.minimumDisplacement, maximumDisplacement: result.maximumDisplacement };
   }
 
-  regroundEnvironmentOnGround(ground = this.activeObject) {
+  regroundEnvironmentOnGround(ground = this.activeObject, { alignToSurface = false } = {}) {
     if (!this.objects.includes(ground) || !isGroundObject(ground)) return false;
-    const plan = buildGroundRepositionPlan(THREE, ground, this.objects);
+    const plan = buildGroundRepositionPlan(THREE, ground, this.objects, { alignToSurface });
     if (!plan || !plan.plans.length) return false;
 
     const applied = [];
     try {
       for (const step of plan.plans) {
         const previousLocalPosition = step.object.position.clone();
-        step.object.position.copy(step.nextLocalPosition);
+        const previousLocalQuaternion = step.nextLocalQuaternion ? step.object.quaternion.clone() : null;
+        applied.push({ object: step.object, previousLocalPosition, previousLocalQuaternion });
+        if (step.nextLocalPosition) step.object.position.copy(step.nextLocalPosition);
+        if (step.nextLocalQuaternion) step.object.quaternion.copy(step.nextLocalQuaternion);
         step.object.updateMatrixWorld?.(true);
-        applied.push({ object: step.object, previousLocalPosition });
       }
     } catch (error) {
       for (const step of applied.reverse()) {
-        step.object.position.copy(step.previousLocalPosition);
+        if (step.nextLocalPosition) step.object.position.copy(step.previousLocalPosition);
+        if (step.previousLocalQuaternion) step.object.quaternion.copy(step.previousLocalQuaternion);
         step.object.updateMatrixWorld?.(true);
       }
       throw error;
@@ -295,6 +298,8 @@ export class SceneDocument {
     this.syncObjectSelectionAppearance();
     return {
       moved: plan.moved,
+      aligned: plan.aligned,
+      alignToSurface: plan.alignToSurface,
       eligible: plan.eligible,
       skippedOutsideGround: plan.skippedOutsideGround,
       unchanged: plan.unchanged

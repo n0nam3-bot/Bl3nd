@@ -1,4 +1,20 @@
-## Current candidate acceptance — v0.1.212 Reground Vegetation & Rocks
+## Current candidate acceptance — v0.1.213 Reground slope alignment
+
+### Android Chrome / WebGPU
+1. Create Rolling Hills or Mountains Ground and add/scatter several Trees, Grass, Flowers and Rocks. Move selected props vertically and rotate Grass/Flowers/Rocks to visibly different azimuths before re-grounding.
+2. Leave **Align Grass, Flowers & Rocks to slope** unchecked and tap **Reground Vegetation & Rocks**. Confirm the previous v0.1.212 vertical-only behavior remains unchanged and exact local/world rotations are retained.
+3. Check **Align Grass, Flowers & Rocks to slope** and run the action. Confirm Grass, Flowers and Rocks rotate so local +Z follows the sampled world-space Ground normal; their previous local +X heading projected onto the new tangent plane remains their heading. Trees must remain upright. Also test a prop whose anchor height is already correct so rotation alone is committed.
+4. Test near-flat, steep and near-vertical sampled normals, rotated/translated Ground, a second Ground at another elevation and parented props. Confirm heading fallback remains deterministic when the prior +X axis is nearly parallel to the new normal; invalid targets must reject before any object is changed.
+5. Run the action twice with alignment enabled. The second run must be a no-op with no extra History entry. Undo once must restore all previous locations and rotations exactly; Redo and refresh/local recovery must restore the slope-aligned result. Scale, topology, material, visibility and vegetation wind settings must remain unchanged.
+6. Confirm outside-footprint objects are skipped, and structures, Water, Grounds, cameras/lights and imported meshes remain unchanged. Trees remain upright regardless of checkbox state.
+
+### Desktop Chrome / WebGL2
+Repeat all vertical-only and slope-aligned cases, including parented props, steep/vertical normal handling, rotation-only corrections, no-op repeat, Undo/Redo and reload recovery. Compare heading stability, surface contact, object tilt and frame time with Android WebGPU. Record renderer/backend and approximate object count.
+
+### Scope boundary
+The optional feature is explicit, one-shot re-grounding. It aligns Grass, Flowers and Rocks to the sampled normal while preserving projected heading; Trees stay upright. It does not deform prop geometry, continuously follow Ground edits, reorient Structures/Water/imported models or implement slope-aware tree growth.
+
+## Previous candidate acceptance — v0.1.212 Reground Vegetation & Rocks
 
 ### Android Chrome / WebGPU
 1. Create a Ground, set Rolling Hills or Mountains, then add or scatter Trees, Grass, Flowers and Rocks at several cursor locations. Move a few props vertically with G so their anchors are visibly above or below the terrain.

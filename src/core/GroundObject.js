@@ -224,24 +224,71 @@ export function isGroundObject(object) {
 }
 
 export const GROUND_REPOSITIONABLE_ENVIRONMENT_TYPES = Object.freeze(['tree', 'grass', 'flower', 'rock']);
+export const GROUND_SLOPE_ALIGNABLE_ENVIRONMENT_TYPES = Object.freeze(['grass', 'flower', 'rock']);
 
 export function isGroundRepositionableObject(object) {
   return GROUND_REPOSITIONABLE_ENVIRONMENT_TYPES.includes(object?.userData?.bl3ndEnvironmentType);
 }
 
+function alignLocalQuaternionToGroundNormal(THREE, object, normal) {
+  if (!THREE?.Quaternion || !THREE?.Matrix4 || typeof object?.getWorldQuaternion !== 'function'
+    || !object.quaternion || typeof object.quaternion.clone !== 'function' || !normal) return false;
+
+  const worldQuaternion = object.getWorldQuaternion(new THREE.Quaternion());
+  if (![worldQuaternion?.x, worldQuaternion?.y, worldQuaternion?.z, worldQuaternion?.w].every(Number.isFinite)) return false;
+  const up = normal.clone();
+  if (![up.x, up.y, up.z].every(Number.isFinite) || up.lengthSq() < 1e-10) return false;
+  up.normalize();
+  if (up.z < 0) up.negate();
+
+  // Preserve the object's current heading after projecting it onto the new
+  // tangent plane, rather than resetting its azimuth to a global axis.
+  const heading = new THREE.Vector3(1, 0, 0).applyQuaternion(worldQuaternion);
+  heading.addScaledVector(up, -heading.dot(up));
+  if (heading.lengthSq() < 1e-8) {
+    heading.set(0, 1, 0).applyQuaternion(worldQuaternion);
+    heading.addScaledVector(up, -heading.dot(up));
+  }
+  if (heading.lengthSq() < 1e-8) {
+    const fallback = Math.abs(up.x) < 0.8
+      ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+    heading.copy(fallback).addScaledVector(up, -fallback.dot(up));
+  }
+  if (heading.lengthSq() < 1e-8) return false;
+  heading.normalize();
+  const side = new THREE.Vector3().crossVectors(up, heading);
+  if (side.lengthSq() < 1e-8) return false;
+  side.normalize();
+
+  const basis = new THREE.Matrix4().makeBasis(heading, side, up);
+  const targetWorldQuaternion = new THREE.Quaternion().setFromRotationMatrix(basis).normalize();
+  let targetLocalQuaternion = targetWorldQuaternion;
+  if (object.parent) {
+    if (typeof object.parent.getWorldQuaternion !== 'function') return false;
+    const parentWorldQuaternion = object.parent.getWorldQuaternion(new THREE.Quaternion());
+    if (![parentWorldQuaternion?.x, parentWorldQuaternion?.y, parentWorldQuaternion?.z, parentWorldQuaternion?.w].every(Number.isFinite)) return false;
+    targetLocalQuaternion = parentWorldQuaternion.clone().invert().multiply(targetWorldQuaternion).normalize();
+  }
+  if (![targetLocalQuaternion?.x, targetLocalQuaternion?.y, targetLocalQuaternion?.z, targetLocalQuaternion?.w].every(Number.isFinite)) return false;
+  return targetLocalQuaternion;
+}
+
 /**
  * Build a complete, non-mutating placement plan for existing vegetation and
- * rocks against one selected Ground. Their world-space XY anchors are retained;
- * only the world Z anchor is changed. Structures, Water and imported meshes are
- * deliberately excluded because their origins do not represent ground roots.
+ * rocks against one selected Ground. World-space XY anchors are retained and
+ * only the world Z anchor changes. Optional slope alignment rotates Grass,
+ * Flowers and Rocks to the sampled normal while retaining projected heading;
+ * Trees deliberately remain upright. Structures, Water and imported meshes
+ * are excluded because their origins do not represent ground roots.
  */
-export function buildGroundRepositionPlan(THREE, ground, objects = []) {
+export function buildGroundRepositionPlan(THREE, ground, objects = [], { alignToSurface = false } = {}) {
   if (!THREE?.Vector3 || !isGroundObject(ground) || ground.visible === false || !ground.geometry || !Array.isArray(objects)) return false;
   ground.updateMatrixWorld?.(true);
   const candidates = objects.filter(isGroundRepositionableObject);
   const plans = [];
   let skippedOutsideGround = 0;
   let unchanged = 0;
+  let aligned = 0;
 
   for (const object of candidates) {
     if (!object?.position || typeof object.getWorldPosition !== 'function') return false;
@@ -255,24 +302,39 @@ export function buildGroundRepositionPlan(THREE, ground, objects = []) {
     }
 
     const delta = sample.height - worldPosition.z;
-    if (Math.abs(delta) <= 1e-4) {
+    const positionChanged = Math.abs(delta) > 1e-4;
+    let nextLocalQuaternion = null;
+    if (alignToSurface && GROUND_SLOPE_ALIGNABLE_ENVIRONMENT_TYPES.includes(object.userData?.bl3ndEnvironmentType)) {
+      const targetQuaternion = alignLocalQuaternionToGroundNormal(THREE, object, sample.normal);
+      if (!targetQuaternion) return false;
+      const currentQuaternion = object.quaternion;
+      const dot = Math.min(1, Math.abs(currentQuaternion.dot(targetQuaternion)));
+      if (1 - dot > 1e-8) {
+        nextLocalQuaternion = targetQuaternion;
+        aligned++;
+      }
+    }
+    if (!positionChanged && !nextLocalQuaternion) {
       unchanged++;
       continue;
     }
 
-    const targetWorld = worldPosition.clone();
-    targetWorld.z = sample.height;
-    let targetLocal = targetWorld.clone();
-    if (object.parent) {
-      if (typeof object.parent.worldToLocal !== 'function') return false;
-      object.parent.updateWorldMatrix?.(true, false);
-      targetLocal = object.parent.worldToLocal(targetLocal);
+    let targetLocal = null;
+    if (positionChanged) {
+      const targetWorld = worldPosition.clone();
+      targetWorld.z = sample.height;
+      targetLocal = targetWorld.clone();
+      if (object.parent) {
+        if (typeof object.parent.worldToLocal !== 'function') return false;
+        object.parent.updateWorldMatrix?.(true, false);
+        targetLocal = object.parent.worldToLocal(targetLocal);
+      }
+      if (![targetLocal?.x, targetLocal?.y, targetLocal?.z].every(Number.isFinite)) return false;
     }
-    if (![targetLocal?.x, targetLocal?.y, targetLocal?.z].every(Number.isFinite)) return false;
-    plans.push({ object, nextLocalPosition: targetLocal, deltaWorldZ: delta });
+    plans.push({ object, nextLocalPosition: targetLocal, nextLocalQuaternion, deltaWorldZ: delta });
   }
 
-  return { plans, eligible: candidates.length, moved: plans.length, skippedOutsideGround, unchanged };
+  return { plans, eligible: candidates.length, moved: plans.length, aligned, alignToSurface: Boolean(alignToSurface), skippedOutsideGround, unchanged };
 }
 
 /**

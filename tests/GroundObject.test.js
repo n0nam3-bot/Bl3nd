@@ -345,6 +345,139 @@ test('Ground re-position planning stages only vegetation and rocks, preserves wo
   assert.equal(structure.position.z, 0);
 });
 
+test('Optional slope alignment rotates Grass, Flowers and Rocks to the sampled normal while preserving projected heading', () => {
+  class Vector3 {
+    constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+    set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+    clone() { return new Vector3(this.x, this.y, this.z); }
+    copy(value) { this.x = value.x; this.y = value.y; this.z = value.z; return this; }
+    add(value) { this.x += value.x; this.y += value.y; this.z += value.z; return this; }
+    sub(value) { this.x -= value.x; this.y -= value.y; this.z -= value.z; return this; }
+    dot(value) { return this.x * value.x + this.y * value.y + this.z * value.z; }
+    lengthSq() { return this.dot(this); }
+    normalize() { const length = Math.sqrt(this.lengthSq()) || 1; return this.set(this.x / length, this.y / length, this.z / length); }
+    negate() { return this.set(-this.x, -this.y, -this.z); }
+    addScaledVector(value, scale) { this.x += value.x * scale; this.y += value.y * scale; this.z += value.z * scale; return this; }
+    crossVectors(a, b) { return this.set(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
+    applyNormalMatrix() { return this; }
+    applyQuaternion(q) {
+      const x = this.x, y = this.y, z = this.z;
+      const ix = q.w * x + q.y * z - q.z * y;
+      const iy = q.w * y + q.z * x - q.x * z;
+      const iz = q.w * z + q.x * y - q.y * x;
+      const iw = -q.x * x - q.y * y - q.z * z;
+      return this.set(
+        ix * q.w + iw * -q.x + iy * -q.z - iz * -q.y,
+        iy * q.w + iw * -q.y + iz * -q.x - ix * -q.z,
+        iz * q.w + iw * -q.z + ix * -q.y - iy * -q.x
+      );
+    }
+  }
+  class Quaternion {
+    constructor(x = 0, y = 0, z = 0, w = 1) { this.set(x, y, z, w); }
+    set(x, y, z, w) { this.x = x; this.y = y; this.z = z; this.w = w; return this; }
+    clone() { return new Quaternion(this.x, this.y, this.z, this.w); }
+    copy(value) { return this.set(value.x, value.y, value.z, value.w); }
+    dot(value) { return this.x * value.x + this.y * value.y + this.z * value.z + this.w * value.w; }
+    normalize() { const length = Math.sqrt(this.dot(this)) || 1; this.x /= length; this.y /= length; this.z /= length; this.w /= length; return this; }
+    invert() { this.x *= -1; this.y *= -1; this.z *= -1; return this; }
+    multiply(value) {
+      const x = this.x, y = this.y, z = this.z, w = this.w;
+      return this.set(x * value.w + w * value.x + y * value.z - z * value.y,
+        y * value.w + w * value.y + z * value.x - x * value.z,
+        z * value.w + w * value.z + x * value.y - y * value.x,
+        w * value.w - x * value.x - y * value.y - z * value.z);
+    }
+    setFromRotationMatrix(matrix) {
+      const e = matrix.elements;
+      const m11 = e[0], m12 = e[4], m13 = e[8];
+      const m21 = e[1], m22 = e[5], m23 = e[9];
+      const m31 = e[2], m32 = e[6], m33 = e[10];
+      const trace = m11 + m22 + m33;
+      if (trace > 0) {
+        const scale = 0.5 / Math.sqrt(trace + 1);
+        this.w = 0.25 / scale; this.x = (m32 - m23) * scale; this.y = (m13 - m31) * scale; this.z = (m21 - m12) * scale;
+      } else if (m11 > m22 && m11 > m33) {
+        const scale = 2 * Math.sqrt(1 + m11 - m22 - m33);
+        this.w = (m32 - m23) / scale; this.x = 0.25 * scale; this.y = (m12 + m21) / scale; this.z = (m13 + m31) / scale;
+      } else if (m22 > m33) {
+        const scale = 2 * Math.sqrt(1 + m22 - m11 - m33);
+        this.w = (m13 - m31) / scale; this.x = (m12 + m21) / scale; this.y = 0.25 * scale; this.z = (m23 + m32) / scale;
+      } else {
+        const scale = 2 * Math.sqrt(1 + m33 - m11 - m22);
+        this.w = (m21 - m12) / scale; this.x = (m13 + m31) / scale; this.y = (m23 + m32) / scale; this.z = 0.25 * scale;
+      }
+      return this.normalize();
+    }
+  }
+  class Matrix4 {
+    makeBasis(x, y, z) {
+      this.elements = [x.x, x.y, x.z, 0, y.x, y.y, y.z, 0, z.x, z.y, z.z, 0, 0, 0, 0, 1];
+      return this;
+    }
+  }
+  class Box3 { setFromObject() { this.min = { z: -2 }; this.max = { z: 8 }; return this; } }
+  class Matrix3 { getNormalMatrix() { return this; } }
+  class Raycaster {
+    set() {}
+    intersectObjects(objects) {
+      return objects.map(object => ({ object, point: new Vector3(0, 0, 0), face: { normal: new Vector3(0.6, 0, 0.8) } }));
+    }
+  }
+  const THREE = { Vector3, Quaternion, Matrix4, Box3, Matrix3, Raycaster };
+  const ground = { userData: { bl3ndEnvironmentType: 'ground' }, visible: true, geometry: {}, matrixWorld: {}, updateMatrixWorld() {} };
+  const makeObject = type => ({
+    userData: { bl3ndEnvironmentType: type }, position: new Vector3(2, 3, 0), quaternion: new Quaternion(),
+    updateWorldMatrix() {}, getWorldPosition(target) { return target.copy(this.position); },
+    getWorldQuaternion(target) { return target.copy(this.quaternion); }
+  });
+  const grass = makeObject('grass');
+  const flower = makeObject('flower');
+  const rock = makeObject('rock');
+  const tree = makeObject('tree');
+  const objects = [grass, flower, rock, tree];
+  const unchangedDefault = buildGroundRepositionPlan(THREE, ground, objects);
+  assert.equal(unchangedDefault.plans.length, 0, 'vertical-only behavior remains the default');
+  const plan = buildGroundRepositionPlan(THREE, ground, objects, { alignToSurface: true });
+  assert.equal(plan.moved, 3, 'rotation-only corrections are still planned objects');
+  assert.equal(plan.aligned, 3);
+  assert.deepEqual(plan.plans.map(step => step.object), [grass, flower, rock]);
+  assert.ok(plan.plans.every(step => step.nextLocalQuaternion));
+  assert.ok(plan.plans.every(step => step.deltaWorldZ === 0 && step.nextLocalPosition === null));
+  assert.equal(tree.quaternion.dot(new Quaternion()), 1, 'Trees stay upright');
+
+  const alignedUp = new Vector3(0, 0, 1).applyQuaternion(plan.plans[0].nextLocalQuaternion);
+  assert.ok(Math.abs(alignedUp.x - 0.6) < 1e-6);
+  assert.ok(Math.abs(alignedUp.y) < 1e-6);
+  assert.ok(Math.abs(alignedUp.z - 0.8) < 1e-6);
+  const alignedHeading = new Vector3(1, 0, 0).applyQuaternion(plan.plans[0].nextLocalQuaternion);
+  assert.ok(Math.abs(alignedHeading.x - 0.8) < 1e-6);
+  assert.ok(Math.abs(alignedHeading.y) < 1e-6);
+  assert.ok(Math.abs(alignedHeading.z + 0.6) < 1e-6);
+
+  grass.quaternion.copy(plan.plans[0].nextLocalQuaternion);
+  const repeated = buildGroundRepositionPlan(THREE, ground, [grass], { alignToSurface: true });
+  assert.equal(repeated.plans.length, 0, 'repeating slope alignment is a no-op');
+  assert.equal(repeated.unchanged, 1);
+
+  const parent = {
+    position: new Vector3(4, -2, 1), quaternion: new Quaternion(0, 0, Math.sin(Math.PI / 4), Math.cos(Math.PI / 4)),
+    updateWorldMatrix() {}, getWorldQuaternion(target) { return target.copy(this.quaternion); },
+    worldToLocal(point) { return point.sub(this.position).applyQuaternion(this.quaternion.clone().invert()); }
+  };
+  const parentedRock = makeObject('rock');
+  parentedRock.parent = parent;
+  parentedRock.getWorldPosition = function (target) { return target.copy(this.position).applyQuaternion(parent.quaternion).add(parent.position); };
+  parentedRock.getWorldQuaternion = function (target) { return target.copy(parent.quaternion).multiply(this.quaternion); };
+  const parentedPlan = buildGroundRepositionPlan(THREE, ground, [parentedRock], { alignToSurface: true });
+  assert.equal(parentedPlan.aligned, 1, 'parented props receive a parent-local target rotation');
+  const resultingWorldQuaternion = parent.quaternion.clone().multiply(parentedPlan.plans[0].nextLocalQuaternion);
+  const parentedUp = new Vector3(0, 0, 1).applyQuaternion(resultingWorldQuaternion);
+  const parentedHeading = new Vector3(1, 0, 0).applyQuaternion(resultingWorldQuaternion);
+  assert.ok(Math.abs(parentedUp.x - 0.6) < 1e-6 && Math.abs(parentedUp.z - 0.8) < 1e-6);
+  assert.ok(Math.abs(parentedHeading.x) < 1e-6 && Math.abs(parentedHeading.y - 1) < 1e-6);
+});
+
 test('Ground re-position planning refuses an invalid or hidden target Ground without mutation', () => {
   const THREE = { Vector3: class Vector3 { constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; } } };
   const visibleGround = { userData: { bl3ndEnvironmentType: 'ground' }, visible: true, geometry: {} };
@@ -401,7 +534,8 @@ test('Ground can be created and resized through undoable UI commands and is only
   assert.match(mainSource, /commandBus\.register\('object\.set_ground_surface_preset'/);
   assert.match(mainSource, /commandBus\.register\('object\.set_ground_terrain'/);
   assert.match(mainSource, /commandBus\.register\('scene\.ground\.reground_environment'/);
-  assert.match(mainSource, /regroundEnvironmentOnGround\(ground\)/);
+  assert.match(mainSource, /regroundEnvironmentOnGround\(ground, \{ alignToSurface \}\)/);
+  assert.match(mainSource, /#ground-reground-align-slope/);
   assert.match(mainSource, /#ground-reground-environment'\)\.addEventListener\('click'/);
   assert.match(mainSource, /isGroundObject\(sceneDocument\.activeObject\)/);
   assert.match(mainSource, /#ground-size'\)\.addEventListener\('change'/);
@@ -420,6 +554,8 @@ test('Ground can be created and resized through undoable UI commands and is only
   assert.match(indexSource, /Flat|Rolling Hills|Hills|Mountains/);
   assert.match(indexSource, /Terrain profiles replace only vertex height/);
   assert.match(indexSource, /id=\"ground-reground-environment\"/);
+  assert.match(indexSource, /id=\"ground-reground-align-slope\"/);
+  assert.match(indexSource, /Align Grass, Flowers &amp; Rocks to slope/);
   assert.match(indexSource, /Reground Vegetation &amp; Rocks/);
   assert.match(indexSource, /one Undo step/);
 });
@@ -429,5 +565,5 @@ test('Surface submenu remains reachable by mouse, touch and its Add-menu Back ac
   assert.match(mainSource, /'surface-types': \{ title: 'SURFACE'/);
   assert.match(mainSource, /\['Ground','add_ground',4\]/);
   assert.match(workerSource, /\.\/src\/core\/GroundObject\.js/);
-  assert.match(workerSource, /0\.1\.212/);
+  assert.match(workerSource, /0\.1\.213/);
 });
