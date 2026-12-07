@@ -1,8 +1,22 @@
 # Bl3nd Desktop / Mobile Browser Regression
 
-# Bl3nd Desktop / Mobile Browser Regression
+## Current candidate acceptance — v0.1.204 editable vegetation scatter
 
-## Current candidate acceptance — v0.1.203 animated Water surfaces
+### Android Chrome / WebGPU
+1. Open Scene → Trees & Vegetation. Move the 3D Cursor to a clear area and generate Mixed, Pine-only, Oak-only and Cluster-only groves. Confirm the Tree Type, Tree Count (2–24) and Scatter Radius (6–48 units) controls remain accessible with no tree selected.
+2. Test counts 2, 12 and 24 at radii 6, 18 and 48. Confirm every tree is inside the requested XY radius around the cursor, rests on the same Ground contact plane as individually added trees, receives a unique name and has its expected kind/material slots. Confirm mixed output contains valid Pine/Oak/Cluster kinds.
+3. Confirm the created grove becomes the complete active multi-object selection and the viewport frames the full group. Use G/R/S and the existing Median, Bounds, Cursor and Individual pivot modes; verify every tree stays separately editable and no Half-Edge topology is shared between separate tree objects.
+4. Undo once and confirm the entire grove is removed. Redo restores all members, transforms, types and selection. Refresh/local recovery must preserve all trees. Then rename, hide/show, recolor, duplicate and delete one tree; siblings must remain unchanged and selectable.
+5. Repeat a fixed-kind 24-tree scatter and watch Scene Explorer responsiveness, creation time, frame rate, shadows and memory. The layout must stay within the selected radius and every scale must remain between 0.82× and 1.18×. Do not raise the 24-tree operation limit based only on automated tests.
+6. Confirm a partial creation error leaves no partial trees and restores the original selection/mode. Test the Add → Surface → Trees → Scatter route and ensure it uses the same visible Scene panel settings and CommandBus transaction as the Scene button.
+
+### Desktop Chrome / Edge — WebGL2
+Repeat count/radius/kind selection, placement, multi-selection, group G/R/S, single-step Undo/Redo, individual List edits, duplicate and recovery. Confirm the full grove is framed and the desktop Add menu reaches the same scatter operation.
+
+### Scope boundary
+v0.1.204 creates 2–24 ordinary editable Half-Edge tree meshes from a deterministic seeded golden-angle radial layout, with bounded 6–48 unit radius and per-tree yaw/scale variation. The new trees use the existing Pine/Oak/Cluster builders, materials, selection, transform, visibility, History and local-recovery behavior. It does not use `THREE.InstancedMesh`, create a persistent collection/group object, conform tree roots to terrain height or implement wind, animated foliage, LOD or an unbounded brush. Android WebGPU and desktop WebGL2 appearance, multi-object manipulation and 24-tree performance remain live acceptance items.
+
+## Previous candidate acceptance — v0.1.203 animated Water surfaces
 
 ### Android Chrome / WebGPU
 1. Open a scene with an existing Water object or add one through Add → Surface → Water. Confirm the existing editable wave mesh remains the source shape and the Water Settings panel exposes **Animate Waves** plus **Wave Speed** (0.25×–2.00×, default 0.70×).
@@ -1671,7 +1685,7 @@ Acceptance distinction: a cast shadow is confirmed only when a projected occlusi
 Repeat the tree form, separate material color, Ground preset, Water ripple and Structure surface checks. Verify WebGL2 fallback as well as WebGPU when available. Confirm the procedural maps do not introduce new startup errors or block Edit Mode operations.
 
 ### Scope boundary
-Procedural maps are generated locally and use existing mesh UVs; no UV editor, image import, animated waves, foliage animation, wind or scatter/instancing system is included.
+Procedural maps are generated locally and use existing mesh UVs. The v0.1.204 scatter tool creates separate editable tree meshes; GPU instancing, foliage animation, wind and LOD are not included.
 
 
 ## v0.1.162 — tree crown contact and bark/foliage assignment
@@ -1697,7 +1711,7 @@ Procedural maps are generated locally and use existing mesh UVs; no UV editor, i
 Repeat the same silhouette, branch visibility, material-color, Edit Mode rebuild, Undo/Redo, duplicate and reload checks. Verify WebGL2 fallback where available. Desktop live acceptance remains deferred until tested.
 
 ### Scope boundary
-Cluster now has an explicit tapered central foliage leader and Y-shaped trunk supports. It is still a low-poly, manually placed editable mesh; natural bark variation, leaf-level geometry, wind, animation, scatter/instancing and LOD remain later work.
+Cluster now has an explicit tapered central foliage leader and Y-shaped trunk supports. It remains a low-poly editable mesh. v0.1.204 can scatter separate tree objects with deterministic placement; GPU instancing, terrain-aware placement, natural bark variation, leaf-level geometry, wind, animation and LOD remain later work.
 
 
 ## v0.1.164 — procedural environment texture scale and strength
@@ -2106,3 +2120,27 @@ HDR files are parsed locally through the pinned Three.js RGBELoader and stored a
 4. Change rotation, Undo/Redo, reload/local recovery, replace the HDR, clear it, and Reset Studio Lighting. Confirm one lighting history step per completed rotation edit and legacy snapshots default to 0°.
 5. Check slider behavior and label/readout synchronization on Android touch and desktop mouse/keyboard. Verify no continuous texture rebuild or HDR re-decode is triggered by rotation-only changes.
 6. Repeat on Android WebGPU and desktop WebGL2. Compare reflection direction/vertical orientation and watch PMREM cost, frame time and memory; live renderer/device acceptance remains required.
+
+
+## v0.1.204 — Editable Vegetation Scatter
+
+### Android Chrome / WebGPU
+
+1. Open Scene → Trees & Vegetation. Confirm the Mixed / Pine / Oak / Cluster selector, Tree Count (2–24), Scatter Radius (6–48) and Scatter Trees at 3D Cursor button are directly available without first creating a tree.
+2. At the 3D Cursor, scatter 12 Mixed trees with an 18-unit radius. Confirm the view frames the complete grove and every tree is a separate List row with Pine/Oak/Cluster identity and its normal Bark/Foliage controls.
+3. Confirm all newly placed trees are selected together. Move or rotate the grove, then Undo once and confirm every created tree disappears; Redo restores the complete grove and its positions, rotations, scales and material slots.
+4. Repeat using Pine only, Oak only and Cluster only. Confirm each run uses the requested form, produces no unsupported type, and individual trees can be selected, renamed, hidden, recolored, transformed, duplicated and deleted independently.
+5. Test minimum/maximum count and radius. Count remains within 2–24, radius within 6–48, random scales stay between 0.82× and 1.18×, and all trees remain on the existing Ground contact plane at cursor Z.
+6. Refresh after a successful scatter. Confirm local recovery restores every tree as a separate editable object with its transform and materials. Confirm Clear Saved Work still behaves normally.
+7. While a modeling modal, modifier job or pointer transform is active, confirm Scatter Trees is blocked until that operation is finished.
+
+### Desktop Chrome / WebGL2
+
+Repeat the Android cases and verify that the Add → Surface → Trees → Scatter radial entry reads the current Scene panel settings. Confirm Shift-click / Multi selection, group Move/Rotate/Scale, per-object editing and normal List interactions remain unchanged.
+
+### Safety / implementation limits
+
+- One scatter is one CommandBus snapshot/History entry; it must not autosave one entry per tree.
+- A failed mid-batch creation must remove every partially added tree and restore the original selection/mode without leaving a partial scene mutation.
+- The deterministic layout helper must return the same positions, kinds, yaw and scale for the same normalized seed/options, stay within the requested circular radius and never exceed 24 trees.
+- The first pass creates individually editable meshes, not `InstancedMesh` objects or a persistent collection hierarchy. Terrain-aware contact, GPU instancing, high-density forests, wind, foliage animation and LOD remain future work.

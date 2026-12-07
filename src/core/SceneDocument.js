@@ -15,7 +15,7 @@ import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUnifo
 import { GROUND_CONTACT_OFFSET, GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, GROUND_TERRAIN_PROFILE, applyGroundTerrainDisplacement, getGroundPlacement, getGroundSurfacePreset, getGroundSurfaceSegments, inferGroundSurfacePreset, isGroundObject, normalizeGroundSize, normalizeGroundSurfacePreset, readGroundSize, resizeGroundObject } from './GroundObject.js';
 import { WATER_ANIMATION_DEFAULT_ENABLED, WATER_ANIMATION_DEFAULT_SPEED, WATER_DEFAULT_SIZE, WATER_MATERIAL_COLOR, applyWaterWaveDisplacement, getWaterPlacement, getWaterSurfaceSegments, isWaterObject, normalizeWaterSize, readWaterAnimationSettings, readWaterSize, resizeWaterObject, setWaterAnimationSettings } from './WaterObject.js';
 import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKind, isStructureObject, readStructureDimensions, resizeStructureObject } from './StructureObject.js';
-import { TREE_DEFAULTS, normalizeTreeKind, isTreeObject, createTreeGeometry, createTreeMaterials, applyTreeMaterialGroups, readTreeMaterialColors } from './TreeObject.js';
+import { TREE_DEFAULTS, normalizeTreeKind, generateTreeScatterLayout, normalizeTreeScatterOptions, isTreeObject, createTreeGeometry, createTreeMaterials, applyTreeMaterialGroups, readTreeMaterialColors } from './TreeObject.js';
 import { createEnvironmentMaterial, applyEnvironmentTextureSet, getEnvironmentTextureSet, normalizeEnvironmentPattern, normalizeEnvironmentTextureScale, applyEnvironmentUVs } from './EnvironmentMaterials.js';
 import { applyBoxUVs, applyCylinderUVs, applyPlanarUVs, applySphereUVs, applyUVCornerOverrides, applyUVTransform, calculateBoxUVBounds, calculateCylinderUVBounds, calculatePlanarUVBounds, calculateSphereUVBounds, normalizeBoxUVBounds, normalizeCylinderUVBounds, normalizePlanarUVBounds, normalizeSphereUVBounds, normalizeUVCornerOverrides, normalizeUVMapping, normalizeUVTransform, retargetUVCornerTransform, readUVCornerCoordinates, isDefaultUVTransform } from './UVMapping.js';
 import { generateSmartUVLayout } from './UVSmartUnwrap.js';
@@ -357,6 +357,60 @@ export class SceneDocument {
     tree.castShadow = true;
     tree.receiveShadow = true;
     return tree;
+  }
+
+
+  addTreeScatter(options = {}, { at = this.cursor } = {}) {
+    const settings = normalizeTreeScatterOptions(options);
+    const layout = generateTreeScatterLayout(settings);
+    const cursor = at?.toArray?.() || at || [0, 0, 0];
+    const center = [0, 1, 2].map(axis => Number.isFinite(Number(cursor[axis])) ? Number(cursor[axis]) : 0);
+    const originalObjects = new Set(this.objects);
+    const originalSelection = new Set(this.selectedObjects);
+    const originalActive = this.activeObject;
+    const originalSelectionKind = this.activeSelectionKind;
+    const originalMode = this.mode;
+    const originalSelectionMode = this.selectionMode;
+    const created = [];
+
+    try {
+      if (this.mode !== 'object') this.setMode('object');
+      for (const item of layout) {
+        const tree = this.addTree(item.kind, {
+          at: [center[0] + item.x, center[1] + item.y, center[2]]
+        });
+        tree.rotation.set(0, 0, item.rotation);
+        tree.scale.setScalar(item.scale);
+        tree.updateMatrixWorld(true);
+        created.push(tree);
+      }
+
+      // Select the new grove as one multi-object set so it can be moved or
+      // deleted together while every tree remains independently editable.
+      if (created.length) {
+        this.setActive(created[0]);
+        for (const tree of created.slice(1)) this.setActive(tree, { additive: true });
+      }
+    } catch (error) {
+      const added = this.objects.filter(mesh => !originalObjects.has(mesh));
+      for (const mesh of added) {
+        this.removeSelectionHelper(mesh);
+        this.content.remove(mesh);
+        mesh.geometry?.dispose?.();
+        for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) material?.dispose?.();
+      }
+      this.objects = this.objects.filter(mesh => originalObjects.has(mesh));
+      this.selectedObjects = originalSelection;
+      this.activeObject = originalActive;
+      this.activeSelectionKind = originalSelectionKind;
+      this.mode = originalMode;
+      this.selectionMode = originalSelectionMode;
+      this.syncObjectSelectionAppearance();
+      this.syncLightSelectionAppearance();
+      throw error;
+    }
+
+    return { trees: created, count: created.length, radius: settings.radius, kind: settings.kind, seed: settings.seed };
   }
 
   addMeshFromGeometry(geometry, name = 'Mesh', at = this.cursor, material = null) {

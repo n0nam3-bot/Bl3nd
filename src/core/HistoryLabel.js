@@ -48,6 +48,7 @@ const LABELS = {
   'object.set_ground_surface_preset': 'Set Ground Surface Preset',
   'scene.structure.add': 'Add Blockout Structure',
   'scene.tree.add': 'Add Tree',
+  'scene.tree.scatter': 'Scatter Trees',
   'object.set_tree_material_color': 'Change Tree Material Color',
   'object.set_structure_dimensions': 'Adjust Structure Dimensions',
   'object.set_selection_lock': 'Change Object Lock',
@@ -149,6 +150,11 @@ export function describeHistoryAction(command, payload = {}) {
   if (key === 'scene.tree.add') {
     const kind = titleWords(payload.kind || 'pine');
     return `Add ${kind} Tree`;
+  }
+  if (key === 'scene.tree.scatter') {
+    const count = Math.max(2, Math.min(24, Math.round(Number(payload.count) || 12)));
+    const kind = payload.kind === 'mixed' || !payload.kind ? 'Mixed' : titleWords(payload.kind);
+    return `Scatter ${count} ${kind} Trees`;
   }
   if (key === 'object.set_tree_material_color') {
     const slot = titleWords(payload.slot || 'foliage');

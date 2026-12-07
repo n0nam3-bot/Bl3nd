@@ -257,10 +257,12 @@ test('tree kind survives duplication, snapshots and restore without changing old
 
 test('Add wheel and Command Search expose all tree forms as direct actions', () => {
   assert.match(mainSource, /commandBus\.register\('scene\.tree\.add'/);
+  assert.match(mainSource, /commandBus\.register\('scene\.tree\.scatter'/);
   assert.match(mainSource, /\['Trees','add_tree_menu',7\]/);
   assert.match(mainSource, /\['Pine','add_tree_pine',0\]/);
   assert.match(mainSource, /\['Oak','add_tree_oak',2\]/);
   assert.match(mainSource, /\['Cluster','add_tree_cluster',4\]/);
+  assert.match(mainSource, /\['Scatter','add_tree_scatter',6\]/);
   assert.match(mainSource, /command\.startsWith\('add_tree_'\)/);
   for (const id of ['add-pine-tree', 'add-oak-tree', 'add-cluster-tree']) assert.ok(searchSource.includes(`id:'${id}'`));
   assert.match(radialSource, /kind === 'tree-types'/);
@@ -268,7 +270,7 @@ test('Add wheel and Command Search expose all tree forms as direct actions', () 
 });
 
 test('trees have nested Scene help, readable History labels and service-worker precache coverage', () => {
-  assert.match(htmlSource, /<summary>Low-poly trees<\/summary>/);
+  assert.match(htmlSource, /<summary>Low-poly trees and vegetation scatter<\/summary>/);
   assert.match(htmlSource, /Tree Appearance/);
   assert.match(htmlSource, /id="material-slot"/);
   assert.match(sceneSource, /return \['Bark', 'Foliage', 'Foliage Accent'\]\.slice/);
@@ -279,7 +281,7 @@ test('trees have nested Scene help, readable History labels and service-worker p
   assert.match(historySource, /Add \$\{kind\} Tree/);
   assert.match(historySource, /Set Tree/);
   assert.match(workerSource, /\.\/src\/core\/TreeObject\.js/);
-  assert.match(workerSource, /0\.1\.203/);
+  assert.match(workerSource, /0\.1\.204/);
   assert.match(handoffSource, /Improve environmental realism in staged increments/);
   assert.match(handoffSource, /owner confirms \(2026-12-03\) this removed the duplicate\/offset silhouette/);
 });

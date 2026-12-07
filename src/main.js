@@ -1386,6 +1386,19 @@ function registerCommands() {
     status(`Added ${tree.name} · low-poly editable tree`);
     return tree;
   });
+
+  commandBus.register('scene.tree.scatter', ({ count = 12, radius = 18, kind = 'mixed', seed = Date.now() } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the active operation before scattering trees.', 'error');
+      return false;
+    }
+    const grove = sceneDocument.addTreeScatter({ count, radius, kind, seed });
+    if (!grove?.trees?.length) return false;
+    refresh();
+    viewport.frameObjects(grove.trees);
+    status(`Scattered ${grove.count} ${grove.kind === 'mixed' ? 'mixed' : grove.kind} trees · individually editable · one Undo step`);
+    return grove;
+  });
   commandBus.register('object.set_tree_material_color', ({ object = sceneDocument.activeObject, slot, color } = {}) => {
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish or cancel the active operation before changing tree colors.', 'error');
@@ -3600,7 +3613,9 @@ function refresh() {
     : '—';
   const activeTree = sceneDocument.activeSelectionKind === 'mesh' && isTreeObject(sceneDocument.activeObject) ? sceneDocument.activeObject : null;
   const treeSettings = $('#tree-settings');
-  if (treeSettings) treeSettings.hidden = !activeTree;
+  if (treeSettings) treeSettings.hidden = false;
+  const treeAppearance = $('#tree-appearance-settings');
+  if (treeAppearance) treeAppearance.hidden = !activeTree;
   const treeColors = activeTree ? readTreeMaterialColors(activeTree) : null;
   for (const slot of ['bark', 'foliage']) {
     const control = $(`#tree-${slot}-color`);
@@ -3609,6 +3624,10 @@ function refresh() {
       control.disabled = !activeTree;
     }
   }
+  const scatterBusy = modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive;
+  $('#tree-scatter-create').disabled = scatterBusy;
+  $('#tree-scatter-count-value').textContent = `${Number($('#tree-scatter-count').value) || 12} trees`;
+  $('#tree-scatter-radius-value').textContent = `${Number($('#tree-scatter-radius').value) || 18} units`;
   $('#light-distance-value').textContent = lightSettings ? (lightSettings.distance ? lightSettings.distance.toFixed(1) : 'Unlimited') : '—';
   $('#light-decay-value').textContent = lightSettings ? lightSettings.decay.toFixed(2) : '—';
   $('#light-angle-value').textContent = lightSettings ? `${THREE.MathUtils.radToDeg(lightSettings.angle).toFixed(0)}°` : '—';
@@ -3869,7 +3888,7 @@ const PIE_MENU_DEFINITIONS = {
     ['Wall','add_structure_wall',0], ['Platform','add_structure_platform',2], ['Pillar','add_structure_pillar',4]
   ] },
   'tree-types': { title: 'TREES', entries: [
-    ['Pine','add_tree_pine',0], ['Oak','add_tree_oak',2], ['Cluster','add_tree_cluster',4]
+    ['Pine','add_tree_pine',0], ['Oak','add_tree_oak',2], ['Cluster','add_tree_cluster',4], ['Scatter','add_tree_scatter',6]
   ] },
   'light-types': { title: 'LIGHT', entries: [
     ['Point','add_light_point',0], ['Spot','add_light_spot',2], ['Area','add_light_area',4]
@@ -4394,6 +4413,19 @@ $('#water-size').addEventListener('change', event => run('object.set_water_size'
 $('#water-animate').addEventListener('change', event => run('object.set_water_animation', { object: sceneDocument.activeObject, enabled: event.target.checked }));
 $('#water-wave-speed').addEventListener('input', event => { $('#water-wave-speed-value').textContent = `${normalizeWaterWaveSpeed(event.target.value).toFixed(2)}×`; });
 $('#water-wave-speed').addEventListener('change', event => run('object.set_water_animation', { object: sceneDocument.activeObject, speed: Number(event.target.value) }));
+const readTreeScatterOptions = () => ({
+  count: Number($('#tree-scatter-count').value),
+  radius: Number($('#tree-scatter-radius').value),
+  kind: $('#tree-scatter-kind').value,
+  seed: Math.floor(Math.random() * 0xffffffff)
+});
+for (const [id, valueId, suffix] of [
+  ['tree-scatter-count', 'tree-scatter-count-value', ' trees'],
+  ['tree-scatter-radius', 'tree-scatter-radius-value', ' units']
+]) {
+  $(`#${id}`).addEventListener('input', event => { $(`#${valueId}`).textContent = `${Number(event.target.value)}${suffix}`; });
+}
+$('#tree-scatter-create').addEventListener('click', () => run('scene.tree.scatter', readTreeScatterOptions()));
 for (const slot of ['bark', 'foliage']) {
   $(`#tree-${slot}-color`).addEventListener('change', event => run('object.set_tree_material_color', {
     object: sceneDocument.activeObject, slot, color: event.target.value
@@ -5088,6 +5120,7 @@ $('#pie-menu').addEventListener('click',async event=>{
   else if(command==='add_ground') await run('scene.ground.add');
   else if(command==='add_water') await run('scene.water.add');
   else if(command.startsWith('add_structure_')) await run('scene.structure.add',{kind:command.slice('add_structure_'.length)});
+  else if(command==='add_tree_scatter') await run('scene.tree.scatter', readTreeScatterOptions());
   else if(command.startsWith('add_tree_')) await run('scene.tree.add',{kind:command.slice('add_tree_'.length)});
   else if(command.startsWith('add_light_')) await run('scene.light.add',{type:command.slice('add_light_'.length)});
   else if(command.startsWith('add_')) await run('object.add_primitive',{primitive:command.slice(4)});

@@ -452,3 +452,5 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .lighting-environment-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .lighting-environment-actions .lighting-reset-button { flex: 1 1 120px; }
 .lighting-environment-actions .lighting-reset-button:disabled { opacity: 0.45; cursor: default; }
+
+.tree-scatter-create{display:block;width:100%;min-height:36px;margin:8px 0 14px;padding:8px 10px;background:#343b45;border-color:#596575;color:#edf2f7;font-size:10px;font-weight:700;text-align:center}.tree-scatter-create:disabled{opacity:.4;cursor:not-allowed}

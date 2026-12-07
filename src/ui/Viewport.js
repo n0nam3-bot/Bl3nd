@@ -1144,16 +1144,32 @@ export class Viewport {
   }
 
   frame(object) {
-    if (!object || this.cameraView) return false;
-    const box = new THREE.Box3().setFromObject(object); const sphere = box.getBoundingSphere(new THREE.Sphere());
-    const target = sphere.center; const radius = Math.max(1,sphere.radius);
+    return this.frameObjects(object ? [object] : []);
+  }
+
+  frameObjects(objects = []) {
+    if (this.cameraView || !Array.isArray(objects) || !objects.length) return false;
+    const bounds = new THREE.Box3();
+    for (const object of objects) {
+      if (!object?.isObject3D) continue;
+      object.updateMatrixWorld(true);
+      bounds.expandByObject(object);
+    }
+    if (bounds.isEmpty()) return false;
+    const sphere = bounds.getBoundingSphere(new THREE.Sphere());
+    const target = sphere.center;
+    const radius = Math.max(1, sphere.radius);
     const direction = this.camera.position.clone().sub(this.controls.target).normalize();
     const fitDistance = radius * 3.1;
-    this.controls.target.copy(target); this.camera.position.copy(target).addScaledVector(direction,fitDistance);
-    this.camera.near = Math.max(0.01,radius/100); this.camera.far = radius*1000;
+    this.controls.target.copy(target);
+    this.camera.position.copy(target).addScaledVector(direction, fitDistance);
+    this.camera.near = Math.max(0.01, radius / 100);
+    this.camera.far = radius * 1000;
     if (this.camera.isOrthographicCamera) this.setOrthographicViewHeight(perspectiveViewHeight(fitDistance, this.perspectiveFov));
     else this.camera.updateProjectionMatrix();
-    this.camera.lookAt(target); this.controls.update();
+    this.camera.lookAt(target);
+    this.controls.update();
+    return true;
   }
 
   /**

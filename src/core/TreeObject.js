@@ -60,6 +60,74 @@ export function normalizeTreeKind(value, fallback = 'pine') {
   return Object.prototype.hasOwnProperty.call(TREE_DEFAULTS, fallback) ? fallback : 'pine';
 }
 
+export const TREE_SCATTER_LIMITS = Object.freeze({
+  minCount: 2,
+  maxCount: 24,
+  minRadius: 6,
+  maxRadius: 48,
+  minScale: 0.82,
+  maxScale: 1.18
+});
+
+export const TREE_SCATTER_DEFAULTS = Object.freeze({ count: 12, radius: 18, kind: 'mixed', seed: 1 });
+
+/** Normalize a small, deterministic grove request before any scene mutation. */
+export function normalizeTreeScatterOptions(options = {}) {
+  const source = options && typeof options === 'object' ? options : {};
+  const countValue = Number(source.count);
+  const radiusValue = Number(source.radius);
+  const seedValue = Number(source.seed);
+  const kind = String(source.kind || '').trim().toLowerCase();
+  return {
+    count: Number.isFinite(countValue)
+      ? Math.min(TREE_SCATTER_LIMITS.maxCount, Math.max(TREE_SCATTER_LIMITS.minCount, Math.round(countValue)))
+      : TREE_SCATTER_DEFAULTS.count,
+    radius: Number.isFinite(radiusValue)
+      ? Math.min(TREE_SCATTER_LIMITS.maxRadius, Math.max(TREE_SCATTER_LIMITS.minRadius, radiusValue))
+      : TREE_SCATTER_DEFAULTS.radius,
+    kind: kind === 'mixed' || Object.prototype.hasOwnProperty.call(TREE_DEFAULTS, kind) ? kind : TREE_SCATTER_DEFAULTS.kind,
+    seed: Number.isFinite(seedValue) ? (Math.trunc(seedValue) >>> 0) : TREE_SCATTER_DEFAULTS.seed
+  };
+}
+
+/** Seeded PRNG keeps a given scatter seed reproducible across refreshes and tests. */
+function createScatterRandom(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6D2B79F5) >>> 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Build a bounded, evenly distributed radial grove of individually editable trees. */
+export function generateTreeScatterLayout(options = {}) {
+  const settings = normalizeTreeScatterOptions(options);
+  const random = createScatterRandom(settings.seed);
+  const kinds = Object.keys(TREE_DEFAULTS);
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  const result = [];
+  for (let index = 0; index < settings.count; index++) {
+    const fraction = (index + 0.5) / settings.count;
+    const radiusJitter = 0.94 + random() * 0.06;
+    const distance = settings.radius * Math.sqrt(fraction) * radiusJitter;
+    const angle = index * goldenAngle + (random() - 0.5) * 0.42;
+    const kind = settings.kind === 'mixed' ? kinds[Math.min(kinds.length - 1, Math.floor(random() * kinds.length))] : settings.kind;
+    const scale = TREE_SCATTER_LIMITS.minScale + random() * (TREE_SCATTER_LIMITS.maxScale - TREE_SCATTER_LIMITS.minScale);
+    result.push({
+      index,
+      kind,
+      x: Math.cos(angle) * distance,
+      y: Math.sin(angle) * distance,
+      rotation: random() * Math.PI * 2,
+      scale
+    });
+  }
+  return result;
+}
+
 export function isTreeObject(object) {
   return object?.userData?.bl3ndEnvironmentType === 'tree'
     && Object.prototype.hasOwnProperty.call(TREE_DEFAULTS, object?.userData?.bl3ndTreeKind);
