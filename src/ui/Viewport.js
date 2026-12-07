@@ -247,9 +247,13 @@ export class Viewport {
     if (!this.stageLights) return normalized;
     if (this.lightingSettings && sameSceneLighting(normalized, this.lightingSettings)) return normalized;
     this.stageLights.hemisphere.intensity = normalized.hemisphereIntensity;
+    this.stageLights.hemisphere.color.setHex(normalized.hemisphereSkyColor);
+    this.stageLights.hemisphere.groundColor.setHex(normalized.hemisphereGroundColor);
     this.stageLights.key.intensity = normalized.keyIntensity;
+    this.stageLights.key.color.setHex(normalized.keyColor);
     this.stageLights.key.position.set(...normalized.keyPosition);
     this.stageLights.fill.intensity = normalized.fillIntensity;
+    this.stageLights.fill.color.setHex(normalized.fillColor);
     this.stageLights.key.updateMatrixWorld(true);
     this.renderer.shadowMap && (this.renderer.shadowMap.needsUpdate = true);
     this.lightingSettings = normalized;

@@ -3598,12 +3598,17 @@ function refresh() {
   viewport.setLightingSettings(lightingSettings);
   const lightingControls = {
     hemisphereIntensity: $('#lighting-hemisphere'), keyIntensity: $('#lighting-key'), fillIntensity: $('#lighting-fill'),
-    keyX: $('#lighting-key-x'), keyY: $('#lighting-key-y'), keyZ: $('#lighting-key-z')
+    keyX: $('#lighting-key-x'), keyY: $('#lighting-key-y'), keyZ: $('#lighting-key-z'),
+    hemisphereSkyColor: $('#lighting-hemisphere-sky-color'), hemisphereGroundColor: $('#lighting-hemisphere-ground-color'),
+    keyColor: $('#lighting-key-color'), fillColor: $('#lighting-fill-color')
   };
   const lightingValues = {
     hemisphereIntensity: lightingSettings.hemisphereIntensity, keyIntensity: lightingSettings.keyIntensity,
     fillIntensity: lightingSettings.fillIntensity, keyX: lightingSettings.keyPosition[0],
-    keyY: lightingSettings.keyPosition[1], keyZ: lightingSettings.keyPosition[2]
+    keyY: lightingSettings.keyPosition[1], keyZ: lightingSettings.keyPosition[2],
+    hemisphereSkyColor: colorInputValue(lightingSettings.hemisphereSkyColor),
+    hemisphereGroundColor: colorInputValue(lightingSettings.hemisphereGroundColor),
+    keyColor: colorInputValue(lightingSettings.keyColor), fillColor: colorInputValue(lightingSettings.fillColor)
   };
   for (const [key, control] of Object.entries(lightingControls)) {
     if (control && document.activeElement !== control) control.value = String(lightingValues[key]);
@@ -4386,15 +4391,22 @@ $('#light-penumbra').addEventListener('change', event => run('scene.light.set', 
 $('#light-width').addEventListener('change', event => run('scene.light.set', { settings: { width: Number(event.target.value) } }));
 $('#light-height').addEventListener('change', event => run('scene.light.set', { settings: { height: Number(event.target.value) } }));
 
+function colorInputValue(value) {
+  return `#${Number(value).toString(16).padStart(6, '0').slice(-6)}`;
+}
+
 function readLightingControls() {
   return normalizeSceneLighting({
     hemisphereIntensity: Number($('#lighting-hemisphere').value),
     keyIntensity: Number($('#lighting-key').value),
     fillIntensity: Number($('#lighting-fill').value),
+    hemisphereSkyColor: $('#lighting-hemisphere-sky-color').value,
+    hemisphereGroundColor: $('#lighting-hemisphere-ground-color').value,
+    keyColor: $('#lighting-key-color').value, fillColor: $('#lighting-fill-color').value,
     keyPosition: [Number($('#lighting-key-x').value), Number($('#lighting-key-y').value), Number($('#lighting-key-z').value)]
   }, sceneDocument.getLightingSettings());
 }
-const lightingInputs = ['#lighting-hemisphere', '#lighting-key', '#lighting-fill', '#lighting-key-x', '#lighting-key-y', '#lighting-key-z'];
+const lightingInputs = ['#lighting-hemisphere', '#lighting-key', '#lighting-fill', '#lighting-key-x', '#lighting-key-y', '#lighting-key-z', '#lighting-hemisphere-sky-color', '#lighting-hemisphere-ground-color', '#lighting-key-color', '#lighting-fill-color'];
 function syncLightingInput(selector) {
   const settings = sceneDocument.getLightingSettings();
   const values = {
@@ -4403,7 +4415,11 @@ function syncLightingInput(selector) {
     '#lighting-fill': settings.fillIntensity,
     '#lighting-key-x': settings.keyPosition[0],
     '#lighting-key-y': settings.keyPosition[1],
-    '#lighting-key-z': settings.keyPosition[2]
+    '#lighting-key-z': settings.keyPosition[2],
+    '#lighting-hemisphere-sky-color': colorInputValue(settings.hemisphereSkyColor),
+    '#lighting-hemisphere-ground-color': colorInputValue(settings.hemisphereGroundColor),
+    '#lighting-key-color': colorInputValue(settings.keyColor),
+    '#lighting-fill-color': colorInputValue(settings.fillColor)
   };
   const control = $(selector);
   if (control) control.value = String(values[selector]);

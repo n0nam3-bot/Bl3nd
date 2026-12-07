@@ -1,5 +1,15 @@
 # Bl3nd Desktop / Mobile Browser Regression
 
+## Current candidate acceptance — v0.1.199 studio lighting colors
+
+1. Open Scene → Studio Lighting and verify Sky Tint, Ground Tint, Key Color and Fill Color controls are available on desktop and mobile.
+2. Set Sky Tint to pale blue, Ground Tint to warm brown, Key Color to orange and Fill Color to cool blue. Confirm ambient direction and key/fill illumination visibly change without moving geometry or adding scene objects.
+3. Adjust intensities and Key Light X/Y/Z after changing colors; confirm color selections remain intact.
+4. Undo and Redo each color-only adjustment. Confirm a reload/local recovery restores all four colors and intensities.
+5. Reset Studio Lighting and confirm neutral white/gray color defaults and the original intensity/direction values return.
+6. Add Point/Spot lights and verify their independent color/intensity/shadows remain unchanged; studio Key still does not cast a duplicate shadow.
+7. Compare mobile frame rate and desktop viewport behavior under warm/cool tints; confirm color controls are tappable and do not overflow the Scene panel.
+
 ## Current candidate acceptance — v0.1.198 natural tree geometry
 
 ### Android — Chrome / Samsung Internet
@@ -2012,3 +2022,7 @@ The v0.1.193 packer retains shelf and MaxRects as the fallback/baseline. For sma
 ## v0.1.194 — polygon-packing broadphase and dense-chart budget
 
 The polygon-silhouette UV packer now sorts each placed chart's triangles by minimum U and searches only the X interval that can be within the requested padding of a candidate triangle. A conservative maximum-triangle-width bound retains triangles that start before the interval but can still reach it; a Y-axis AABB distance check then rejects non-neighbors before the exact triangle-distance test. Exact geometric distance checks remain separately capped. The polygon candidate budget increases from 1,200 to 2,400 aggregate triangles for up to 16 unpinned charts. Each packing attempt is limited to 180,000 exact pair checks and 350,000 broadphase entries; when either cap is exceeded, the polygon candidate is abandoned and the deterministic shelf/MaxRects fallback remains. Pinned charts continue through the fixed-obstacle rectangle path. This is an optimization and larger bounded budget, not a global polygon packing guarantee. Live Android/desktop acceptance remains pending.
+
+
+## v0.1.199 scope notes
+Studio colors are applied to the viewport's existing Hemisphere, Key and Fill lights and persist through the existing scene snapshot / Undo / Redo path. The new color pickers select Sky/Ground hemisphere tints plus separate Key and Fill colors; they do not add image-based lighting, a skybox, HDR environment maps or final render/export support. Point/Spot scene lights retain their independent per-light colors.
