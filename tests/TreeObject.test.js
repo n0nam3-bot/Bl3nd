@@ -225,7 +225,8 @@ test('Cluster uses one tapered foliage leader and two side crowns, with forked s
 });
 
 test('SceneDocument places trees on the Ground contact plane and stores their tree identity', () => {
-  assert.match(sceneSource, /addTree\(kind = 'pine'/);
+  assert.match(sceneSource, /addTree\(kind = 'pine', \{ at = this\.cursor, groundSurface = null \} = \{\}\)/);
+  assert.match(sceneSource, /sampleGroundSurfaceAt\(THREE, this\.objects, x, y/);
   assert.match(sceneSource, /createTreeGeometry\(THREE, treeKind\)/);
   assert.match(sceneSource, /cursorZ - GROUND_CONTACT_OFFSET/);
   assert.match(sceneSource, /tree\.userData\.bl3ndEnvironmentType = 'tree'/);
@@ -258,6 +259,7 @@ test('tree kind survives duplication, snapshots and restore without changing old
 test('Add wheel and Command Search expose all tree forms as direct actions', () => {
   assert.match(mainSource, /commandBus\.register\('scene\.tree\.add'/);
   assert.match(mainSource, /commandBus\.register\('scene\.tree\.scatter'/);
+  assert.match(mainSource, /payload\.count = grove\.count/);
   assert.match(mainSource, /\['Trees','add_tree_menu',7\]/);
   assert.match(mainSource, /\['Pine','add_tree_pine',0\]/);
   assert.match(mainSource, /\['Oak','add_tree_oak',2\]/);
@@ -281,7 +283,7 @@ test('trees have nested Scene help, readable History labels and service-worker p
   assert.match(historySource, /Add \$\{kind\} Tree/);
   assert.match(historySource, /Set Tree/);
   assert.match(workerSource, /\.\/src\/core\/TreeObject\.js/);
-  assert.match(workerSource, /0\.1\.205/);
+  assert.match(workerSource, /0\.1\.206/);
   assert.match(handoffSource, /Improve environmental realism in staged increments/);
   assert.match(handoffSource, /owner confirms \(2026-12-03\) this removed the duplicate\/offset silhouette/);
 });

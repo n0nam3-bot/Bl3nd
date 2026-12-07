@@ -12,7 +12,7 @@ import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } fro
 import { normalizeCameraObjectSettings, sameCameraObjectSettings, serializeCameraObject } from './CameraObject.js';
 import { normalizeSceneLightSettings, resolveSceneLightShadowSettings, sameSceneLightSettings, serializeSceneLight } from './SceneLightObject.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import { GROUND_CONTACT_OFFSET, GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, GROUND_TERRAIN_PROFILE, applyGroundTerrainDisplacement, getGroundPlacement, getGroundSurfacePreset, getGroundSurfaceSegments, inferGroundSurfacePreset, isGroundObject, normalizeGroundSize, normalizeGroundSurfacePreset, readGroundSize, resizeGroundObject } from './GroundObject.js';
+import { GROUND_CONTACT_OFFSET, GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, GROUND_TERRAIN_PROFILE, applyGroundTerrainDisplacement, getGroundPlacement, getGroundSurfacePreset, getGroundSurfaceSegments, inferGroundSurfacePreset, isGroundObject, normalizeGroundSize, normalizeGroundSurfacePreset, readGroundSize, resizeGroundObject, sampleGroundSurfaceAt } from './GroundObject.js';
 import { WATER_ANIMATION_DEFAULT_ENABLED, WATER_ANIMATION_DEFAULT_SPEED, WATER_DEFAULT_SIZE, WATER_MATERIAL_COLOR, applyWaterWaveDisplacement, getWaterPlacement, getWaterSurfaceSegments, isWaterObject, normalizeWaterSize, readWaterAnimationSettings, readWaterSize, resizeWaterObject, setWaterAnimationSettings } from './WaterObject.js';
 import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKind, isStructureObject, readStructureDimensions, resizeStructureObject } from './StructureObject.js';
 import { TREE_DEFAULTS, normalizeTreeKind, generateTreeScatterLayout, normalizeTreeScatterOptions, isTreeObject, createTreeGeometry, createTreeMaterials, applyTreeMaterialGroups, readTreeMaterialColors } from './TreeObject.js';
@@ -339,7 +339,7 @@ export class SceneDocument {
     return result;
   }
 
-  addTree(kind = 'pine', { at = this.cursor } = {}) {
+  addTree(kind = 'pine', { at = this.cursor, groundSurface = null } = {}) {
     if (this.mode !== 'object') this.setMode('object');
     const treeKind = normalizeTreeKind(kind);
     const definition = TREE_DEFAULTS[treeKind];
@@ -348,7 +348,9 @@ export class SceneDocument {
     const x = Number.isFinite(Number(cursor[0])) ? Number(cursor[0]) : 0;
     const y = Number.isFinite(Number(cursor[1])) ? Number(cursor[1]) : 0;
     const cursorZ = Number.isFinite(Number(cursor[2])) ? Number(cursor[2]) : 0;
-    const position = new THREE.Vector3(x, y, cursorZ - GROUND_CONTACT_OFFSET);
+    const fallbackZ = cursorZ - GROUND_CONTACT_OFFSET;
+    const surface = groundSurface || sampleGroundSurfaceAt(THREE, this.objects, x, y, { fallbackZ });
+    const position = new THREE.Vector3(x, y, surface.hit ? surface.height : (surface.height ?? fallbackZ));
     const material = createTreeMaterials(THREE, treeKind);
     const name = makeUniqueObjectName(definition.label, [...this.objects, ...this.cameras, ...this.lights]);
     const tree = this.addMeshFromGeometry(geometry, name, position, material);
@@ -360,7 +362,7 @@ export class SceneDocument {
     return tree;
   }
 
-  addGrass({ seed = Date.now(), at = this.cursor } = {}) {
+  addGrass({ seed = Date.now(), at = this.cursor, groundSurface = null } = {}) {
     if (this.mode !== 'object') this.setMode('object');
     const safeSeed = Number.isFinite(Number(seed)) ? (Math.trunc(Number(seed)) >>> 0) : 1;
     const geometry = createGrassGeometry(THREE, { seed: safeSeed });
@@ -368,7 +370,9 @@ export class SceneDocument {
     const x = Number.isFinite(Number(cursor[0])) ? Number(cursor[0]) : 0;
     const y = Number.isFinite(Number(cursor[1])) ? Number(cursor[1]) : 0;
     const cursorZ = Number.isFinite(Number(cursor[2])) ? Number(cursor[2]) : 0;
-    const position = new THREE.Vector3(x, y, cursorZ - GROUND_CONTACT_OFFSET);
+    const fallbackZ = cursorZ - GROUND_CONTACT_OFFSET;
+    const surface = groundSurface || sampleGroundSurfaceAt(THREE, this.objects, x, y, { fallbackZ });
+    const position = new THREE.Vector3(x, y, surface.hit ? surface.height : (surface.height ?? fallbackZ));
     const material = createEnvironmentMaterial(THREE, 'foliage', {
       color: 0x4f803b, roughness: 0.94, metalness: 0, flatShading: true
     });
@@ -401,12 +405,24 @@ export class SceneDocument {
     const originalMode = this.mode;
     const originalSelectionMode = this.selectionMode;
     const created = [];
+    let skippedOutsideGround = 0;
 
     try {
       if (this.mode !== 'object') this.setMode('object');
       for (const item of layout) {
-        const grass = this.addGrass({ seed: item.seed, at: [center[0] + item.x, center[1] + item.y, center[2]] });
-        grass.rotation.set(0, 0, item.rotation);
+        const x = center[0] + item.x;
+        const y = center[1] + item.y;
+        const surface = sampleGroundSurfaceAt(THREE, this.objects, x, y, { fallbackZ: center[2] - GROUND_CONTACT_OFFSET });
+        if (surface.foundGround && !surface.hit) { skippedOutsideGround++; continue; }
+        const grass = this.addGrass({ seed: item.seed, at: [x, y, center[2]], groundSurface: surface });
+        if (surface.hit && surface.normal) {
+          const up = new THREE.Vector3(0, 0, 1);
+          const align = new THREE.Quaternion().setFromUnitVectors(up, surface.normal);
+          const yaw = new THREE.Quaternion().setFromAxisAngle(surface.normal, item.rotation);
+          grass.quaternion.copy(yaw.multiply(align));
+        } else {
+          grass.rotation.set(0, 0, item.rotation);
+        }
         grass.scale.setScalar(item.scale);
         grass.updateMatrixWorld(true);
         created.push(grass);
@@ -434,7 +450,7 @@ export class SceneDocument {
       throw error;
     }
 
-    return { tufts: created, count: created.length, radius: settings.radius, seed: settings.seed };
+    return { tufts: created, count: created.length, requestedCount: settings.count, skippedOutsideGround, radius: settings.radius, seed: settings.seed };
   }
 
   addTreeScatter(options = {}, { at = this.cursor } = {}) {
@@ -449,12 +465,18 @@ export class SceneDocument {
     const originalMode = this.mode;
     const originalSelectionMode = this.selectionMode;
     const created = [];
+    let skippedOutsideGround = 0;
 
     try {
       if (this.mode !== 'object') this.setMode('object');
       for (const item of layout) {
+        const x = center[0] + item.x;
+        const y = center[1] + item.y;
+        const surface = sampleGroundSurfaceAt(THREE, this.objects, x, y, { fallbackZ: center[2] - GROUND_CONTACT_OFFSET });
+        if (surface.foundGround && !surface.hit) { skippedOutsideGround++; continue; }
         const tree = this.addTree(item.kind, {
-          at: [center[0] + item.x, center[1] + item.y, center[2]]
+          at: [x, y, center[2]],
+          groundSurface: surface
         });
         tree.rotation.set(0, 0, item.rotation);
         tree.scale.setScalar(item.scale);
@@ -487,7 +509,7 @@ export class SceneDocument {
       throw error;
     }
 
-    return { trees: created, count: created.length, radius: settings.radius, kind: settings.kind, seed: settings.seed };
+    return { trees: created, count: created.length, requestedCount: settings.count, skippedOutsideGround, radius: settings.radius, kind: settings.kind, seed: settings.seed };
   }
 
   addMeshFromGeometry(geometry, name = 'Mesh', at = this.cursor, material = null) {

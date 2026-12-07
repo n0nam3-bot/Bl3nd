@@ -133,6 +133,57 @@ export function isGroundObject(object) {
   return object?.userData?.bl3ndEnvironmentType === 'ground';
 }
 
+/**
+ * Sample the visible Ground meshes at a world-space XY point. The actual
+ * transformed render mesh is raycast so resized, rotated, edited and restored
+ * Ground objects all remain authoritative. When no Ground exists, retain the
+ * legacy cursor-plane fallback; when Ground exists but misses, callers can
+ * skip that scatter point rather than leave vegetation floating.
+ */
+export function sampleGroundSurfaceAt(THREE, objects = [], x, y, { fallbackZ = 0 } = {}) {
+  const px = Number(x), py = Number(y);
+  const fallback = Number.isFinite(Number(fallbackZ)) ? Number(fallbackZ) : -GROUND_CONTACT_OFFSET;
+  const up = new THREE.Vector3(0, 0, 1);
+  if (!Number.isFinite(px) || !Number.isFinite(py)) {
+    return { foundGround: false, hit: false, height: fallback, normal: up, ground: null };
+  }
+
+  const grounds = (Array.isArray(objects) ? objects : [])
+    .filter(object => isGroundObject(object) && object.visible !== false && object.geometry);
+  if (!grounds.length) {
+    return { foundGround: false, hit: false, height: fallback, normal: up, ground: null };
+  }
+
+  let highest = -Infinity;
+  let lowest = Infinity;
+  const bounds = new THREE.Box3();
+  for (const ground of grounds) {
+    ground.updateMatrixWorld?.(true);
+    bounds.setFromObject(ground);
+    if (Number.isFinite(bounds.max?.z)) highest = Math.max(highest, bounds.max.z);
+    if (Number.isFinite(bounds.min?.z)) lowest = Math.min(lowest, bounds.min.z);
+  }
+  if (!Number.isFinite(highest) || !Number.isFinite(lowest)) {
+    return { foundGround: true, hit: false, height: null, normal: up, ground: null };
+  }
+
+  const raycaster = new THREE.Raycaster();
+  raycaster.set(new THREE.Vector3(px, py, highest + 1), new THREE.Vector3(0, 0, -1));
+  raycaster.far = Math.max(2, highest - lowest + 2);
+  const hit = raycaster.intersectObjects(grounds, false)
+    .find(intersection => grounds.includes(intersection?.object) && Number.isFinite(intersection?.point?.z));
+  if (!hit) return { foundGround: true, hit: false, height: null, normal: up, ground: null };
+
+  let normal = up.clone();
+  if (hit.face?.normal && hit.object?.matrixWorld && THREE.Matrix3) {
+    normal = hit.face.normal.clone()
+      .applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld))
+      .normalize();
+    if (normal.z < 0) normal.negate();
+  }
+  return { foundGround: true, hit: true, height: hit.point.z, normal, ground: hit.object };
+}
+
 function measureGroundSize(object) {
   if (!isGroundObject(object)) return 0;
   const base = Number(object.userData?.bl3ndGroundBaseSize);

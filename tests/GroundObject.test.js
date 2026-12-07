@@ -7,7 +7,7 @@ import {
   GROUND_TERRAIN_HEIGHT_LIMIT, GROUND_TERRAIN_CENTER_OFFSET, GROUND_TERRAIN_PROFILE,
   GROUND_SURFACE_PRESETS, normalizeGroundSize, normalizeGroundSurfacePreset, inferGroundSurfacePreset, getGroundSurfacePreset,
   getGroundPlacement, getGroundSurfaceSegments, evaluateGroundTerrainHeight, applyGroundTerrainDisplacement,
-  isGroundObject, readGroundSize, resizeGroundObject
+  isGroundObject, readGroundSize, resizeGroundObject, sampleGroundSurfaceAt
 } from '../src/core/GroundObject.js';
 
 const sceneSource = await readFile(new URL('../src/core/SceneDocument.js', import.meta.url), 'utf8');
@@ -22,6 +22,84 @@ function ground({ x = 1, y = 1, z = 1, base = GROUND_DEFAULT_SIZE } = {}) {
     updateMatrixWorld(value) { this.updated = value; }
   };
 }
+
+
+
+test('Ground surface sampling keeps the cursor fallback when no Ground exists', () => {
+  class Vector3 {
+    constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+    clone() { return new Vector3(this.x, this.y, this.z); }
+    applyNormalMatrix() { return this; }
+    normalize() { return this; }
+    negate() { this.x *= -1; this.y *= -1; this.z *= -1; return this; }
+  }
+  class Box3 { setFromObject() { this.min = { z: -4 }; this.max = { z: 4 }; return this; } }
+  class Raycaster {
+    set(origin, direction) { this.origin = origin; this.direction = direction; }
+    intersectObjects() { return []; }
+  }
+  const THREE = { Vector3, Box3, Raycaster };
+  const fallback = sampleGroundSurfaceAt(THREE, [], 2, 3, { fallbackZ: -7 });
+  assert.deepEqual({ foundGround: fallback.foundGround, hit: fallback.hit, height: fallback.height }, {
+    foundGround: false, hit: false, height: -7
+  });
+});
+
+test('Ground sampling raycasts only visible Ground meshes and returns their world hit elevation', () => {
+  class Vector3 {
+    constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+    clone() { return new Vector3(this.x, this.y, this.z); }
+    applyNormalMatrix() { return this; }
+    normalize() { return this; }
+    negate() { this.x *= -1; this.y *= -1; this.z *= -1; return this; }
+  }
+  class Box3 { setFromObject() { this.min = { z: -2 }; this.max = { z: 8 }; return this; } }
+  class Matrix3 { getNormalMatrix() { return this; } }
+  class Raycaster {
+    set(origin, direction) { this.origin = origin; this.direction = direction; }
+    intersectObjects(objects) {
+      this.candidates = objects;
+      return objects.filter(object => object.testHit).map(object => ({
+        object, point: new Vector3(0, 0, object.testHit.height), face: { normal: new Vector3(0, 0, 1) }
+      })).sort((a, b) => b.point.z - a.point.z);
+    }
+  }
+  const THREE = { Vector3, Box3, Matrix3, Raycaster };
+  const visibleGround = ground();
+  visibleGround.geometry = {};
+  visibleGround.testHit = { height: 2.125 };
+  const hiddenGround = ground();
+  hiddenGround.geometry = {};
+  hiddenGround.visible = false;
+  hiddenGround.testHit = { height: 9 };
+  const notGround = { visible: true, geometry: {}, testHit: { height: 20 }, userData: {} };
+  const sampled = sampleGroundSurfaceAt(THREE, [visibleGround, hiddenGround, notGround], 1.5, -2.5, { fallbackZ: -1 });
+  assert.equal(sampled.foundGround, true);
+  assert.equal(sampled.hit, true);
+  assert.equal(sampled.height, 2.125);
+  assert.equal(sampled.ground, visibleGround);
+  assert.equal(sampled.normal.z, 1);
+  assert.equal(visibleGround.updated, true);
+});
+
+test('Ground sampling distinguishes points outside all visible Ground footprints', () => {
+  class Vector3 {
+    constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+    clone() { return new Vector3(this.x, this.y, this.z); }
+    applyNormalMatrix() { return this; }
+    normalize() { return this; }
+    negate() { return this; }
+  }
+  class Box3 { setFromObject() { this.min = { z: -2 }; this.max = { z: 2 }; return this; } }
+  class Raycaster { set() {} intersectObjects() { return []; } }
+  const THREE = { Vector3, Box3, Raycaster };
+  const visibleGround = ground();
+  visibleGround.geometry = {};
+  const sampled = sampleGroundSurfaceAt(THREE, [visibleGround], 100, 100, { fallbackZ: -1 });
+  assert.deepEqual({ foundGround: sampled.foundGround, hit: sampled.hit, height: sampled.height }, {
+    foundGround: true, hit: false, height: null
+  });
+});
 
 test('Ground footprint is finite and clamped to the supported 4–200 unit range', () => {
   assert.equal(normalizeGroundSize(NaN), GROUND_DEFAULT_SIZE);

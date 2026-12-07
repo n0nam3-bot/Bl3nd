@@ -1,6 +1,22 @@
 # Bl3nd Desktop / Mobile Browser Regression
 
-## Current candidate acceptance — v0.1.205 editable grass ground cover
+## Current candidate acceptance — v0.1.206 terrain-aware vegetation placement
+
+### Android Chrome / WebGPU
+1. Create a new Ground at the 3D Cursor, then move/rotate/scale it. Add one Grass Tuft and one tree at a point on the surface. Each base must meet the actual visible Ground mesh rather than use a fixed cursor-plane elevation.
+2. Use Edit Mode to raise/lower a small Ground area, return to Object Mode and add new vegetation there. Confirm ray sampling uses the currently edited render mesh, not a stale procedural height formula. Repeat after refresh/local recovery.
+3. Scatter grass with 4/16/32 clumps and trees with 2/12/24 objects. Place the 3D Cursor near the center of Ground, then near an edge. Confirm points that hit Ground are snapped to its world-space elevation, grass leans to the sampled surface normal, and points outside every visible Ground footprint are omitted rather than floating. The actual created count and omitted count must appear in status feedback and the Undo history label.
+4. Hide Ground and repeat. Hidden Ground must not receive scatter or affect single-object placement. With no visible Ground, retain the prior cursor-plane placement and create the full requested batch.
+5. Add two overlapping Ground meshes at different elevations and confirm vegetation snaps to the upper visible intersection. Transform Ground after the scatter and confirm existing vegetation remains normal independent mesh objects; only newly added vegetation samples the new surface pose.
+6. Undo/Redo, duplicate, rename, hide/show, recolor and refresh. Confirm no Ground or existing vegetation is modified by placement. Group G/R/S must still act on the created set. Test scatter near/partly beyond the Ground edge and confirm no partial selection or failure if every candidate is outside.
+
+### Desktop Chrome / Edge — WebGL2
+Repeat single and batch placement, edited Ground surface sampling, rotation/scale, overlapping/hidden Ground behavior, edge omission, no-Ground fallback, Undo/Redo and local recovery. Compare world-space contacts and grass lean between WebGPU and WebGL2.
+
+### Scope boundary
+v0.1.206 samples the actual visible transformed Ground mesh with bounded downward raycasts for each new vegetation point. Existing visible Ground surfaces become the placement authority; outside-hit scatter points are skipped, and the no-Ground fallback preserves prior cursor-plane behavior. Grass aligns to the sampled normal; trees remain upright. This is point placement, not terrain deformation, density/biome painting, instancing, wind, collision or dynamic re-grounding of existing vegetation. Android WebGPU and desktop WebGL2 acceptance remains pending.
+
+## Previous candidate acceptance — v0.1.205 editable grass ground cover
 
 ### Android Chrome / WebGPU
 1. Open Scene → Trees & Vegetation. Move the 3D Cursor onto an open Ground area. Use **Add One Grass Tuft** and confirm a low-poly clump appears upright with its base at the cursor's Ground contact plane, without changing an unrelated existing object.
@@ -14,7 +30,7 @@
 Repeat single-tuft creation, 4/16/32 batch sizes, radius controls, multi-selection, group G/R/S, single-step Undo/Redo, List editing and refresh recovery. Confirm all tufts remain independently selectable and the full batch is framed.
 
 ### Scope boundary
-v0.1.205 adds ten tapered, gently curved ribbon blades per tuft and bounded scatter of 4–32 independent editable grass meshes within a 3–48 unit radius. Each tuft has a fixed 60-vertex / 40-triangle source geometry budget and a seeded silhouette. It is stylized clump geometry, not a dense terrain grass system, GPU instancing, procedural ground coverage, collision-aware terrain placement, wind or animated foliage. Android WebGPU and desktop WebGL2 appearance and maximum-batch performance remain live acceptance items.
+v0.1.205 adds ten tapered, gently curved ribbon blades per tuft and bounded scatter of 4–32 independent editable grass meshes within a 3–48 unit radius. Each tuft has a fixed 60-vertex / 40-triangle source geometry budget and a seeded silhouette. It is stylized clump geometry, not a dense terrain grass system, GPU instancing, procedural ground coverage, wind or animated foliage. Android WebGPU and desktop WebGL2 appearance and maximum-batch performance remain live acceptance items.
 
 ## Previous candidate acceptance — v0.1.204 editable vegetation scatter
 

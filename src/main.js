@@ -1398,29 +1398,39 @@ function registerCommands() {
     status(`Added ${grass.name} · editable grass clump`);
     return grass;
   });
-  commandBus.register('scene.grass.scatter', ({ count = 16, radius = 18, seed = Date.now() } = {}) => {
+  commandBus.register('scene.grass.scatter', (payload = {}) => {
+    const { count = 16, radius = 18, seed = Date.now() } = payload;
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish the active operation before scattering grass.', 'error');
       return false;
     }
     const scatter = sceneDocument.addGrassScatter({ count, radius, seed });
-    if (!scatter?.tufts?.length) return false;
+    if (!scatter?.tufts?.length) {
+      if (scatter?.skippedOutsideGround) notify('No grass scatter points landed inside a visible Ground surface.', 'error');
+      return false;
+    }
+    payload.count = scatter.count;
     refresh();
     viewport.frameObjects(scatter.tufts);
-    status(`Scattered ${scatter.count} editable grass tufts · one Undo step`);
+    status(`Scattered ${scatter.count} editable grass tufts${scatter.skippedOutsideGround ? ` · ${scatter.skippedOutsideGround} outside Ground omitted` : ''} · one Undo step`);
     return scatter;
   });
 
-  commandBus.register('scene.tree.scatter', ({ count = 12, radius = 18, kind = 'mixed', seed = Date.now() } = {}) => {
+  commandBus.register('scene.tree.scatter', (payload = {}) => {
+    const { count = 12, radius = 18, kind = 'mixed', seed = Date.now() } = payload;
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish the active operation before scattering trees.', 'error');
       return false;
     }
     const grove = sceneDocument.addTreeScatter({ count, radius, kind, seed });
-    if (!grove?.trees?.length) return false;
+    if (!grove?.trees?.length) {
+      if (grove?.skippedOutsideGround) notify('No tree scatter points landed inside a visible Ground surface.', 'error');
+      return false;
+    }
+    payload.count = grove.count;
     refresh();
     viewport.frameObjects(grove.trees);
-    status(`Scattered ${grove.count} ${grove.kind === 'mixed' ? 'mixed' : grove.kind} trees · individually editable · one Undo step`);
+    status(`Scattered ${grove.count} ${grove.kind === 'mixed' ? 'mixed' : grove.kind} trees${grove.skippedOutsideGround ? ` · ${grove.skippedOutsideGround} outside Ground omitted` : ''} · individually editable · one Undo step`);
     return grove;
   });
   commandBus.register('object.set_tree_material_color', ({ object = sceneDocument.activeObject, slot, color } = {}) => {

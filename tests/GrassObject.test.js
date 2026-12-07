@@ -90,13 +90,16 @@ test('grass identity detection is limited to grass environment objects', () => {
 });
 
 test('SceneDocument creates and batches ordinary editable grass meshes with rollback', () => {
-  assert.match(sceneSource, /addGrass\(\{ seed = Date\.now\(\), at = this\.cursor \} = \{\}\)/);
+  assert.match(sceneSource, /addGrass\(\{ seed = Date\.now\(\), at = this\.cursor, groundSurface = null \} = \{\}\)/);
   assert.match(sceneSource, /createGrassGeometry\(THREE, \{ seed: safeSeed \}\)/);
   assert.match(sceneSource, /grass\.userData\.bl3ndEnvironmentType = 'grass'/);
   assert.match(sceneSource, /grass\.userData\.bl3ndGrassSeed = safeSeed/);
   assert.match(sceneSource, /catch \(error\) \{\s*geometry\.dispose\?\.\(\);\s*material\.dispose\?\.\(\);\s*throw error;/);
   assert.match(sceneSource, /addGrassScatter\(options = \{\}, \{ at = this\.cursor \} = \{\}\)/);
   assert.match(sceneSource, /generateGrassScatterLayout\(settings\)/);
+  assert.match(sceneSource, /sampleGroundSurfaceAt\(THREE, this\.objects, x, y/);
+  assert.match(sceneSource, /skippedOutsideGround/);
+  assert.match(sceneSource, /grass\.quaternion\.copy\(yaw\.multiply\(align\)\)/);
   assert.match(sceneSource, /this\.addGrass\(\{ seed: item\.seed/);
   assert.match(sceneSource, /this\.setActive\(grass, \{ additive: true \}\)/);
   assert.match(sceneSource, /const added = this\.objects\.filter\(mesh => !originalObjects\.has\(mesh\)\)/);
@@ -109,6 +112,7 @@ test('Scene panel and Add radial menu expose single tuft and bounded scatter', (
   assert.match(mainSource, /commandBus\.register\('scene\.grass\.add'/);
   assert.match(mainSource, /commandBus\.register\('scene\.grass\.scatter'/);
   assert.match(mainSource, /sceneDocument\.addGrassScatter\(\{ count, radius, seed \}\)/);
+  assert.match(mainSource, /payload\.count = scatter\.count/);
   assert.match(mainSource, /viewport\.frameObjects\(scatter\.tufts\)/);
   assert.match(mainSource, /\['Grass','add_grass_menu',1\]/);
   assert.match(mainSource, /\['Tuft','add_grass_tuft',0\]/);
@@ -127,7 +131,7 @@ test('grass scatter creates one readable history entry and is included in the of
   assert.equal(describeHistoryAction('scene.grass.add'), 'Add Grass Tuft');
   assert.equal(describeHistoryAction('scene.grass.scatter', { count: 16 }), 'Scatter 16 Grass Tufts');
   assert.match(workerSource, /\.\/src\/core\/GrassObject\.js/);
-  assert.match(workerSource, /0\.1\.205/);
-  assert.match(htmlSource, /APP_RELEASE = '0\.1\.205'/);
-  assert.match(handoffSource, /v0\.1\.205.*editable grass/i);
+  assert.match(workerSource, /0\.1\.206/);
+  assert.match(htmlSource, /APP_RELEASE = '0\.1\.206'/);
+  assert.match(handoffSource, /v0\.1\.206.*terrain-aware vegetation/i);
 });
