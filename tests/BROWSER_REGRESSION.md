@@ -1,4 +1,20 @@
-## Current candidate acceptance — v0.1.209 editable wildflowers and scatter
+## Current candidate acceptance — v0.1.210 biome scatter presets
+
+### Android Chrome / WebGPU
+1. Open Scene → Biome Scatter. Check Meadow, Forest Edge, Rocky Field and Alpine. Change Density through 0.5×/1.0×/1.5× and Radius through 6/18/48; the estimated object count must match the preset composition and never exceed 48.
+2. Create each preset at a moved 3D Cursor. Confirm the single distribution interleaves Trees, Grass, Flowers and Rocks rather than stacking four separate circles. Each object must be a normal Scene Explorer row with the correct kind, stable individual geometry/materials and applicable wind settings.
+3. On rotated, scaled and Edit Mode-modified Ground, confirm each new object uses the actual visible world-space surface. Points outside Ground are omitted; hidden Ground is ignored; with no visible Ground, the cursor-plane fallback creates the full batch. Status displays actual per-species counts and the omitted count.
+4. Undo once and confirm the complete biome disappears; Redo and refresh/local recovery restore every object. Confirm the full set is selected/framed and group G/R/S works. Then rename, recolor, transform, hide, duplicate, edit and delete one member without affecting siblings.
+5. Force an all-miss case near/outside Ground and confirm there are no new objects and the original selection/mode remain unchanged. Exercise a deliberately failing geometry creation path in a development fixture and confirm every partial mesh is disposed/removed, selection/mode and name counter are restored, and no incomplete History step remains.
+6. Stress all four presets at 1.5× density on a sufficiently large Ground. Measure raycast time, Scene Explorer responsiveness, frame rate and memory with 48 generated objects plus any pre-existing scene objects. Verify the shared vegetation wind registry remains capped at 48 objects / 12,000 vertices / 20 Hz; objects beyond the budget remain static.
+
+### Desktop Chrome / Edge — WebGL2
+Repeat every preset, density/radius estimate, per-point Ground sampling, all-miss/failure rollback, group selection/transform, independent object editing, Undo/Redo/recovery and maximum workload checks. Compare silhouettes, normals, materials, ground contact and wind preview with Android WebGPU.
+
+### Scope boundary
+v0.1.210 creates a deterministic composition of existing independent Tree, Grass, Flower and Rock meshes. It does not create a collection hierarchy, procedural terrain, GPU instancing, density-field simulation or automatic re-conformance when Ground is later edited. Maximum requested batch size is 48; do not raise it before Android/desktop profiling.
+
+## Previous candidate acceptance — v0.1.209 editable wildflowers and scatter
 
 ### Android Chrome / WebGPU
 1. Open Add → Surface → Flowers. Add Daisy, Tulip and Poppy individually. Each should create one planted, Z-up low-poly flower with a separate Stem & Leaves, Petals and Flower Center material slot.

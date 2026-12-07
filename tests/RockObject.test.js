@@ -178,8 +178,8 @@ test('Scene panel, Add radial menu and Help expose direct Rock creation and scat
   assert.match(htmlSource, /Editable rocks and stone scatter/);
   assert.match(materialSource, /case 'stone'/);
   assert.match(workerSource, /\.\/src\/core\/RockObject\.js/);
-  assert.match(workerSource, /0\.1\.209/);
-  assert.match(handoffSource, /v0\.1\.208.*editable rocks/i);
+  assert.match(workerSource, /0\.1\.210/);
+  assert.match(handoffSource, /bl3nd-v0\.1\.208-editable-rocks-stone-scatter/i);
 });
 
 test('rock scatter History labels report created count and shape', () => {

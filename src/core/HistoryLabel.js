@@ -56,6 +56,7 @@ const LABELS = {
   'scene.rock.scatter': 'Scatter Rocks',
   'scene.flower.add': 'Add Wildflower',
   'scene.flower.scatter': 'Scatter Wildflowers',
+  'scene.biome.scatter': 'Create Biome',
   'object.set_tree_material_color': 'Change Tree Material Color',
   'object.set_structure_dimensions': 'Adjust Structure Dimensions',
   'object.set_selection_lock': 'Change Object Lock',
@@ -176,6 +177,11 @@ export function describeHistoryAction(command, payload = {}) {
     const count = Math.max(0, Math.min(24, Math.round(Number(payload.count) || 0)));
     const kind = payload.kind === 'mixed' || !payload.kind ? 'Mixed' : titleWords(payload.kind);
     return `Scatter ${count} ${kind} Rocks`;
+  }
+  if (key === 'scene.biome.scatter') {
+    const name = titleWords(payload.biome || 'meadow');
+    const count = Math.max(0, Math.min(48, Math.round(Number(payload.count) || 0)));
+    return `Create ${name} Biome · ${count} Objects`;
   }
   if (key === 'scene.tree.scatter') {
     const count = Math.max(2, Math.min(24, Math.round(Number(payload.count) || 12)));

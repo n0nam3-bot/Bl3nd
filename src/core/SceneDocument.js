@@ -20,6 +20,7 @@ import { createGrassGeometry, generateGrassScatterLayout, isGrassObject, normali
 import { ROCK_DEFAULTS, createRockGeometry, generateRockScatterLayout, isRockObject, normalizeRockKind, normalizeRockScatterOptions, rockMaterialColor } from './RockObject.js';
 import { FLOWER_DEFAULTS, applyFlowerMaterialGroups, createFlowerGeometry, createFlowerMaterials, generateFlowerScatterLayout, isFlowerObject, normalizeFlowerKind, normalizeFlowerScatterOptions } from './FlowerObject.js';
 import { VEGETATION_WIND_DEFAULTS, deriveVegetationWindSeed, readVegetationWindSettings, setVegetationWindSettings } from './VegetationWind.js';
+import { generateBiomeScatterLayout, normalizeBiomeScatterOptions } from './BiomeScatter.js';
 import { createEnvironmentMaterial, applyEnvironmentTextureSet, getEnvironmentTextureSet, normalizeEnvironmentPattern, normalizeEnvironmentTextureScale, applyEnvironmentUVs } from './EnvironmentMaterials.js';
 import { applyBoxUVs, applyCylinderUVs, applyPlanarUVs, applySphereUVs, applyUVCornerOverrides, applyUVTransform, calculateBoxUVBounds, calculateCylinderUVBounds, calculatePlanarUVBounds, calculateSphereUVBounds, normalizeBoxUVBounds, normalizeCylinderUVBounds, normalizePlanarUVBounds, normalizeSphereUVBounds, normalizeUVCornerOverrides, normalizeUVMapping, normalizeUVTransform, retargetUVCornerTransform, readUVCornerCoordinates, isDefaultUVTransform } from './UVMapping.js';
 import { generateSmartUVLayout } from './UVSmartUnwrap.js';
@@ -742,6 +743,115 @@ export class SceneDocument {
     }
 
     return { flowers: created, count: created.length, requestedCount: settings.count, skippedOutsideGround, radius: settings.radius, kind: settings.kind, seed: settings.seed };
+  }
+
+  addBiomeScatter(options = {}, { at = this.cursor } = {}) {
+    const settings = normalizeBiomeScatterOptions(options);
+    const layout = generateBiomeScatterLayout(settings);
+    const cursor = at?.toArray?.() || at || [0, 0, 0];
+    const center = [0, 1, 2].map(axis => Number.isFinite(Number(cursor[axis])) ? Number(cursor[axis]) : 0);
+    const originalObjects = new Set(this.objects);
+    const originalSelection = new Set(this.selectedObjects);
+    const originalActive = this.activeObject;
+    const originalSelectionKind = this.activeSelectionKind;
+    const originalMode = this.mode;
+    const originalSelectionMode = this.selectionMode;
+    const originalNameCounter = this.nameCounter;
+    const created = [];
+    const counts = { trees: 0, grass: 0, flowers: 0, rocks: 0 };
+    let skippedOutsideGround = 0;
+
+    try {
+      if (this.mode !== 'object') this.setMode('object');
+      for (const item of layout) {
+        const x = center[0] + item.x;
+        const y = center[1] + item.y;
+        const surface = sampleGroundSurfaceAt(THREE, this.objects, x, y, {
+          fallbackZ: center[2] - GROUND_CONTACT_OFFSET
+        });
+        if (surface.foundGround && !surface.hit) {
+          skippedOutsideGround++;
+          continue;
+        }
+        const location = [x, y, center[2]];
+        let object;
+        if (item.type === 'tree') {
+          object = this.addTree(item.kind, { at: location, groundSurface: surface });
+          // Trees stay upright; their local yaw is still randomized.
+          object.rotation.set(0, 0, item.rotation);
+          counts.trees++;
+        } else if (item.type === 'grass') {
+          object = this.addGrass({ seed: item.seed, at: location, groundSurface: surface });
+          const normal = surface.hit && surface.normal ? surface.normal.clone().normalize() : new THREE.Vector3(0, 0, 1);
+          const align = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+          const yaw = new THREE.Quaternion().setFromAxisAngle(normal, item.rotation);
+          object.quaternion.copy(yaw.multiply(align));
+          counts.grass++;
+        } else if (item.type === 'flower') {
+          object = this.addFlower(item.kind, { seed: item.seed, at: location, groundSurface: surface });
+          const normal = surface.hit && surface.normal ? surface.normal.clone().normalize() : new THREE.Vector3(0, 0, 1);
+          const align = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+          const yaw = new THREE.Quaternion().setFromAxisAngle(normal, item.rotation);
+          object.quaternion.copy(yaw.multiply(align));
+          counts.flowers++;
+        } else if (item.type === 'rock') {
+          object = this.addRock(item.kind, { seed: item.seed, at: location, groundSurface: surface });
+          const normal = surface.hit && surface.normal ? surface.normal.clone().normalize() : new THREE.Vector3(0, 0, 1);
+          const align = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+          const yaw = new THREE.Quaternion().setFromAxisAngle(normal, item.rotation);
+          object.quaternion.copy(yaw.multiply(align));
+          counts.rocks++;
+        } else {
+          throw new Error(`Unsupported biome object type: ${item.type}`);
+        }
+        object.scale.setScalar(item.scale);
+        object.updateMatrixWorld(true);
+        created.push(object);
+      }
+
+      if (created.length) {
+        this.setActive(created[0]);
+        for (const object of created.slice(1)) this.setActive(object, { additive: true });
+      } else {
+        this.selectedObjects = originalSelection;
+        this.activeObject = originalActive;
+        this.activeSelectionKind = originalSelectionKind;
+        this.mode = originalMode;
+        this.selectionMode = originalSelectionMode;
+        this.syncObjectSelectionAppearance();
+        this.syncLightSelectionAppearance();
+      }
+    } catch (error) {
+      const added = this.objects.filter(mesh => !originalObjects.has(mesh));
+      for (const mesh of added) {
+        this.removeSelectionHelper(mesh);
+        this.content.remove(mesh);
+        mesh.geometry?.dispose?.();
+        for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) material?.dispose?.();
+      }
+      this.objects = this.objects.filter(mesh => originalObjects.has(mesh));
+      this.selectedObjects = originalSelection;
+      this.activeObject = originalActive;
+      this.activeSelectionKind = originalSelectionKind;
+      this.mode = originalMode;
+      this.selectionMode = originalSelectionMode;
+      this.nameCounter = originalNameCounter;
+      this.syncObjectSelectionAppearance();
+      this.syncLightSelectionAppearance();
+      throw error;
+    }
+
+    return {
+      objects: created,
+      count: created.length,
+      requestedCount: layout.length,
+      counts,
+      skippedOutsideGround,
+      biome: settings.biome,
+      density: settings.density,
+      radius: settings.radius,
+      seed: settings.seed
+    };
   }
 
   addMeshFromGeometry(geometry, name = 'Mesh', at = this.cursor, material = null) {

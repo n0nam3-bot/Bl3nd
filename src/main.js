@@ -18,6 +18,7 @@ import { isTreeObject, readTreeMaterialColors } from './core/TreeObject.js';
 import { isVegetationWindObject, readVegetationWindSettings } from './core/VegetationWind.js';
 import { normalizeRockKind } from './core/RockObject.js';
 import { normalizeFlowerKind } from './core/FlowerObject.js';
+import { BIOME_SCATTER_PRESETS, normalizeBiomeScatterOptions } from './core/BiomeScatter.js';
 import { CommandBus } from './core/CommandBus.js';
 import { SceneDocument } from './core/SceneDocument.js';
 import { SceneAutosave } from './core/SceneAutosave.js';
@@ -1490,6 +1491,35 @@ function registerCommands() {
     viewport.frameObjects(scatter.tufts);
     status(`Scattered ${scatter.count} editable grass tufts${scatter.skippedOutsideGround ? ` · ${scatter.skippedOutsideGround} outside Ground omitted` : ''} · one Undo step`);
     return scatter;
+  });
+
+  commandBus.register('scene.biome.scatter', (payload = {}) => {
+    const settings = normalizeBiomeScatterOptions(payload);
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the active operation before creating a biome.', 'error');
+      return false;
+    }
+    const biome = sceneDocument.addBiomeScatter(settings);
+    if (!biome?.objects?.length) {
+      if (biome?.skippedOutsideGround) notify('No biome scatter points landed inside a visible Ground surface.', 'error');
+      return false;
+    }
+    Object.assign(payload, {
+      biome: biome.biome,
+      count: biome.count,
+      counts: biome.counts,
+      density: biome.density,
+      radius: biome.radius,
+      seed: biome.seed
+    });
+    const summary = Object.entries(biome.counts)
+      .filter(([, count]) => count > 0)
+      .map(([type, count]) => `${count} ${type}`)
+      .join(' · ');
+    refresh();
+    viewport.frameObjects(biome.objects);
+    status(`Created ${BIOME_SCATTER_PRESETS[biome.biome].label} biome · ${summary}${biome.skippedOutsideGround ? ` · ${biome.skippedOutsideGround} outside Ground omitted` : ''} · individually editable · one Undo step`);
+    return biome;
   });
 
   commandBus.register('scene.tree.scatter', (payload = {}) => {
@@ -3767,6 +3797,11 @@ function refresh() {
   $('#rock-create').disabled = scatterBusy;
   $('#rock-scatter-count-value').textContent = `${Number($('#rock-scatter-count').value) || 10} rocks`;
   $('#rock-scatter-radius-value').textContent = `${Number($('#rock-scatter-radius').value) || 18} units`;
+  $('#biome-scatter-create').disabled = scatterBusy;
+  const biomeSettings = normalizeBiomeScatterOptions({ biome: $('#biome-scatter-kind').value, density: Number($('#biome-scatter-density').value), radius: Number($('#biome-scatter-radius').value) });
+  $('#biome-scatter-density-value').textContent = `${biomeSettings.density.toFixed(1)}×`;
+  $('#biome-scatter-radius-value').textContent = `${biomeSettings.radius} units`;
+  $('#biome-scatter-count-value').textContent = `${Object.values(biomeSettings.counts).reduce((sum, count) => sum + count, 0)} objects`;
   $('#light-distance-value').textContent = lightSettings ? (lightSettings.distance ? lightSettings.distance.toFixed(1) : 'Unlimited') : '—';
   $('#light-decay-value').textContent = lightSettings ? lightSettings.decay.toFixed(2) : '—';
   $('#light-angle-value').textContent = lightSettings ? `${THREE.MathUtils.radToDeg(lightSettings.angle).toFixed(0)}°` : '—';
@@ -4631,6 +4666,22 @@ $('#flower-create').addEventListener('click', () => run('scene.flower.add', {
   seed: Math.floor(Math.random() * 0xffffffff)
 }));
 $('#flower-scatter-create').addEventListener('click', () => run('scene.flower.scatter', readFlowerScatterOptions()));
+const readBiomeScatterOptions = () => normalizeBiomeScatterOptions({
+  biome: $('#biome-scatter-kind').value,
+  density: Number($('#biome-scatter-density').value),
+  radius: Number($('#biome-scatter-radius').value),
+  seed: Math.floor(Math.random() * 0xffffffff)
+});
+const refreshBiomeScatterSummary = () => {
+  const settings = readBiomeScatterOptions();
+  $('#biome-scatter-density-value').textContent = `${settings.density.toFixed(1)}×`;
+  $('#biome-scatter-radius-value').textContent = `${settings.radius} units`;
+  $('#biome-scatter-count-value').textContent = `${Object.values(settings.counts).reduce((sum, count) => sum + count, 0)} objects`;
+};
+$('#biome-scatter-kind').addEventListener('change', refreshBiomeScatterSummary);
+$('#biome-scatter-density').addEventListener('input', refreshBiomeScatterSummary);
+$('#biome-scatter-radius').addEventListener('input', refreshBiomeScatterSummary);
+$('#biome-scatter-create').addEventListener('click', () => run('scene.biome.scatter', readBiomeScatterOptions()));
 for (const slot of ['bark', 'foliage']) {
   $(`#tree-${slot}-color`).addEventListener('change', event => run('object.set_tree_material_color', {
     object: sceneDocument.activeObject, slot, color: event.target.value
