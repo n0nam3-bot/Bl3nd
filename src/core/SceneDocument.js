@@ -12,7 +12,7 @@ import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } fro
 import { normalizeCameraObjectSettings, sameCameraObjectSettings, serializeCameraObject } from './CameraObject.js';
 import { normalizeSceneLightSettings, resolveSceneLightShadowSettings, sameSceneLightSettings, serializeSceneLight } from './SceneLightObject.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import { GROUND_CONTACT_OFFSET, GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, GROUND_TERRAIN_PROFILE, GROUND_TERRAIN_HEIGHT_LIMIT, applyGroundTerrainDisplacement, applyGroundTerrainRelief, getGroundTerrainDefaults, getGroundPlacement, getGroundSurfacePreset, getGroundSurfaceSegments, inferGroundSurfacePreset, isGroundObject, normalizeGroundSize, normalizeGroundSurfacePreset, normalizeGroundTerrainShape, normalizeGroundTerrainSettings, readGroundSize, resizeGroundObject, sampleGroundSurfaceAt } from './GroundObject.js';
+import { GROUND_CONTACT_OFFSET, GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, GROUND_TERRAIN_PROFILE, GROUND_TERRAIN_HEIGHT_LIMIT, applyGroundTerrainDisplacement, applyGroundTerrainRelief, buildGroundRepositionPlan, getGroundTerrainDefaults, getGroundPlacement, getGroundSurfacePreset, getGroundSurfaceSegments, inferGroundSurfacePreset, isGroundObject, normalizeGroundSize, normalizeGroundSurfacePreset, normalizeGroundTerrainShape, normalizeGroundTerrainSettings, readGroundSize, resizeGroundObject, sampleGroundSurfaceAt } from './GroundObject.js';
 import { WATER_ANIMATION_DEFAULT_ENABLED, WATER_ANIMATION_DEFAULT_SPEED, WATER_DEFAULT_SIZE, WATER_MATERIAL_COLOR, applyWaterWaveDisplacement, getWaterPlacement, getWaterSurfaceSegments, isWaterObject, normalizeWaterSize, readWaterAnimationSettings, readWaterSize, resizeWaterObject, setWaterAnimationSettings } from './WaterObject.js';
 import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKind, isStructureObject, readStructureDimensions, resizeStructureObject } from './StructureObject.js';
 import { TREE_DEFAULTS, normalizeTreeKind, generateTreeScatterLayout, normalizeTreeScatterOptions, isTreeObject, createTreeGeometry, createTreeMaterials, applyTreeMaterialGroups, readTreeMaterialColors } from './TreeObject.js';
@@ -269,6 +269,36 @@ export class SceneDocument {
     this.updateMesh(ground);
     this.syncObjectSelectionAppearance();
     return { ...settings, label: getGroundTerrainDefaults(settings.shape).label, vertexCount: result.vertexCount, minimumDisplacement: result.minimumDisplacement, maximumDisplacement: result.maximumDisplacement };
+  }
+
+  regroundEnvironmentOnGround(ground = this.activeObject) {
+    if (!this.objects.includes(ground) || !isGroundObject(ground)) return false;
+    const plan = buildGroundRepositionPlan(THREE, ground, this.objects);
+    if (!plan || !plan.plans.length) return false;
+
+    const applied = [];
+    try {
+      for (const step of plan.plans) {
+        const previousLocalPosition = step.object.position.clone();
+        step.object.position.copy(step.nextLocalPosition);
+        step.object.updateMatrixWorld?.(true);
+        applied.push({ object: step.object, previousLocalPosition });
+      }
+    } catch (error) {
+      for (const step of applied.reverse()) {
+        step.object.position.copy(step.previousLocalPosition);
+        step.object.updateMatrixWorld?.(true);
+      }
+      throw error;
+    }
+
+    this.syncObjectSelectionAppearance();
+    return {
+      moved: plan.moved,
+      eligible: plan.eligible,
+      skippedOutsideGround: plan.skippedOutsideGround,
+      unchanged: plan.unchanged
+    };
   }
 
   setGroundSurfacePreset(presetId, ground = this.activeObject) {

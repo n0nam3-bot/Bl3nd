@@ -1,4 +1,16 @@
-## Current candidate acceptance — v0.1.211 editable Ground terrain profiles
+## Current candidate acceptance — v0.1.212 Reground Vegetation & Rocks
+
+### Android Chrome / WebGPU
+1. Create a Ground, set Rolling Hills or Mountains, then add or scatter Trees, Grass, Flowers and Rocks at several cursor locations. Move a few props vertically with G so their anchors are visibly above or below the terrain.
+2. Select the Ground in List → Scene → Ground Settings and tap **Reground Vegetation & Rocks**. Confirm each supported prop's root/origin is placed at the selected Ground's actual world-space height under its existing X/Y anchor. The operation must preserve world X/Y, rotation, scale, mesh topology, materials, visibility and per-object wind settings.
+3. Include a prop outside the selected Ground footprint and confirm it is skipped without moving. Include a second Ground at a different height and confirm the action samples only the Ground currently selected in Scene. Repeating the action with everything already aligned must create no additional History entry.
+4. Confirm one Undo restores every moved object's exact prior transform and one Redo reapplies the complete batch. Refresh and verify local scene recovery preserves the final transforms. Selection and Scene Explorer rows must remain unchanged throughout.
+5. Confirm structures, Water, Ground objects, cameras/lights and imported meshes are not modified. Hidden supported props may be repositioned and remain hidden. With no eligible or no movable props, the command must leave the scene/history unchanged.
+
+### Desktop Chrome / WebGL2
+Repeat the same multi-object, outside-footprint, multi-Ground, no-op, Undo/Redo and refresh checks. Record renderer/backend, object count and any visible frame-time issue for large scenes. The operation is a one-time explicit vertical-anchor correction; it does not rotate plants to new surface normals or dynamically follow later terrain edits.
+
+## Previous candidate acceptance — v0.1.211 editable Ground terrain profiles
 
 ### Android Chrome / WebGPU
 1. Create a Ground and select it in List. Confirm Scene → Ground Settings shows Flat, Rolling Hills, Hills and Mountains plus a Relief Height control. Flat should retain the legacy subtle micro-topography; the relief slider is disabled for Flat.

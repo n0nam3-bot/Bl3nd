@@ -131,7 +131,7 @@ test('grass scatter creates one readable history entry and is included in the of
   assert.equal(describeHistoryAction('scene.grass.add'), 'Add Grass Tuft');
   assert.equal(describeHistoryAction('scene.grass.scatter', { count: 16 }), 'Scatter 16 Grass Tufts');
   assert.match(workerSource, /\.\/src\/core\/GrassObject\.js/);
-  assert.match(workerSource, /0\.1\.211/);
-  assert.match(htmlSource, /APP_RELEASE = '0\.1\.211'/);
+  assert.match(workerSource, /0\.1\.212/);
+  assert.match(htmlSource, /APP_RELEASE = '0\.1\.212'/);
   assert.match(handoffSource, /bl3nd-v0\.1\.207-vegetation-wind-preview/i);
 });

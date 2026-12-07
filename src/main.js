@@ -1336,6 +1336,13 @@ function registerCommands() {
     status(`Ground terrain · ${updated.label} · ${updated.shape === 'flat' ? 'micro-relief' : `${updated.height.toFixed(2)} local-unit relief setting`}`);
     return updated;
   });
+  commandBus.register('scene.ground.reground_environment', ({ ground = sceneDocument.activeObject } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
+    const updated = sceneDocument.regroundEnvironmentOnGround(ground);
+    if (!updated) return false;
+    refresh();
+    return updated;
+  });
   commandBus.register('object.set_ground_surface_preset', ({ object = sceneDocument.activeObject, preset = 'neutral' } = {}) => {
     if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
     const updated = sceneDocument.setGroundSurfacePreset(preset, object);
@@ -3735,6 +3742,8 @@ function refresh() {
   }
   if (groundTerrainHeightValue) groundTerrainHeightValue.textContent = terrainSettings
     ? (terrainSettings.shape === 'flat' ? 'micro-relief' : `${terrainSettings.height.toFixed(2)} units`) : '—';
+  const groundRegroundButton = $('#ground-reground-environment');
+  if (groundRegroundButton) groundRegroundButton.disabled = !activeGround || activeGround.visible === false;
   const activeWater = sceneDocument.activeSelectionKind === 'mesh' && isWaterObject(sceneDocument.activeObject) ? sceneDocument.activeObject : null;
   const waterSettings = $('#water-settings');
   const waterSize = $('#water-size');
@@ -4631,6 +4640,13 @@ $('#ground-terrain-height').addEventListener('input', event => {
 $('#ground-terrain-height').addEventListener('change', event => run('object.set_ground_terrain', {
   object: sceneDocument.activeObject, shape: $('#ground-terrain-shape').value, height: Number(event.target.value)
 }));
+$('#ground-reground-environment').addEventListener('click', async () => {
+  const result = await run('scene.ground.reground_environment', { ground: sceneDocument.activeObject });
+  if (!result || typeof result !== 'object') return;
+  const skipped = result.skippedOutsideGround ? ` · ${result.skippedOutsideGround} outside Ground skipped` : '';
+  const unchanged = result.unchanged ? ` · ${result.unchanged} already aligned` : '';
+  status(`Regrounded ${result.moved} of ${result.eligible} vegetation / rock objects${skipped}${unchanged}`);
+});
 $('#water-size').addEventListener('change', event => run('object.set_water_size', { object: sceneDocument.activeObject, size: Number(event.target.value) }));
 $('#water-animate').addEventListener('change', event => run('object.set_water_animation', { object: sceneDocument.activeObject, enabled: event.target.checked }));
 $('#water-wave-speed').addEventListener('input', event => { $('#water-wave-speed-value').textContent = `${normalizeWaterWaveSpeed(event.target.value).toFixed(2)}×`; });

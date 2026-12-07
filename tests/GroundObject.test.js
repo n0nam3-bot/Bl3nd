@@ -7,6 +7,7 @@ import {
   GROUND_TERRAIN_HEIGHT_LIMIT, GROUND_TERRAIN_CENTER_OFFSET, GROUND_TERRAIN_PROFILE, GROUND_TERRAIN_SHAPES,
   GROUND_TERRAIN_HEIGHT_MIN, GROUND_TERRAIN_HEIGHT_MAX, normalizeGroundTerrainShape, normalizeGroundTerrainHeight,
   normalizeGroundTerrainSettings, getGroundTerrainDefaults, evaluateGroundTerrainRelief, applyGroundTerrainRelief,
+  GROUND_REPOSITIONABLE_ENVIRONMENT_TYPES, isGroundRepositionableObject, buildGroundRepositionPlan,
   GROUND_SURFACE_PRESETS, normalizeGroundSize, normalizeGroundSurfacePreset, inferGroundSurfacePreset, getGroundSurfacePreset,
   getGroundPlacement, getGroundSurfaceSegments, evaluateGroundTerrainHeight, applyGroundTerrainDisplacement,
   isGroundObject, readGroundSize, resizeGroundObject, sampleGroundSurfaceAt
@@ -281,6 +282,78 @@ test('Applying a terrain profile changes only Z and preserves vertex identity an
   assert.equal(applyGroundTerrainRelief({ positions: [[0, 0, 0]] }, 20, 'hills', 3), false);
 });
 
+test('Ground re-position planning stages only vegetation and rocks, preserves world X/Y and skips footprint misses', () => {
+  class Vector3 {
+    constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+    clone() { return new Vector3(this.x, this.y, this.z); }
+    applyNormalMatrix() { return this; }
+    normalize() { return this; }
+    negate() { this.x *= -1; this.y *= -1; this.z *= -1; return this; }
+  }
+  class Box3 {
+    setFromObject(object) { this.min = { z: object.testBounds.min }; this.max = { z: object.testBounds.max }; return this; }
+  }
+  class Matrix3 { getNormalMatrix() { return this; } }
+  class Raycaster {
+    set(origin, direction) { this.origin = origin; this.direction = direction; }
+    intersectObjects(objects) {
+      return objects.flatMap(object => {
+        const height = object.heightAt(this.origin.x, this.origin.y);
+        return Number.isFinite(height) ? [{ object, point: new Vector3(this.origin.x, this.origin.y, height), face: { normal: new Vector3(0, 0, 1) } }] : [];
+      });
+    }
+  }
+  const THREE = { Vector3, Box3, Matrix3, Raycaster };
+  const ground = {
+    userData: { bl3ndEnvironmentType: 'ground' }, visible: true, geometry: {}, matrixWorld: {},
+    testBounds: { min: -3, max: 8 }, updateMatrixWorld() {},
+    heightAt(x) { return x > 10 ? null : 2 + x * 0.5; }
+  };
+  const parent = {
+    offset: { x: 2, y: 3, z: 4 }, updateWorldMatrix() {},
+    worldToLocal(point) { point.x -= this.offset.x; point.y -= this.offset.y; point.z -= this.offset.z; return point; }
+  };
+  const makeObject = (type, position, objectParent = null) => ({
+    userData: { bl3ndEnvironmentType: type }, position: new Vector3(...position), parent: objectParent,
+    updateWorldMatrix() {},
+    getWorldPosition(target) {
+      target.x = this.position.x + (this.parent?.offset.x || 0);
+      target.y = this.position.y + (this.parent?.offset.y || 0);
+      target.z = this.position.z + (this.parent?.offset.z || 0);
+      return target;
+    }
+  });
+  const tree = makeObject('tree', [1, 2, 0]);
+  const grass = makeObject('grass', [1, 2, 0], parent);
+  const rockOutside = makeObject('rock', [15, 0, 0]);
+  const flowerAligned = makeObject('flower', [0, 0, 2]);
+  const structure = makeObject('structure', [1, 1, 0]);
+  assert.deepEqual(GROUND_REPOSITIONABLE_ENVIRONMENT_TYPES, ['tree', 'grass', 'flower', 'rock']);
+  assert.equal(isGroundRepositionableObject(tree), true);
+  assert.equal(isGroundRepositionableObject(structure), false);
+
+  const plan = buildGroundRepositionPlan(THREE, ground, [tree, grass, rockOutside, flowerAligned, structure]);
+  assert.equal(plan.eligible, 4);
+  assert.equal(plan.moved, 2);
+  assert.equal(plan.skippedOutsideGround, 1);
+  assert.equal(plan.unchanged, 1);
+  assert.equal(tree.position.z, 0, 'planning must not mutate before the complete batch is accepted');
+  assert.deepEqual(plan.plans[0].nextLocalPosition, new Vector3(1, 2, 2.5));
+  assert.deepEqual(plan.plans[1].nextLocalPosition, new Vector3(1, 2, -0.5));
+  assert.equal(plan.plans[1].deltaWorldZ, -0.5);
+  assert.equal(rockOutside.position.z, 0);
+  assert.equal(structure.position.z, 0);
+});
+
+test('Ground re-position planning refuses an invalid or hidden target Ground without mutation', () => {
+  const THREE = { Vector3: class Vector3 { constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; } } };
+  const visibleGround = { userData: { bl3ndEnvironmentType: 'ground' }, visible: true, geometry: {} };
+  const hiddenGround = { ...visibleGround, visible: false };
+  assert.equal(buildGroundRepositionPlan(THREE, hiddenGround, []), false);
+  assert.equal(buildGroundRepositionPlan(THREE, { userData: {}, geometry: {} }, []), false);
+  assert.equal(buildGroundRepositionPlan(THREE, visibleGround, null), false);
+});
+
 test('SceneDocument creates Ground as an ordinary editable, subdivided, smooth shadow-receiving mesh', () => {
   assert.match(sceneSource, /addGround\(\{[\s\S]{0,130}this\.setMode\('object'\)/);
   assert.match(sceneSource, /new THREE\.PlaneGeometry\(groundSize, groundSize, segments, segments\)/);
@@ -327,6 +400,9 @@ test('Ground can be created and resized through undoable UI commands and is only
   assert.match(mainSource, /commandBus\.register\('object\.set_ground_size'/);
   assert.match(mainSource, /commandBus\.register\('object\.set_ground_surface_preset'/);
   assert.match(mainSource, /commandBus\.register\('object\.set_ground_terrain'/);
+  assert.match(mainSource, /commandBus\.register\('scene\.ground\.reground_environment'/);
+  assert.match(mainSource, /regroundEnvironmentOnGround\(ground\)/);
+  assert.match(mainSource, /#ground-reground-environment'\)\.addEventListener\('click'/);
   assert.match(mainSource, /isGroundObject\(sceneDocument\.activeObject\)/);
   assert.match(mainSource, /#ground-size'\)\.addEventListener\('change'/);
   assert.match(mainSource, /#ground-surface-preset'\)\.addEventListener\('change'/);
@@ -343,6 +419,9 @@ test('Ground can be created and resized through undoable UI commands and is only
   assert.match(indexSource, /id=\"ground-terrain-height\"[^>]+max=\"16\"/);
   assert.match(indexSource, /Flat|Rolling Hills|Hills|Mountains/);
   assert.match(indexSource, /Terrain profiles replace only vertex height/);
+  assert.match(indexSource, /id=\"ground-reground-environment\"/);
+  assert.match(indexSource, /Reground Vegetation &amp; Rocks/);
+  assert.match(indexSource, /one Undo step/);
 });
 
 test('Surface submenu remains reachable by mouse, touch and its Add-menu Back action', () => {
@@ -350,5 +429,5 @@ test('Surface submenu remains reachable by mouse, touch and its Add-menu Back ac
   assert.match(mainSource, /'surface-types': \{ title: 'SURFACE'/);
   assert.match(mainSource, /\['Ground','add_ground',4\]/);
   assert.match(workerSource, /\.\/src\/core\/GroundObject\.js/);
-  assert.match(workerSource, /0\.1\.211/);
+  assert.match(workerSource, /0\.1\.212/);
 });

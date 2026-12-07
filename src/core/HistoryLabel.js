@@ -47,6 +47,7 @@ const LABELS = {
   'object.set_water_animation': 'Adjust Water Wave Motion',
   'object.set_vegetation_wind': 'Adjust Vegetation Wind',
   'object.set_ground_surface_preset': 'Set Ground Surface Preset',
+  'scene.ground.reground_environment': 'Reground Vegetation & Rocks',
   'scene.structure.add': 'Add Blockout Structure',
   'scene.tree.add': 'Add Tree',
   'scene.tree.scatter': 'Scatter Trees',

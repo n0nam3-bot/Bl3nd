@@ -223,6 +223,58 @@ export function isGroundObject(object) {
   return object?.userData?.bl3ndEnvironmentType === 'ground';
 }
 
+export const GROUND_REPOSITIONABLE_ENVIRONMENT_TYPES = Object.freeze(['tree', 'grass', 'flower', 'rock']);
+
+export function isGroundRepositionableObject(object) {
+  return GROUND_REPOSITIONABLE_ENVIRONMENT_TYPES.includes(object?.userData?.bl3ndEnvironmentType);
+}
+
+/**
+ * Build a complete, non-mutating placement plan for existing vegetation and
+ * rocks against one selected Ground. Their world-space XY anchors are retained;
+ * only the world Z anchor is changed. Structures, Water and imported meshes are
+ * deliberately excluded because their origins do not represent ground roots.
+ */
+export function buildGroundRepositionPlan(THREE, ground, objects = []) {
+  if (!THREE?.Vector3 || !isGroundObject(ground) || ground.visible === false || !ground.geometry || !Array.isArray(objects)) return false;
+  ground.updateMatrixWorld?.(true);
+  const candidates = objects.filter(isGroundRepositionableObject);
+  const plans = [];
+  let skippedOutsideGround = 0;
+  let unchanged = 0;
+
+  for (const object of candidates) {
+    if (!object?.position || typeof object.getWorldPosition !== 'function') return false;
+    object.updateWorldMatrix?.(true, false);
+    const worldPosition = object.getWorldPosition(new THREE.Vector3());
+    if (![worldPosition?.x, worldPosition?.y, worldPosition?.z].every(Number.isFinite)) return false;
+    const sample = sampleGroundSurfaceAt(THREE, [ground], worldPosition.x, worldPosition.y, { fallbackZ: worldPosition.z });
+    if (!sample?.foundGround || !sample.hit || !Number.isFinite(sample.height)) {
+      skippedOutsideGround++;
+      continue;
+    }
+
+    const delta = sample.height - worldPosition.z;
+    if (Math.abs(delta) <= 1e-4) {
+      unchanged++;
+      continue;
+    }
+
+    const targetWorld = worldPosition.clone();
+    targetWorld.z = sample.height;
+    let targetLocal = targetWorld.clone();
+    if (object.parent) {
+      if (typeof object.parent.worldToLocal !== 'function') return false;
+      object.parent.updateWorldMatrix?.(true, false);
+      targetLocal = object.parent.worldToLocal(targetLocal);
+    }
+    if (![targetLocal?.x, targetLocal?.y, targetLocal?.z].every(Number.isFinite)) return false;
+    plans.push({ object, nextLocalPosition: targetLocal, deltaWorldZ: delta });
+  }
+
+  return { plans, eligible: candidates.length, moved: plans.length, skippedOutsideGround, unchanged };
+}
+
 /**
  * Sample the visible Ground meshes at a world-space XY point. The actual
  * transformed render mesh is raycast so resized, rotated, edited and restored

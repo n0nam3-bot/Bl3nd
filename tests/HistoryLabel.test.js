@@ -22,6 +22,7 @@ test('history labels turn command IDs into human-readable modeling actions', () 
   assert.equal(describeHistoryAction('scene.set_lighting'), 'Adjust Scene Lighting');
   assert.equal(describeHistoryAction('scene.water.add'), 'Add Water Surface');
   assert.equal(describeHistoryAction('object.set_ground_surface_preset', { preset: 'grass', objectName: 'Ground.001' }), 'Set Ground Preset · Grass · Ground.001');
+  assert.equal(describeHistoryAction('scene.ground.reground_environment'), 'Reground Vegetation & Rocks');
   assert.equal(describeHistoryAction('scene.structure.add', { kind: 'wall' }), 'Add Wall');
   assert.equal(describeHistoryAction('scene.structure.add', { kind: 'platform' }), 'Add Platform');
   assert.equal(describeHistoryAction('scene.structure.add', { kind: 'pillar' }), 'Add Pillar');
