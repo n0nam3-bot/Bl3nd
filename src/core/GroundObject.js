@@ -5,6 +5,14 @@ export const GROUND_CONTACT_OFFSET = 1.02;
 export const GROUND_TERRAIN_HEIGHT_LIMIT = 0.02;
 export const GROUND_TERRAIN_CENTER_OFFSET = GROUND_TERRAIN_HEIGHT_LIMIT;
 export const GROUND_TERRAIN_PROFILE = 'microtopography-v1';
+export const GROUND_TERRAIN_SHAPES = Object.freeze({
+  flat: Object.freeze({ label: 'Flat', height: 0.02 }),
+  rolling: Object.freeze({ label: 'Rolling Hills', height: 1.5 }),
+  hills: Object.freeze({ label: 'Hills', height: 3.5 }),
+  mountains: Object.freeze({ label: 'Mountains', height: 7.5 })
+});
+export const GROUND_TERRAIN_HEIGHT_MIN = 0;
+export const GROUND_TERRAIN_HEIGHT_MAX = 16;
 export const GROUND_MATERIAL_COLOR = 0x777f89;
 
 // Lightweight PBR presets, not downloaded textures. Ground can still be
@@ -26,6 +34,32 @@ export function normalizeGroundSurfacePreset(value, fallback = 'neutral') {
 }
 
 /** Older Ground snapshots have no preset ID; infer it without hiding custom edits. */
+
+export function normalizeGroundTerrainShape(value, fallback = 'flat') {
+  const key = String(value || '').trim().toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(GROUND_TERRAIN_SHAPES, key)) return key;
+  return Object.prototype.hasOwnProperty.call(GROUND_TERRAIN_SHAPES, fallback) ? fallback : 'flat';
+}
+
+export function normalizeGroundTerrainHeight(value, fallback = 1.5) {
+  const defaultValue = Number.isFinite(Number(fallback))
+    ? Math.min(GROUND_TERRAIN_HEIGHT_MAX, Math.max(GROUND_TERRAIN_HEIGHT_MIN, Number(fallback)))
+    : GROUND_TERRAIN_SHAPES.rolling.height;
+  const candidate = Number(value);
+  if (!Number.isFinite(candidate)) return defaultValue;
+  return Math.round(Math.min(GROUND_TERRAIN_HEIGHT_MAX, Math.max(GROUND_TERRAIN_HEIGHT_MIN, candidate)) * 100) / 100;
+}
+
+export function getGroundTerrainDefaults(shape = 'flat') {
+  const id = normalizeGroundTerrainShape(shape);
+  return { shape: id, height: GROUND_TERRAIN_SHAPES[id].height, label: GROUND_TERRAIN_SHAPES[id].label };
+}
+
+export function normalizeGroundTerrainSettings(shape = 'flat', height) {
+  const defaults = getGroundTerrainDefaults(shape);
+  return { shape: defaults.shape, height: normalizeGroundTerrainHeight(height, defaults.height) };
+}
+
 export function inferGroundSurfacePreset(value, materialSettings = {}) {
   const key = String(value || '').trim().toLowerCase();
   if (key === 'custom' || Object.prototype.hasOwnProperty.call(GROUND_SURFACE_PRESETS, key)) return key;
@@ -80,6 +114,62 @@ function groundTileNoise(u, v, cells, salt) {
   const top = a + (b - a) * sx;
   const bottom = c + (d - c) * sx;
   return top + (bottom - top) * sy;
+}
+
+/** Deterministic, edge-feathered terrain profiles for editable Ground meshes. */
+export function evaluateGroundTerrainRelief(x, y, size = GROUND_DEFAULT_SIZE, shape = 'flat', height) {
+  const px = Number(x), py = Number(y);
+  if (!Number.isFinite(px) || !Number.isFinite(py)) return 0;
+  const settings = normalizeGroundTerrainSettings(shape, height);
+  if (settings.shape === 'flat') {
+    const scale = settings.height / GROUND_TERRAIN_HEIGHT_LIMIT;
+    return evaluateGroundTerrainHeight(px, py, size) * scale;
+  }
+  if (settings.height <= 0) return 0;
+  const span = normalizeGroundSize(size);
+  const u = px / span + 0.5, v = py / span + 0.5;
+  const tau = Math.PI * 2;
+  const broadWave = 0.5
+    + 0.2 * Math.sin(tau * (u * 1.35 + v * 0.52))
+    + 0.16 * Math.cos(tau * (v * 1.08 - u * 0.68));
+  const coarse = groundTileNoise(u, v, 3, 109);
+  const medium = groundTileNoise(u, v, 7, 127);
+  const fine = groundTileNoise(u, v, 13, 149);
+  let field;
+  if (settings.shape === 'rolling') {
+    field = 0.16 + broadWave * 0.62 + coarse * 0.16 + medium * 0.06;
+  } else if (settings.shape === 'hills') {
+    field = 0.08 + broadWave * 0.48 + coarse * 0.25 + medium * 0.14 + fine * 0.05;
+  } else {
+    const ridgeBase = Math.max(0, Math.min(1, 0.12 + broadWave * 0.43 + coarse * 0.31 + medium * 0.11 + fine * 0.05));
+    field = Math.pow(Math.max(0, 1 - Math.abs(2 * ridgeBase - 1)), 0.82);
+  }
+  const normalized = Math.max(0, Math.min(1, (field - 0.12) / 0.82));
+  const shaped = normalized * normalized * (3 - 2 * normalized);
+  const edgeDistance = Math.max(0, Math.min(u, 1 - u, v, 1 - v));
+  const edgeT = Math.max(0, Math.min(1, edgeDistance / 0.16));
+  const edgeFade = edgeT * edgeT * (3 - 2 * edgeT);
+  return shaped * edgeFade * settings.height;
+}
+
+/** Replace only local Z values; XY footprint, vertex IDs and face topology remain unchanged. */
+export function applyGroundTerrainRelief(hem, size = GROUND_DEFAULT_SIZE, shape = 'flat', height) {
+  const positions = hem?.positions;
+  if (!Array.isArray(positions) || positions.length < 4) return false;
+  if (positions.some(point => !Array.isArray(point) || point.length < 3 || !point.slice(0, 3).every(Number.isFinite))) return false;
+  const settings = normalizeGroundTerrainSettings(shape, height);
+  const nextHeights = positions.map(point => evaluateGroundTerrainRelief(point[0], point[1], size, settings.shape, settings.height));
+  if (nextHeights.some(value => !Number.isFinite(value))) return false;
+  let changed = false, minimum = Infinity, maximum = -Infinity;
+  for (let index = 0; index < positions.length; index++) {
+    const value = nextHeights[index];
+    if (Math.abs(positions[index][2] - value) > 1e-7) changed = true;
+    minimum = Math.min(minimum, value);
+    maximum = Math.max(maximum, value);
+  }
+  if (!changed) return { ...settings, vertexCount: positions.length, minimumDisplacement: minimum, maximumDisplacement: maximum, changed: false };
+  for (let index = 0; index < positions.length; index++) positions[index][2] = nextHeights[index];
+  return { ...settings, vertexCount: positions.length, minimumDisplacement: minimum, maximumDisplacement: maximum, changed: true };
 }
 
 /** Deterministic, tiled broad-to-fine terrain variation for newly added Ground. */

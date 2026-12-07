@@ -1,4 +1,20 @@
-## Current candidate acceptance — v0.1.210 biome scatter presets
+## Current candidate acceptance — v0.1.211 editable Ground terrain profiles
+
+### Android Chrome / WebGPU
+1. Create a Ground and select it in List. Confirm Scene → Ground Settings shows Flat, Rolling Hills, Hills and Mountains plus a Relief Height control. Flat should retain the legacy subtle micro-topography; the relief slider is disabled for Flat.
+2. Switch through Rolling Hills, Hills and Mountains. Confirm terrain rises smoothly, profiles remain deterministic, the selected height changes the relief and the outer Ground boundary fades to the original plane. Test heights near 0, 1.5, 4 and 16 units.
+3. Compare the profile before/after in Edit Mode. Applying another profile must change only vertex Z; vertex count, IDs, XY coordinates, face topology and selection IDs remain intact. Ground still receives shadows, retains its surface PBR pattern and transforms normally.
+4. Change profile/height, then Undo and Redo. Duplicate Ground and confirm both copies retain profile/height. Refresh/local recovery and clear/reload must preserve saved terrain heights; old Ground snapshots without new metadata must remain compatible and restore Flat.
+5. With a selected Ground, edit a vertex height manually, then apply a profile. Confirm the profile intentionally rebuilds all Z values from the selected procedural shape without changing topology. Existing vegetation/rocks/structures must not move automatically after a terrain edit.
+6. Scatter a biome over Rolling Hills and Mountains. New objects must sample the visible terrain mesh at each point and align to the new surface; outside-footprint points remain skipped. Verify steep Mountain intersections and reposition Water/structures where necessary; higher terrain can overlap other objects by design.
+
+### Desktop Chrome / Edge — WebGL2
+Repeat the profile/height range, boundary taper, geometry identity, shadow/material response, Undo/Redo, duplicate, save/recovery and biome terrain-placement checks. Compare surface normals and visible relief with Android WebGPU.
+
+### Scope boundary
+v0.1.211 adds deterministic Flat/Rolling Hills/Hills/Mountains relief to the existing editable Ground mesh, with a bounded 0–16 local-unit intensity. It changes only local vertex Z values and does not change topology. Relief is a baked procedural height field, not a live simulation, erosion solver, texture displacement or automatic re-grounding system. Existing props remain fixed when Ground changes; Mountain profiles may overlap Water or structures and may require repositioning.
+
+## Previous candidate acceptance — v0.1.210 biome scatter presets
 
 ### Android Chrome / WebGPU
 1. Open Scene → Biome Scatter. Check Meadow, Forest Edge, Rocky Field and Alpine. Change Density through 0.5×/1.0×/1.5× and Radius through 6/18/48; the estimated object count must match the preset composition and never exceed 48.

@@ -4,7 +4,9 @@ import { readFile } from 'node:fs/promises';
 import { WATER_CONTACT_OFFSET, WATER_WAVE_CENTER_OFFSET, WATER_WAVE_HEIGHT_LIMIT } from '../src/core/WaterObject.js';
 import {
   GROUND_DEFAULT_SIZE, GROUND_MIN_SIZE, GROUND_MAX_SIZE, GROUND_CONTACT_OFFSET,
-  GROUND_TERRAIN_HEIGHT_LIMIT, GROUND_TERRAIN_CENTER_OFFSET, GROUND_TERRAIN_PROFILE,
+  GROUND_TERRAIN_HEIGHT_LIMIT, GROUND_TERRAIN_CENTER_OFFSET, GROUND_TERRAIN_PROFILE, GROUND_TERRAIN_SHAPES,
+  GROUND_TERRAIN_HEIGHT_MIN, GROUND_TERRAIN_HEIGHT_MAX, normalizeGroundTerrainShape, normalizeGroundTerrainHeight,
+  normalizeGroundTerrainSettings, getGroundTerrainDefaults, evaluateGroundTerrainRelief, applyGroundTerrainRelief,
   GROUND_SURFACE_PRESETS, normalizeGroundSize, normalizeGroundSurfacePreset, inferGroundSurfacePreset, getGroundSurfacePreset,
   getGroundPlacement, getGroundSurfaceSegments, evaluateGroundTerrainHeight, applyGroundTerrainDisplacement,
   isGroundObject, readGroundSize, resizeGroundObject, sampleGroundSurfaceAt
@@ -209,6 +211,76 @@ test('Ground displacement changes only Z and validates all vertices before mutat
   assert.equal(applyGroundTerrainDisplacement(new Float32Array([0, 0, 0]), 20), false);
 });
 
+test('Ground terrain profile settings are normalized and expose bounded recommended heights', () => {
+  assert.deepEqual(Object.keys(GROUND_TERRAIN_SHAPES), ['flat', 'rolling', 'hills', 'mountains']);
+  for (const [id, item] of Object.entries(GROUND_TERRAIN_SHAPES)) {
+    assert.equal(normalizeGroundTerrainShape(id), id);
+    assert.equal(getGroundTerrainDefaults(id).shape, id);
+    assert.ok(Number.isFinite(item.height));
+  }
+  assert.equal(normalizeGroundTerrainShape('unknown'), 'flat');
+  assert.equal(normalizeGroundTerrainShape('unknown', 'hills'), 'hills');
+  assert.equal(normalizeGroundTerrainHeight(-10), GROUND_TERRAIN_HEIGHT_MIN);
+  assert.equal(normalizeGroundTerrainHeight(999), GROUND_TERRAIN_HEIGHT_MAX);
+  assert.equal(normalizeGroundTerrainHeight(NaN, 2.5), 2.5);
+  assert.deepEqual(normalizeGroundTerrainSettings('hills', 3.456), { shape: 'hills', height: 3.46 });
+});
+
+test('Rolling, Hills and Mountains relief is deterministic, bounded, distinct and feathered to the perimeter', () => {
+  for (const shape of ['rolling', 'hills', 'mountains']) {
+    const height = getGroundTerrainDefaults(shape).height;
+    const values = [];
+    for (let row = 0; row <= 48; row++) {
+      for (let column = 0; column <= 48; column++) {
+        const x = (column / 48 - 0.5) * GROUND_DEFAULT_SIZE;
+        const y = (row / 48 - 0.5) * GROUND_DEFAULT_SIZE;
+        const value = evaluateGroundTerrainRelief(x, y, GROUND_DEFAULT_SIZE, shape, height);
+        assert.equal(value, evaluateGroundTerrainRelief(x, y, GROUND_DEFAULT_SIZE, shape, height));
+        assert.ok(Number.isFinite(value) && value >= 0 && value <= height);
+        values.push(value);
+      }
+    }
+    assert.ok(Math.max(...values) > height * 0.55, `${shape} should create visible relief`);
+    assert.ok(Math.min(...values) < height * 0.01, `${shape} should retain low valleys`);
+    assert.equal(evaluateGroundTerrainRelief(-GROUND_DEFAULT_SIZE / 2, 0, GROUND_DEFAULT_SIZE, shape, height), 0);
+    assert.equal(evaluateGroundTerrainRelief(GROUND_DEFAULT_SIZE / 2, 0, GROUND_DEFAULT_SIZE, shape, height), 0);
+    assert.equal(evaluateGroundTerrainRelief(0, -GROUND_DEFAULT_SIZE / 2, GROUND_DEFAULT_SIZE, shape, height), 0);
+    assert.equal(evaluateGroundTerrainRelief(0, GROUND_DEFAULT_SIZE / 2, GROUND_DEFAULT_SIZE, shape, height), 0);
+  }
+  assert.notEqual(evaluateGroundTerrainRelief(0, 0, 20, 'rolling', 2), evaluateGroundTerrainRelief(0, 0, 20, 'mountains', 2));
+  assert.equal(evaluateGroundTerrainRelief(NaN, 0, 20, 'hills', 3), 0);
+  assert.equal(evaluateGroundTerrainRelief(0, 0, 20, 'hills', 0), 0);
+});
+
+test('Applying a terrain profile changes only Z and preserves vertex identity and face topology', () => {
+  const positions = [
+    [-10, -10, 0], [-5, -10, 0], [0, -10, 0], [5, -10, 0], [10, -10, 0],
+    [-10, -5, 0], [-5, -5, 0], [0, -5, 0], [5, -5, 0], [10, -5, 0],
+    [-10, 0, 0], [-5, 0, 0], [0, 0, 0], [5, 0, 0], [10, 0, 0],
+    [-10, 5, 0], [-5, 5, 0], [0, 5, 0], [5, 5, 0], [10, 5, 0],
+    [-10, 10, 0], [-5, 10, 0], [0, 10, 0], [5, 10, 0], [10, 10, 0]
+  ];
+  const faces = [[0, 1, 6], [0, 6, 5], [1, 2, 7], [1, 7, 6]];
+  const hem = { positions, faces };
+  const xy = positions.map(point => point.slice(0, 2));
+  const beforeFaces = structuredClone(faces);
+  const result = applyGroundTerrainRelief(hem, 20, 'hills', 4);
+  assert.equal(result.changed, true);
+  assert.equal(result.vertexCount, positions.length);
+  assert.deepEqual(positions.map(point => point.slice(0, 2)), xy);
+  assert.deepEqual(faces, beforeFaces);
+  assert.ok(positions.some(point => point[2] > 0.5));
+  assert.ok(positions.every(point => Number.isFinite(point[2]) && point[2] >= 0 && point[2] <= 4));
+  const stable = positions.map(point => [...point]);
+  assert.equal(applyGroundTerrainRelief(hem, 20, 'hills', 4).changed, false);
+  assert.deepEqual(positions, stable);
+  const malformed = { positions: [[0, 0, 0], [1, 0, NaN], [0, 1, 0]] };
+  const malformedBefore = structuredClone(malformed.positions);
+  assert.equal(applyGroundTerrainRelief(malformed, 20, 'mountains', 8), false);
+  assert.deepEqual(malformed.positions, malformedBefore);
+  assert.equal(applyGroundTerrainRelief({ positions: [[0, 0, 0]] }, 20, 'hills', 3), false);
+});
+
 test('SceneDocument creates Ground as an ordinary editable, subdivided, smooth shadow-receiving mesh', () => {
   assert.match(sceneSource, /addGround\(\{[\s\S]{0,130}this\.setMode\('object'\)/);
   assert.match(sceneSource, /new THREE\.PlaneGeometry\(groundSize, groundSize, segments, segments\)/);
@@ -221,8 +293,13 @@ test('SceneDocument creates Ground as an ordinary editable, subdivided, smooth s
   assert.match(sceneSource, /ground\.userData\.bl3ndEnvironmentType = 'ground'/);
   assert.match(sceneSource, /ground\.userData\.bl3ndGroundBaseSize = groundSize/);
   assert.match(sceneSource, /ground\.userData\.bl3ndGroundTerrainProfile = GROUND_TERRAIN_PROFILE/);
+  assert.match(sceneSource, /ground\.userData\.bl3ndGroundTerrainShape = 'flat'/);
+  assert.match(sceneSource, /ground\.userData\.bl3ndGroundTerrainHeight = GROUND_TERRAIN_HEIGHT_LIMIT/);
   assert.match(sceneSource, /ground\.userData\.bl3ndGroundSurfacePreset = 'neutral'/);
   assert.match(sceneSource, /setGroundSize\(ground = this\.activeObject/);
+  assert.match(sceneSource, /setGroundTerrain\(shape, height, ground = this\.activeObject/);
+  assert.match(sceneSource, /applyGroundTerrainRelief\(ground\.userData\.hem/);
+  assert.match(sceneSource, /this\.updateMesh\(ground\)/);
   assert.match(sceneSource, /setGroundSurfacePreset\(presetId, ground = this\.activeObject\)/);
   assert.match(sceneSource, /this\.syncObjectSelectionAppearance\(\);\s*return \{ size: readGroundSize\(ground\) \}/);
 });
@@ -233,6 +310,11 @@ test('Ground shadow flags and environment metadata survive SceneDocument snapsho
   assert.match(sceneSource, /environmentType: mesh\.userData\.bl3ndEnvironmentType \|\| null/);
   assert.match(sceneSource, /groundBaseSize: mesh\.userData\.bl3ndEnvironmentType === 'ground'/);
   assert.match(sceneSource, /groundSurfacePreset: mesh\.userData\.bl3ndEnvironmentType === 'ground'/);
+  assert.match(sceneSource, /groundTerrainShape: mesh\.userData\.bl3ndEnvironmentType === 'ground'/);
+  assert.match(sceneSource, /groundTerrainHeight: mesh\.userData\.bl3ndEnvironmentType === 'ground'/);
+  assert.match(sceneSource, /bl3ndGroundTerrainShape = normalizeGroundTerrainShape\(item\.groundTerrainShape\)/);
+  assert.match(sceneSource, /bl3ndGroundTerrainHeight = normalizeGroundTerrainSettings/);
+  assert.match(sceneSource, /duplicate\.userData\.bl3ndGroundTerrainShape = normalizeGroundTerrainShape/);
   assert.match(sceneSource, /if \(item\.environmentType === 'ground'\)/);
   assert.match(sceneSource, /bl3ndGroundSurfacePreset = inferGroundSurfacePreset\(item\.groundSurfacePreset, materialSettings\)/);
   assert.match(sceneSource, /mesh\.castShadow = false;\s*mesh\.receiveShadow = true;/);
@@ -244,9 +326,12 @@ test('Ground can be created and resized through undoable UI commands and is only
   assert.match(mainSource, /commandBus\.register\('scene\.ground\.add'/);
   assert.match(mainSource, /commandBus\.register\('object\.set_ground_size'/);
   assert.match(mainSource, /commandBus\.register\('object\.set_ground_surface_preset'/);
+  assert.match(mainSource, /commandBus\.register\('object\.set_ground_terrain'/);
   assert.match(mainSource, /isGroundObject\(sceneDocument\.activeObject\)/);
   assert.match(mainSource, /#ground-size'\)\.addEventListener\('change'/);
   assert.match(mainSource, /#ground-surface-preset'\)\.addEventListener\('change'/);
+  assert.match(mainSource, /#ground-terrain-shape'\)\.addEventListener\('change'/);
+  assert.match(mainSource, /#ground-terrain-height'\)\.addEventListener\('change'/);
   assert.match(indexSource, /Add → Surface → Ground/);
   assert.match(indexSource, /id="ground-size"[^>]+min="4"[^>]+max="200"/);
   assert.match(indexSource, /id="ground-surface-preset"/);
@@ -254,8 +339,10 @@ test('Ground can be created and resized through undoable UI commands and is only
     assert.match(indexSource, new RegExp(`<option value="${preset}"`));
   }
   assert.match(indexSource, /id="ground-settings" hidden/);
-  assert.match(indexSource, /New Ground meshes also include subtle baked terrain relief/);
-  assert.match(indexSource, /bounded, smooth micro-terrain geometry/);
+  assert.match(indexSource, /id=\"ground-terrain-shape\"/);
+  assert.match(indexSource, /id=\"ground-terrain-height\"[^>]+max=\"16\"/);
+  assert.match(indexSource, /Flat|Rolling Hills|Hills|Mountains/);
+  assert.match(indexSource, /Terrain profiles replace only vertex height/);
 });
 
 test('Surface submenu remains reachable by mouse, touch and its Add-menu Back action', () => {
@@ -263,4 +350,5 @@ test('Surface submenu remains reachable by mouse, touch and its Add-menu Back ac
   assert.match(mainSource, /'surface-types': \{ title: 'SURFACE'/);
   assert.match(mainSource, /\['Ground','add_ground',4\]/);
   assert.match(workerSource, /\.\/src\/core\/GroundObject\.js/);
+  assert.match(workerSource, /0\.1\.211/);
 });

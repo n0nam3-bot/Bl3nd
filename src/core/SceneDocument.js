@@ -12,7 +12,7 @@ import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } fro
 import { normalizeCameraObjectSettings, sameCameraObjectSettings, serializeCameraObject } from './CameraObject.js';
 import { normalizeSceneLightSettings, resolveSceneLightShadowSettings, sameSceneLightSettings, serializeSceneLight } from './SceneLightObject.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import { GROUND_CONTACT_OFFSET, GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, GROUND_TERRAIN_PROFILE, applyGroundTerrainDisplacement, getGroundPlacement, getGroundSurfacePreset, getGroundSurfaceSegments, inferGroundSurfacePreset, isGroundObject, normalizeGroundSize, normalizeGroundSurfacePreset, readGroundSize, resizeGroundObject, sampleGroundSurfaceAt } from './GroundObject.js';
+import { GROUND_CONTACT_OFFSET, GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, GROUND_TERRAIN_PROFILE, GROUND_TERRAIN_HEIGHT_LIMIT, applyGroundTerrainDisplacement, applyGroundTerrainRelief, getGroundTerrainDefaults, getGroundPlacement, getGroundSurfacePreset, getGroundSurfaceSegments, inferGroundSurfacePreset, isGroundObject, normalizeGroundSize, normalizeGroundSurfacePreset, normalizeGroundTerrainShape, normalizeGroundTerrainSettings, readGroundSize, resizeGroundObject, sampleGroundSurfaceAt } from './GroundObject.js';
 import { WATER_ANIMATION_DEFAULT_ENABLED, WATER_ANIMATION_DEFAULT_SPEED, WATER_DEFAULT_SIZE, WATER_MATERIAL_COLOR, applyWaterWaveDisplacement, getWaterPlacement, getWaterSurfaceSegments, isWaterObject, normalizeWaterSize, readWaterAnimationSettings, readWaterSize, resizeWaterObject, setWaterAnimationSettings } from './WaterObject.js';
 import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKind, isStructureObject, readStructureDimensions, resizeStructureObject } from './StructureObject.js';
 import { TREE_DEFAULTS, normalizeTreeKind, generateTreeScatterLayout, normalizeTreeScatterOptions, isTreeObject, createTreeGeometry, createTreeMaterials, applyTreeMaterialGroups, readTreeMaterialColors } from './TreeObject.js';
@@ -233,6 +233,8 @@ export class SceneDocument {
     ground.userData.bl3ndEnvironmentType = 'ground';
     ground.userData.bl3ndGroundBaseSize = groundSize;
     ground.userData.bl3ndGroundTerrainProfile = GROUND_TERRAIN_PROFILE;
+    ground.userData.bl3ndGroundTerrainShape = 'flat';
+    ground.userData.bl3ndGroundTerrainHeight = GROUND_TERRAIN_HEIGHT_LIMIT;
     ground.userData.bl3ndGroundSurfacePreset = 'neutral';
     ground.userData.bl3ndGroundSurfacePattern = 'soil';
     ground.userData.bl3ndSurfacePattern = 'soil';
@@ -245,6 +247,28 @@ export class SceneDocument {
     if (!result) return false;
     this.syncObjectSelectionAppearance();
     return { size: readGroundSize(ground) };
+  }
+
+  setGroundTerrain(shape, height, ground = this.activeObject) {
+    if (!this.objects.includes(ground) || !isGroundObject(ground) || !ground.userData?.hem) return false;
+    const currentShape = normalizeGroundTerrainShape(ground.userData.bl3ndGroundTerrainShape);
+    const requestedShape = normalizeGroundTerrainShape(shape, currentShape);
+    const currentDefaults = getGroundTerrainDefaults(currentShape);
+    const currentHeight = Number.isFinite(Number(ground.userData.bl3ndGroundTerrainHeight))
+      ? Number(ground.userData.bl3ndGroundTerrainHeight) : currentDefaults.height;
+    const requestedHeight = height === undefined
+      ? (requestedShape === currentShape ? currentHeight : getGroundTerrainDefaults(requestedShape).height)
+      : height;
+    const settings = normalizeGroundTerrainSettings(requestedShape, requestedHeight);
+    const result = applyGroundTerrainRelief(ground.userData.hem, normalizeGroundSize(ground.userData.bl3ndGroundBaseSize), settings.shape, settings.height);
+    if (!result) return false;
+    const metadataChanged = settings.shape !== currentShape || settings.height !== currentHeight;
+    if (!result.changed && !metadataChanged) return false;
+    ground.userData.bl3ndGroundTerrainShape = settings.shape;
+    ground.userData.bl3ndGroundTerrainHeight = settings.height;
+    this.updateMesh(ground);
+    this.syncObjectSelectionAppearance();
+    return { ...settings, label: getGroundTerrainDefaults(settings.shape).label, vertexCount: result.vertexCount, minimumDisplacement: result.minimumDisplacement, maximumDisplacement: result.maximumDisplacement };
   }
 
   setGroundSurfacePreset(presetId, ground = this.activeObject) {
@@ -1734,6 +1758,8 @@ export class SceneDocument {
       if (source.userData.bl3ndEnvironmentType === 'ground') {
         duplicate.userData.bl3ndEnvironmentType = 'ground';
         duplicate.userData.bl3ndGroundBaseSize = Number(source.userData.bl3ndGroundBaseSize) || GROUND_DEFAULT_SIZE;
+        duplicate.userData.bl3ndGroundTerrainShape = normalizeGroundTerrainShape(source.userData.bl3ndGroundTerrainShape);
+        duplicate.userData.bl3ndGroundTerrainHeight = Number.isFinite(Number(source.userData.bl3ndGroundTerrainHeight)) ? Number(source.userData.bl3ndGroundTerrainHeight) : getGroundTerrainDefaults(duplicate.userData.bl3ndGroundTerrainShape).height;
         duplicate.userData.bl3ndGroundSurfacePreset = normalizeGroundSurfacePreset(source.userData.bl3ndGroundSurfacePreset);
         duplicate.userData.bl3ndGroundSurfacePattern = normalizeEnvironmentPattern(source.userData.bl3ndGroundSurfacePattern, 'soil');
       } else if (source.userData.bl3ndEnvironmentType === 'water') {
@@ -1998,6 +2024,8 @@ export class SceneDocument {
         receiveShadow: mesh.receiveShadow !== false,
         environmentType: mesh.userData.bl3ndEnvironmentType || null,
         groundBaseSize: mesh.userData.bl3ndEnvironmentType === 'ground' ? (Number(mesh.userData.bl3ndGroundBaseSize) || GROUND_DEFAULT_SIZE) : null,
+        groundTerrainShape: mesh.userData.bl3ndEnvironmentType === 'ground' ? normalizeGroundTerrainShape(mesh.userData.bl3ndGroundTerrainShape) : null,
+        groundTerrainHeight: mesh.userData.bl3ndEnvironmentType === 'ground' ? (Number.isFinite(Number(mesh.userData.bl3ndGroundTerrainHeight)) ? Number(mesh.userData.bl3ndGroundTerrainHeight) : getGroundTerrainDefaults('flat').height) : null,
         groundSurfacePreset: mesh.userData.bl3ndEnvironmentType === 'ground' ? inferGroundSurfacePreset(mesh.userData.bl3ndGroundSurfacePreset, materialSettings) : null,
         groundSurfacePattern: mesh.userData.bl3ndEnvironmentType === 'ground' ? normalizeEnvironmentPattern(mesh.userData.bl3ndGroundSurfacePattern, 'soil') : null,
         surfacePattern: mesh.userData.bl3ndSurfacePattern ? normalizeEnvironmentPattern(mesh.userData.bl3ndSurfacePattern) : null,
@@ -2194,6 +2222,8 @@ export class SceneDocument {
         if (item.environmentType === 'ground') {
           mesh.userData.bl3ndEnvironmentType = 'ground';
           mesh.userData.bl3ndGroundBaseSize = normalizeGroundSize(item.groundBaseSize);
+          mesh.userData.bl3ndGroundTerrainShape = normalizeGroundTerrainShape(item.groundTerrainShape);
+          mesh.userData.bl3ndGroundTerrainHeight = normalizeGroundTerrainSettings(mesh.userData.bl3ndGroundTerrainShape, item.groundTerrainHeight).height;
           mesh.userData.bl3ndGroundSurfacePreset = inferGroundSurfacePreset(item.groundSurfacePreset, materialSettings);
           mesh.userData.bl3ndGroundSurfacePattern = normalizeEnvironmentPattern(item.groundSurfacePattern, item.groundSurfacePreset === 'custom' ? 'soil' : item.groundSurfacePreset || 'soil');
           mesh.userData.bl3ndSurfacePattern = restoredSurfacePattern;

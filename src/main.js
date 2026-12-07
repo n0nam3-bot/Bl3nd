@@ -11,7 +11,7 @@ import { normalizeAndPackUVTexelDensity } from './core/UVTexelDensity.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLighting.js';
 import { prepareEnvironmentMapFile } from './core/EnvironmentMapAsset.js';
 import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
-import { isGroundObject, normalizeGroundSurfacePreset, readGroundSize } from './core/GroundObject.js';
+import { getGroundTerrainDefaults, isGroundObject, normalizeGroundSurfacePreset, normalizeGroundTerrainShape, normalizeGroundTerrainSettings, readGroundSize } from './core/GroundObject.js';
 import { isWaterObject, readWaterAnimationSettings, readWaterSize, normalizeWaterWaveSpeed } from './core/WaterObject.js';
 import { isStructureObject, readStructureDimensions } from './core/StructureObject.js';
 import { isTreeObject, readTreeMaterialColors } from './core/TreeObject.js';
@@ -1326,6 +1326,14 @@ function registerCommands() {
     if (!updated) return false;
     refresh();
     status(`Ground size · ${updated.size.toFixed(0)} × ${updated.size.toFixed(0)} units`);
+    return updated;
+  });
+  commandBus.register('object.set_ground_terrain', ({ object = sceneDocument.activeObject, shape = 'flat', height } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
+    const updated = sceneDocument.setGroundTerrain(shape, height, object);
+    if (!updated) return false;
+    refresh();
+    status(`Ground terrain · ${updated.label} · ${updated.shape === 'flat' ? 'micro-relief' : `${updated.height.toFixed(2)} local-unit relief setting`}`);
     return updated;
   });
   commandBus.register('object.set_ground_surface_preset', ({ object = sceneDocument.activeObject, preset = 'neutral' } = {}) => {
@@ -3711,6 +3719,22 @@ function refresh() {
     if (document.activeElement !== groundPreset) groundPreset.value = presetId;
     groundPreset.disabled = !activeGround;
   }
+  const groundTerrainShape = $('#ground-terrain-shape');
+  const groundTerrainHeight = $('#ground-terrain-height');
+  const groundTerrainHeightValue = $('#ground-terrain-height-value');
+  const terrainSettings = activeGround ? normalizeGroundTerrainSettings(
+    activeGround.userData.bl3ndGroundTerrainShape, activeGround.userData.bl3ndGroundTerrainHeight
+  ) : null;
+  if (groundTerrainShape) {
+    if (document.activeElement !== groundTerrainShape && terrainSettings) groundTerrainShape.value = terrainSettings.shape;
+    groundTerrainShape.disabled = !activeGround;
+  }
+  if (groundTerrainHeight) {
+    if (document.activeElement !== groundTerrainHeight && terrainSettings) groundTerrainHeight.value = String(terrainSettings.height);
+    groundTerrainHeight.disabled = !activeGround || terrainSettings?.shape === 'flat';
+  }
+  if (groundTerrainHeightValue) groundTerrainHeightValue.textContent = terrainSettings
+    ? (terrainSettings.shape === 'flat' ? 'micro-relief' : `${terrainSettings.height.toFixed(2)} units`) : '—';
   const activeWater = sceneDocument.activeSelectionKind === 'mesh' && isWaterObject(sceneDocument.activeObject) ? sceneDocument.activeObject : null;
   const waterSettings = $('#water-settings');
   const waterSize = $('#water-size');
@@ -4592,6 +4616,21 @@ $('#light-shadow-normal-bias').addEventListener('change', event => run('scene.li
 $('#light-shadow-radius').addEventListener('change', event => run('scene.light.set', { light: sceneDocument.activeLight, settings: { shadowRadius: Number(event.target.value) } }));
 $('#ground-size').addEventListener('change', event => run('object.set_ground_size', { object: sceneDocument.activeObject, size: Number(event.target.value) }));
 $('#ground-surface-preset').addEventListener('change', event => run('object.set_ground_surface_preset', { object: sceneDocument.activeObject, preset: event.target.value }));
+$('#ground-terrain-shape').addEventListener('change', event => {
+  const defaults = getGroundTerrainDefaults(normalizeGroundTerrainShape(event.target.value));
+  const height = $('#ground-terrain-height');
+  if (height) height.value = String(defaults.height);
+  const readout = $('#ground-terrain-height-value');
+  if (readout) readout.textContent = defaults.shape === 'flat' ? 'micro-relief' : `${defaults.height.toFixed(2)} units`;
+  run('object.set_ground_terrain', { object: sceneDocument.activeObject, shape: defaults.shape, height: defaults.height });
+});
+$('#ground-terrain-height').addEventListener('input', event => {
+  const settings = normalizeGroundTerrainSettings($('#ground-terrain-shape').value, event.target.value);
+  $('#ground-terrain-height-value').textContent = `${settings.height.toFixed(2)} units`;
+});
+$('#ground-terrain-height').addEventListener('change', event => run('object.set_ground_terrain', {
+  object: sceneDocument.activeObject, shape: $('#ground-terrain-shape').value, height: Number(event.target.value)
+}));
 $('#water-size').addEventListener('change', event => run('object.set_water_size', { object: sceneDocument.activeObject, size: Number(event.target.value) }));
 $('#water-animate').addEventListener('change', event => run('object.set_water_animation', { object: sceneDocument.activeObject, enabled: event.target.checked }));
 $('#water-wave-speed').addEventListener('input', event => { $('#water-wave-speed-value').textContent = `${normalizeWaterWaveSpeed(event.target.value).toFixed(2)}×`; });
