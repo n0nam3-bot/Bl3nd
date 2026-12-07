@@ -448,3 +448,7 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .uv-controls-grid label{min-width:0;font-size:9px;}
 .uv-controls-grid input{width:100%;min-width:0;}
 @media(max-width:650px){.uv-preview-canvas{height:132px;max-height:132px}.uv-mapping-actions button{min-height:38px;font-size:10px}}
+
+.lighting-environment-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.lighting-environment-actions .lighting-reset-button { flex: 1 1 120px; }
+.lighting-environment-actions .lighting-reset-button:disabled { opacity: 0.45; cursor: default; }

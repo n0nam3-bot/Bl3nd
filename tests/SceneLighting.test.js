@@ -10,6 +10,10 @@ test('scene lighting defaults to neutral viewport values without sharing mutable
     keyIntensity: 0.45,
     fillIntensity: 0.15,
     environmentIntensity: 0.35,
+    environmentMapData: '',
+    environmentMapName: '',
+    environmentMapWidth: 0,
+    environmentMapHeight: 0,
     hemisphereSkyColor: 0xffffff,
     hemisphereGroundColor: 0x888888,
     keyColor: 0xffffff,
@@ -31,6 +35,10 @@ test('scene lighting clamps intensity and direction values to safe ranges', () =
     keyIntensity: 2,
     fillIntensity: 1.25,
     environmentIntensity: 0.35,
+    environmentMapData: '',
+    environmentMapName: '',
+    environmentMapWidth: 0,
+    environmentMapHeight: 0,
     hemisphereSkyColor: 0xffffff,
     hemisphereGroundColor: 0x888888,
     keyColor: 0xffffff,
@@ -45,6 +53,10 @@ test('scene lighting partial updates preserve omitted values from the prior sett
     keyIntensity: 0.4,
     fillIntensity: 0.9,
     environmentIntensity: 0.35,
+    environmentMapData: '',
+    environmentMapName: '',
+    environmentMapWidth: 0,
+    environmentMapHeight: 0,
     hemisphereSkyColor: 0xeaf2ff,
     hemisphereGroundColor: 0x888888,
     keyColor: 0xffffff,
@@ -55,6 +67,10 @@ test('scene lighting partial updates preserve omitted values from the prior sett
     keyIntensity: 1.1,
     fillIntensity: 0.9,
     environmentIntensity: 0.35,
+    environmentMapData: '',
+    environmentMapName: '',
+    environmentMapWidth: 0,
+    environmentMapHeight: 0,
     hemisphereSkyColor: 0xeaf2ff,
     hemisphereGroundColor: 0x888888,
     keyColor: 0xffffff,
@@ -138,4 +154,36 @@ test('procedural studio environment places broad softbox highlights and responds
   const warmKeyPanel = pixelAt(warm, Math.round(0.2 * STUDIO_ENVIRONMENT_WIDTH), Math.round(0.29 * (STUDIO_ENVIRONMENT_HEIGHT - 1)));
   assert.ok(warmKeyPanel[0] > warmKeyPanel[2] + 40, 'the Key color should tint its procedural reflection panel');
   assert.notDeepEqual(warmKeyPanel, keyPanel, 'Key color should change the procedural reflection panel');
+});
+
+
+test('scene lighting stores a bounded local HDR asset and metadata in snapshots', () => {
+  const saved = {
+    ...DEFAULT_SCENE_LIGHTING,
+    environmentMapData: 'AQIDBA==',
+    environmentMapName: 'studio.hdr',
+    environmentMapWidth: 512,
+    environmentMapHeight: 256
+  };
+  const restored = normalizeSceneLighting(saved);
+  assert.deepEqual(restored, saved);
+  assert.equal(sameSceneLighting(saved, restored), true);
+  assert.equal(sameSceneLighting(saved, { ...saved, environmentMapData: 'BQYHCA==' }), false);
+  assert.equal(sameSceneLighting(saved, { ...saved, environmentMapName: 'other.hdr' }), false);
+});
+
+test('scene lighting partial updates retain the local HDR asset and invalid oversize data does not replace it', () => {
+  const saved = {
+    ...DEFAULT_SCENE_LIGHTING,
+    environmentMapData: 'AQIDBA==',
+    environmentMapName: 'studio.hdr',
+    environmentMapWidth: 512,
+    environmentMapHeight: 256
+  };
+  const updated = normalizeSceneLighting({ environmentIntensity: 0.8 }, saved);
+  assert.equal(updated.environmentMapData, saved.environmentMapData);
+  assert.equal(updated.environmentMapName, saved.environmentMapName);
+  assert.equal(updated.environmentMapWidth, 512);
+  assert.equal(updated.environmentMapHeight, 256);
+  assert.equal(normalizeSceneLighting({ environmentMapData: 'x'.repeat(1400001) }, saved).environmentMapData, saved.environmentMapData);
 });

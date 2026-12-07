@@ -4,6 +4,10 @@ export const DEFAULT_SCENE_LIGHTING = Object.freeze({
   keyIntensity: 0.45,
   fillIntensity: 0.15,
   environmentIntensity: 0.35,
+  environmentMapData: '',
+  environmentMapName: '',
+  environmentMapWidth: 0,
+  environmentMapHeight: 0,
   hemisphereSkyColor: 0xffffff,
   hemisphereGroundColor: 0x888888,
   keyColor: 0xffffff,
@@ -112,6 +116,11 @@ export function normalizeSceneLighting(value = {}, fallback = DEFAULT_SCENE_LIGH
     keyIntensity: clamp(finiteOr(source.keyIntensity, finiteOr(base.keyIntensity, DEFAULT_SCENE_LIGHTING.keyIntensity)), 0, 2),
     fillIntensity: clamp(finiteOr(source.fillIntensity, finiteOr(base.fillIntensity, DEFAULT_SCENE_LIGHTING.fillIntensity)), 0, 2),
     environmentIntensity: clamp(finiteOr(source.environmentIntensity, finiteOr(base.environmentIntensity, DEFAULT_SCENE_LIGHTING.environmentIntensity)), 0, 1.5),
+    environmentMapData: typeof source.environmentMapData === 'string' && source.environmentMapData.length <= 1400000
+      ? source.environmentMapData : (typeof base.environmentMapData === 'string' ? base.environmentMapData : ''),
+    environmentMapName: typeof source.environmentMapName === 'string' ? source.environmentMapName.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 96) : (base.environmentMapName || ''),
+    environmentMapWidth: Number.isInteger(source.environmentMapWidth) ? clamp(source.environmentMapWidth, 0, 1024) : clamp(finiteOr(base.environmentMapWidth, 0), 0, 1024),
+    environmentMapHeight: Number.isInteger(source.environmentMapHeight) ? clamp(source.environmentMapHeight, 0, 512) : clamp(finiteOr(base.environmentMapHeight, 0), 0, 512),
     hemisphereSkyColor: normalizeColor(source.hemisphereSkyColor, normalizeColor(base.hemisphereSkyColor, DEFAULT_SCENE_LIGHTING.hemisphereSkyColor)),
     hemisphereGroundColor: normalizeColor(source.hemisphereGroundColor, normalizeColor(base.hemisphereGroundColor, DEFAULT_SCENE_LIGHTING.hemisphereGroundColor)),
     keyColor: normalizeColor(source.keyColor, normalizeColor(base.keyColor, DEFAULT_SCENE_LIGHTING.keyColor)),
@@ -127,6 +136,10 @@ export function sameSceneLighting(left, right) {
     a.keyIntensity === b.keyIntensity &&
     a.fillIntensity === b.fillIntensity &&
     a.environmentIntensity === b.environmentIntensity &&
+    a.environmentMapData === b.environmentMapData &&
+    a.environmentMapName === b.environmentMapName &&
+    a.environmentMapWidth === b.environmentMapWidth &&
+    a.environmentMapHeight === b.environmentMapHeight &&
     a.hemisphereSkyColor === b.hemisphereSkyColor &&
     a.hemisphereGroundColor === b.hemisphereGroundColor &&
     a.keyColor === b.keyColor &&

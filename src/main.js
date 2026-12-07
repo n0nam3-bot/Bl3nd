@@ -9,6 +9,7 @@ import { getUVVertexPinTriangleIndices } from './core/UVVertexPins.js';
 import { analyzeUVChartQuality, uvStretchHeatColor, uvCornerLayoutSignature } from './core/UVChartDiagnostics.js';
 import { normalizeAndPackUVTexelDensity } from './core/UVTexelDensity.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLighting.js';
+import { prepareEnvironmentMapFile } from './core/EnvironmentMapAsset.js';
 import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
 import { isGroundObject, normalizeGroundSurfacePreset, readGroundSize } from './core/GroundObject.js';
 import { isWaterObject, readWaterSize } from './core/WaterObject.js';
@@ -3617,6 +3618,12 @@ function refresh() {
   $('#lighting-key-value').textContent = lightingSettings.keyIntensity.toFixed(2);
   $('#lighting-fill-value').textContent = lightingSettings.fillIntensity.toFixed(2);
   $('#lighting-environment-value').textContent = lightingSettings.environmentIntensity.toFixed(2);
+  const environmentHDRStatus = $('#lighting-hdr-status');
+  const environmentHDRClear = $('#lighting-hdr-clear');
+  if (environmentHDRStatus) environmentHDRStatus.textContent = lightingSettings.environmentMapData
+    ? `${lightingSettings.environmentMapName || 'Local HDR'} · ${lightingSettings.environmentMapWidth} × ${lightingSettings.environmentMapHeight} · stored with this scene`
+    : 'Using the built-in procedural studio environment.';
+  if (environmentHDRClear) environmentHDRClear.disabled = !lightingSettings.environmentMapData;
   const proportionalEnabled = $('#proportional-editing-enabled');
   const proportionalRadius = $('#proportional-editing-radius');
   if (proportionalEnabled) { proportionalEnabled.checked = modalTransform.proportionalSettings.enabled; proportionalEnabled.disabled = sceneDocument.mode !== 'edit'; }
@@ -4436,6 +4443,44 @@ for (const selector of lightingInputs) {
 }
 $('#lighting-reset').addEventListener('click', async () => {
   const accepted = await run('scene.set_lighting', { settings: DEFAULT_SCENE_LIGHTING });
+  if (!accepted) refresh();
+});
+$('#lighting-hdr-import').addEventListener('click', () => $('#lighting-hdr-file').click());
+$('#lighting-hdr-file').addEventListener('change', async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  const importButton = $('#lighting-hdr-import');
+  importButton.disabled = true;
+  try {
+    const asset = await prepareEnvironmentMapFile(file);
+    // Decode once before making a history entry so a damaged/unsupported HDR
+    // never replaces the current environment or enters local scene recovery.
+    viewport.validateEnvironmentMapData(asset.data);
+    const current = sceneDocument.getLightingSettings();
+    const accepted = await run('scene.set_lighting', {
+      settings: {
+        ...current,
+        environmentMapData: asset.data,
+        environmentMapName: asset.name,
+        environmentMapWidth: asset.width,
+        environmentMapHeight: asset.height
+      }
+    });
+    if (!accepted) notify('HDR environment was not changed. Finish the active operation and try again.', 'error');
+    else notify(`Imported ${asset.name} · ${asset.width} × ${asset.height}`);
+  } catch (error) {
+    notify(error?.message || 'HDR environment import failed.', 'error');
+  } finally {
+    importButton.disabled = false;
+    event.target.value = '';
+    refresh();
+  }
+});
+$('#lighting-hdr-clear').addEventListener('click', async () => {
+  const current = sceneDocument.getLightingSettings();
+  const accepted = await run('scene.set_lighting', {
+    settings: { ...current, environmentMapData: '', environmentMapName: '', environmentMapWidth: 0, environmentMapHeight: 0 }
+  });
   if (!accepted) refresh();
 });
 

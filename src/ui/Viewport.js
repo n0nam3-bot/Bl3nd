@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { EditModeOverlay } from './EditModeOverlay.js';
 import { hasActiveEvaluatedModifiers } from '../core/EditOverlayStyle.js';
 import { chooseSelectionViewDirection } from '../core/SelectionView.js';
@@ -11,6 +12,37 @@ import { createRendererWithFallback } from '../core/RendererSelection.js';
 import { chooseGroundGridDetail, STUDIO_KEY_CASTS_SHADOWS, VIEWPORT_STUDIO_LIGHTING } from '../core/ViewportVisualPolicy.js';
 import { DEFAULT_SCENE_LIGHTING, STUDIO_ENVIRONMENT_WIDTH, STUDIO_ENVIRONMENT_HEIGHT, createStudioEnvironmentPixels, normalizeSceneLighting, sameSceneLighting } from '../core/SceneLighting.js';
 import { resolveViewportScenePick } from '../core/ViewportScenePick.js';
+import { decodeEnvironmentMapData, inspectRadianceHDRHeader } from '../core/EnvironmentMapAsset.js';
+
+function createRadianceEnvironmentTexture(data) {
+  const buffer = decodeEnvironmentMapData(data);
+  const dimensions = inspectRadianceHDRHeader(buffer);
+  const loader = new RGBELoader();
+  loader.setDataType(THREE.HalfFloatType);
+  const parsed = loader.parse(buffer);
+  if (!parsed || parsed.width !== dimensions.width || parsed.height !== dimensions.height
+      || !parsed.data || parsed.data.length !== parsed.width * parsed.height * 4) {
+    throw new Error('The HDR decoder returned an invalid environment texture.');
+  }
+  const texture = new THREE.DataTexture(
+    parsed.data,
+    parsed.width,
+    parsed.height,
+    parsed.format || THREE.RGBAFormat,
+    parsed.type || THREE.HalfFloatType
+  );
+  texture.colorSpace = parsed.colorSpace || THREE.LinearSRGBColorSpace;
+  texture.mapping = THREE.EquirectangularReflectionMapping;
+  texture.flipY = true;
+  texture.unpackAlignment = 1;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+  return texture;
+}
 
 function configureRenderer(renderer, pixelRatio, { webgpu = false } = {}) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatio));
@@ -217,6 +249,7 @@ export class Viewport {
     const key = new THREE.DirectionalLight(lighting.key.color, lighting.key.intensity); key.position.set(6,-5,9); key.castShadow = STUDIO_KEY_CASTS_SHADOWS; this.scene.add(key);
     const fill = new THREE.DirectionalLight(lighting.fill.color, lighting.fill.intensity); fill.position.set(-7,4,5); this.scene.add(fill);
     this.stageLights = { hemisphere: hemi, key, fill };
+    this.customEnvironmentTexture = null;
     const environment = new THREE.DataTexture(
       createStudioEnvironmentPixels(DEFAULT_SCENE_LIGHTING),
       STUDIO_ENVIRONMENT_WIDTH,
@@ -266,6 +299,15 @@ export class Viewport {
     if (!this.stageLights) return normalized;
     if (this.lightingSettings && sameSceneLighting(normalized, this.lightingSettings)) return normalized;
     const previous = this.lightingSettings;
+    const previousEnvironmentData = previous?.environmentMapData || '';
+    if (normalized.environmentMapData !== previousEnvironmentData) {
+      const nextEnvironment = normalized.environmentMapData
+        ? createRadianceEnvironmentTexture(normalized.environmentMapData)
+        : null;
+      const oldEnvironment = this.customEnvironmentTexture;
+      this.customEnvironmentTexture = nextEnvironment;
+      oldEnvironment?.dispose();
+    }
     const environmentPaletteChanged = Boolean(previous) && (
       previous.hemisphereSkyColor !== normalized.hemisphereSkyColor
       || previous.hemisphereGroundColor !== normalized.hemisphereGroundColor
@@ -280,7 +322,8 @@ export class Viewport {
         this.studioEnvironmentTexture.needsUpdate = true;
       }
     }
-    this.scene.environment = normalized.environmentIntensity > 0 ? this.studioEnvironmentTexture : null;
+    const activeEnvironment = this.customEnvironmentTexture || this.studioEnvironmentTexture;
+    this.scene.environment = normalized.environmentIntensity > 0 ? activeEnvironment : null;
     this.scene.environmentIntensity = normalized.environmentIntensity;
     this.stageLights.hemisphere.intensity = normalized.hemisphereIntensity;
     this.stageLights.hemisphere.color.setHex(normalized.hemisphereSkyColor);
@@ -294,6 +337,12 @@ export class Viewport {
     this.renderer.shadowMap && (this.renderer.shadowMap.needsUpdate = true);
     this.lightingSettings = normalized;
     return normalized;
+  }
+
+  validateEnvironmentMapData(data) {
+    const texture = createRadianceEnvironmentTexture(data);
+    texture.dispose();
+    return true;
   }
 
   updateGroundGridDetail(force = false) {
@@ -1065,7 +1114,8 @@ export class Viewport {
     window.removeEventListener('pointercancel', this.sculptPointerCancel, true);
     this.resizeObserver?.disconnect();
     this.controls.dispose();
-    if (this.scene?.environment === this.studioEnvironmentTexture) this.scene.environment = null;
+    if (this.scene?.environment === this.studioEnvironmentTexture || this.scene?.environment === this.customEnvironmentTexture) this.scene.environment = null;
+    this.customEnvironmentTexture?.dispose();
     this.studioEnvironmentTexture?.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();

@@ -1,6 +1,6 @@
 # Bl3nd Desktop / Mobile Browser Regression
 
-## Current candidate acceptance — v0.1.200 procedural studio environment
+## Current candidate acceptance — v0.1.201 local HDR environment
 
 1. Open Scene → Studio Lighting. Confirm **Environment Reflections** appears below Studio Light Colors with a strength slider from 0 to 1.5 and default 0.35.
 2. Add a material with a bright metallic surface and low Roughness, or use an existing reflective material. Confirm the viewport shows soft studio-panel reflections and a smooth sky/ground environment contribution; the dark viewport background remains unchanged.
@@ -11,6 +11,20 @@
 7. Repeat on Android WebGPU and desktop WebGL2. Watch for initial environment-conversion stutter, reflection correctness, viewport frame time and mobile memory. Confirm changing only intensity does not rebuild the pixel texture and closing/disposal releases it.
 
 Scope: the generated map is a bounded 256×128 LDR equirectangular studio environment with two broad softboxes. It is not an imported HDRI, physical global illumination, ray-traced reflection, a changed viewport background or final render/export. Cross-backend appearance and device performance remain live acceptance items.
+
+## Current candidate acceptance — v0.1.201 local HDR environment
+
+1. Open Scene → Studio Lighting → Environment Reflections. Confirm Import HDR and Clear HDR controls appear beside the existing Environment Strength slider.
+2. Import a valid Radiance `.hdr` or `.rgbe` equirectangular environment no larger than 1 MB and 1024 × 512. Confirm the current filename and dimensions appear, PBR metallic/low-roughness surfaces receive image-based reflections, and the viewport background remains the existing dark solid color.
+3. Compare Environment Strength 0, 0.35 and 1.0. At 0, environment contribution must disappear while Hemisphere/Key/Fill direct lighting remains. Import a replacement HDR and confirm only the replacement is active.
+4. Undo the import and confirm the previous environment returns; Redo restores the new map. Clear HDR, Undo/Redo, then use Reset Studio Lighting and verify the default procedural studio environment returns.
+5. Reload and confirm the local HDR map and its filename/dimensions restore without another file picker action. Clear Saved Work must still remove the local scene recovery record as before.
+6. Try a non-HDR file, unsupported encoding, missing resolution line, truncated RGBE payload, file over 1 MB and image over 1024 × 512. Each must be rejected without changing the active map or creating an Undo entry.
+7. Repeat on Android WebGPU and desktop WebGL2. Inspect horizon/seam/pole orientation, first-use PMREM conversion, replacement disposal, frame time and mobile memory.
+
+Scope: source files are parsed locally in-browser, capped at 1 MB / 1024 × 512 and stored inside the local scene snapshot. This is image-based environment/reflection support, not physical global illumination, a skybox/background change, animated lighting or final render/export.
+
+## Previous candidate acceptance — v0.1.200 procedural studio environment
 
 ## Current candidate acceptance — v0.1.199 studio lighting colors
 
@@ -2042,3 +2056,23 @@ Studio colors are applied to the viewport's existing Hemisphere, Key and Fill li
 
 ## v0.1.200 scope notes
 The Environment Strength control uses a local 256×128 sRGB DataTexture as `Scene.environment` with `EquirectangularReflectionMapping`, so Three.js can provide its PBR environment response/reflections. The map is an LDR gradient with generated softbox panels; it does not require network assets and is synchronized with the studio color pickers. Strength 0 disables the contribution. The viewport background remains the existing dark solid color. This does not provide HDRI dynamic range, a physically based sky model, ray tracing, final render settings or export. Live Android WebGPU and desktop WebGL2 tests must confirm PMREM conversion, reflection orientation, frame/memory cost and disposal.
+
+
+## v0.1.201 — local HDR environment maps
+
+### Android — Chrome / Samsung Internet
+
+1. Open Scene → Environment Reflections with a reflective low-roughness metallic object visible. Compare the built-in procedural environment at Strength 0, 0.35 and 1.0; the dark viewport background must remain unchanged.
+2. Import a valid Radiance `.hdr` / `.rgbe` file no larger than 1 MB and 1024 × 512. Confirm the Scene panel shows its filename and dimensions and that the object reflects the image. Environment Strength 0 must disable reflections without discarding the selected map.
+3. Change Strength, then Undo/Redo. Clear HDR, Undo/Redo, and Reset Studio Lighting. Confirm each operation switches between the exact previous map and the generated studio environment without a stale reflection.
+4. Refresh the page and use local saved-work recovery. Confirm the selected HDR map and name/dimensions are restored without asking for the file again. Verify another device or browser does not receive the asset; the file is local to this scene/browser.
+5. Try a non-HDR image, corrupted Radiance header, a file over 1 MB, and dimensions above 1024 × 512. Each must show a clear error and leave the current environment, Undo history and saved scene unchanged.
+6. Orbit while watching reflection direction, look at seams/poles and the horizon, then compare a reflective sphere against a metal cube. Check orientation, exposure, PMREM conversion, frame time and memory on the target phone.
+
+### Desktop — Chrome / Edge
+
+Repeat valid import, Strength 0/0.35/1.0, clear/reset, Undo/Redo, reload/local recovery, invalid-file rejection and reflective-material checks on WebGL2. Check a 1024 × 512 map does not stall the UI or accumulate old texture memory when replaced repeatedly.
+
+### Scope boundary
+
+HDR files are parsed locally through the pinned Three.js RGBELoader and stored as bounded base64 bytes in the scene's existing snapshot/autosave data. The current cap is 1 MB and 1024 × 512; this deliberately bounds local storage, undo snapshot size and GPU working set. A selected HDR image supplies image-based reflections/environment response only: the viewport retains its dark solid background, it is not a skybox, ray-traced/global illumination system, physical light transport or final render/export pipeline. WebGPU/WebGL2 orientation, PMREM/frame-time cost, mobile memory and full renderer-restore acceptance remain manual device checks.
