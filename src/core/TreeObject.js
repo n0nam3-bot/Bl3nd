@@ -7,6 +7,13 @@ export const TREE_GEOMETRY_BUDGET = Object.freeze({
   maxTriangles: 96
 });
 
+export const TREE_DETAIL_PROFILE = Object.freeze({
+  rootFlare: 0.32,
+  trunkIrregularity: 0.025,
+  crownIrregularity: 0.075,
+  crownVerticalRelief: 0.012
+});
+
 export const TREE_DEFAULTS = Object.freeze({
   pine: Object.freeze({ label: 'Pine', barkColor: 0x70462d, foliageColor: 0x355f35, trunkHeight: 2.2 }),
   oak: Object.freeze({ label: 'Oak', barkColor: 0x765039, foliageColor: 0x477b3d, trunkHeight: 2.25 }),
@@ -37,6 +44,10 @@ export const TREE_CROWN_LAYOUTS = Object.freeze({
 // Low-poly wood arms visibly fork from the trunk and enter the lower inside
 // edge of each side crown. They are built into the same editable mesh.
 export const TREE_BRANCH_LAYOUTS = Object.freeze({
+  oak: Object.freeze([
+    Object.freeze({ start: Object.freeze([0.015, 0, 1.46]), end: Object.freeze([-0.74, 0.02, 2.48]), startRadius: 0.105, endRadius: 0.052, radialSegments: 3 }),
+    Object.freeze({ start: Object.freeze([-0.015, 0, 1.46]), end: Object.freeze([0.72, -0.015, 2.49]), startRadius: 0.105, endRadius: 0.052, radialSegments: 3 })
+  ]),
   cluster: Object.freeze([
     Object.freeze({ start: Object.freeze([0.02, 0, 1.48]), end: Object.freeze([-0.72, 0, 2.26]), startRadius: 0.13, endRadius: 0.065 }),
     Object.freeze({ start: Object.freeze([-0.02, 0, 1.48]), end: Object.freeze([0.72, 0, 2.26]), startRadius: 0.13, endRadius: 0.065 })
@@ -100,6 +111,67 @@ function distanceToSegment(point, start, end) {
   const relative = point.map((value, axis) => value - start[axis]);
   const t = Math.max(0, Math.min(1, relative.reduce((sum, value, axis) => sum + value * direction[axis], 0) / lengthSquared));
   return Math.hypot(...point.map((value, axis) => value - (start[axis] + direction[axis] * t)));
+}
+
+/** Add a bounded, tapered root flare without adding vertices or triangles. */
+export function applyTreeTrunkRootFlare(geometry, height) {
+  const attribute = geometry?.getAttribute?.('position');
+  const positions = attribute?.array;
+  const trunkHeight = Number(height);
+  if (!positions || !Number.isInteger(positions.length) || positions.length < 9 || positions.length % 3 !== 0
+    || !Number.isFinite(trunkHeight) || trunkHeight <= 0) return false;
+  for (let index = 0; index < positions.length; index++) {
+    if (!Number.isFinite(positions[index])) return false;
+  }
+
+  const candidate = new Float32Array(positions.length);
+  for (let index = 0; index < positions.length; index += 3) {
+    const x = positions[index], y = positions[index + 1], z = positions[index + 2];
+    const angle = Math.atan2(y, x);
+    const t = Math.min(1, Math.max(0, z / trunkHeight));
+    const rootBlend = (1 - t) ** 3;
+    const flare = 1 + TREE_DETAIL_PROFILE.rootFlare * rootBlend;
+    const angular = 1 + TREE_DETAIL_PROFILE.trunkIrregularity * Math.sin(3 * angle + 0.45) * (0.25 + 0.75 * rootBlend);
+    const scale = flare * angular;
+    candidate[index] = x * scale;
+    candidate[index + 1] = y * scale;
+    candidate[index + 2] = z;
+  }
+  positions.set(candidate);
+  attribute.needsUpdate = true;
+  return { vertexCount: positions.length / 3 };
+}
+
+/** Break up perfect procedural crown symmetry with a deterministic low-amplitude lobe profile. */
+export function applyTreeCrownVariation(geometry, {
+  center = [0, 0, 0], radius = 1, height = radius * 2, seed = 0, amplitude = TREE_DETAIL_PROFILE.crownIrregularity
+} = {}) {
+  const attribute = geometry?.getAttribute?.('position');
+  const positions = attribute?.array;
+  const cx = Number(center?.[0]), cy = Number(center?.[1]), cz = Number(center?.[2]);
+  const crownRadius = Number(radius), crownHeight = Number(height), phase = Number(seed), strength = Number(amplitude);
+  if (!positions || !Number.isInteger(positions.length) || positions.length < 9 || positions.length % 3 !== 0
+    || ![cx, cy, cz, crownRadius, crownHeight, phase, strength].every(Number.isFinite)
+    || crownRadius <= 0 || crownHeight <= 0 || strength < 0 || strength > 0.14) return false;
+  for (let index = 0; index < positions.length; index++) {
+    if (!Number.isFinite(positions[index])) return false;
+  }
+
+  const candidate = new Float32Array(positions.length);
+  const halfHeight = crownHeight * 0.5;
+  for (let index = 0; index < positions.length; index += 3) {
+    const x = positions[index] - cx, y = positions[index + 1] - cy, z = positions[index + 2] - cz;
+    const angle = Math.atan2(y, x);
+    const vertical = Math.min(1, Math.max(-1, z / halfHeight));
+    const lobe = 1 + strength * (0.68 * Math.sin(3 * angle + phase) + 0.32 * Math.sin(5 * angle - phase * 0.73 + vertical * 1.6));
+    const verticalEnvelope = Math.max(0, 1 - Math.abs(vertical));
+    candidate[index] = cx + x * lobe;
+    candidate[index + 1] = cy + y * lobe;
+    candidate[index + 2] = cz + z + crownRadius * TREE_DETAIL_PROFILE.crownVerticalRelief * Math.sin(2 * angle + phase) * verticalEnvelope;
+  }
+  positions.set(candidate);
+  attribute.needsUpdate = true;
+  return { vertexCount: positions.length / 3, maximumRadialFactor: 1 + strength };
 }
 
 export function applyTreeMaterialGroups(geometry, positions, indices, value = 'pine') {
@@ -168,7 +240,7 @@ function createTreeBranchGeometry(THREE, branch) {
   const [ex, ey, ez] = branch.end;
   const dx = ex - sx, dy = ey - sy, dz = ez - sz;
   const length = Math.hypot(dx, dy, dz);
-  const geometry = new THREE.CylinderGeometry(branch.endRadius, branch.startRadius, length, 4, 1, true);
+  const geometry = new THREE.CylinderGeometry(branch.endRadius, branch.startRadius, length, branch.radialSegments || 4, 1, true);
   // CylinderGeometry starts on the Y axis; rotate that axis onto the branch.
   geometry.rotateX(Math.PI / 2);
   geometry.rotateY(Math.atan2(dx, dz));
@@ -188,37 +260,47 @@ export function createTreeGeometry(THREE, value = 'pine') {
   const trunk = new THREE.CylinderGeometry(0.14, 0.2, definition.trunkHeight, radial, 1, false);
   trunk.rotateX(Math.PI / 2);
   trunk.translate(0, 0, definition.trunkHeight / 2);
+  if (!applyTreeTrunkRootFlare(trunk, definition.trunkHeight)) {
+    trunk.dispose?.();
+    throw new Error('Tree trunk root shaping rejected invalid vertex data.');
+  }
 
   if (kind === 'cluster') {
     const woodParts = [trunk, ...TREE_BRANCH_LAYOUTS.cluster.map(branch => createTreeBranchGeometry(THREE, branch))];
-    // One combined wood component keeps the established four-component cap:
-    // trunk + two forked supports + central leader + two side leaf clumps.
+    // One combined wood component preserves the four-component cap while
+    // keeping both forked supports attached to the central trunk.
     parts.push(combineTreeGeometries(THREE, woodParts));
     const leader = TREE_CROWN_LAYOUTS.cluster[0];
     const leaderGeometry = new THREE.ConeGeometry(leader.radius, leader.height, radial, 1, false);
     leaderGeometry.rotateX(Math.PI / 2);
     leaderGeometry.translate(0, 0, leader.z);
+    applyTreeCrownVariation(leaderGeometry, { center: [0, 0, leader.z], radius: leader.radius, height: leader.height, seed: 0.8, amplitude: 0.045 });
     parts.push(leaderGeometry);
     for (const crown of TREE_CROWN_LAYOUTS.cluster.slice(1)) {
       const geometry = new THREE.IcosahedronGeometry(crown.radius, 0);
       geometry.translate(crown.x, crown.y, crown.z);
+      applyTreeCrownVariation(geometry, { center: [crown.x, crown.y, crown.z], radius: crown.radius, height: crown.radius * 2, seed: 1.1 + parts.length * 0.9, amplitude: 0.082 });
+      parts.push(geometry);
+    }
+  } else if (kind === 'oak') {
+    const woodParts = [trunk, ...TREE_BRANCH_LAYOUTS.oak.map(branch => createTreeBranchGeometry(THREE, branch))];
+    // The two thin, three-sided branches consume only 12 triangles, keeping
+    // Oak exactly inside the existing 96-triangle maximum.
+    parts.push(combineTreeGeometries(THREE, woodParts));
+    for (const crown of TREE_CROWN_LAYOUTS.oak) {
+      const geometry = new THREE.IcosahedronGeometry(crown.radius, 0);
+      geometry.translate(crown.x, crown.y, crown.z);
+      applyTreeCrownVariation(geometry, { center: [crown.x, crown.y, crown.z], radius: crown.radius, height: crown.radius * 2, seed: 0.55 + parts.length * 0.93, amplitude: 0.082 });
       parts.push(geometry);
     }
   } else {
     parts.push(trunk);
-    if (kind === 'pine') {
-      for (const crown of TREE_CROWN_LAYOUTS.pine) {
-        const geometry = new THREE.ConeGeometry(crown.radius, crown.height, radial, 1, false);
-        geometry.rotateX(Math.PI / 2);
-        geometry.translate(0, 0, crown.z);
-        parts.push(geometry);
-      }
-    } else {
-      for (const crown of TREE_CROWN_LAYOUTS[kind]) {
-        const geometry = new THREE.IcosahedronGeometry(crown.radius, 0);
-        geometry.translate(crown.x, crown.y, crown.z);
-        parts.push(geometry);
-      }
+    for (const crown of TREE_CROWN_LAYOUTS.pine) {
+      const geometry = new THREE.ConeGeometry(crown.radius, crown.height, radial, 1, false);
+      geometry.rotateX(Math.PI / 2);
+      geometry.translate(0, 0, crown.z);
+      applyTreeCrownVariation(geometry, { center: [0, 0, crown.z], radius: crown.radius, height: crown.height, seed: 0.65 + parts.length * 0.82, amplitude: 0.065 });
+      parts.push(geometry);
     }
   }
 

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
-  TREE_DEFAULTS, TREE_CROWN_LAYOUTS, TREE_BRANCH_LAYOUTS, TREE_GEOMETRY_BUDGET, normalizeTreeKind, isTreeObject, createTreeGeometry, applyTreeMaterialGroups, createTreeMaterials, readTreeMaterialColors
+  TREE_DEFAULTS, TREE_CROWN_LAYOUTS, TREE_BRANCH_LAYOUTS, TREE_GEOMETRY_BUDGET, TREE_DETAIL_PROFILE, normalizeTreeKind, isTreeObject, createTreeGeometry, applyTreeTrunkRootFlare, applyTreeCrownVariation, applyTreeMaterialGroups, createTreeMaterials, readTreeMaterialColors
 } from '../src/core/TreeObject.js';
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
@@ -14,8 +14,9 @@ const [sceneSource, mainSource, historySource, searchSource, radialSource, worke
 
 function mockThree() {
   const disposed = [];
+  const cylinders = [];
   class Attribute {
-    constructor(array, itemSize = 3) { this.array = array; this.itemSize = itemSize; this.count = array.length / itemSize; }
+    constructor(array, itemSize = 3) { this.array = Float32Array.from(array); this.itemSize = itemSize; this.count = this.array.length / itemSize; }
     getX(index) { return this.array[index * this.itemSize]; }
     getY(index) { return this.array[index * this.itemSize + 1]; }
     getZ(index) { return this.array[index * this.itemSize + 2]; }
@@ -66,8 +67,9 @@ function mockThree() {
   }
   return {
     disposed,
+    cylinders,
     THREE: {
-      CylinderGeometry: class extends PartGeometry { constructor(...args) { super(); this.args = args; } },
+      CylinderGeometry: class extends PartGeometry { constructor(...args) { super(); this.args = args; cylinders.push(this); } },
       ConeGeometry: class extends PartGeometry {},
       IcosahedronGeometry: NonIndexedIcosahedronGeometry,
       BufferGeometry: OutputGeometry,
@@ -89,6 +91,54 @@ test('tree catalogue is limited to Pine, Oak and Cluster with a conservative geo
   assert.equal(TREE_CROWN_LAYOUTS.cluster.length, 3);
 });
 
+test('tree trunk root flare is tapered, deterministic and leaves the trunk height unchanged', () => {
+  const positions = new Float32Array([
+    0.2, 0, 0,
+    0, 0.2, 0,
+    0.14, 0, TREE_DEFAULTS.oak.trunkHeight
+  ]);
+  const attribute = { array: positions, needsUpdate: false };
+  const geometry = { getAttribute(name) { return name === 'position' ? attribute : null; } };
+  const result = applyTreeTrunkRootFlare(geometry, TREE_DEFAULTS.oak.trunkHeight);
+  assert.deepEqual(result, { vertexCount: 3 });
+  assert.equal(attribute.needsUpdate, true);
+  assert.ok(Math.hypot(positions[0], positions[1]) > 0.25, 'the root flare must visibly broaden the lower trunk');
+  assert.ok(Math.abs(positions[8] - TREE_DEFAULTS.oak.trunkHeight) < 1e-6, 'root shaping must not move the trunk top');
+  assert.equal(TREE_DETAIL_PROFILE.rootFlare, 0.32);
+});
+
+test('tree geometry shaping validates complete position arrays before changing any vertex', () => {
+  const invalid = new Float32Array([0.2, 0, 0, 0, 0.2, 0, NaN, 0, 1]);
+  const original = Array.from(invalid);
+  const attribute = { array: invalid, needsUpdate: false };
+  const geometry = { getAttribute() { return attribute; } };
+  assert.equal(applyTreeTrunkRootFlare(geometry, 2), false);
+  assert.equal(applyTreeCrownVariation(geometry, { center: [0, 0, 0], radius: 1, height: 2 }), false);
+  assert.deepEqual(Array.from(invalid), original);
+  assert.equal(attribute.needsUpdate, false);
+});
+
+test('crown variation breaks radial symmetry within its deterministic bounded profile', () => {
+  const positions = new Float32Array([
+    1, 0, 0, 0, 1, 0, -1, 0, 0, 0, -1, 0, 0, 0, 1
+  ]);
+  const attribute = { array: positions, needsUpdate: false };
+  const geometry = { getAttribute() { return attribute; } };
+  const first = applyTreeCrownVariation(geometry, { center: [0, 0, 0], radius: 1, height: 2, seed: 0.7, amplitude: 0.08 });
+  const firstPositions = Array.from(positions);
+  const sourcePositions = [1, 0, 0, 0, 1, 0, -1, 0, 0, 0, -1, 0, 0, 0, 1];
+  assert.deepEqual(first, { vertexCount: 5, maximumRadialFactor: 1.08 });
+  assert.equal(attribute.needsUpdate, true);
+  assert.notDeepEqual(firstPositions.slice(0, 12), [1, 0, 0, 0, 1, 0, -1, 0, 0, 0, -1, 0]);
+  const secondAttribute = { array: Float32Array.from(sourcePositions), needsUpdate: false };
+  const secondGeometry = { getAttribute() { return secondAttribute; } };
+  const again = applyTreeCrownVariation(secondGeometry, { center: [0, 0, 0], radius: 1, height: 2, seed: 0.7, amplitude: 0.08 });
+  assert.deepEqual(again, first);
+  assert.deepEqual(Array.from(secondAttribute.array), firstPositions, 'identical source coordinates must produce identical crown shaping');
+  assert.ok(firstPositions.every(Number.isFinite));
+  assert.ok(firstPositions.every(value => Math.abs(value) <= 1.1));
+});
+
 test('tree identity only accepts known tree kinds', () => {
   assert.equal(isTreeObject({ userData: { bl3ndEnvironmentType: 'tree', bl3ndTreeKind: 'oak' } }), true);
   assert.equal(isTreeObject({ userData: { bl3ndEnvironmentType: 'tree', bl3ndTreeKind: 'fir' } }), false);
@@ -98,11 +148,15 @@ test('tree identity only accepts known tree kinds', () => {
 
 test('each tree form merges its trunk and crown into one budget-checked indexed geometry', () => {
   for (const [kind, expectedComponents, expectedDisposed] of [
-    ['pine', 4, 4], ['oak', 4, 4], ['cluster', 4, 7]
+    ['pine', 4, 4], ['oak', 4, 7], ['cluster', 4, 7]
   ]) {
     const mock = mockThree();
     const geometry = createTreeGeometry(mock.THREE, kind);
     assert.ok(geometry instanceof mock.THREE.BufferGeometry);
+    if (kind === 'oak') {
+      assert.equal(mock.cylinders.length, 3);
+      assert.deepEqual(mock.cylinders.slice(1).map(part => part.args.slice(3)), [[3, 1, true], [3, 1, true]]);
+    }
     assert.ok(geometry.position.count <= TREE_GEOMETRY_BUDGET.maxVertices);
     assert.ok(geometry.index.length % 3 === 0);
     assert.ok(geometry.index.length / 3 <= TREE_GEOMETRY_BUDGET.maxTriangles);
@@ -114,6 +168,38 @@ test('each tree form merges its trunk and crown into one budget-checked indexed 
     assert.ok(mock.disposed.every(part => part.isDisposed));
     assert.ok(geometry.index.length > 0);
   }
+});
+
+test('Oak now has two low-poly wood supports that enter its side crowns', () => {
+  const crowns = TREE_CROWN_LAYOUTS.oak;
+  const branches = TREE_BRANCH_LAYOUTS.oak;
+  assert.equal(branches.length, 2);
+  assert.equal(branches[0].radialSegments, 3);
+  assert.equal(branches[1].radialSegments, 3);
+  assert.equal(branches[0].radialSegments * 2 * branches.length, 12, 'the two open-ended supports add only 12 triangles');
+  for (let index = 0; index < branches.length; index++) {
+    const branch = branches[index];
+    const crown = crowns[index + 1];
+    const endDistance = Math.hypot(...branch.end.map((value, axis) => value - [crown.x, crown.y, crown.z][axis]));
+    assert.ok(branch.start[2] < TREE_DEFAULTS.oak.trunkHeight);
+    assert.ok(Math.hypot(branch.start[0], branch.start[1]) < 0.1, 'support must begin inside the central trunk');
+    assert.ok(endDistance < crown.radius * 0.7946544722917661, 'support must enter the corresponding foliage crown');
+  }
+});
+
+test('Oak branch triangles are assigned to bark rather than foliage', () => {
+  const branch = TREE_BRANCH_LAYOUTS.oak[0];
+  const midpoint = branch.start.map((value, axis) => (value + branch.end[axis]) * 0.5);
+  const positions = new Float32Array([
+    midpoint[0] - 0.01, midpoint[1], midpoint[2],
+    midpoint[0] + 0.01, midpoint[1], midpoint[2],
+    midpoint[0], midpoint[1] + 0.01, midpoint[2]
+  ]);
+  const geometry = { groups: [], setIndex(value) { this.index = value; }, clearGroups() { this.groups = []; }, addGroup(start, count, materialIndex) { this.groups.push({ start, count, materialIndex }); } };
+  const result = applyTreeMaterialGroups(geometry, positions, [0, 1, 2], 'oak');
+  assert.equal(result.barkTriangles, 1);
+  assert.equal(result.foliageTriangles, 0);
+  assert.deepEqual(geometry.groups, [{ start: 0, count: 3, materialIndex: 0 }]);
 });
 
 test('Cluster uses one tapered foliage leader and two side crowns, with forked supports entering the leaves', () => {
@@ -193,7 +279,7 @@ test('trees have nested Scene help, readable History labels and service-worker p
   assert.match(historySource, /Add \$\{kind\} Tree/);
   assert.match(historySource, /Set Tree/);
   assert.match(workerSource, /\.\/src\/core\/TreeObject\.js/);
-  assert.match(workerSource, /0\.1\.197/);
+  assert.match(workerSource, /0\.1\.198/);
   assert.match(handoffSource, /Improve environmental realism in staged increments/);
   assert.match(handoffSource, /owner confirms \(2026-12-03\) this removed the duplicate\/offset silhouette/);
 });

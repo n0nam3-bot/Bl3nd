@@ -1,6 +1,28 @@
 # Bl3nd Desktop / Mobile Browser Regression
 
-## Current candidate acceptance — v0.1.197 Ground micro-terrain mesh
+## Current candidate acceptance — v0.1.198 natural tree geometry
+
+### Android — Chrome / Samsung Internet
+
+1. Add new Pine, Oak and Cluster trees. Inspect each from front, side and three-quarter views under grazing light. Their foliage silhouettes should be subtly irregular but remain recognizable low-poly forms.
+2. Inspect Oak from the front and both sides. Confirm the flared trunk foot meets Ground cleanly and two brown supports fork from the trunk into the left/right side crowns. No branch should look detached or float above the foliage.
+3. Inspect Pine and Cluster. Confirm their root flare is subtle, the tiered Pine remains conical, and Cluster keeps its central foliage leader and existing forked trunk supports. Ensure no bark-colored patches appear across lower foliage.
+4. Open Scene → Material and change Bark / Foliage / Foliage Accent independently. Oak's forked supports must follow Bark; crown surfaces must follow the foliage slots. Existing image maps, roughness, metalness, texture scale and detail-strength controls must still work.
+5. Enter Edit Mode and select geometry near the roots, branches and crowns. Confirm each tree is still one editable mesh. Test Move/Rotate/Scale, a supported topology edit, duplicate, Undo/Redo and Cancel.
+6. Reload and confirm newly created tree geometry persists. Load a scene saved before v0.1.198 and confirm its existing trees remain unchanged; newly added trees should use the revised profiles.
+7. Add all three tree kinds and inspect mobile frame/memory cost. Each tree must remain within four geometry components, 192 vertices and 96 triangles. No scatter instances or high-resolution textures are added.
+
+### Desktop — Chrome / Edge
+
+Repeat all tree types, Oak branch attachment/material grouping, root-to-ground contact, material-slot edits, Edit Mode, transforms, duplicate, Undo/Redo and reload. Inspect from multiple angles and compare mobile and desktop renderer results.
+
+### Scope boundary
+
+v0.1.198 modifies only newly generated base mesh geometry: bounded root flare, deterministic low-amplitude crown variation and two Oak support branches. Oak supports are separate disconnected topology shells inside the same editable mesh; they are not welded into trunk/canopy topology. This is not branch instancing, a foliage scatter brush, animated foliage, detailed bark texture or a complete botanical model. Existing saved tree meshes are not rebuilt. Automated geometry/material regressions do not replace live visual and device-performance acceptance.
+
+---
+
+## Previous candidate acceptance — v0.1.197 Ground micro-terrain mesh
 
 ### Android — Chrome / Samsung Internet
 
