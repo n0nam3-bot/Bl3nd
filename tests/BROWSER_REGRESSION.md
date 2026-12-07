@@ -1,6 +1,24 @@
 # Bl3nd Desktop / Mobile Browser Regression
 
-## Current candidate acceptance — v0.1.195 interrupted G/R/S gesture recovery
+## Current candidate acceptance — v0.1.196 static Water wave mesh
+
+### Android Chrome / WebGPU
+1. Add Ground, then use Add → Surface → Water. Confirm the Water surface has visible, smoothly shaded wave crests and troughs rather than a perfectly flat silhouette. The raised relief must remain above Ground without z-fighting or being clipped beneath it.
+2. Repeat with Water added before Ground, at the default size and at the minimum/maximum sizes (4 and 200). Confirm subdivisions stay bounded, the square footprint and wave profile remain stable, and the surface remains a separate editable object.
+3. Resize, move, rotate and scale Water. Enter Edit Mode and inspect/modify its vertices; confirm the baked relief is actual mesh geometry and is not regenerated or flattened by object transforms.
+4. Duplicate Water, undo/redo creation and resize, save/reload, and export/re-import a GLB. Confirm the geometry, smooth normals, type, material, visibility and size survive the existing scene/object pipeline.
+5. Load a scene created before v0.1.196 with an existing flat Water object. Confirm it remains intact and is not silently rebuilt; delete and add a new Water object to compare the updated wave mesh.
+6. Inspect close-up and at normal viewport distance with Solid, Material and Rendered shading. Check for visible faceting, z-fighting, shadow artifacts, excessive relief or mobile frame/memory cost.
+
+### Desktop Chrome / Edge
+Repeat creation, Ground ordering, size bounds, Edit Mode, transforms, duplicate, Undo/Redo, export/reload and legacy-scene checks. Verify WebGL2 fallback as well as WebGPU where available.
+
+### Scope boundary
+v0.1.196 bakes deterministic, centered crest/trough relief (±0.04 units) into new Water mesh geometry and recomputes smooth vertex normals. The object origin is lifted by 0.04 units, keeping the complete surface 0.01–0.09 units above the Ground plane. Subdivision is capped at 48 segments per side (2,401 vertices before the Half-Edge conversion); maximum displacement from the lifted center plane is ±0.04 units. This is static geometry, not animated waves, fluid simulation, physical refraction or environment reflection. Existing saved Water objects remain unchanged and must be recreated to receive the new profile. Android/desktop visual and performance acceptance remains pending.
+
+---
+
+## Previous candidate acceptance — v0.1.195 interrupted G/R/S gesture recovery
 
 ### Android Chrome / WebGPU
 1. Start Move on a selected mesh and begin a blank-viewport drag. While the finger is still down, switch to another app or lock the screen, then return. The partial preview must roll back to the exact starting transform; no Undo entry should be created.

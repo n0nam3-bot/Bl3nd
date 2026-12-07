@@ -4,7 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { GROUND_CONTACT_OFFSET } from '../src/core/GroundObject.js';
 import {
   WATER_DEFAULT_SIZE, WATER_MIN_SIZE, WATER_MAX_SIZE, WATER_CONTACT_OFFSET,
-  normalizeWaterSize, getWaterPlacement, isWaterObject, readWaterSize, resizeWaterObject
+  WATER_WAVE_HEIGHT_LIMIT, WATER_WAVE_CENTER_OFFSET, normalizeWaterSize, getWaterPlacement, getWaterSurfaceSegments,
+  evaluateWaterWaveHeight, applyWaterWaveDisplacement, isWaterObject, readWaterSize, resizeWaterObject
 } from '../src/core/WaterObject.js';
 
 const sceneSource = await readFile(new URL('../src/core/SceneDocument.js', import.meta.url), 'utf8');
@@ -30,10 +31,11 @@ test('Water footprint is finite and clamped to the supported 4–200 unit range'
 });
 
 test('Water placement follows cursor XY and sits just above the Ground receiver plane', () => {
-  assert.deepEqual(getWaterPlacement([2, -3, 0]), [2, -3, -WATER_CONTACT_OFFSET]);
-  assert.ok(Math.abs((GROUND_CONTACT_OFFSET - WATER_CONTACT_OFFSET) - 0.01) < 1e-9);
-  assert.deepEqual(getWaterPlacement({ x: 4, y: 5, z: 8 }), [4, 5, 8 - WATER_CONTACT_OFFSET]);
-  assert.deepEqual(getWaterPlacement([NaN, undefined, Infinity]), [0, 0, -WATER_CONTACT_OFFSET]);
+  assert.deepEqual(getWaterPlacement([2, -3, 0]), [2, -3, -WATER_CONTACT_OFFSET + WATER_WAVE_CENTER_OFFSET]);
+  assert.ok(Math.abs((GROUND_CONTACT_OFFSET - WATER_CONTACT_OFFSET + WATER_WAVE_CENTER_OFFSET) - WATER_WAVE_HEIGHT_LIMIT - 0.01) < 1e-9);
+  assert.ok(Math.abs((GROUND_CONTACT_OFFSET - WATER_CONTACT_OFFSET + WATER_WAVE_CENTER_OFFSET) + WATER_WAVE_HEIGHT_LIMIT - 0.09) < 1e-9);
+  assert.deepEqual(getWaterPlacement({ x: 4, y: 5, z: 8 }), [4, 5, 8 - WATER_CONTACT_OFFSET + WATER_WAVE_CENTER_OFFSET]);
+  assert.deepEqual(getWaterPlacement([NaN, undefined, Infinity]), [0, 0, -WATER_CONTACT_OFFSET + WATER_WAVE_CENTER_OFFSET]);
 });
 
 test('Water identification and displayed size use saved base size plus live XY scale', () => {
@@ -61,9 +63,60 @@ test('Water resize enforces bounds and refuses non-Water objects', () => {
   assert.equal(resizeWaterObject({ scale: { x: 1, y: 1 }, userData: {} }, 60), false);
 });
 
-test('SceneDocument creates Water as a separate editable glossy receiver', () => {
+test('Water wave mesh density is bounded and scales with the requested footprint', () => {
+  assert.equal(getWaterSurfaceSegments(4), 24);
+  assert.ok(getWaterSurfaceSegments(80) > getWaterSurfaceSegments(20));
+  assert.equal(getWaterSurfaceSegments(200), 48);
+  assert.ok(getWaterSurfaceSegments(9999) <= 48);
+});
+
+test('Water wave profile is deterministic, layered and clamped to a safe displacement', () => {
+  const samples = [];
+  for (let row = 0; row <= 18; row++) {
+    for (let column = 0; column <= 18; column++) {
+      const x = (column / 18 - 0.5) * WATER_DEFAULT_SIZE;
+      const y = (row / 18 - 0.5) * WATER_DEFAULT_SIZE;
+      const first = evaluateWaterWaveHeight(x, y, WATER_DEFAULT_SIZE);
+      assert.equal(first, evaluateWaterWaveHeight(x, y, WATER_DEFAULT_SIZE));
+      assert.ok(Number.isFinite(first));
+      assert.ok(Math.abs(first) <= WATER_WAVE_HEIGHT_LIMIT);
+      samples.push(first);
+    }
+  }
+  assert.ok(Math.max(...samples) > 0.03, 'the surface should contain visible raised wave crests');
+  assert.ok(Math.min(...samples) < -0.03, 'the surface should contain visible lowered wave troughs');
+  assert.ok(samples.every(value => value >= -WATER_WAVE_HEIGHT_LIMIT && value <= WATER_WAVE_HEIGHT_LIMIT));
+  assert.ok(Math.max(...samples) - Math.min(...samples) > 0.06, 'layered waves should create a measurable crest-to-trough range');
+  assert.equal(evaluateWaterWaveHeight(NaN, 0), 0);
+});
+
+test('Water wave displacement modifies only local Z and validates the full attribute before mutation', () => {
+  const source = new Float32Array([
+    -10, -10, 0,  10, -10, 0,  -10, 10, 0,
+    10, 10, 0
+  ]);
+  const attribute = { array: source, needsUpdate: false };
+  const beforeXY = [source[0], source[1], source[3], source[4], source[6], source[7], source[9], source[10]];
+  const result = applyWaterWaveDisplacement(attribute, 20);
+  assert.deepEqual(result && result.vertexCount, 4);
+  assert.equal(attribute.needsUpdate, true);
+  assert.deepEqual([source[0], source[1], source[3], source[4], source[6], source[7], source[9], source[10]], beforeXY);
+  assert.ok(source[2] !== 0 || source[5] !== 0 || source[8] !== 0 || source[11] !== 0);
+  assert.ok([source[2], source[5], source[8], source[11]].every(value => Math.abs(value) <= WATER_WAVE_HEIGHT_LIMIT));
+  const malformed = new Float32Array([0, 0, 0, 1, 1, 1, NaN, 0, 0]);
+  const original = Array.from(malformed);
+  assert.equal(applyWaterWaveDisplacement(malformed, 20), false);
+  assert.deepEqual(Array.from(malformed), original, 'invalid positions must reject before changing any vertex');
+  assert.equal(applyWaterWaveDisplacement(new Float32Array([0, 0, 0]), 20), false);
+});
+
+test('SceneDocument creates Water as an editable, subdivided and wave-shaped glossy receiver', () => {
   assert.match(sceneSource, /addWater\(\{[\s\S]{0,130}this\.setMode\('object'\)/);
-  assert.match(sceneSource, /new THREE\.PlaneGeometry\(waterSize, waterSize, 1, 1\)/);
+  assert.match(sceneSource, /new THREE\.PlaneGeometry\(waterSize, waterSize, segments, segments\)/);
+  assert.match(sceneSource, /applyWaterWaveDisplacement\(geometry\.getAttribute\('position'\), waterSize\)/);
+  assert.match(sceneSource, /if \(!normalsPreservedBySeamSplit\) geometry\.computeVertexNormals\(\)/);
+  assert.match(sceneSource, /geometry\.computeBoundingSphere\(\)/);
+  assert.match(sceneSource, /bl3ndWaterWaveProfile = 'static-ripple-v1'/);
   assert.match(sceneSource, /color: WATER_MATERIAL_COLOR, roughness: 0\.24, metalness: 0\.08/);
   assert.match(sceneSource, /water\.castShadow = false/);
   assert.match(sceneSource, /water\.receiveShadow = true/);

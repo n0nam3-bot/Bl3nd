@@ -13,7 +13,7 @@ import { normalizeCameraObjectSettings, sameCameraObjectSettings, serializeCamer
 import { normalizeSceneLightSettings, resolveSceneLightShadowSettings, sameSceneLightSettings, serializeSceneLight } from './SceneLightObject.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { GROUND_CONTACT_OFFSET, GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, getGroundPlacement, getGroundSurfacePreset, inferGroundSurfacePreset, isGroundObject, normalizeGroundSize, normalizeGroundSurfacePreset, readGroundSize, resizeGroundObject } from './GroundObject.js';
-import { WATER_DEFAULT_SIZE, WATER_MATERIAL_COLOR, getWaterPlacement, isWaterObject, normalizeWaterSize, readWaterSize, resizeWaterObject } from './WaterObject.js';
+import { WATER_DEFAULT_SIZE, WATER_MATERIAL_COLOR, applyWaterWaveDisplacement, getWaterPlacement, getWaterSurfaceSegments, isWaterObject, normalizeWaterSize, readWaterSize, resizeWaterObject } from './WaterObject.js';
 import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKind, isStructureObject, readStructureDimensions, resizeStructureObject } from './StructureObject.js';
 import { TREE_DEFAULTS, normalizeTreeKind, isTreeObject, createTreeGeometry, createTreeMaterials, applyTreeMaterialGroups, readTreeMaterialColors } from './TreeObject.js';
 import { createEnvironmentMaterial, applyEnvironmentTextureSet, getEnvironmentTextureSet, normalizeEnvironmentPattern, normalizeEnvironmentTextureScale, applyEnvironmentUVs } from './EnvironmentMaterials.js';
@@ -252,8 +252,17 @@ export class SceneDocument {
   addWater({ size = WATER_DEFAULT_SIZE, at = this.cursor } = {}) {
     if (this.mode !== 'object') this.setMode('object');
     const waterSize = normalizeWaterSize(size);
-    const geometry = new THREE.PlaneGeometry(waterSize, waterSize, 1, 1);
+    const segments = getWaterSurfaceSegments(waterSize);
+    const geometry = new THREE.PlaneGeometry(waterSize, waterSize, segments, segments);
+    const waveResult = applyWaterWaveDisplacement(geometry.getAttribute('position'), waterSize);
+    if (!waveResult) {
+      geometry.dispose();
+      throw new Error('Could not build the Water surface wave mesh.');
+    }
+    // addMeshFromGeometry rebuilds the editable Half-Edge mesh and its final
+    // smooth render normals/bounds; avoid computing these on this temporary input.
     geometry.userData.bl3ndSurfacePattern = 'water';
+    geometry.userData.bl3ndWaterWaveProfile = 'static-ripple-v1';
     const position = new THREE.Vector3(...getWaterPlacement(at?.toArray?.() || at));
     const material = createEnvironmentMaterial(THREE, 'water', {
       color: WATER_MATERIAL_COLOR, roughness: 0.24, metalness: 0.08, flatShading: false
@@ -264,6 +273,7 @@ export class SceneDocument {
     water.receiveShadow = true;
     water.userData.bl3ndEnvironmentType = 'water';
     water.userData.bl3ndWaterBaseSize = waterSize;
+    water.userData.bl3ndWaterWaveProfile = 'static-ripple-v1';
     water.userData.bl3ndSurfacePattern = 'water';
     return water;
   }
