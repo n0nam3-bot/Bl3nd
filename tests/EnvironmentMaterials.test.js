@@ -103,3 +103,19 @@ test('procedural material creation applies a bounded normal-detail strength', ()
   assert.equal(flat.normalScale.x, 0);
   assert.equal(flat.normalScale.y, 0);
 });
+
+
+test('environment materials can enable render-only vertex-color tinting without changing map generation', () => {
+  class DataTexture { constructor(data, width, height) { this.image = { data, width, height }; } }
+  class Material { constructor(settings) { Object.assign(this, settings); this.normalScale = { x: 1, y: 1, set(x, y) { this.x = x; this.y = y; } }; } }
+  const THREE = {
+    RepeatWrapping: 1000, LinearFilter: 1001, LinearMipmapLinearFilter: 1002,
+    RGBAFormat: 1023, SRGBColorSpace: 'srgb', DoubleSide: 2, DataTexture, MeshStandardMaterial: Material
+  };
+  const layered = createEnvironmentMaterial(THREE, 'soil', { vertexColors: true });
+  const ordinary = createEnvironmentMaterial(THREE, 'soil');
+  assert.equal(layered.vertexColors, true);
+  assert.equal(ordinary.vertexColors, false);
+  assert.ok(layered.map && layered.normalMap && layered.roughnessMap);
+  assert.equal(layered.color, ordinary.color);
+});

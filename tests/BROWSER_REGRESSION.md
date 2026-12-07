@@ -1,4 +1,22 @@
-## Current candidate acceptance — v0.1.213 Reground slope alignment
+## Current candidate acceptance — v0.1.214 Ground Terrain Surface Layers
+
+### Android Chrome / WebGPU
+1. Create Ground and test Flat, Rolling Hills, Hills and Mountains at several relief strengths. Under Scene → Ground Settings, confirm **Layer Blend** offers Off, Natural, Alpine, Arid and Rocky, and **Blend Strength** ranges from 0 to 1.5×. Off is the default for newly created and older restored Ground.
+2. Compare each layer profile on a neutral Ground and on Grass, Sand, Concrete, Asphalt and Snow Surface Presets. Natural should produce greener lower areas and soil/stone at higher or steeper regions; Alpine adds cooler exposed rock and pale upper bands; Arid favors sand/earth tones; Rocky emphasizes exposed rock. Boundaries should blend smoothly without hard region lines or obvious per-vertex speckling. This is a stylized color blend, not physically simulated biome ecology.
+3. Set strength to 0, 0.5, 1.0 and 1.5. Strength 0 must match Off; higher strengths should intensify the same palette without introducing non-finite/oversaturated color multipliers. Switch profiles repeatedly and verify no stale colors remain after Off.
+4. Confirm chosen preset Base Color, generated color/normal/roughness maps, local Base Color/Normal/Roughness/Metallic images, Texture Scale and Detail Strength continue to work beneath the tint. Manual Base Color/material edits remain independent and must not reset the layer profile. Test both preset and Custom base colors.
+5. In Edit Mode, deform Ground vertices and confirm the visual layer field follows the updated heights/normals after rebuild while source vertex IDs, XY, face topology, UVs, selection IDs and Ground transform remain unchanged. Check shadow reception and visible mesh shading before/after.
+6. Change profile and strength, then Undo and Redo. Each change must be one readable History step. Duplicate the Ground and verify the copy keeps its own layer profile/strength; changing one Ground must not affect another. Refresh/IndexedDB recovery must restore each Ground's settings. Old snapshots without the new fields must restore Off at 1.0× strength.
+7. Test rotated/scaled Ground, multiple Grounds at different elevations, minimum/maximum sizes, Flat with minimum relief and Mountains at 16 units. Turn a profile Off and confirm the render vertex-color attribute/material mode is removed. Non-Ground materials and geometry must be unchanged.
+
+### Desktop Chrome / Edge — WebGL2
+Repeat all four profiles, five base Surface Presets plus Custom, strength range, edit/rebuild, layer Off, multiple-Ground independence, duplicate, Undo/Redo and recovery tests. Compare the rendered color gradients and normal response against Android WebGPU. Record Ground vertex count and frame time at 24, 36 and 48 subdivisions per side.
+
+### Scope boundary
+v0.1.214 adds deterministic, render-only per-vertex color multipliers derived from normalized local elevation, local surface slope and tiled noise. It does not bake new textures, displace terrain, alter UVs/topology, simulate biome growth, change the selected base preset/maps or add a new renderer pass. Live Android/desktop appearance and performance acceptance remains pending.
+
+
+## Previous candidate acceptance — v0.1.213 Reground slope alignment
 
 ### Android Chrome / WebGPU
 1. Create Rolling Hills or Mountains Ground and add/scatter several Trees, Grass, Flowers and Rocks. Move selected props vertically and rotate Grass/Flowers/Rocks to visibly different azimuths before re-grounding.

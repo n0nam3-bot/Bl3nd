@@ -12,7 +12,7 @@ import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } fro
 import { normalizeCameraObjectSettings, sameCameraObjectSettings, serializeCameraObject } from './CameraObject.js';
 import { normalizeSceneLightSettings, resolveSceneLightShadowSettings, sameSceneLightSettings, serializeSceneLight } from './SceneLightObject.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import { GROUND_CONTACT_OFFSET, GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, GROUND_TERRAIN_PROFILE, GROUND_TERRAIN_HEIGHT_LIMIT, applyGroundTerrainDisplacement, applyGroundTerrainRelief, buildGroundRepositionPlan, getGroundTerrainDefaults, getGroundPlacement, getGroundSurfacePreset, getGroundSurfaceSegments, inferGroundSurfacePreset, isGroundObject, normalizeGroundSize, normalizeGroundSurfacePreset, normalizeGroundTerrainShape, normalizeGroundTerrainSettings, readGroundSize, resizeGroundObject, sampleGroundSurfaceAt } from './GroundObject.js';
+import { GROUND_CONTACT_OFFSET, GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, GROUND_TERRAIN_PROFILE, GROUND_TERRAIN_HEIGHT_LIMIT, applyGroundTerrainDisplacement, applyGroundTerrainRelief, buildGroundRepositionPlan, buildGroundSurfaceLayerColors, getGroundTerrainDefaults, getGroundPlacement, getGroundSurfacePreset, getGroundSurfaceSegments, inferGroundSurfacePreset, isGroundObject, normalizeGroundSize, normalizeGroundSurfaceLayerSettings, normalizeGroundSurfacePreset, normalizeGroundTerrainShape, normalizeGroundTerrainSettings, readGroundSize, resizeGroundObject, sampleGroundSurfaceAt } from './GroundObject.js';
 import { WATER_ANIMATION_DEFAULT_ENABLED, WATER_ANIMATION_DEFAULT_SPEED, WATER_DEFAULT_SIZE, WATER_MATERIAL_COLOR, applyWaterWaveDisplacement, getWaterPlacement, getWaterSurfaceSegments, isWaterObject, normalizeWaterSize, readWaterAnimationSettings, readWaterSize, resizeWaterObject, setWaterAnimationSettings } from './WaterObject.js';
 import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKind, isStructureObject, readStructureDimensions, resizeStructureObject } from './StructureObject.js';
 import { TREE_DEFAULTS, normalizeTreeKind, generateTreeScatterLayout, normalizeTreeScatterOptions, isTreeObject, createTreeGeometry, createTreeMaterials, applyTreeMaterialGroups, readTreeMaterialColors } from './TreeObject.js';
@@ -237,6 +237,8 @@ export class SceneDocument {
     ground.userData.bl3ndGroundTerrainHeight = GROUND_TERRAIN_HEIGHT_LIMIT;
     ground.userData.bl3ndGroundSurfacePreset = 'neutral';
     ground.userData.bl3ndGroundSurfacePattern = 'soil';
+    ground.userData.bl3ndGroundSurfaceLayerProfile = 'off';
+    ground.userData.bl3ndGroundSurfaceLayerStrength = 1;
     ground.userData.bl3ndSurfacePattern = 'soil';
     return ground;
   }
@@ -319,6 +321,21 @@ export class SceneDocument {
     applyEnvironmentTextureSet(THREE, ground.material, ground.userData.bl3ndSurfacePattern);
     this.syncObjectSelectionAppearance();
     return { id: preset.id, ...preset };
+  }
+
+  setGroundSurfaceLayers(profile, strength, ground = this.activeObject) {
+    if (!this.objects.includes(ground) || !isGroundObject(ground) || !ground.userData?.hem) return false;
+    const current = normalizeGroundSurfaceLayerSettings(
+      ground.userData.bl3ndGroundSurfaceLayerProfile,
+      ground.userData.bl3ndGroundSurfaceLayerStrength
+    );
+    const next = normalizeGroundSurfaceLayerSettings(profile, strength);
+    if (current.profile === next.profile && current.strength === next.strength) return false;
+    ground.userData.bl3ndGroundSurfaceLayerProfile = next.profile;
+    ground.userData.bl3ndGroundSurfaceLayerStrength = next.strength;
+    this.updateMesh(ground);
+    this.syncObjectSelectionAppearance();
+    return { ...next, label: ({ off: 'Off', natural: 'Natural', alpine: 'Alpine', arid: 'Arid', rocky: 'Rocky' })[next.profile] };
   }
 
   addWater({ size = WATER_DEFAULT_SIZE, at = this.cursor } = {}) {
@@ -936,7 +953,7 @@ export class SceneDocument {
     return mesh;
   }
 
-  geometryFromHem(hem, { treeKind = null, flowerKind = null, surfacePattern = null, textureScale = 1, uvMapping = null, uvBounds = null, uvTransform = null, uvCornerOverrides = null, inheritActive = true } = {}) {
+  geometryFromHem(hem, { treeKind = null, flowerKind = null, surfacePattern = null, textureScale = 1, uvMapping = null, uvBounds = null, uvTransform = null, uvCornerOverrides = null, groundSurfaceLayers = null, inheritActive = true } = {}) {
     if (inheritActive && !treeKind && isTreeObject(this.activeObject)) treeKind = this.activeObject.userData.bl3ndTreeKind;
     if (inheritActive && !surfacePattern && this.activeObject?.userData?.bl3ndSurfacePattern) surfacePattern = this.activeObject.userData.bl3ndSurfacePattern;
     const data = hem.toBufferGeometry(); let geometry = new THREE.BufferGeometry();
@@ -968,6 +985,12 @@ export class SceneDocument {
       if (expanded) { geometry.dispose(); geometry = expanded; normalsPreservedBySeamSplit = true; }
     }
     if (!normalsPreservedBySeamSplit) geometry.computeVertexNormals();
+    if (groundSurfaceLayers) {
+      const colors = buildGroundSurfaceLayerColors(
+        geometry.getAttribute('position'), geometry.getAttribute('normal'), groundSurfaceLayers
+      );
+      if (colors) geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    }
     geometry.computeBoundingSphere();
     return geometry;
   }
@@ -997,6 +1020,10 @@ export class SceneDocument {
       delete mesh.userData.bl3ndUVVertexPins;
       delete mesh.userData.bl3ndUVVertexPinSignature;
     }
+    const groundSurfaceLayers = isGroundObject(mesh)
+      ? normalizeGroundSurfaceLayerSettings(mesh.userData.bl3ndGroundSurfaceLayerProfile, mesh.userData.bl3ndGroundSurfaceLayerStrength)
+      : null;
+    const groundLayersEnabled = Boolean(groundSurfaceLayers && groundSurfaceLayers.profile !== 'off' && groundSurfaceLayers.strength > 0);
     const previous = mesh.geometry; mesh.geometry = this.geometryFromHem(mesh.userData.hem, {
       treeKind: isTreeObject(mesh) ? mesh.userData.bl3ndTreeKind : null,
       flowerKind: isFlowerObject(mesh) ? mesh.userData.bl3ndFlowerKind : null,
@@ -1005,8 +1032,18 @@ export class SceneDocument {
       uvMapping: mesh.userData.bl3ndUVMapping || null,
       uvBounds: mesh.userData.bl3ndUVBounds || null,
       uvTransform: mesh.userData.bl3ndUVTransform || null,
-      uvCornerOverrides: mesh.userData.bl3ndUVCornerOverrides || null, inheritActive: false
+      uvCornerOverrides: mesh.userData.bl3ndUVCornerOverrides || null,
+      groundSurfaceLayers: groundLayersEnabled
+        ? { ...groundSurfaceLayers, size: normalizeGroundSize(mesh.userData.bl3ndGroundBaseSize) } : null,
+      inheritActive: false
     });
+    if (mesh.material) {
+      const enabled = groundLayersEnabled;
+      const targets = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const target of targets) {
+        if (target && target.vertexColors !== enabled) { target.vertexColors = enabled; target.needsUpdate = true; }
+      }
+    }
     if (mesh.userData.evaluatedGeometry === previous) delete mesh.userData.evaluatedGeometry;
     previous?.dispose?.();
   }
@@ -1797,6 +1834,9 @@ export class SceneDocument {
         duplicate.userData.bl3ndGroundTerrainHeight = Number.isFinite(Number(source.userData.bl3ndGroundTerrainHeight)) ? Number(source.userData.bl3ndGroundTerrainHeight) : getGroundTerrainDefaults(duplicate.userData.bl3ndGroundTerrainShape).height;
         duplicate.userData.bl3ndGroundSurfacePreset = normalizeGroundSurfacePreset(source.userData.bl3ndGroundSurfacePreset);
         duplicate.userData.bl3ndGroundSurfacePattern = normalizeEnvironmentPattern(source.userData.bl3ndGroundSurfacePattern, 'soil');
+        const groundLayers = normalizeGroundSurfaceLayerSettings(source.userData.bl3ndGroundSurfaceLayerProfile, source.userData.bl3ndGroundSurfaceLayerStrength);
+        duplicate.userData.bl3ndGroundSurfaceLayerProfile = groundLayers.profile;
+        duplicate.userData.bl3ndGroundSurfaceLayerStrength = groundLayers.strength;
       } else if (source.userData.bl3ndEnvironmentType === 'water') {
         duplicate.userData.bl3ndEnvironmentType = 'water';
         duplicate.userData.bl3ndWaterBaseSize = Number(source.userData.bl3ndWaterBaseSize) || WATER_DEFAULT_SIZE;
@@ -2063,6 +2103,8 @@ export class SceneDocument {
         groundTerrainHeight: mesh.userData.bl3ndEnvironmentType === 'ground' ? (Number.isFinite(Number(mesh.userData.bl3ndGroundTerrainHeight)) ? Number(mesh.userData.bl3ndGroundTerrainHeight) : getGroundTerrainDefaults('flat').height) : null,
         groundSurfacePreset: mesh.userData.bl3ndEnvironmentType === 'ground' ? inferGroundSurfacePreset(mesh.userData.bl3ndGroundSurfacePreset, materialSettings) : null,
         groundSurfacePattern: mesh.userData.bl3ndEnvironmentType === 'ground' ? normalizeEnvironmentPattern(mesh.userData.bl3ndGroundSurfacePattern, 'soil') : null,
+        groundSurfaceLayerProfile: mesh.userData.bl3ndEnvironmentType === 'ground' ? normalizeGroundSurfaceLayerSettings(mesh.userData.bl3ndGroundSurfaceLayerProfile, mesh.userData.bl3ndGroundSurfaceLayerStrength).profile : null,
+        groundSurfaceLayerStrength: mesh.userData.bl3ndEnvironmentType === 'ground' ? normalizeGroundSurfaceLayerSettings(mesh.userData.bl3ndGroundSurfaceLayerProfile, mesh.userData.bl3ndGroundSurfaceLayerStrength).strength : null,
         surfacePattern: mesh.userData.bl3ndSurfacePattern ? normalizeEnvironmentPattern(mesh.userData.bl3ndSurfacePattern) : null,
         waterBaseSize: mesh.userData.bl3ndEnvironmentType === 'water' ? (Number(mesh.userData.bl3ndWaterBaseSize) || WATER_DEFAULT_SIZE) : null,
         waterAnimated: mesh.userData.bl3ndEnvironmentType === 'water' ? (readWaterAnimationSettings(mesh)?.enabled ?? WATER_ANIMATION_DEFAULT_ENABLED) : null,
@@ -2145,6 +2187,9 @@ export class SceneDocument {
         checkAbort();
 
         const materialSettings = normalizeMaterialSettings(item.materialSettings || { color: item.color });
+        const groundSurfaceLayers = item.environmentType === 'ground'
+          ? normalizeGroundSurfaceLayerSettings(item.groundSurfaceLayerProfile, item.groundSurfaceLayerStrength)
+          : { profile: 'off', strength: 1 };
         let geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.BufferAttribute(buffers.positions, 3));
         geometry.setAttribute('normal', new THREE.BufferAttribute(buffers.normals, 3));
@@ -2186,6 +2231,13 @@ export class SceneDocument {
           const expanded = applyUVCornerOverrides(THREE, geometry, restoredUVCornerOverrides);
           if (expanded) { geometry.dispose(); geometry = expanded; }
         }
+        if (item.environmentType === 'ground' && groundSurfaceLayers.profile !== 'off' && groundSurfaceLayers.strength > 0) {
+          const colors = buildGroundSurfaceLayerColors(
+            geometry.getAttribute('position'), geometry.getAttribute('normal'),
+            { ...groundSurfaceLayers, size: normalizeGroundSize(item.groundBaseSize) }
+          );
+          if (colors) geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        }
         geometry.boundingSphere = new THREE.Sphere(
           new THREE.Vector3(...buffers.boundingSphereCenter),
           buffers.boundingSphereRadius
@@ -2193,7 +2245,10 @@ export class SceneDocument {
         let material;
         if (item.environmentType === 'ground') {
           const surfacePattern = normalizeEnvironmentPattern(item.groundSurfacePattern, item.groundSurfacePreset === 'custom' ? 'soil' : item.groundSurfacePreset || 'soil');
-          material = createEnvironmentMaterial(THREE, surfacePattern, { ...materialSettings, flatShading: true });
+          material = createEnvironmentMaterial(THREE, surfacePattern, {
+            ...materialSettings, flatShading: true,
+            vertexColors: groundSurfaceLayers.profile !== 'off' && groundSurfaceLayers.strength > 0
+          });
         } else if (item.environmentType === 'water') {
           material = createEnvironmentMaterial(THREE, 'water', { ...materialSettings, flatShading: false });
         } else if (item.environmentType === 'structure' && Object.prototype.hasOwnProperty.call(STRUCTURE_DEFAULTS, item.structureKind)) {
@@ -2261,6 +2316,8 @@ export class SceneDocument {
           mesh.userData.bl3ndGroundTerrainHeight = normalizeGroundTerrainSettings(mesh.userData.bl3ndGroundTerrainShape, item.groundTerrainHeight).height;
           mesh.userData.bl3ndGroundSurfacePreset = inferGroundSurfacePreset(item.groundSurfacePreset, materialSettings);
           mesh.userData.bl3ndGroundSurfacePattern = normalizeEnvironmentPattern(item.groundSurfacePattern, item.groundSurfacePreset === 'custom' ? 'soil' : item.groundSurfacePreset || 'soil');
+          mesh.userData.bl3ndGroundSurfaceLayerProfile = groundSurfaceLayers.profile;
+          mesh.userData.bl3ndGroundSurfaceLayerStrength = groundSurfaceLayers.strength;
           mesh.userData.bl3ndSurfacePattern = restoredSurfacePattern;
           mesh.castShadow = false;
           mesh.receiveShadow = true;

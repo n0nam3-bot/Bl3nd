@@ -26,6 +26,171 @@ export const GROUND_SURFACE_PRESETS = Object.freeze({
   snow: Object.freeze({ label: 'Snow', color: 0xdce5eb, roughness: 0.88, metalness: 0 })
 });
 
+export const GROUND_SURFACE_LAYER_PROFILES = Object.freeze({
+  off: Object.freeze({ label: 'Off' }),
+  natural: Object.freeze({ label: 'Natural' }),
+  alpine: Object.freeze({ label: 'Alpine' }),
+  arid: Object.freeze({ label: 'Arid' }),
+  rocky: Object.freeze({ label: 'Rocky' })
+});
+export const GROUND_SURFACE_LAYER_STRENGTH_MIN = 0;
+export const GROUND_SURFACE_LAYER_STRENGTH_MAX = 1.5;
+export const GROUND_SURFACE_LAYER_STRENGTH_DEFAULT = 1;
+
+const GROUND_SURFACE_LAYER_TINTS = Object.freeze({
+  natural: Object.freeze({
+    grass: Object.freeze([0.76, 1.12, 0.76]),
+    soil: Object.freeze([1.16, 0.95, 0.78]),
+    rock: Object.freeze([0.91, 0.95, 1.04]),
+    snow: Object.freeze([1.10, 1.13, 1.18])
+  }),
+  alpine: Object.freeze({
+    grass: Object.freeze([0.76, 1.06, 0.82]),
+    soil: Object.freeze([1.15, 0.96, 0.82]),
+    rock: Object.freeze([0.87, 0.94, 1.07]),
+    snow: Object.freeze([1.17, 1.19, 1.23])
+  }),
+  arid: Object.freeze({
+    grass: Object.freeze([0.95, 1.02, 0.86]),
+    soil: Object.freeze([1.13, 0.96, 0.80]),
+    rock: Object.freeze([1.04, 1.00, 0.91]),
+    snow: Object.freeze([1.04, 1.03, 1.00]),
+    sand: Object.freeze([1.18, 1.08, 0.82])
+  }),
+  rocky: Object.freeze({
+    grass: Object.freeze([0.82, 1.05, 0.80]),
+    soil: Object.freeze([1.12, 1.00, 0.85]),
+    rock: Object.freeze([0.88, 0.93, 1.03]),
+    snow: Object.freeze([1.08, 1.10, 1.13])
+  })
+});
+
+export function normalizeGroundSurfaceLayerProfile(value, fallback = 'off') {
+  const key = String(value || '').trim().toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(GROUND_SURFACE_LAYER_PROFILES, key)) return key;
+  return Object.prototype.hasOwnProperty.call(GROUND_SURFACE_LAYER_PROFILES, fallback) ? fallback : 'off';
+}
+
+export function normalizeGroundSurfaceLayerStrength(value, fallback = GROUND_SURFACE_LAYER_STRENGTH_DEFAULT) {
+  const fallbackNumber = fallback === null || fallback === undefined || fallback === '' ? NaN : Number(fallback);
+  const fallbackValue = Number.isFinite(fallbackNumber)
+    ? Math.min(GROUND_SURFACE_LAYER_STRENGTH_MAX, Math.max(GROUND_SURFACE_LAYER_STRENGTH_MIN, fallbackNumber))
+    : GROUND_SURFACE_LAYER_STRENGTH_DEFAULT;
+  if (value === null || value === undefined || value === '') return fallbackValue;
+  const candidate = Number(value);
+  if (!Number.isFinite(candidate)) return fallbackValue;
+  return Math.round(Math.min(GROUND_SURFACE_LAYER_STRENGTH_MAX, Math.max(GROUND_SURFACE_LAYER_STRENGTH_MIN, candidate)) * 100) / 100;
+}
+
+export function normalizeGroundSurfaceLayerSettings(profile = 'off', strength = GROUND_SURFACE_LAYER_STRENGTH_DEFAULT) {
+  return {
+    profile: normalizeGroundSurfaceLayerProfile(profile),
+    strength: normalizeGroundSurfaceLayerStrength(strength)
+  };
+}
+
+function smoothstep(edge0, edge1, value) {
+  const span = edge1 - edge0;
+  const t = span === 0 ? 0 : Math.max(0, Math.min(1, (value - edge0) / span));
+  return t * t * (3 - 2 * t);
+}
+
+function groundSurfaceLayerWeights(profile, height, slope, noise) {
+  const elevation = Math.max(0, Math.min(1, height + (noise - 0.5) * 0.14));
+  const incline = Math.max(0, Math.min(1, slope + (noise - 0.5) * 0.12));
+  let grass = 1, soil = 0, rock = 0, snow = 0, sand = 0;
+  if (profile === 'natural') {
+    rock = Math.max(smoothstep(0.46, 0.72, incline), smoothstep(0.72, 0.94, elevation) * 0.38);
+    soil = smoothstep(0.39, 0.64, elevation) * (1 - rock) * 0.68;
+    grass = Math.max(0, 1 - rock - soil);
+  } else if (profile === 'alpine') {
+    rock = Math.max(smoothstep(0.40, 0.68, incline), smoothstep(0.57, 0.82, elevation) * 0.52);
+    snow = smoothstep(0.68, 0.91, elevation) * (1 - rock * 0.62);
+    soil = smoothstep(0.30, 0.53, elevation) * Math.max(0, 1 - rock - snow) * 0.58;
+    grass = Math.max(0, 1 - rock - snow - soil);
+  } else if (profile === 'arid') {
+    rock = smoothstep(0.58, 0.84, incline + elevation * 0.12);
+    soil = smoothstep(0.34, 0.64, elevation) * (1 - rock) * 0.24;
+    sand = Math.max(0, 1 - rock - soil);
+    grass = 0;
+  } else if (profile === 'rocky') {
+    rock = Math.max(smoothstep(0.34, 0.63, incline), smoothstep(0.67, 0.9, elevation) * 0.46);
+    soil = smoothstep(0.40, 0.66, elevation) * (1 - rock) * 0.36;
+    grass = Math.max(0, 1 - rock - soil);
+  }
+  const total = grass + soil + rock + snow + sand;
+  if (!Number.isFinite(total) || total <= 1e-8) return { grass: 1, soil: 0, rock: 0, snow: 0, sand: 0 };
+  return { grass: grass / total, soil: soil / total, rock: rock / total, snow: snow / total, sand: sand / total };
+}
+
+/**
+ * Build non-destructive vertex tint multipliers from local elevation and slope.
+ * The output multiplies the selected Ground material, retaining its base color,
+ * generated texture maps, UVs and editable Half-Edge positions/topology.
+ */
+export function buildGroundSurfaceLayerColors(positions, normals, {
+  profile = 'off', strength = GROUND_SURFACE_LAYER_STRENGTH_DEFAULT, size = GROUND_DEFAULT_SIZE
+} = {}) {
+  const values = positions?.array || positions;
+  const normalValues = normals?.array || normals;
+  const settings = normalizeGroundSurfaceLayerSettings(profile, strength);
+  if (settings.profile === 'off' || settings.strength <= 0 || !values || typeof values.length !== 'number' || values.length < 3 || values.length % 3 !== 0) return null;
+  if (normalValues) {
+    if (normalValues.length !== values.length) return null;
+    for (let index = 0; index < normalValues.length; index++) {
+      if (!Number.isFinite(Number(normalValues[index]))) return null;
+    }
+  }
+  const count = values.length / 3;
+  let minZ = Infinity, maxZ = -Infinity;
+  for (let index = 0; index < count; index++) {
+    const z = Number(values[index * 3 + 2]);
+    if (!Number.isFinite(Number(values[index * 3])) || !Number.isFinite(Number(values[index * 3 + 1])) || !Number.isFinite(z)) return null;
+    minZ = Math.min(minZ, z);
+    maxZ = Math.max(maxZ, z);
+  }
+  const span = normalizeGroundSize(size);
+  const heightRange = maxZ - minZ;
+  const palette = GROUND_SURFACE_LAYER_TINTS[settings.profile];
+  const colors = new Float32Array(values.length);
+  for (let index = 0; index < count; index++) {
+    const offset = index * 3;
+    const x = Number(values[offset]), y = Number(values[offset + 1]), z = Number(values[offset + 2]);
+    const height = heightRange > 0.08
+      ? Math.max(0, Math.min(1, (z - minZ) / heightRange))
+      : Math.max(0, Math.min(1, 0.36 + ((z - minZ) / Math.max(0.001, heightRange || 0.001)) * 0.20));
+    let nx = 0, ny = 0, nz = 1;
+    if (normalValues) {
+      nx = Number(normalValues[offset]);
+      ny = Number(normalValues[offset + 1]);
+      nz = Number(normalValues[offset + 2]);
+      const normalLength = Math.hypot(nx, ny, nz);
+      if (!Number.isFinite(normalLength) || normalLength <= 1e-8) { nx = 0; ny = 0; nz = 1; }
+      else { nx /= normalLength; ny /= normalLength; nz /= normalLength; }
+    }
+    const slope = Math.max(0, Math.min(1, Math.hypot(nx, ny)));
+    const u = x / span + 0.5, v = y / span + 0.5;
+    const coarseNoise = groundTileNoise(u, v, 5, 223);
+    const fineNoise = groundTileNoise(u, v, 13, 227);
+    const noise = coarseNoise * 0.72 + fineNoise * 0.28;
+    const weights = groundSurfaceLayerWeights(settings.profile, height, slope, noise);
+    const keys = ['grass', 'soil', 'rock', 'snow', 'sand'];
+    const tint = [1, 1, 1];
+    for (const key of keys) {
+      const weight = weights[key];
+      const layerTint = palette[key];
+      if (!(weight > 0) || !layerTint) continue;
+      for (let channel = 0; channel < 3; channel++) tint[channel] += (layerTint[channel] - 1) * weight;
+    }
+    const grain = 0.97 + noise * 0.06;
+    for (let channel = 0; channel < 3; channel++) {
+      const intensified = 1 + (tint[channel] - 1) * settings.strength;
+      colors[offset + channel] = Math.max(0.35, Math.min(1.6, intensified * grain));
+    }
+  }
+  return colors;
+}
+
 export function normalizeGroundSurfacePreset(value, fallback = 'neutral') {
   const key = String(value || '').trim().toLowerCase();
   if (key === 'custom') return 'custom';

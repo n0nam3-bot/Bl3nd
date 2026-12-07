@@ -47,6 +47,7 @@ const LABELS = {
   'object.set_water_animation': 'Adjust Water Wave Motion',
   'object.set_vegetation_wind': 'Adjust Vegetation Wind',
   'object.set_ground_surface_preset': 'Set Ground Surface Preset',
+  'object.set_ground_surface_layers': 'Adjust Ground Terrain Layers',
   'scene.ground.reground_environment': 'Reground Vegetation & Rocks',
   'scene.structure.add': 'Add Blockout Structure',
   'scene.tree.add': 'Add Tree',
@@ -198,6 +199,11 @@ export function describeHistoryAction(command, payload = {}) {
     const preset = titleWords(payload.preset || 'neutral');
     const name = String(payload.objectName || '').trim();
     return name ? `Set Ground Preset · ${preset} · ${name}` : `Set Ground Preset · ${preset}`;
+  }
+  if (key === 'object.set_ground_surface_layers') {
+    const profile = titleWords(payload.profile || 'off');
+    const name = String(payload.objectName || '').trim();
+    return name ? `Set Ground Layers · ${profile} · ${name}` : `Set Ground Layers · ${profile}`;
   }
   if (key === 'object.set_structure_dimensions') {
     const name = String(payload.objectName || '').trim();

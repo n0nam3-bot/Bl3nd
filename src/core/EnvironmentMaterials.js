@@ -275,6 +275,7 @@ export function createEnvironmentMaterial(THREE, pattern, settings = {}) {
     map: textures.map,
     normalMap: textures.normalMap,
     roughnessMap: textures.roughnessMap,
+    vertexColors: settings.vertexColors === true,
     flatShading: settings.flatShading ?? true,
     side: THREE.DoubleSide
   });

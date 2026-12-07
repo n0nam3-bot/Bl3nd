@@ -8,7 +8,8 @@ import {
   GROUND_TERRAIN_HEIGHT_MIN, GROUND_TERRAIN_HEIGHT_MAX, normalizeGroundTerrainShape, normalizeGroundTerrainHeight,
   normalizeGroundTerrainSettings, getGroundTerrainDefaults, evaluateGroundTerrainRelief, applyGroundTerrainRelief,
   GROUND_REPOSITIONABLE_ENVIRONMENT_TYPES, isGroundRepositionableObject, buildGroundRepositionPlan,
-  GROUND_SURFACE_PRESETS, normalizeGroundSize, normalizeGroundSurfacePreset, inferGroundSurfacePreset, getGroundSurfacePreset,
+  GROUND_SURFACE_PRESETS, GROUND_SURFACE_LAYER_PROFILES, normalizeGroundSurfaceLayerProfile, normalizeGroundSurfaceLayerStrength,
+  normalizeGroundSurfaceLayerSettings, buildGroundSurfaceLayerColors, normalizeGroundSize, normalizeGroundSurfacePreset, inferGroundSurfacePreset, getGroundSurfacePreset,
   getGroundPlacement, getGroundSurfaceSegments, evaluateGroundTerrainHeight, applyGroundTerrainDisplacement,
   isGroundObject, readGroundSize, resizeGroundObject, sampleGroundSurfaceAt
 } from '../src/core/GroundObject.js';
@@ -27,6 +28,88 @@ function ground({ x = 1, y = 1, z = 1, base = GROUND_DEFAULT_SIZE } = {}) {
 }
 
 
+
+
+test('Ground terrain layer profiles normalize safely and keep strength inside the supported range', () => {
+  assert.deepEqual(Object.keys(GROUND_SURFACE_LAYER_PROFILES), ['off', 'natural', 'alpine', 'arid', 'rocky']);
+  for (const profile of ['off', 'natural', 'alpine', 'arid', 'rocky']) {
+    assert.equal(normalizeGroundSurfaceLayerProfile(profile.toUpperCase()), profile);
+  }
+  assert.equal(normalizeGroundSurfaceLayerProfile('unknown'), 'off');
+  assert.equal(normalizeGroundSurfaceLayerProfile('unknown', 'rocky'), 'rocky');
+  assert.equal(normalizeGroundSurfaceLayerStrength(-3), 0);
+  assert.equal(normalizeGroundSurfaceLayerStrength(8), 1.5);
+  assert.equal(normalizeGroundSurfaceLayerStrength(0.876), 0.88);
+  assert.equal(normalizeGroundSurfaceLayerStrength('invalid'), 1);
+  assert.deepEqual(normalizeGroundSurfaceLayerSettings('Alpine', 0.5), { profile: 'alpine', strength: 0.5 });
+});
+
+test('Ground terrain layer colors are deterministic, bounded multipliers and never mutate editable positions or normals', () => {
+  const positions = new Float32Array([
+    -8, -8, 0, 0, -8, 0.5, 8, -8, 1.5,
+    -8, 0, 0.1, 0, 0, 1.1, 8, 0, 2.2,
+    -8, 8, 0.2, 0, 8, 1.4, 8, 8, 3.2
+  ]);
+  const normals = new Float32Array(positions.length);
+  for (let index = 0; index < normals.length; index += 3) {
+    normals[index] = (index % 2 ? 0.15 : 0.05);
+    normals[index + 1] = 0.08;
+    normals[index + 2] = 0.99;
+  }
+  const sourcePositions = [...positions], sourceNormals = [...normals];
+  for (const profile of ['natural', 'alpine', 'arid', 'rocky']) {
+    const colors = buildGroundSurfaceLayerColors(positions, normals, { profile, strength: 1, size: 20 });
+    const repeated = buildGroundSurfaceLayerColors(positions, normals, { profile, strength: 1, size: 20 });
+    assert.ok(colors instanceof Float32Array);
+    assert.equal(colors.length, positions.length);
+    assert.deepEqual([...colors], [...repeated]);
+    assert.ok([...colors].every(value => Number.isFinite(value) && value >= 0.35 && value <= 1.6));
+  }
+  assert.deepEqual([...positions], sourcePositions);
+  assert.deepEqual([...normals], sourceNormals);
+});
+
+test('Ground terrain layers use elevation and slope and restore the unlayered path when disabled', () => {
+  const positions = new Float32Array([
+    -5, -5, 0, 0, -5, 0, 5, -5, 0,
+    -5, 5, 5, 0, 5, 5, 5, 5, 5
+  ]);
+  const flatNormals = new Float32Array([
+    0, 0, 1, 0, 0, 1, 0, 0, 1,
+    0, 0, 1, 0, 0, 1, 0, 0, 1
+  ]);
+  const slopeNormals = new Float32Array([
+    0.65, 0, 0.76, 0.65, 0, 0.76, 0.65, 0, 0.76,
+    0.65, 0, 0.76, 0.65, 0, 0.76, 0.65, 0, 0.76
+  ]);
+  const naturalFlat = buildGroundSurfaceLayerColors(positions, flatNormals, { profile: 'natural', strength: 1 });
+  const naturalSlope = buildGroundSurfaceLayerColors(positions, slopeNormals, { profile: 'natural', strength: 1 });
+  const alpineFlat = buildGroundSurfaceLayerColors(positions, flatNormals, { profile: 'alpine', strength: 1 });
+  assert.notDeepEqual([...naturalFlat], [...naturalSlope], 'surface inclination should change the blend');
+  assert.notDeepEqual([...naturalFlat], [...alpineFlat], 'each profile should have its own palette');
+  assert.equal(buildGroundSurfaceLayerColors(positions, flatNormals, { profile: 'off', strength: 1 }), null);
+  assert.equal(buildGroundSurfaceLayerColors(positions, flatNormals, { profile: 'natural', strength: 0 }), null);
+});
+
+test('Ground terrain layer generation rejects malformed geometry and malformed normals without partial output', () => {
+  assert.equal(buildGroundSurfaceLayerColors([0, 0], [0, 0], { profile: 'natural' }), null);
+  assert.equal(buildGroundSurfaceLayerColors([0, 0, NaN], [0, 0, 1], { profile: 'natural' }), null);
+  assert.equal(buildGroundSurfaceLayerColors([0, 0, 0], [0, 0], { profile: 'natural' }), null);
+  assert.equal(buildGroundSurfaceLayerColors([0, 0, 0], [0, 0, Infinity], { profile: 'natural' }), null);
+});
+
+test('Ground terrain layer controls and snapshot restoration are directly wired to the Ground panel', () => {
+  for (const id of ['ground-surface-layer-profile', 'ground-surface-layer-strength', 'ground-surface-layer-strength-value']) {
+    assert.match(indexSource, new RegExp(`id=["']${id}["']`));
+  }
+  assert.match(mainSource, /object\.set_ground_surface_layers/);
+  assert.match(sceneSource, /setGroundSurfaceLayers\(profile, strength/);
+  assert.match(sceneSource, /groundSurfaceLayerProfile:/);
+  assert.match(sceneSource, /groundSurfaceLayerStrength:/);
+  assert.match(sceneSource, /bl3ndGroundSurfaceLayerProfile = groundSurfaceLayers\.profile/);
+  assert.match(sceneSource, /buildGroundSurfaceLayerColors\(/);
+  assert.match(sceneSource, /vertexColors: groundSurfaceLayers\.profile !== 'off'/);
+});
 
 test('Ground surface sampling keeps the cursor fallback when no Ground exists', () => {
   class Vector3 {
@@ -565,5 +648,5 @@ test('Surface submenu remains reachable by mouse, touch and its Add-menu Back ac
   assert.match(mainSource, /'surface-types': \{ title: 'SURFACE'/);
   assert.match(mainSource, /\['Ground','add_ground',4\]/);
   assert.match(workerSource, /\.\/src\/core\/GroundObject\.js/);
-  assert.match(workerSource, /0\.1\.213/);
+  assert.match(workerSource, /0\.1\.214/);
 });
