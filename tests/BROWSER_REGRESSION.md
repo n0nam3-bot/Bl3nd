@@ -1,5 +1,17 @@
 # Bl3nd Desktop / Mobile Browser Regression
 
+## Current candidate acceptance — v0.1.200 procedural studio environment
+
+1. Open Scene → Studio Lighting. Confirm **Environment Reflections** appears below Studio Light Colors with a strength slider from 0 to 1.5 and default 0.35.
+2. Add a material with a bright metallic surface and low Roughness, or use an existing reflective material. Confirm the viewport shows soft studio-panel reflections and a smooth sky/ground environment contribution; the dark viewport background remains unchanged.
+3. Set Environment Strength to 0. Confirm the procedural reflection/ambient contribution disappears without disabling the direct Hemisphere/Key/Fill lights. Restore 0.35, then compare 0.7 and 1.2 without changing geometry.
+4. Change Key Color to warm orange and Fill Color to cool blue. Confirm their broad reflected panels update; change Sky/Ground tints and confirm the environment gradient changes. Undo/Redo the environment strength and color changes independently.
+5. Refresh/reopen the scene and confirm Environment Strength and all four studio colors are restored. Load a scene snapshot created before v0.1.200 and confirm it receives the neutral 0.35 default. Reset Studio Lighting must restore all original colors, intensities, Key position and environment strength in one Undo step.
+6. Confirm Point/Spot/Area scene-light colors and Point/Spot shadow toggles remain independent; the studio Key still does not cast a duplicate shadow. Confirm switching Environment Strength to 0 does not alter any scene-light shadow map state.
+7. Repeat on Android WebGPU and desktop WebGL2. Watch for initial environment-conversion stutter, reflection correctness, viewport frame time and mobile memory. Confirm changing only intensity does not rebuild the pixel texture and closing/disposal releases it.
+
+Scope: the generated map is a bounded 256×128 LDR equirectangular studio environment with two broad softboxes. It is not an imported HDRI, physical global illumination, ray-traced reflection, a changed viewport background or final render/export. Cross-backend appearance and device performance remain live acceptance items.
+
 ## Current candidate acceptance — v0.1.199 studio lighting colors
 
 1. Open Scene → Studio Lighting and verify Sky Tint, Ground Tint, Key Color and Fill Color controls are available on desktop and mobile.
@@ -2026,3 +2038,7 @@ The polygon-silhouette UV packer now sorts each placed chart's triangles by mini
 
 ## v0.1.199 scope notes
 Studio colors are applied to the viewport's existing Hemisphere, Key and Fill lights and persist through the existing scene snapshot / Undo / Redo path. The new color pickers select Sky/Ground hemisphere tints plus separate Key and Fill colors; they do not add image-based lighting, a skybox, HDR environment maps or final render/export support. Point/Spot scene lights retain their independent per-light colors.
+
+
+## v0.1.200 scope notes
+The Environment Strength control uses a local 256×128 sRGB DataTexture as `Scene.environment` with `EquirectangularReflectionMapping`, so Three.js can provide its PBR environment response/reflections. The map is an LDR gradient with generated softbox panels; it does not require network assets and is synchronized with the studio color pickers. Strength 0 disables the contribution. The viewport background remains the existing dark solid color. This does not provide HDRI dynamic range, a physically based sky model, ray tracing, final render settings or export. Live Android WebGPU and desktop WebGL2 tests must confirm PMREM conversion, reflection orientation, frame/memory cost and disposal.

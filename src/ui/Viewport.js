@@ -9,7 +9,7 @@ import { orbitOffsetBySteps, rotateViewUpByHorizontalSteps } from '../core/Viewp
 import { cameraUnitsPerPixel, orthographicFrustum, orthographicViewHeight, perspectiveDistanceForViewHeight, perspectiveViewHeight } from '../core/CameraProjection.js';
 import { createRendererWithFallback } from '../core/RendererSelection.js';
 import { chooseGroundGridDetail, STUDIO_KEY_CASTS_SHADOWS, VIEWPORT_STUDIO_LIGHTING } from '../core/ViewportVisualPolicy.js';
-import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } from '../core/SceneLighting.js';
+import { DEFAULT_SCENE_LIGHTING, STUDIO_ENVIRONMENT_WIDTH, STUDIO_ENVIRONMENT_HEIGHT, createStudioEnvironmentPixels, normalizeSceneLighting, sameSceneLighting } from '../core/SceneLighting.js';
 import { resolveViewportScenePick } from '../core/ViewportScenePick.js';
 
 function configureRenderer(renderer, pixelRatio, { webgpu = false } = {}) {
@@ -217,6 +217,25 @@ export class Viewport {
     const key = new THREE.DirectionalLight(lighting.key.color, lighting.key.intensity); key.position.set(6,-5,9); key.castShadow = STUDIO_KEY_CASTS_SHADOWS; this.scene.add(key);
     const fill = new THREE.DirectionalLight(lighting.fill.color, lighting.fill.intensity); fill.position.set(-7,4,5); this.scene.add(fill);
     this.stageLights = { hemisphere: hemi, key, fill };
+    const environment = new THREE.DataTexture(
+      createStudioEnvironmentPixels(DEFAULT_SCENE_LIGHTING),
+      STUDIO_ENVIRONMENT_WIDTH,
+      STUDIO_ENVIRONMENT_HEIGHT,
+      THREE.RGBAFormat,
+      THREE.UnsignedByteType
+    );
+    environment.mapping = THREE.EquirectangularReflectionMapping;
+    environment.colorSpace = THREE.SRGBColorSpace;
+    environment.wrapS = THREE.RepeatWrapping;
+    environment.wrapT = THREE.ClampToEdgeWrapping;
+    environment.magFilter = THREE.LinearFilter;
+    environment.minFilter = THREE.LinearFilter;
+    environment.generateMipmaps = false;
+    environment.flipY = true;
+    environment.needsUpdate = true;
+    this.studioEnvironmentTexture = environment;
+    this.scene.environment = environment;
+    this.scene.environmentIntensity = DEFAULT_SCENE_LIGHTING.environmentIntensity;
     this.setLightingSettings(DEFAULT_SCENE_LIGHTING);
     // Keep the work-plane reference visible from both sides, but use a coarse
     // underside grid so the floor does not dominate the viewport when viewed
@@ -246,6 +265,23 @@ export class Viewport {
     const normalized = normalizeSceneLighting(settings);
     if (!this.stageLights) return normalized;
     if (this.lightingSettings && sameSceneLighting(normalized, this.lightingSettings)) return normalized;
+    const previous = this.lightingSettings;
+    const environmentPaletteChanged = Boolean(previous) && (
+      previous.hemisphereSkyColor !== normalized.hemisphereSkyColor
+      || previous.hemisphereGroundColor !== normalized.hemisphereGroundColor
+      || previous.keyColor !== normalized.keyColor
+      || previous.fillColor !== normalized.fillColor
+    );
+    if (environmentPaletteChanged && this.studioEnvironmentTexture?.image?.data) {
+      const pixels = createStudioEnvironmentPixels(normalized);
+      const target = this.studioEnvironmentTexture.image.data;
+      if (target.length === pixels.length) {
+        target.set(pixels);
+        this.studioEnvironmentTexture.needsUpdate = true;
+      }
+    }
+    this.scene.environment = normalized.environmentIntensity > 0 ? this.studioEnvironmentTexture : null;
+    this.scene.environmentIntensity = normalized.environmentIntensity;
     this.stageLights.hemisphere.intensity = normalized.hemisphereIntensity;
     this.stageLights.hemisphere.color.setHex(normalized.hemisphereSkyColor);
     this.stageLights.hemisphere.groundColor.setHex(normalized.hemisphereGroundColor);
@@ -1013,5 +1049,25 @@ export class Viewport {
     this.renderer.render(this.scene,this.camera);
   };
 
-  dispose() { this.running=false; this.clearEditOverlay(); this.transformGuideSvg?.remove(); window.removeEventListener('pointermove', this.trackPointer); window.removeEventListener('pointermove', this.transformGuidePointerMove); window.removeEventListener('pointermove', this.modalTransformPointerMove, true); window.removeEventListener('pointerup', this.transformGuidePointerUp); window.removeEventListener('pointerup', this.modalTransformPointerEnd, true); window.removeEventListener('pointercancel', this.transformGuidePointerCancel); window.removeEventListener('pointercancel', this.modalTransformPointerEnd, true); window.removeEventListener('pointermove', this.sculptPointerMove, true); window.removeEventListener('pointerup', this.sculptPointerEnd, true); window.removeEventListener('pointercancel', this.sculptPointerCancel, true); this.resizeObserver?.disconnect(); this.controls.dispose(); this.renderer.dispose(); this.renderer.domElement.remove(); }
+  dispose() {
+    this.running = false;
+    this.clearEditOverlay();
+    this.transformGuideSvg?.remove();
+    window.removeEventListener('pointermove', this.trackPointer);
+    window.removeEventListener('pointermove', this.transformGuidePointerMove);
+    window.removeEventListener('pointermove', this.modalTransformPointerMove, true);
+    window.removeEventListener('pointerup', this.transformGuidePointerUp);
+    window.removeEventListener('pointerup', this.modalTransformPointerEnd, true);
+    window.removeEventListener('pointercancel', this.transformGuidePointerCancel);
+    window.removeEventListener('pointercancel', this.modalTransformPointerEnd, true);
+    window.removeEventListener('pointermove', this.sculptPointerMove, true);
+    window.removeEventListener('pointerup', this.sculptPointerEnd, true);
+    window.removeEventListener('pointercancel', this.sculptPointerCancel, true);
+    this.resizeObserver?.disconnect();
+    this.controls.dispose();
+    if (this.scene?.environment === this.studioEnvironmentTexture) this.scene.environment = null;
+    this.studioEnvironmentTexture?.dispose();
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
 }

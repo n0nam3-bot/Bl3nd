@@ -3597,14 +3597,14 @@ function refresh() {
   const lightingSettings = sceneDocument.getLightingSettings();
   viewport.setLightingSettings(lightingSettings);
   const lightingControls = {
-    hemisphereIntensity: $('#lighting-hemisphere'), keyIntensity: $('#lighting-key'), fillIntensity: $('#lighting-fill'),
+    hemisphereIntensity: $('#lighting-hemisphere'), keyIntensity: $('#lighting-key'), fillIntensity: $('#lighting-fill'), environmentIntensity: $('#lighting-environment'),
     keyX: $('#lighting-key-x'), keyY: $('#lighting-key-y'), keyZ: $('#lighting-key-z'),
     hemisphereSkyColor: $('#lighting-hemisphere-sky-color'), hemisphereGroundColor: $('#lighting-hemisphere-ground-color'),
     keyColor: $('#lighting-key-color'), fillColor: $('#lighting-fill-color')
   };
   const lightingValues = {
     hemisphereIntensity: lightingSettings.hemisphereIntensity, keyIntensity: lightingSettings.keyIntensity,
-    fillIntensity: lightingSettings.fillIntensity, keyX: lightingSettings.keyPosition[0],
+    fillIntensity: lightingSettings.fillIntensity, environmentIntensity: lightingSettings.environmentIntensity, keyX: lightingSettings.keyPosition[0],
     keyY: lightingSettings.keyPosition[1], keyZ: lightingSettings.keyPosition[2],
     hemisphereSkyColor: colorInputValue(lightingSettings.hemisphereSkyColor),
     hemisphereGroundColor: colorInputValue(lightingSettings.hemisphereGroundColor),
@@ -3616,6 +3616,7 @@ function refresh() {
   $('#lighting-hemisphere-value').textContent = lightingSettings.hemisphereIntensity.toFixed(2);
   $('#lighting-key-value').textContent = lightingSettings.keyIntensity.toFixed(2);
   $('#lighting-fill-value').textContent = lightingSettings.fillIntensity.toFixed(2);
+  $('#lighting-environment-value').textContent = lightingSettings.environmentIntensity.toFixed(2);
   const proportionalEnabled = $('#proportional-editing-enabled');
   const proportionalRadius = $('#proportional-editing-radius');
   if (proportionalEnabled) { proportionalEnabled.checked = modalTransform.proportionalSettings.enabled; proportionalEnabled.disabled = sceneDocument.mode !== 'edit'; }
@@ -4400,19 +4401,21 @@ function readLightingControls() {
     hemisphereIntensity: Number($('#lighting-hemisphere').value),
     keyIntensity: Number($('#lighting-key').value),
     fillIntensity: Number($('#lighting-fill').value),
+    environmentIntensity: Number($('#lighting-environment').value),
     hemisphereSkyColor: $('#lighting-hemisphere-sky-color').value,
     hemisphereGroundColor: $('#lighting-hemisphere-ground-color').value,
     keyColor: $('#lighting-key-color').value, fillColor: $('#lighting-fill-color').value,
     keyPosition: [Number($('#lighting-key-x').value), Number($('#lighting-key-y').value), Number($('#lighting-key-z').value)]
   }, sceneDocument.getLightingSettings());
 }
-const lightingInputs = ['#lighting-hemisphere', '#lighting-key', '#lighting-fill', '#lighting-key-x', '#lighting-key-y', '#lighting-key-z', '#lighting-hemisphere-sky-color', '#lighting-hemisphere-ground-color', '#lighting-key-color', '#lighting-fill-color'];
+const lightingInputs = ['#lighting-hemisphere', '#lighting-key', '#lighting-fill', '#lighting-environment', '#lighting-key-x', '#lighting-key-y', '#lighting-key-z', '#lighting-hemisphere-sky-color', '#lighting-hemisphere-ground-color', '#lighting-key-color', '#lighting-fill-color'];
 function syncLightingInput(selector) {
   const settings = sceneDocument.getLightingSettings();
   const values = {
     '#lighting-hemisphere': settings.hemisphereIntensity,
     '#lighting-key': settings.keyIntensity,
     '#lighting-fill': settings.fillIntensity,
+    '#lighting-environment': settings.environmentIntensity,
     '#lighting-key-x': settings.keyPosition[0],
     '#lighting-key-y': settings.keyPosition[1],
     '#lighting-key-z': settings.keyPosition[2],

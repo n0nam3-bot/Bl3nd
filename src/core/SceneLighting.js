@@ -3,6 +3,7 @@ export const DEFAULT_SCENE_LIGHTING = Object.freeze({
   hemisphereIntensity: 0.65,
   keyIntensity: 0.45,
   fillIntensity: 0.15,
+  environmentIntensity: 0.35,
   hemisphereSkyColor: 0xffffff,
   hemisphereGroundColor: 0x888888,
   keyColor: 0xffffff,
@@ -11,6 +12,74 @@ export const DEFAULT_SCENE_LIGHTING = Object.freeze({
 });
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+export const STUDIO_ENVIRONMENT_WIDTH = 256;
+export const STUDIO_ENVIRONMENT_HEIGHT = 128;
+
+function colorChannels(value) {
+  return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
+}
+
+function mixChannels(a, b, amount) {
+  const t = clamp(amount, 0, 1);
+  return a.map((channel, index) => channel * (1 - t) + b[index] * t);
+}
+
+function smoothStep(value) {
+  const t = clamp(value, 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function softPanelWeight(u, v, centerU, centerV, halfWidth, halfHeight, strength) {
+  const rawDistance = Math.abs(u - centerU);
+  const distanceU = Math.min(rawDistance, 1 - rawDistance);
+  const distanceV = Math.abs(v - centerV);
+  const horizontal = Math.pow(distanceU / halfWidth, 6);
+  const vertical = Math.pow(distanceV / halfHeight, 6);
+  return strength * Math.exp(-1.15 * (horizontal + vertical));
+}
+
+/**
+ * Build a small deterministic sRGB equirectangular studio environment.
+ * It is deliberately LDR and bounded: a soft sky/ground gradient plus two
+ * broad softboxes, not an HDRI, background image or physical light transport.
+ */
+export function createStudioEnvironmentPixels(value = DEFAULT_SCENE_LIGHTING) {
+  const settings = normalizeSceneLighting(value);
+  const width = STUDIO_ENVIRONMENT_WIDTH;
+  const height = STUDIO_ENVIRONMENT_HEIGHT;
+  const skyTint = colorChannels(settings.hemisphereSkyColor);
+  const groundTint = colorChannels(settings.hemisphereGroundColor);
+  const keyTint = colorChannels(settings.keyColor);
+  const fillTint = colorChannels(settings.fillColor);
+  const skyTop = mixChannels([72, 88, 108], skyTint, 0.42);
+  const skyHorizon = mixChannels([220, 220, 215], skyTint, 0.22);
+  const groundHorizon = mixChannels([156, 158, 154], groundTint, 0.32);
+  const groundBottom = mixChannels([42, 48, 56], groundTint, 0.3);
+  const keyPanel = mixChannels(keyTint, [255, 250, 242], 0.16);
+  const fillPanel = mixChannels(fillTint, [220, 236, 255], 0.2);
+  const pixels = new Uint8Array(width * height * 4);
+
+  for (let y = 0; y < height; y++) {
+    const v = y / (height - 1);
+    const base = v <= 0.5
+      ? mixChannels(skyTop, skyHorizon, smoothStep(v / 0.5))
+      : mixChannels(groundHorizon, groundBottom, smoothStep((v - 0.5) / 0.5));
+    for (let x = 0; x < width; x++) {
+      const u = x / width;
+      const keyWeight = softPanelWeight(u, v, 0.2, 0.29, 0.115, 0.11, 0.78);
+      const fillWeight = softPanelWeight(u, v, 0.69, 0.36, 0.095, 0.14, 0.56);
+      const stripWeight = softPanelWeight(u, v, 0.97, 0.24, 0.035, 0.18, 0.32);
+      const lit = mixChannels(mixChannels(mixChannels(base, keyPanel, keyWeight), fillPanel, fillWeight), [245, 248, 255], stripWeight);
+      const offset = (y * width + x) * 4;
+      pixels[offset] = Math.round(clamp(lit[0], 0, 255));
+      pixels[offset + 1] = Math.round(clamp(lit[1], 0, 255));
+      pixels[offset + 2] = Math.round(clamp(lit[2], 0, 255));
+      pixels[offset + 3] = 255;
+    }
+  }
+  return pixels;
+}
 const finiteOr = (value, fallback) => {
   const number = Number(value);
   return Number.isFinite(number) ? number : fallback;
@@ -42,6 +111,7 @@ export function normalizeSceneLighting(value = {}, fallback = DEFAULT_SCENE_LIGH
     hemisphereIntensity: clamp(finiteOr(source.hemisphereIntensity, finiteOr(base.hemisphereIntensity, DEFAULT_SCENE_LIGHTING.hemisphereIntensity)), 0, 2),
     keyIntensity: clamp(finiteOr(source.keyIntensity, finiteOr(base.keyIntensity, DEFAULT_SCENE_LIGHTING.keyIntensity)), 0, 2),
     fillIntensity: clamp(finiteOr(source.fillIntensity, finiteOr(base.fillIntensity, DEFAULT_SCENE_LIGHTING.fillIntensity)), 0, 2),
+    environmentIntensity: clamp(finiteOr(source.environmentIntensity, finiteOr(base.environmentIntensity, DEFAULT_SCENE_LIGHTING.environmentIntensity)), 0, 1.5),
     hemisphereSkyColor: normalizeColor(source.hemisphereSkyColor, normalizeColor(base.hemisphereSkyColor, DEFAULT_SCENE_LIGHTING.hemisphereSkyColor)),
     hemisphereGroundColor: normalizeColor(source.hemisphereGroundColor, normalizeColor(base.hemisphereGroundColor, DEFAULT_SCENE_LIGHTING.hemisphereGroundColor)),
     keyColor: normalizeColor(source.keyColor, normalizeColor(base.keyColor, DEFAULT_SCENE_LIGHTING.keyColor)),
@@ -56,6 +126,7 @@ export function sameSceneLighting(left, right) {
   return a.hemisphereIntensity === b.hemisphereIntensity &&
     a.keyIntensity === b.keyIntensity &&
     a.fillIntensity === b.fillIntensity &&
+    a.environmentIntensity === b.environmentIntensity &&
     a.hemisphereSkyColor === b.hemisphereSkyColor &&
     a.hemisphereGroundColor === b.hemisphereGroundColor &&
     a.keyColor === b.keyColor &&

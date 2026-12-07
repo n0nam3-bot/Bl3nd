@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } from '../src/core/SceneLighting.js';
+import { DEFAULT_SCENE_LIGHTING, STUDIO_ENVIRONMENT_WIDTH, STUDIO_ENVIRONMENT_HEIGHT, createStudioEnvironmentPixels, normalizeSceneLighting, sameSceneLighting } from '../src/core/SceneLighting.js';
 
 test('scene lighting defaults to neutral viewport values without sharing mutable position data', () => {
   const first = normalizeSceneLighting();
@@ -9,6 +9,7 @@ test('scene lighting defaults to neutral viewport values without sharing mutable
     hemisphereIntensity: 0.65,
     keyIntensity: 0.45,
     fillIntensity: 0.15,
+    environmentIntensity: 0.35,
     hemisphereSkyColor: 0xffffff,
     hemisphereGroundColor: 0x888888,
     keyColor: 0xffffff,
@@ -29,6 +30,7 @@ test('scene lighting clamps intensity and direction values to safe ranges', () =
     hemisphereIntensity: 0,
     keyIntensity: 2,
     fillIntensity: 1.25,
+    environmentIntensity: 0.35,
     hemisphereSkyColor: 0xffffff,
     hemisphereGroundColor: 0x888888,
     keyColor: 0xffffff,
@@ -42,6 +44,7 @@ test('scene lighting partial updates preserve omitted values from the prior sett
     hemisphereIntensity: 0.2,
     keyIntensity: 0.4,
     fillIntensity: 0.9,
+    environmentIntensity: 0.35,
     hemisphereSkyColor: 0xeaf2ff,
     hemisphereGroundColor: 0x888888,
     keyColor: 0xffffff,
@@ -51,6 +54,7 @@ test('scene lighting partial updates preserve omitted values from the prior sett
     hemisphereIntensity: 0.2,
     keyIntensity: 1.1,
     fillIntensity: 0.9,
+    environmentIntensity: 0.35,
     hemisphereSkyColor: 0xeaf2ff,
     hemisphereGroundColor: 0x888888,
     keyColor: 0xffffff,
@@ -88,4 +92,50 @@ test('scene lighting equality detects color-only changes and ignores matching co
   assert.equal(sameSceneLighting({ keyColor: '#ffcc88' }, { ...DEFAULT_SCENE_LIGHTING, keyColor: 0xffcc88 }), true);
   assert.equal(sameSceneLighting({ ...DEFAULT_SCENE_LIGHTING, keyColor: '#ffffff' }, DEFAULT_SCENE_LIGHTING), true);
   assert.equal(sameSceneLighting(DEFAULT_SCENE_LIGHTING, { ...DEFAULT_SCENE_LIGHTING, hemisphereGroundColor: 0x222222 }), false);
+});
+
+
+test('studio environment strength is bounded, backward-compatible and participates in equality', () => {
+  assert.equal(normalizeSceneLighting().environmentIntensity, 0.35);
+  assert.equal(normalizeSceneLighting({ environmentIntensity: -4 }).environmentIntensity, 0);
+  assert.equal(normalizeSceneLighting({ environmentIntensity: 4 }).environmentIntensity, 1.5);
+  assert.equal(normalizeSceneLighting({ environmentIntensity: 0.8 }).environmentIntensity, 0.8);
+  assert.equal(sameSceneLighting(DEFAULT_SCENE_LIGHTING, { ...DEFAULT_SCENE_LIGHTING, environmentIntensity: 0.8 }), false);
+});
+
+function pixelAt(pixels, x, y) {
+  const offset = (y * STUDIO_ENVIRONMENT_WIDTH + x) * 4;
+  return Array.from(pixels.slice(offset, offset + 4));
+}
+
+function luminance(pixel) {
+  return pixel[0] * 0.2126 + pixel[1] * 0.7152 + pixel[2] * 0.0722;
+}
+
+test('procedural studio environment is deterministic, bounded and contains a sky-to-ground gradient', () => {
+  const first = createStudioEnvironmentPixels();
+  const second = createStudioEnvironmentPixels();
+  assert.equal(STUDIO_ENVIRONMENT_WIDTH, 256);
+  assert.equal(STUDIO_ENVIRONMENT_HEIGHT, 128);
+  assert.ok(first instanceof Uint8Array);
+  assert.equal(first.length, STUDIO_ENVIRONMENT_WIDTH * STUDIO_ENVIRONMENT_HEIGHT * 4);
+  assert.deepEqual(first, second);
+  for (let index = 0; index < first.length; index += 4) {
+    assert.ok(first[index] <= 255 && first[index + 1] <= 255 && first[index + 2] <= 255);
+    assert.equal(first[index + 3], 255);
+  }
+  const zenith = pixelAt(first, 128, 0);
+  const nadir = pixelAt(first, 128, STUDIO_ENVIRONMENT_HEIGHT - 1);
+  assert.ok(luminance(zenith) > luminance(nadir), 'the environment should fade from a brighter sky to a darker studio floor');
+});
+
+test('procedural studio environment places broad softbox highlights and responds to light colors', () => {
+  const neutral = createStudioEnvironmentPixels();
+  const warm = createStudioEnvironmentPixels({ keyColor: '#ff6618', fillColor: '#4d9cff' });
+  const keyPanel = pixelAt(neutral, Math.round(0.2 * STUDIO_ENVIRONMENT_WIDTH), Math.round(0.29 * (STUDIO_ENVIRONMENT_HEIGHT - 1)));
+  const nearby = pixelAt(neutral, Math.round(0.44 * STUDIO_ENVIRONMENT_WIDTH), Math.round(0.29 * (STUDIO_ENVIRONMENT_HEIGHT - 1)));
+  assert.ok(luminance(keyPanel) > luminance(nearby) + 25, 'the key softbox must be a visible broad highlight');
+  const warmKeyPanel = pixelAt(warm, Math.round(0.2 * STUDIO_ENVIRONMENT_WIDTH), Math.round(0.29 * (STUDIO_ENVIRONMENT_HEIGHT - 1)));
+  assert.ok(warmKeyPanel[0] > warmKeyPanel[2] + 40, 'the Key color should tint its procedural reflection panel');
+  assert.notDeepEqual(warmKeyPanel, keyPanel, 'Key color should change the procedural reflection panel');
 });
