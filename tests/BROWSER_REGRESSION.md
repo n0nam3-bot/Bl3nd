@@ -1,4 +1,22 @@
-## Current candidate acceptance — v0.1.214 Ground Terrain Surface Layers
+## Current candidate acceptance — v0.1.215 Texture-Driven Ground Surface Masks
+
+### Android Chrome / WebGPU
+1. Create Ground with Flat, Rolling Hills, Hills and Mountains profiles. In Scene → Ground Settings, enable Natural, Alpine, Arid and Rocky one at a time. Confirm the 256×256 mask follows the actual edited mesh rather than a fixed height formula and blends below the editable vertex spacing without hard triangle seams.
+2. Compare each layer against the six built-in Surface Presets and Custom. The selected Base Color source remains visible beneath its elevation/slope tint. Repeat with a locally imported Base Color image; confirm that replacing/removing the image or choosing another preset rebuilds the mask from the new base source rather than retaining stale pixels.
+3. Set Blend Strength to 0, 0.5, 1.0 and 1.5. Strength 0 must match Off exactly. Toggle Off/On and switch profiles repeatedly; old masks must not remain, tint must not compound across rebuilds, and the original source map must not be modified.
+4. Adjust Material → Texture Scale from 0.25× through 8× while layers are active. The base pattern/image sampling and terrain tint must remain aligned with the Ground footprint. Confirm generated normal/roughness maps and any imported Normal/Roughness/Metallic images continue using their original UV channel and remain active; the layer map uses the separate normalized UV1 channel only.
+5. Edit Ground vertices to change elevation and slope, then rebuild the mesh. Confirm the mask follows updated triangles and normals. Source Half-Edge positions, XY coordinates, vertex IDs, faces, UV0, selection IDs, object transforms and shadow reception must remain unchanged. Confirm no layer UV or composite-map state is serialized as mesh topology.
+6. Change profile/strength, then Undo/Redo. Each completed change remains one readable History step. Duplicate the Ground and verify each copy receives an independent generated mask and keeps its selected profile/strength. Change the source and duplicate independently. Refresh/IndexedDB recovery must rebuild each mask from the saved Ground mesh and saved material image records.
+7. Repeat with preset Base Color maps and local imported images at several dimensions. If the browser cannot read a source image or the rasterizer rejects malformed/oversized terrain, confirm the app falls back to the bounded v0.1.214 vertex-color tint without throwing or corrupting the source map. Dense or highly stretched Ground geometry must exceed the CPU raster budget safely rather than blocking the page.
+8. Turn layers Off after using them and verify the original source Base Color map is restored, composite texture resources are released, no generated tint remains, and Ground/Water/structure/vegetation materials remain unaffected. Test rotated/scaled Grounds, multiple Grounds, min/max size and a high-subdivision Ground. Record renderer/backend, Ground triangle count and refresh/frame time.
+
+### Desktop Chrome / Edge — WebGL2
+Repeat profile/preset/image changes, strength zero/off equivalence, Texture Scale, custom Base Color map replacement, PBR-channel preservation, Edit Mode geometry rebuild, UV0/UV1 independence, duplicate, Undo/Redo, recovery, source-map restoration and dense-geometry fallback. Compare visible gradients and material colors against Android WebGPU. Record the maximum Ground vertex/triangle count and observed regeneration time.
+
+### Scope boundary
+v0.1.215 rasterizes the current editable Ground triangles into a deterministic 256×256 layer field, composites its bounded tint into a new sRGB DataTexture, and assigns that map to a normalized secondary UV channel. The currently selected Base Color map/image is retained as a separate source and sampled into the composite; normal/roughness/metalness maps and editable Half-Edge topology remain unchanged. Source-map read failures, malformed geometry or work-budget overruns fall back to the v0.1.214 render-only vertex-color path. Rasterization is bounded to 50,000 vertices, 100,000 triangles and 4,000,000 pixel-bound checks per rebuild. This is still a stylized material blend, not texture painting, physical biome growth or dynamic erosion. Live Android/desktop appearance and performance acceptance remains pending.
+
+## Previous candidate acceptance — v0.1.214 Ground Terrain Surface Layers
 
 ### Android Chrome / WebGPU
 1. Create Ground and test Flat, Rolling Hills, Hills and Mountains at several relief strengths. Under Scene → Ground Settings, confirm **Layer Blend** offers Off, Natural, Alpine, Arid and Rocky, and **Blend Strength** ranges from 0 to 1.5×. Off is the default for newly created and older restored Ground.
@@ -13,7 +31,7 @@
 Repeat all four profiles, five base Surface Presets plus Custom, strength range, edit/rebuild, layer Off, multiple-Ground independence, duplicate, Undo/Redo and recovery tests. Compare the rendered color gradients and normal response against Android WebGPU. Record Ground vertex count and frame time at 24, 36 and 48 subdivisions per side.
 
 ### Scope boundary
-v0.1.214 adds deterministic, render-only per-vertex color multipliers derived from normalized local elevation, local surface slope and tiled noise. It does not bake new textures, displace terrain, alter UVs/topology, simulate biome growth, change the selected base preset/maps or add a new renderer pass. Live Android/desktop appearance and performance acceptance remains pending.
+v0.1.214 added deterministic render-only per-vertex color multipliers from normalized local elevation, local surface slope and tiled noise. v0.1.215 retains that path as a fallback when the texture composite cannot be generated.
 
 
 ## Previous candidate acceptance — v0.1.213 Reground slope alignment
