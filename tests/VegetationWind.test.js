@@ -180,8 +180,8 @@ test('Scene controls expose per-object Animate Wind, Speed and Strength settings
 
 test('wind module is in the offline app shell and the release/help markers agree', () => {
   assert.match(workerSource, /\.\/src\/core\/VegetationWind\.js/);
-  assert.match(workerSource, /0\.1\.207/);
-  assert.match(htmlSource, /APP_RELEASE = '0\.1\.207'/);
+  assert.match(workerSource, /0\.1\.208/);
+  assert.match(htmlSource, /APP_RELEASE = '0\.1\.208'/);
   assert.match(handoffSource, /v0\.1\.207.*vegetation wind/i);
-  assert.equal(JSON.parse(versionSource).version, '0.1.207');
+  assert.equal(JSON.parse(versionSource).version, '0.1.208');
 });

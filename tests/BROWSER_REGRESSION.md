@@ -1,4 +1,19 @@
-## Current candidate acceptance — v0.1.207 vegetation wind preview
+## Current candidate acceptance — v0.1.208 editable rocks and stone scatter
+
+### Android Chrome / WebGPU
+1. Open Add → Surface → Rocks. Add Boulder, Stone Slab and Pebble individually; each should create a faceted, ground-contacting editable mesh with a Stone surface pattern and normal cast/receive shadows.
+2. In Scene → Rocks & Stones, scatter Mixed, Boulder-only, Slab-only and Pebble-only sets at 2/10/24 rocks and 4/18/48 unit radii. Confirm deterministic seed behavior in repeatable test fixtures, bounded radial placement, varied silhouette/scale/yaw and terrain contact.
+3. With visible transformed or edited Ground, confirm rocks sample the actual world-space surface, align to its normal and skip points outside the Ground footprint. Hidden Ground is ignored; with no visible Ground the original cursor-plane fallback remains.
+4. Confirm the full created set is selected/framed and one Undo removes the whole batch; Redo and refresh/local recovery restore it. When all candidates fall outside Ground, no partial objects or selection changes remain.
+5. Select a single rock and independently rename, recolor, texture-scale, transform, duplicate, hide/show, enter Edit Mode, export and delete it. Confirm sibling rocks remain unchanged and rock shape/seed/material survives save/restore.
+
+### Desktop Chrome / Edge — WebGL2
+Repeat shape creation, mixed/single-type scatter, group transform, terrain placement, all-miss behavior, Undo/Redo and recovery. Compare faceting, material response, normals and contact with Android WebGPU.
+
+### Scope boundary
+v0.1.208 adds 42-vertex / 80-triangle faceted Boulder, Slab and Pebble meshes plus bounded 2–24-object scatter. Rocks remain individual editable meshes, are terrain-aware only at creation time, and use generated stone PBR detail. This is not GPU instancing, geology/erosion simulation, dynamic terrain following or rock clustering.
+
+## Previous candidate acceptance — v0.1.207 vegetation wind preview
 
 1. Open a newly created and a restored Tree (Pine, Oak and Cluster) and Grass Tuft. Confirm Scene → Trees & Vegetation reveals Animate Wind, Wind Speed and Wind Strength for either type and hides the controls for non-vegetation objects.
 2. Let Grass animate at its default settings. Confirm every blade root stays planted, tips sway smoothly, and changing Speed/Strength visibly changes the preview. Disable Animate Wind and confirm it returns to the exact rest shape; re-enable and confirm motion resumes without a jump.

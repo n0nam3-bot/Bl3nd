@@ -52,6 +52,8 @@ const LABELS = {
   'scene.tree.scatter': 'Scatter Trees',
   'scene.grass.add': 'Add Grass Tuft',
   'scene.grass.scatter': 'Scatter Grass Tufts',
+  'scene.rock.add': 'Add Rock',
+  'scene.rock.scatter': 'Scatter Rocks',
   'object.set_tree_material_color': 'Change Tree Material Color',
   'object.set_structure_dimensions': 'Adjust Structure Dimensions',
   'object.set_selection_lock': 'Change Object Lock',
@@ -154,7 +156,16 @@ export function describeHistoryAction(command, payload = {}) {
     const kind = titleWords(payload.kind || 'pine');
     return `Add ${kind} Tree`;
   }
+  if (key === 'scene.rock.add') {
+    const kind = titleWords(payload.kind || 'boulder');
+    return `Add ${kind}`;
+  }
   if (key === 'scene.grass.scatter') return `Scatter ${Math.max(0, Math.trunc(Number(payload.count) || 0))} Grass Tufts`;
+  if (key === 'scene.rock.scatter') {
+    const count = Math.max(0, Math.min(24, Math.round(Number(payload.count) || 0)));
+    const kind = payload.kind === 'mixed' || !payload.kind ? 'Mixed' : titleWords(payload.kind);
+    return `Scatter ${count} ${kind} Rocks`;
+  }
   if (key === 'scene.tree.scatter') {
     const count = Math.max(2, Math.min(24, Math.round(Number(payload.count) || 12)));
     const kind = payload.kind === 'mixed' || !payload.kind ? 'Mixed' : titleWords(payload.kind);

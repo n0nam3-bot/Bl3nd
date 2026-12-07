@@ -17,6 +17,7 @@ import { WATER_ANIMATION_DEFAULT_ENABLED, WATER_ANIMATION_DEFAULT_SPEED, WATER_D
 import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKind, isStructureObject, readStructureDimensions, resizeStructureObject } from './StructureObject.js';
 import { TREE_DEFAULTS, normalizeTreeKind, generateTreeScatterLayout, normalizeTreeScatterOptions, isTreeObject, createTreeGeometry, createTreeMaterials, applyTreeMaterialGroups, readTreeMaterialColors } from './TreeObject.js';
 import { createGrassGeometry, generateGrassScatterLayout, isGrassObject, normalizeGrassScatterOptions } from './GrassObject.js';
+import { ROCK_DEFAULTS, createRockGeometry, generateRockScatterLayout, isRockObject, normalizeRockKind, normalizeRockScatterOptions, rockMaterialColor } from './RockObject.js';
 import { VEGETATION_WIND_DEFAULTS, deriveVegetationWindSeed, readVegetationWindSettings, setVegetationWindSettings } from './VegetationWind.js';
 import { createEnvironmentMaterial, applyEnvironmentTextureSet, getEnvironmentTextureSet, normalizeEnvironmentPattern, normalizeEnvironmentTextureScale, applyEnvironmentUVs } from './EnvironmentMaterials.js';
 import { applyBoxUVs, applyCylinderUVs, applyPlanarUVs, applySphereUVs, applyUVCornerOverrides, applyUVTransform, calculateBoxUVBounds, calculateCylinderUVBounds, calculatePlanarUVBounds, calculateSphereUVBounds, normalizeBoxUVBounds, normalizeCylinderUVBounds, normalizePlanarUVBounds, normalizeSphereUVBounds, normalizeUVCornerOverrides, normalizeUVMapping, normalizeUVTransform, retargetUVCornerTransform, readUVCornerCoordinates, isDefaultUVTransform } from './UVMapping.js';
@@ -461,6 +462,120 @@ export class SceneDocument {
     }
 
     return { tufts: created, count: created.length, requestedCount: settings.count, skippedOutsideGround, radius: settings.radius, seed: settings.seed };
+  }
+
+  addRock(kind = 'boulder', { seed = Date.now(), at = this.cursor, groundSurface = null } = {}) {
+    if (this.mode !== 'object') this.setMode('object');
+    const rockKind = normalizeRockKind(kind);
+    const definition = ROCK_DEFAULTS[rockKind];
+    const safeSeed = Number.isFinite(Number(seed)) ? (Math.trunc(Number(seed)) >>> 0) : 1;
+    const geometry = createRockGeometry(THREE, { seed: safeSeed, kind: rockKind });
+    const cursor = at?.toArray?.() || at || [0, 0, 0];
+    const x = Number.isFinite(Number(cursor[0])) ? Number(cursor[0]) : 0;
+    const y = Number.isFinite(Number(cursor[1])) ? Number(cursor[1]) : 0;
+    const cursorZ = Number.isFinite(Number(cursor[2])) ? Number(cursor[2]) : 0;
+    const fallbackZ = cursorZ - GROUND_CONTACT_OFFSET;
+    const surface = groundSurface || sampleGroundSurfaceAt(THREE, this.objects, x, y, { fallbackZ });
+    const position = new THREE.Vector3(x, y, surface.hit ? surface.height : (surface.height ?? fallbackZ));
+    const material = createEnvironmentMaterial(THREE, 'stone', {
+      color: rockMaterialColor(safeSeed, rockKind), roughness: 0.94, metalness: 0.015, flatShading: true
+    });
+    const name = makeUniqueObjectName(definition.label, [...this.objects, ...this.cameras, ...this.lights]);
+    let rock;
+    try {
+      rock = this.addMeshFromGeometry(geometry, name, position, material);
+    } catch (error) {
+      geometry.dispose?.();
+      material.dispose?.();
+      throw error;
+    }
+    rock.userData.bl3ndEnvironmentType = 'rock';
+    rock.userData.bl3ndRockKind = rockKind;
+    rock.userData.bl3ndRockSeed = safeSeed;
+    rock.userData.bl3ndSurfacePattern = 'stone';
+    rock.castShadow = true;
+    rock.receiveShadow = true;
+    const up = new THREE.Vector3(0, 0, 1);
+    const normal = surface.hit && surface.normal ? surface.normal.clone().normalize() : up;
+    const align = new THREE.Quaternion().setFromUnitVectors(up, normal);
+    const yaw = new THREE.Quaternion().setFromAxisAngle(normal, (safeSeed / 0x100000000) * Math.PI * 2);
+    rock.quaternion.copy(yaw.multiply(align));
+    rock.updateMatrixWorld(true);
+    return rock;
+  }
+
+  addRockScatter(options = {}, { at = this.cursor } = {}) {
+    const settings = normalizeRockScatterOptions(options);
+    const layout = generateRockScatterLayout(settings);
+    const cursor = at?.toArray?.() || at || [0, 0, 0];
+    const center = [0, 1, 2].map(axis => Number.isFinite(Number(cursor[axis])) ? Number(cursor[axis]) : 0);
+    const originalObjects = new Set(this.objects);
+    const originalSelection = new Set(this.selectedObjects);
+    const originalActive = this.activeObject;
+    const originalSelectionKind = this.activeSelectionKind;
+    const originalMode = this.mode;
+    const originalSelectionMode = this.selectionMode;
+    const originalNameCounter = this.nameCounter;
+    const created = [];
+    let skippedOutsideGround = 0;
+
+    try {
+      if (this.mode !== 'object') this.setMode('object');
+      for (const item of layout) {
+        const x = center[0] + item.x;
+        const y = center[1] + item.y;
+        const surface = sampleGroundSurfaceAt(THREE, this.objects, x, y, { fallbackZ: center[2] - GROUND_CONTACT_OFFSET });
+        if (surface.foundGround && !surface.hit) { skippedOutsideGround++; continue; }
+        const rock = this.addRock(item.kind, {
+          seed: item.seed,
+          at: [x, y, center[2]],
+          groundSurface: surface
+        });
+        if (surface.hit && surface.normal) {
+          const up = new THREE.Vector3(0, 0, 1);
+          const align = new THREE.Quaternion().setFromUnitVectors(up, surface.normal);
+          const yaw = new THREE.Quaternion().setFromAxisAngle(surface.normal, item.rotation);
+          rock.quaternion.copy(yaw.multiply(align));
+        } else {
+          rock.rotation.set(0, 0, item.rotation);
+        }
+        rock.scale.setScalar(item.scale);
+        rock.updateMatrixWorld(true);
+        created.push(rock);
+      }
+      if (created.length) {
+        this.setActive(created[0]);
+        for (const rock of created.slice(1)) this.setActive(rock, { additive: true });
+      } else {
+        this.mode = originalMode;
+        this.selectionMode = originalSelectionMode;
+        this.selectedObjects = originalSelection;
+        this.activeObject = originalActive;
+        this.activeSelectionKind = originalSelectionKind;
+        this.syncObjectSelectionAppearance();
+        this.syncLightSelectionAppearance();
+      }
+    } catch (error) {
+      const added = this.objects.filter(mesh => !originalObjects.has(mesh));
+      for (const mesh of added) {
+        this.removeSelectionHelper(mesh);
+        this.content.remove(mesh);
+        mesh.geometry?.dispose?.();
+        for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) material?.dispose?.();
+      }
+      this.objects = this.objects.filter(mesh => originalObjects.has(mesh));
+      this.selectedObjects = originalSelection;
+      this.activeObject = originalActive;
+      this.activeSelectionKind = originalSelectionKind;
+      this.mode = originalMode;
+      this.selectionMode = originalSelectionMode;
+      this.nameCounter = originalNameCounter;
+      this.syncObjectSelectionAppearance();
+      this.syncLightSelectionAppearance();
+      throw error;
+    }
+
+    return { rocks: created, count: created.length, requestedCount: settings.count, skippedOutsideGround, radius: settings.radius, kind: settings.kind, seed: settings.seed };
   }
 
   addTreeScatter(options = {}, { at = this.cursor } = {}) {
@@ -1430,6 +1545,14 @@ export class SceneDocument {
         setVegetationWindSettings(duplicate, readVegetationWindSettings(source));
         duplicate.userData.bl3ndVegetationWindSeed = deriveVegetationWindSeed(duplicate);
       }
+      else if (isRockObject(source)) {
+        duplicate.userData.bl3ndEnvironmentType = 'rock';
+        duplicate.userData.bl3ndRockKind = source.userData.bl3ndRockKind;
+        duplicate.userData.bl3ndRockSeed = Number(source.userData.bl3ndRockSeed) >>> 0;
+        duplicate.userData.bl3ndSurfacePattern = 'stone';
+        duplicate.castShadow = true;
+        duplicate.receiveShadow = true;
+      }
       if (source.userData.bl3ndSurfacePattern && !duplicate.userData.bl3ndSurfacePattern) {
         duplicate.userData.bl3ndSurfacePattern = source.userData.bl3ndSurfacePattern;
       }
@@ -1653,6 +1776,8 @@ export class SceneDocument {
         treeKind: isTreeObject(mesh) ? mesh.userData.bl3ndTreeKind : null,
         treeMaterialColors: isTreeObject(mesh) ? readTreeMaterialColors(mesh) : null,
         grassSeed: isGrassObject(mesh) ? Number(mesh.userData.bl3ndGrassSeed) >>> 0 : null,
+        rockKind: isRockObject(mesh) ? mesh.userData.bl3ndRockKind : null,
+        rockSeed: isRockObject(mesh) ? Number(mesh.userData.bl3ndRockSeed) >>> 0 : null,
         vegetationWind: isTreeObject(mesh) || isGrassObject(mesh) ? readVegetationWindSettings(mesh) : null,
         vegetationWindSeed: isTreeObject(mesh) || isGrassObject(mesh) ? deriveVegetationWindSeed(mesh) : null,
         selectionLocked: mesh.userData.selectionLocked === true
@@ -1732,8 +1857,8 @@ export class SceneDocument {
           applyTreeMaterialGroups(geometry, buffers.positions, buffers.indices, restoredTreeKind);
           applyEnvironmentUVs(THREE, geometry, buffers.positions, { pattern: 'bark', kind: 'tree', scale: materialSettings.textureScale });
         }
-        const restoredSurfacePattern = normalizeEnvironmentPattern(item.surfacePattern || (item.environmentType === 'ground' ? item.groundSurfacePattern : item.environmentType === 'water' ? 'water' : item.environmentType === 'structure' ? (item.structureKind === 'platform' ? 'wood' : item.structureKind === 'wall' ? 'masonry' : 'stone') : ''), 'soil');
-        if (!restoredTreeKind && (item.surfacePattern || ['ground', 'water', 'structure'].includes(item.environmentType))) {
+        const restoredSurfacePattern = normalizeEnvironmentPattern(item.surfacePattern || (item.environmentType === 'ground' ? item.groundSurfacePattern : item.environmentType === 'water' ? 'water' : item.environmentType === 'structure' ? (item.structureKind === 'platform' ? 'wood' : item.structureKind === 'wall' ? 'masonry' : 'stone') : item.environmentType === 'rock' ? 'stone' : ''), 'soil');
+        if (!restoredTreeKind && (item.surfacePattern || ['ground', 'water', 'structure', 'rock'].includes(item.environmentType))) {
           applyEnvironmentUVs(THREE, geometry, buffers.positions, { pattern: restoredSurfacePattern, kind: 'surface', scale: materialSettings.textureScale });
         }
         if (item.uvMapping === 'planar' || item.uvMapping === 'smart') applyPlanarUVs(THREE, geometry, buffers.positions, item.uvBounds);
@@ -1775,6 +1900,8 @@ export class SceneDocument {
           material = createTreeMaterials(THREE, restoredTreeKind, item.treeMaterialColors || {}, materialSettings);
         } else if (item.environmentType === 'grass') {
           material = createEnvironmentMaterial(THREE, 'foliage', { ...materialSettings, flatShading: true });
+        } else if (item.environmentType === 'rock') {
+          material = createEnvironmentMaterial(THREE, 'stone', { ...materialSettings, flatShading: true });
         } else {
           material = new THREE.MeshStandardMaterial({
             color: materialSettings.color,
@@ -1799,6 +1926,7 @@ export class SceneDocument {
         else if (item.environmentType === 'water') fallbackPattern = 'water';
         else if (item.environmentType === 'structure') fallbackPattern = item.structureKind === 'platform' ? 'wood' : item.structureKind === 'wall' ? 'masonry' : 'stone';
         else if (item.environmentType === 'grass') fallbackPattern = 'foliage';
+        else if (item.environmentType === 'rock') fallbackPattern = 'stone';
         for (const imageChannel of MATERIAL_IMAGE_CHANNELS) {
           const records = Array.isArray(savedImageChannels[imageChannel]) ? savedImageChannels[imageChannel] : [];
           for (let slotIndex = 0; slotIndex < records.length; slotIndex++) {
@@ -1865,6 +1993,14 @@ export class SceneDocument {
           mesh.userData.bl3ndSurfacePattern = 'foliage';
           setVegetationWindSettings(mesh, item.vegetationWind || VEGETATION_WIND_DEFAULTS);
           mesh.userData.bl3ndVegetationWindSeed = Number.isSafeInteger(Number(item.vegetationWindSeed)) ? Number(item.vegetationWindSeed) >>> 0 : deriveVegetationWindSeed(mesh);
+          mesh.castShadow = item.castShadow !== false;
+          mesh.receiveShadow = item.receiveShadow !== false;
+        }
+        else if (item.environmentType === 'rock') {
+          mesh.userData.bl3ndEnvironmentType = 'rock';
+          mesh.userData.bl3ndRockKind = normalizeRockKind(item.rockKind);
+          mesh.userData.bl3ndRockSeed = Number.isFinite(Number(item.rockSeed)) ? (Math.trunc(Number(item.rockSeed)) >>> 0) : 1;
+          mesh.userData.bl3ndSurfacePattern = 'stone';
           mesh.castShadow = item.castShadow !== false;
           mesh.receiveShadow = item.receiveShadow !== false;
         }
