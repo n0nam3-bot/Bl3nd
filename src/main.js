@@ -1387,6 +1387,30 @@ function registerCommands() {
     return tree;
   });
 
+  commandBus.register('scene.grass.add', ({ seed = Date.now() } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the active operation before adding grass.', 'error');
+      return false;
+    }
+    const grass = sceneDocument.addGrass({ seed });
+    refresh();
+    viewport.frame(grass);
+    status(`Added ${grass.name} · editable grass clump`);
+    return grass;
+  });
+  commandBus.register('scene.grass.scatter', ({ count = 16, radius = 18, seed = Date.now() } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the active operation before scattering grass.', 'error');
+      return false;
+    }
+    const scatter = sceneDocument.addGrassScatter({ count, radius, seed });
+    if (!scatter?.tufts?.length) return false;
+    refresh();
+    viewport.frameObjects(scatter.tufts);
+    status(`Scattered ${scatter.count} editable grass tufts · one Undo step`);
+    return scatter;
+  });
+
   commandBus.register('scene.tree.scatter', ({ count = 12, radius = 18, kind = 'mixed', seed = Date.now() } = {}) => {
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish the active operation before scattering trees.', 'error');
@@ -3628,6 +3652,10 @@ function refresh() {
   $('#tree-scatter-create').disabled = scatterBusy;
   $('#tree-scatter-count-value').textContent = `${Number($('#tree-scatter-count').value) || 12} trees`;
   $('#tree-scatter-radius-value').textContent = `${Number($('#tree-scatter-radius').value) || 18} units`;
+  $('#grass-scatter-create').disabled = scatterBusy;
+  $('#grass-scatter-count-value').textContent = `${Number($('#grass-scatter-count').value) || 16} clumps`;
+  $('#grass-scatter-radius-value').textContent = `${Number($('#grass-scatter-radius').value) || 18} units`;
+  $('#grass-tuft-create').disabled = scatterBusy;
   $('#light-distance-value').textContent = lightSettings ? (lightSettings.distance ? lightSettings.distance.toFixed(1) : 'Unlimited') : '—';
   $('#light-decay-value').textContent = lightSettings ? lightSettings.decay.toFixed(2) : '—';
   $('#light-angle-value').textContent = lightSettings ? `${THREE.MathUtils.radToDeg(lightSettings.angle).toFixed(0)}°` : '—';
@@ -3882,13 +3910,16 @@ const PIE_MENU_DEFINITIONS = {
     ['Camera','add_camera',3], ['Surface','add_surface_menu',4], ['Edit Mode','toggle_mode',5], ['3D Cursor','cursor_center',6], ['Light','add_light_menu',7]
   ] },
   'surface-types': { title: 'SURFACE', entries: [
-    ['Plane','add_plane',0], ['Water','add_water',2], ['Ground','add_ground',4], ['Structure','add_structure_menu',6], ['Trees','add_tree_menu',7]
+    ['Plane','add_plane',0], ['Water','add_water',2], ['Ground','add_ground',4], ['Structure','add_structure_menu',6], ['Trees','add_tree_menu',7], ['Grass','add_grass_menu',1]
   ] },
   'structure-types': { title: 'STRUCTURE', entries: [
     ['Wall','add_structure_wall',0], ['Platform','add_structure_platform',2], ['Pillar','add_structure_pillar',4]
   ] },
   'tree-types': { title: 'TREES', entries: [
     ['Pine','add_tree_pine',0], ['Oak','add_tree_oak',2], ['Cluster','add_tree_cluster',4], ['Scatter','add_tree_scatter',6]
+  ] },
+  'grass-types': { title: 'GRASS', entries: [
+    ['Tuft','add_grass_tuft',0], ['Scatter','add_grass_scatter',2]
   ] },
   'light-types': { title: 'LIGHT', entries: [
     ['Point','add_light_point',0], ['Spot','add_light_spot',2], ['Area','add_light_area',4]
@@ -4426,6 +4457,19 @@ for (const [id, valueId, suffix] of [
   $(`#${id}`).addEventListener('input', event => { $(`#${valueId}`).textContent = `${Number(event.target.value)}${suffix}`; });
 }
 $('#tree-scatter-create').addEventListener('click', () => run('scene.tree.scatter', readTreeScatterOptions()));
+const readGrassScatterOptions = () => ({
+  count: Number($('#grass-scatter-count').value),
+  radius: Number($('#grass-scatter-radius').value),
+  seed: Math.floor(Math.random() * 0xffffffff)
+});
+for (const [id, valueId, suffix] of [
+  ['grass-scatter-count', 'grass-scatter-count-value', ' clumps'],
+  ['grass-scatter-radius', 'grass-scatter-radius-value', ' units']
+]) {
+  $(`#${id}`).addEventListener('input', event => { $(`#${valueId}`).textContent = `${Number(event.target.value)}${suffix}`; });
+}
+$('#grass-scatter-create').addEventListener('click', () => run('scene.grass.scatter', readGrassScatterOptions()));
+$('#grass-tuft-create').addEventListener('click', () => run('scene.grass.add', { seed: Math.floor(Math.random() * 0xffffffff) }));
 for (const slot of ['bark', 'foliage']) {
   $(`#tree-${slot}-color`).addEventListener('change', event => run('object.set_tree_material_color', {
     object: sceneDocument.activeObject, slot, color: event.target.value
@@ -5110,17 +5154,20 @@ $('#pie-menu').addEventListener('click',async event=>{
   const command=button.dataset.command;
   if(command==='select_tools'){ui.openPie('selection-tools');return;}
   if(command==='selection_actions'){ui.openPie('selection-actions');return;}
-  if(command==='pie_back'){ui.openPie(['structure-types','tree-types'].includes(radialPieMenu.kind)?'surface-types':(['light-types','surface-types'].includes(radialPieMenu.kind)?'add':'selection'));return;}
+  if(command==='pie_back'){ui.openPie(['structure-types','tree-types','grass-types'].includes(radialPieMenu.kind)?'surface-types':(['light-types','surface-types'].includes(radialPieMenu.kind)?'add':'selection'));return;}
   if(command==='add_light_menu'){ui.openPie('light-types');return;}
   if(command==='add_surface_menu'){ui.openPie('surface-types');return;}
   if(command==='add_structure_menu'){ui.openPie('structure-types');return;}
   if(command==='add_tree_menu'){ui.openPie('tree-types');return;}
+  if(command==='add_grass_menu'){ui.openPie('grass-types');return;}
   ui.closePie();
   if(command==='add_camera') await run('scene.camera.add');
   else if(command==='add_ground') await run('scene.ground.add');
   else if(command==='add_water') await run('scene.water.add');
   else if(command.startsWith('add_structure_')) await run('scene.structure.add',{kind:command.slice('add_structure_'.length)});
   else if(command==='add_tree_scatter') await run('scene.tree.scatter', readTreeScatterOptions());
+  else if(command==='add_grass_scatter') await run('scene.grass.scatter', readGrassScatterOptions());
+  else if(command==='add_grass_tuft') await run('scene.grass.add', { seed: Math.floor(Math.random() * 0xffffffff) });
   else if(command.startsWith('add_tree_')) await run('scene.tree.add',{kind:command.slice('add_tree_'.length)});
   else if(command.startsWith('add_light_')) await run('scene.light.add',{type:command.slice('add_light_'.length)});
   else if(command.startsWith('add_')) await run('object.add_primitive',{primitive:command.slice(4)});

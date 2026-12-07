@@ -1,6 +1,22 @@
 # Bl3nd Desktop / Mobile Browser Regression
 
-## Current candidate acceptance — v0.1.204 editable vegetation scatter
+## Current candidate acceptance — v0.1.205 editable grass ground cover
+
+### Android Chrome / WebGPU
+1. Open Scene → Trees & Vegetation. Move the 3D Cursor onto an open Ground area. Use **Add One Grass Tuft** and confirm a low-poly clump appears upright with its base at the cursor's Ground contact plane, without changing an unrelated existing object.
+2. Use **Clump Count** 4, 16 and 32 with **Scatter Radius** 3, 18 and 48. Generate each batch and confirm every tuft lies within the chosen XY radius around the 3D Cursor. Tufts should have slightly different silhouettes, lean, yaw and scale while retaining a consistent low-poly grass appearance.
+3. Confirm the entire batch becomes the active multi-object selection and the viewport frames all clumps. Use group G/R/S, then select one tuft in List and rename, hide/show, recolor, duplicate and delete it. Sibling clumps must remain independent.
+4. Undo once and confirm one Scatter Grass Tufts action removes the entire batch; Redo restores it. Refresh/local recovery must preserve grass geometry, position, rotation, scale, names, visibility and material settings. Duplicate a tuft and confirm its geometry and foliage material survive recovery.
+5. Repeat a 32-tuft scatter and watch creation time, Scene Explorer responsiveness, frame rate, shadows and memory. Confirm each object remains an ordinary editable mesh with a bounded 60-source-vertex / 40-source-triangle blade geometry before Half-Edge conversion; no instancing or dense lawn is claimed.
+6. Test Add → Surface → Grass → Tuft and → Scatter. Confirm both radial-menu commands use the same Scene controls and CommandBus paths. Trigger Undo once after scatter; no partial tuft batch or unrelated selection changes should remain after a failed create.
+
+### Desktop Chrome / Edge — WebGL2
+Repeat single-tuft creation, 4/16/32 batch sizes, radius controls, multi-selection, group G/R/S, single-step Undo/Redo, List editing and refresh recovery. Confirm all tufts remain independently selectable and the full batch is framed.
+
+### Scope boundary
+v0.1.205 adds ten tapered, gently curved ribbon blades per tuft and bounded scatter of 4–32 independent editable grass meshes within a 3–48 unit radius. Each tuft has a fixed 60-vertex / 40-triangle source geometry budget and a seeded silhouette. It is stylized clump geometry, not a dense terrain grass system, GPU instancing, procedural ground coverage, collision-aware terrain placement, wind or animated foliage. Android WebGPU and desktop WebGL2 appearance and maximum-batch performance remain live acceptance items.
+
+## Previous candidate acceptance — v0.1.204 editable vegetation scatter
 
 ### Android Chrome / WebGPU
 1. Open Scene → Trees & Vegetation. Move the 3D Cursor to a clear area and generate Mixed, Pine-only, Oak-only and Cluster-only groves. Confirm the Tree Type, Tree Count (2–24) and Scatter Radius (6–48 units) controls remain accessible with no tree selected.

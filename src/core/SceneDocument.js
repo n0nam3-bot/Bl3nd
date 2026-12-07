@@ -16,6 +16,7 @@ import { GROUND_CONTACT_OFFSET, GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, GROU
 import { WATER_ANIMATION_DEFAULT_ENABLED, WATER_ANIMATION_DEFAULT_SPEED, WATER_DEFAULT_SIZE, WATER_MATERIAL_COLOR, applyWaterWaveDisplacement, getWaterPlacement, getWaterSurfaceSegments, isWaterObject, normalizeWaterSize, readWaterAnimationSettings, readWaterSize, resizeWaterObject, setWaterAnimationSettings } from './WaterObject.js';
 import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKind, isStructureObject, readStructureDimensions, resizeStructureObject } from './StructureObject.js';
 import { TREE_DEFAULTS, normalizeTreeKind, generateTreeScatterLayout, normalizeTreeScatterOptions, isTreeObject, createTreeGeometry, createTreeMaterials, applyTreeMaterialGroups, readTreeMaterialColors } from './TreeObject.js';
+import { createGrassGeometry, generateGrassScatterLayout, isGrassObject, normalizeGrassScatterOptions } from './GrassObject.js';
 import { createEnvironmentMaterial, applyEnvironmentTextureSet, getEnvironmentTextureSet, normalizeEnvironmentPattern, normalizeEnvironmentTextureScale, applyEnvironmentUVs } from './EnvironmentMaterials.js';
 import { applyBoxUVs, applyCylinderUVs, applyPlanarUVs, applySphereUVs, applyUVCornerOverrides, applyUVTransform, calculateBoxUVBounds, calculateCylinderUVBounds, calculatePlanarUVBounds, calculateSphereUVBounds, normalizeBoxUVBounds, normalizeCylinderUVBounds, normalizePlanarUVBounds, normalizeSphereUVBounds, normalizeUVCornerOverrides, normalizeUVMapping, normalizeUVTransform, retargetUVCornerTransform, readUVCornerCoordinates, isDefaultUVTransform } from './UVMapping.js';
 import { generateSmartUVLayout } from './UVSmartUnwrap.js';
@@ -359,6 +360,82 @@ export class SceneDocument {
     return tree;
   }
 
+  addGrass({ seed = Date.now(), at = this.cursor } = {}) {
+    if (this.mode !== 'object') this.setMode('object');
+    const safeSeed = Number.isFinite(Number(seed)) ? (Math.trunc(Number(seed)) >>> 0) : 1;
+    const geometry = createGrassGeometry(THREE, { seed: safeSeed });
+    const cursor = at?.toArray?.() || at || [0, 0, 0];
+    const x = Number.isFinite(Number(cursor[0])) ? Number(cursor[0]) : 0;
+    const y = Number.isFinite(Number(cursor[1])) ? Number(cursor[1]) : 0;
+    const cursorZ = Number.isFinite(Number(cursor[2])) ? Number(cursor[2]) : 0;
+    const position = new THREE.Vector3(x, y, cursorZ - GROUND_CONTACT_OFFSET);
+    const material = createEnvironmentMaterial(THREE, 'foliage', {
+      color: 0x4f803b, roughness: 0.94, metalness: 0, flatShading: true
+    });
+    const name = makeUniqueObjectName('Grass Tuft', [...this.objects, ...this.cameras, ...this.lights]);
+    let grass;
+    try {
+      grass = this.addMeshFromGeometry(geometry, name, position, material);
+    } catch (error) {
+      geometry.dispose?.();
+      material.dispose?.();
+      throw error;
+    }
+    grass.userData.bl3ndEnvironmentType = 'grass';
+    grass.userData.bl3ndSurfacePattern = 'foliage';
+    grass.userData.bl3ndGrassSeed = safeSeed;
+    grass.castShadow = true;
+    grass.receiveShadow = true;
+    return grass;
+  }
+
+  addGrassScatter(options = {}, { at = this.cursor } = {}) {
+    const settings = normalizeGrassScatterOptions(options);
+    const layout = generateGrassScatterLayout(settings);
+    const cursor = at?.toArray?.() || at || [0, 0, 0];
+    const center = [0, 1, 2].map(axis => Number.isFinite(Number(cursor[axis])) ? Number(cursor[axis]) : 0);
+    const originalObjects = new Set(this.objects);
+    const originalSelection = new Set(this.selectedObjects);
+    const originalActive = this.activeObject;
+    const originalSelectionKind = this.activeSelectionKind;
+    const originalMode = this.mode;
+    const originalSelectionMode = this.selectionMode;
+    const created = [];
+
+    try {
+      if (this.mode !== 'object') this.setMode('object');
+      for (const item of layout) {
+        const grass = this.addGrass({ seed: item.seed, at: [center[0] + item.x, center[1] + item.y, center[2]] });
+        grass.rotation.set(0, 0, item.rotation);
+        grass.scale.setScalar(item.scale);
+        grass.updateMatrixWorld(true);
+        created.push(grass);
+      }
+      if (created.length) {
+        this.setActive(created[0]);
+        for (const grass of created.slice(1)) this.setActive(grass, { additive: true });
+      }
+    } catch (error) {
+      const added = this.objects.filter(mesh => !originalObjects.has(mesh));
+      for (const mesh of added) {
+        this.removeSelectionHelper(mesh);
+        this.content.remove(mesh);
+        mesh.geometry?.dispose?.();
+        for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) material?.dispose?.();
+      }
+      this.objects = this.objects.filter(mesh => originalObjects.has(mesh));
+      this.selectedObjects = originalSelection;
+      this.activeObject = originalActive;
+      this.activeSelectionKind = originalSelectionKind;
+      this.mode = originalMode;
+      this.selectionMode = originalSelectionMode;
+      this.syncObjectSelectionAppearance();
+      this.syncLightSelectionAppearance();
+      throw error;
+    }
+
+    return { tufts: created, count: created.length, radius: settings.radius, seed: settings.seed };
+  }
 
   addTreeScatter(options = {}, { at = this.cursor } = {}) {
     const settings = normalizeTreeScatterOptions(options);
@@ -1312,6 +1389,11 @@ export class SceneDocument {
         duplicate.castShadow = true;
         duplicate.receiveShadow = true;
       }
+      else if (isGrassObject(source)) {
+        duplicate.userData.bl3ndEnvironmentType = 'grass';
+        duplicate.userData.bl3ndGrassSeed = Number(source.userData.bl3ndGrassSeed) >>> 0;
+        duplicate.userData.bl3ndSurfacePattern = 'foliage';
+      }
       if (source.userData.bl3ndSurfacePattern && !duplicate.userData.bl3ndSurfacePattern) {
         duplicate.userData.bl3ndSurfacePattern = source.userData.bl3ndSurfacePattern;
       }
@@ -1534,6 +1616,7 @@ export class SceneDocument {
         structureBaseDimensions: isStructureObject(mesh) ? { ...mesh.userData.bl3ndStructureBaseDimensions } : null,
         treeKind: isTreeObject(mesh) ? mesh.userData.bl3ndTreeKind : null,
         treeMaterialColors: isTreeObject(mesh) ? readTreeMaterialColors(mesh) : null,
+        grassSeed: isGrassObject(mesh) ? Number(mesh.userData.bl3ndGrassSeed) >>> 0 : null,
         selectionLocked: mesh.userData.selectionLocked === true
       };
       if (shouldYield()) await yieldControl();
@@ -1652,6 +1735,8 @@ export class SceneDocument {
           material = createEnvironmentMaterial(THREE, surfacePattern, { ...materialSettings, flatShading: true });
         } else if (restoredTreeKind) {
           material = createTreeMaterials(THREE, restoredTreeKind, item.treeMaterialColors || {}, materialSettings);
+        } else if (item.environmentType === 'grass') {
+          material = createEnvironmentMaterial(THREE, 'foliage', { ...materialSettings, flatShading: true });
         } else {
           material = new THREE.MeshStandardMaterial({
             color: materialSettings.color,
@@ -1675,6 +1760,7 @@ export class SceneDocument {
         else if (item.environmentType === 'ground') fallbackPattern = item.groundSurfacePattern || 'soil';
         else if (item.environmentType === 'water') fallbackPattern = 'water';
         else if (item.environmentType === 'structure') fallbackPattern = item.structureKind === 'platform' ? 'wood' : item.structureKind === 'wall' ? 'masonry' : 'stone';
+        else if (item.environmentType === 'grass') fallbackPattern = 'foliage';
         for (const imageChannel of MATERIAL_IMAGE_CHANNELS) {
           const records = Array.isArray(savedImageChannels[imageChannel]) ? savedImageChannels[imageChannel] : [];
           for (let slotIndex = 0; slotIndex < records.length; slotIndex++) {
@@ -1730,6 +1816,13 @@ export class SceneDocument {
           mesh.userData.bl3ndEnvironmentType = 'tree';
           mesh.userData.bl3ndTreeKind = normalizeTreeKind(item.treeKind);
           mesh.userData.bl3ndSurfacePattern = 'bark';
+          mesh.castShadow = item.castShadow !== false;
+          mesh.receiveShadow = item.receiveShadow !== false;
+        }
+        else if (item.environmentType === 'grass') {
+          mesh.userData.bl3ndEnvironmentType = 'grass';
+          mesh.userData.bl3ndGrassSeed = Number(item.grassSeed) >>> 0;
+          mesh.userData.bl3ndSurfacePattern = 'foliage';
           mesh.castShadow = item.castShadow !== false;
           mesh.receiveShadow = item.receiveShadow !== false;
         }
