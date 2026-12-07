@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { WATER_CONTACT_OFFSET, WATER_WAVE_CENTER_OFFSET, WATER_WAVE_HEIGHT_LIMIT } from '../src/core/WaterObject.js';
 import {
   GROUND_DEFAULT_SIZE, GROUND_MIN_SIZE, GROUND_MAX_SIZE, GROUND_CONTACT_OFFSET,
+  GROUND_TERRAIN_HEIGHT_LIMIT, GROUND_TERRAIN_CENTER_OFFSET, GROUND_TERRAIN_PROFILE,
   GROUND_SURFACE_PRESETS, normalizeGroundSize, normalizeGroundSurfacePreset, inferGroundSurfacePreset, getGroundSurfacePreset,
-  getGroundPlacement, isGroundObject, readGroundSize, resizeGroundObject
+  getGroundPlacement, getGroundSurfaceSegments, evaluateGroundTerrainHeight, applyGroundTerrainDisplacement,
+  isGroundObject, readGroundSize, resizeGroundObject
 } from '../src/core/GroundObject.js';
 
 const sceneSource = await readFile(new URL('../src/core/SceneDocument.js', import.meta.url), 'utf8');
@@ -29,10 +32,14 @@ test('Ground footprint is finite and clamped to the supported 4–200 unit range
   assert.equal(normalizeGroundSize(37.5), 37.5);
 });
 
-test('Ground placement follows the cursor XY and sits 1.02 units below its Z', () => {
-  assert.deepEqual(getGroundPlacement([2, -3, 0]), [2, -3, -GROUND_CONTACT_OFFSET]);
-  assert.deepEqual(getGroundPlacement({ x: 4, y: 5, z: 8 }), [4, 5, 8 - GROUND_CONTACT_OFFSET]);
-  assert.deepEqual(getGroundPlacement([NaN, undefined, Infinity]), [0, 0, -GROUND_CONTACT_OFFSET]);
+test('Ground terrain placement keeps its highest point at the original contact plane and Water clearance intact', () => {
+  assert.deepEqual(getGroundPlacement([2, -3, 0]), [2, -3, -GROUND_CONTACT_OFFSET - GROUND_TERRAIN_CENTER_OFFSET]);
+  assert.deepEqual(getGroundPlacement({ x: 4, y: 5, z: 8 }), [4, 5, 8 - GROUND_CONTACT_OFFSET - GROUND_TERRAIN_CENTER_OFFSET]);
+  assert.deepEqual(getGroundPlacement([NaN, undefined, Infinity]), [0, 0, -GROUND_CONTACT_OFFSET - GROUND_TERRAIN_CENTER_OFFSET]);
+  const groundHighest = -GROUND_CONTACT_OFFSET - GROUND_TERRAIN_CENTER_OFFSET + GROUND_TERRAIN_HEIGHT_LIMIT;
+  const waterLowest = -WATER_CONTACT_OFFSET + WATER_WAVE_CENTER_OFFSET - WATER_WAVE_HEIGHT_LIMIT;
+  assert.ok(Math.abs(groundHighest + GROUND_CONTACT_OFFSET) < 1e-9);
+  assert.ok(waterLowest - groundHighest >= 0.0099, 'the lowest Water trough must remain clear of the highest Ground point');
 });
 
 test('Ground identification and displayed size use saved base size plus live XY scale', () => {
@@ -80,14 +87,62 @@ test('Ground surface presets are bounded PBR values and unknown records remain b
   assert.equal(inferGroundSurfacePreset('custom', GROUND_SURFACE_PRESETS.grass), 'custom');
 });
 
-test('SceneDocument creates Ground as an ordinary editable, shadow-receiving mesh', () => {
+test('Ground terrain density and deterministic height relief stay inside the Water-safe elevation envelope', () => {
+  assert.equal(getGroundSurfaceSegments(4), 24);
+  assert.equal(getGroundSurfaceSegments(20), 24);
+  assert.equal(getGroundSurfaceSegments(200), 48);
+  assert.ok(getGroundSurfaceSegments(9999) <= 48);
+  const heights = [];
+  for (let row = 0; row <= 30; row++) {
+    for (let column = 0; column <= 30; column++) {
+      const x = (column / 30 - 0.5) * GROUND_DEFAULT_SIZE;
+      const y = (row / 30 - 0.5) * GROUND_DEFAULT_SIZE;
+      const value = evaluateGroundTerrainHeight(x, y, GROUND_DEFAULT_SIZE);
+      assert.equal(value, evaluateGroundTerrainHeight(x, y, GROUND_DEFAULT_SIZE));
+      assert.ok(Number.isFinite(value));
+      assert.ok(value >= 0 && value <= GROUND_TERRAIN_HEIGHT_LIMIT);
+      heights.push(value);
+    }
+  }
+  assert.ok(Math.max(...heights) > GROUND_TERRAIN_HEIGHT_LIMIT * 0.8);
+  assert.ok(Math.min(...heights) < GROUND_TERRAIN_HEIGHT_LIMIT * 0.1);
+  assert.ok(Math.max(...heights) - Math.min(...heights) > GROUND_TERRAIN_HEIGHT_LIMIT * 0.8);
+  for (let step = 0; step <= 20; step++) {
+    const edge = (step / 20 - 0.5) * GROUND_DEFAULT_SIZE;
+    assert.ok(Math.abs(evaluateGroundTerrainHeight(-GROUND_DEFAULT_SIZE / 2, edge) - evaluateGroundTerrainHeight(GROUND_DEFAULT_SIZE / 2, edge)) < 1e-9);
+    assert.ok(Math.abs(evaluateGroundTerrainHeight(edge, -GROUND_DEFAULT_SIZE / 2) - evaluateGroundTerrainHeight(edge, GROUND_DEFAULT_SIZE / 2)) < 1e-9);
+  }
+  assert.equal(evaluateGroundTerrainHeight(NaN, 0), 0);
+});
+
+test('Ground displacement changes only Z and validates all vertices before mutation', () => {
+  const source = new Float32Array([-10, -10, 0, 10, -10, 0, -10, 10, 0, 10, 10, 0]);
+  const attribute = { array: source, needsUpdate: false };
+  const beforeXY = [source[0], source[1], source[3], source[4], source[6], source[7], source[9], source[10]];
+  const result = applyGroundTerrainDisplacement(attribute, 20);
+  assert.equal(result?.vertexCount, 4);
+  assert.equal(attribute.needsUpdate, true);
+  assert.deepEqual([source[0], source[1], source[3], source[4], source[6], source[7], source[9], source[10]], beforeXY);
+  assert.ok([source[2], source[5], source[8], source[11]].every(value => value >= 0 && value <= GROUND_TERRAIN_HEIGHT_LIMIT));
+  const malformed = new Float32Array([0, 0, 0, 1, 1, 1, NaN, 0, 0]);
+  const original = Array.from(malformed);
+  assert.equal(applyGroundTerrainDisplacement(malformed, 20), false);
+  assert.deepEqual(Array.from(malformed), original);
+  assert.equal(applyGroundTerrainDisplacement(new Float32Array([0, 0, 0]), 20), false);
+});
+
+test('SceneDocument creates Ground as an ordinary editable, subdivided, smooth shadow-receiving mesh', () => {
   assert.match(sceneSource, /addGround\(\{[\s\S]{0,130}this\.setMode\('object'\)/);
-  assert.match(sceneSource, /new THREE\.PlaneGeometry\(groundSize, groundSize, 1, 1\)/);
+  assert.match(sceneSource, /new THREE\.PlaneGeometry\(groundSize, groundSize, segments, segments\)/);
+  assert.match(sceneSource, /applyGroundTerrainDisplacement\(geometry\.getAttribute\('position'\), groundSize\)/);
+  assert.match(sceneSource, /bl3ndGroundTerrainProfile = GROUND_TERRAIN_PROFILE/);
+  assert.match(sceneSource, /flatShading: false/);
   assert.match(sceneSource, /this\.addMeshFromGeometry\(geometry, name, position, material\)/);
   assert.match(sceneSource, /ground\.castShadow = false/);
   assert.match(sceneSource, /ground\.receiveShadow = true/);
   assert.match(sceneSource, /ground\.userData\.bl3ndEnvironmentType = 'ground'/);
   assert.match(sceneSource, /ground\.userData\.bl3ndGroundBaseSize = groundSize/);
+  assert.match(sceneSource, /ground\.userData\.bl3ndGroundTerrainProfile = GROUND_TERRAIN_PROFILE/);
   assert.match(sceneSource, /ground\.userData\.bl3ndGroundSurfacePreset = 'neutral'/);
   assert.match(sceneSource, /setGroundSize\(ground = this\.activeObject/);
   assert.match(sceneSource, /setGroundSurfacePreset\(presetId, ground = this\.activeObject\)/);
@@ -121,6 +176,8 @@ test('Ground can be created and resized through undoable UI commands and is only
     assert.match(indexSource, new RegExp(`<option value="${preset}"`));
   }
   assert.match(indexSource, /id="ground-settings" hidden/);
+  assert.match(indexSource, /New Ground meshes also include subtle baked terrain relief/);
+  assert.match(indexSource, /bounded, smooth micro-terrain geometry/);
 });
 
 test('Surface submenu remains reachable by mouse, touch and its Add-menu Back action', () => {

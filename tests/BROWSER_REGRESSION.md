@@ -1,6 +1,27 @@
 # Bl3nd Desktop / Mobile Browser Regression
 
-## Current candidate acceptance — v0.1.196 static Water wave mesh
+## Current candidate acceptance — v0.1.197 Ground micro-terrain mesh
+
+### Android — Chrome / Samsung Internet
+
+1. Create a new Ground surface at the 3D Cursor. Confirm its broad, low-amplitude terrain variation is visible under grazing light and does not produce sharp spikes, holes, or obvious grid facets. The default 20-unit Ground uses 24 subdivisions per side; the maximum 200-unit footprint is capped at 48.
+2. Add a cube, tree, structure and Water near the Ground. Confirm the Ground's highest point remains at the former flat-ground contact plane and the Water's lowest trough retains at least 0.01 units of clearance above it. Ground must receive Point/Spot shadows and must not cast its own shadow.
+3. Change Neutral/Grass/Sand/Concrete/Asphalt/Snow presets and tune Material Texture Scale/Detail Strength. Confirm the baked terrain remains while only the procedural material changes.
+4. Resize from 4 to 200, move/rotate/scale, hide/show, rename and duplicate Ground. Enter Edit Mode and confirm the terrain vertices are ordinary editable mesh geometry. Check Undo/Redo, save/reload and Clear Saved Work behavior.
+5. Open a scene saved before v0.1.197 with an existing flat Ground. Confirm it remains flat and intact. Add a new Ground object to compare; existing Ground is not silently rebuilt.
+6. Test large Ground footprints and several environment objects on a mid-range phone. Orbit with shadows on/off and watch frame pacing/memory; the terrain mesh must never exceed 48 segments per side (2,401 vertices before Half-Edge conversion).
+
+### Desktop — Chrome / Edge
+
+Repeat terrain inspection, all material presets, Ground/Water clearance, shadow reception, resize, transform, Edit Mode, duplicate, Undo/Redo, reload recovery and old-scene compatibility. Confirm the surface remains smooth under the current viewport lighting and no console errors occur.
+
+### Scope boundary
+
+v0.1.197 adds deterministic broad-to-fine, upward-only Ground relief capped at 0.02 units. The Ground origin is lowered by the same amount so its highest points remain on the old flat contact plane; Water keeps its minimum 0.01-unit clearance. This is a bounded baked mesh, not terrain sculpting, displacement painting, procedural biomes, scatter, erosion or a heightfield editing tool. Existing saved Ground objects are unchanged and must be recreated to get the new geometry. Live Android/desktop visual and performance acceptance remains pending.
+
+
+
+## Previous candidate acceptance — v0.1.196 static Water wave mesh
 
 ### Android Chrome / WebGPU
 1. Add Ground, then use Add → Surface → Water. Confirm the Water surface has visible, smoothly shaded wave crests and troughs rather than a perfectly flat silhouette. The raised relief must remain above Ground without z-fighting or being clipped beneath it.

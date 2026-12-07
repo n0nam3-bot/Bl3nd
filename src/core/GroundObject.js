@@ -2,6 +2,9 @@ export const GROUND_DEFAULT_SIZE = 20;
 export const GROUND_MIN_SIZE = 4;
 export const GROUND_MAX_SIZE = 200;
 export const GROUND_CONTACT_OFFSET = 1.02;
+export const GROUND_TERRAIN_HEIGHT_LIMIT = 0.02;
+export const GROUND_TERRAIN_CENTER_OFFSET = GROUND_TERRAIN_HEIGHT_LIMIT;
+export const GROUND_TERRAIN_PROFILE = 'microtopography-v1';
 export const GROUND_MATERIAL_COLOR = 0x777f89;
 
 // Lightweight PBR presets, not downloaded textures. Ground can still be
@@ -51,10 +54,79 @@ export function normalizeGroundSize(value, fallback = GROUND_DEFAULT_SIZE) {
   return Math.min(GROUND_MAX_SIZE, Math.max(GROUND_MIN_SIZE, number));
 }
 
+/** Keep the mesh grid small enough for the mobile editable half-edge path. */
+export function getGroundSurfaceSegments(value = GROUND_DEFAULT_SIZE) {
+  return Math.max(24, Math.min(48, Math.round(normalizeGroundSize(value) * 0.8)));
+}
+
+function groundHash(x, y, salt = 0) {
+  let value = (Math.imul((x | 0) ^ (salt * 374761393), 668265263)
+    + Math.imul((y | 0) ^ (salt * 1274126177), 2246822519)) | 0;
+  value = Math.imul(value ^ (value >>> 13), 1274126177);
+  return ((value ^ (value >>> 16)) >>> 0) / 4294967295;
+}
+
+function groundTileNoise(u, v, cells, salt) {
+  const gx = u * cells, gy = v * cells;
+  const x0 = Math.floor(gx), y0 = Math.floor(gy);
+  const tx = gx - x0, ty = gy - y0;
+  const smooth = value => value * value * (3 - 2 * value);
+  const sx = smooth(tx), sy = smooth(ty);
+  const wrap = value => ((value % cells) + cells) % cells;
+  const a = groundHash(wrap(x0), wrap(y0), salt);
+  const b = groundHash(wrap(x0 + 1), wrap(y0), salt);
+  const c = groundHash(wrap(x0), wrap(y0 + 1), salt);
+  const d = groundHash(wrap(x0 + 1), wrap(y0 + 1), salt);
+  const top = a + (b - a) * sx;
+  const bottom = c + (d - c) * sx;
+  return top + (bottom - top) * sy;
+}
+
+/** Deterministic, tiled broad-to-fine terrain variation for newly added Ground. */
+export function evaluateGroundTerrainHeight(x, y, size = GROUND_DEFAULT_SIZE) {
+  const px = Number(x), py = Number(y);
+  if (!Number.isFinite(px) || !Number.isFinite(py)) return 0;
+  const span = normalizeGroundSize(size);
+  const u = px / span + 0.5;
+  const v = py / span + 0.5;
+  const tau = Math.PI * 2;
+  const broad = 0.5
+    + 0.22 * Math.sin(tau * (u * 2 + v))
+    + 0.18 * Math.cos(tau * (v - u));
+  const coarse = groundTileNoise(u, v, 5, 23);
+  const medium = groundTileNoise(u, v, 11, 47);
+  const fine = groundTileNoise(u, v, 23, 79);
+  const layered = broad * 0.38 + coarse * 0.34 + medium * 0.2 + fine * 0.08;
+  const normalized = Math.max(0, Math.min(1, (layered - 0.19) / 0.66));
+  const shaped = normalized * normalized * (3 - 2 * normalized);
+  return shaped * GROUND_TERRAIN_HEIGHT_LIMIT;
+}
+
+/** Apply bounded upward-only relief; XY coordinates and original vertex order stay intact. */
+export function applyGroundTerrainDisplacement(positionAttribute, size = GROUND_DEFAULT_SIZE) {
+  const values = positionAttribute?.array || positionAttribute;
+  if (!values || typeof values.length !== 'number' || values.length < 9 || values.length % 3 !== 0) return false;
+  for (let index = 0; index < values.length; index++) {
+    if (!Number.isFinite(Number(values[index]))) return false;
+  }
+  const span = normalizeGroundSize(size);
+  let minimum = Infinity, maximum = -Infinity;
+  for (let index = 0; index < values.length; index += 3) {
+    const displacement = evaluateGroundTerrainHeight(values[index], values[index + 1], span);
+    values[index + 2] += displacement;
+    minimum = Math.min(minimum, displacement);
+    maximum = Math.max(maximum, displacement);
+  }
+  if (positionAttribute?.array) positionAttribute.needsUpdate = true;
+  return { vertexCount: values.length / 3, minimumDisplacement: minimum, maximumDisplacement: maximum };
+}
+
 export function getGroundPlacement(cursor = [0, 0, 0]) {
   const point = Array.isArray(cursor) ? cursor : [cursor?.x, cursor?.y, cursor?.z];
   const finite = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
-  return [finite(point[0]), finite(point[1]), finite(point[2]) - GROUND_CONTACT_OFFSET];
+  // Terrain rises by at most the center offset, so its highest point remains
+  // at the former flat-ground plane and stays below the Water clearance plane.
+  return [finite(point[0]), finite(point[1]), finite(point[2]) - GROUND_CONTACT_OFFSET - GROUND_TERRAIN_CENTER_OFFSET];
 }
 
 export function isGroundObject(object) {

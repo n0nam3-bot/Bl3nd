@@ -12,7 +12,7 @@ import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } fro
 import { normalizeCameraObjectSettings, sameCameraObjectSettings, serializeCameraObject } from './CameraObject.js';
 import { normalizeSceneLightSettings, resolveSceneLightShadowSettings, sameSceneLightSettings, serializeSceneLight } from './SceneLightObject.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import { GROUND_CONTACT_OFFSET, GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, getGroundPlacement, getGroundSurfacePreset, inferGroundSurfacePreset, isGroundObject, normalizeGroundSize, normalizeGroundSurfacePreset, readGroundSize, resizeGroundObject } from './GroundObject.js';
+import { GROUND_CONTACT_OFFSET, GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, GROUND_TERRAIN_PROFILE, applyGroundTerrainDisplacement, getGroundPlacement, getGroundSurfacePreset, getGroundSurfaceSegments, inferGroundSurfacePreset, isGroundObject, normalizeGroundSize, normalizeGroundSurfacePreset, readGroundSize, resizeGroundObject } from './GroundObject.js';
 import { WATER_DEFAULT_SIZE, WATER_MATERIAL_COLOR, applyWaterWaveDisplacement, getWaterPlacement, getWaterSurfaceSegments, isWaterObject, normalizeWaterSize, readWaterSize, resizeWaterObject } from './WaterObject.js';
 import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKind, isStructureObject, readStructureDimensions, resizeStructureObject } from './StructureObject.js';
 import { TREE_DEFAULTS, normalizeTreeKind, isTreeObject, createTreeGeometry, createTreeMaterials, applyTreeMaterialGroups, readTreeMaterialColors } from './TreeObject.js';
@@ -208,11 +208,18 @@ export class SceneDocument {
   addGround({ size = GROUND_DEFAULT_SIZE, at = this.cursor } = {}) {
     if (this.mode !== 'object') this.setMode('object');
     const groundSize = normalizeGroundSize(size);
-    const geometry = new THREE.PlaneGeometry(groundSize, groundSize, 1, 1);
+    const segments = getGroundSurfaceSegments(groundSize);
+    const geometry = new THREE.PlaneGeometry(groundSize, groundSize, segments, segments);
+    const terrainResult = applyGroundTerrainDisplacement(geometry.getAttribute('position'), groundSize);
+    if (!terrainResult) {
+      geometry.dispose();
+      throw new Error('Could not build the Ground terrain mesh.');
+    }
     geometry.userData.bl3ndSurfacePattern = 'soil';
+    geometry.userData.bl3ndGroundTerrainProfile = GROUND_TERRAIN_PROFILE;
     const position = new THREE.Vector3(...getGroundPlacement(at?.toArray?.() || at));
     const material = createEnvironmentMaterial(THREE, 'soil', {
-      color: GROUND_MATERIAL_COLOR, roughness: 0.96, metalness: 0, flatShading: true
+      color: GROUND_MATERIAL_COLOR, roughness: 0.96, metalness: 0, flatShading: false
     });
     const name = makeUniqueObjectName('Ground', [...this.objects, ...this.cameras, ...this.lights]);
     const ground = this.addMeshFromGeometry(geometry, name, position, material);
@@ -220,6 +227,7 @@ export class SceneDocument {
     ground.receiveShadow = true;
     ground.userData.bl3ndEnvironmentType = 'ground';
     ground.userData.bl3ndGroundBaseSize = groundSize;
+    ground.userData.bl3ndGroundTerrainProfile = GROUND_TERRAIN_PROFILE;
     ground.userData.bl3ndGroundSurfacePreset = 'neutral';
     ground.userData.bl3ndGroundSurfacePattern = 'soil';
     ground.userData.bl3ndSurfacePattern = 'soil';
