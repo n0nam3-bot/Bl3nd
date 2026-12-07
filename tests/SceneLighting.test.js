@@ -10,6 +10,7 @@ test('scene lighting defaults to neutral viewport values without sharing mutable
     keyIntensity: 0.45,
     fillIntensity: 0.15,
     environmentIntensity: 0.35,
+    environmentRotation: 0,
     environmentMapData: '',
     environmentMapName: '',
     environmentMapWidth: 0,
@@ -35,6 +36,7 @@ test('scene lighting clamps intensity and direction values to safe ranges', () =
     keyIntensity: 2,
     fillIntensity: 1.25,
     environmentIntensity: 0.35,
+    environmentRotation: 0,
     environmentMapData: '',
     environmentMapName: '',
     environmentMapWidth: 0,
@@ -53,6 +55,7 @@ test('scene lighting partial updates preserve omitted values from the prior sett
     keyIntensity: 0.4,
     fillIntensity: 0.9,
     environmentIntensity: 0.35,
+    environmentRotation: 0,
     environmentMapData: '',
     environmentMapName: '',
     environmentMapWidth: 0,
@@ -67,6 +70,7 @@ test('scene lighting partial updates preserve omitted values from the prior sett
     keyIntensity: 1.1,
     fillIntensity: 0.9,
     environmentIntensity: 0.35,
+    environmentRotation: 0,
     environmentMapData: '',
     environmentMapName: '',
     environmentMapWidth: 0,
@@ -186,4 +190,15 @@ test('scene lighting partial updates retain the local HDR asset and invalid over
   assert.equal(updated.environmentMapWidth, 512);
   assert.equal(updated.environmentMapHeight, 256);
   assert.equal(normalizeSceneLighting({ environmentMapData: 'x'.repeat(1400001) }, saved).environmentMapData, saved.environmentMapData);
+});
+
+
+test('environment rotation defaults to zero, clamps to a full turn and participates in equality', () => {
+  assert.equal(normalizeSceneLighting().environmentRotation, 0);
+  assert.equal(normalizeSceneLighting({ environmentRotation: -45 }).environmentRotation, 0);
+  assert.equal(normalizeSceneLighting({ environmentRotation: 420 }).environmentRotation, 360);
+  assert.equal(normalizeSceneLighting({ environmentRotation: 137 }).environmentRotation, 137);
+  assert.equal(normalizeSceneLighting({ environmentRotation: 'bad' }).environmentRotation, 0);
+  assert.equal(sameSceneLighting(DEFAULT_SCENE_LIGHTING, { ...DEFAULT_SCENE_LIGHTING, environmentRotation: 90 }), false);
+  assert.equal(sameSceneLighting({ ...DEFAULT_SCENE_LIGHTING, environmentRotation: 90 }, { ...DEFAULT_SCENE_LIGHTING, environmentRotation: 90 }), true);
 });

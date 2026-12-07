@@ -325,6 +325,7 @@ export class Viewport {
     const activeEnvironment = this.customEnvironmentTexture || this.studioEnvironmentTexture;
     this.scene.environment = normalized.environmentIntensity > 0 ? activeEnvironment : null;
     this.scene.environmentIntensity = normalized.environmentIntensity;
+    this.scene.environmentRotation.set(0, normalized.environmentRotation * Math.PI / 180, 0);
     this.stageLights.hemisphere.intensity = normalized.hemisphereIntensity;
     this.stageLights.hemisphere.color.setHex(normalized.hemisphereSkyColor);
     this.stageLights.hemisphere.groundColor.setHex(normalized.hemisphereGroundColor);

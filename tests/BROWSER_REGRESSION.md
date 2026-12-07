@@ -2076,3 +2076,13 @@ Repeat valid import, Strength 0/0.35/1.0, clear/reset, Undo/Redo, reload/local r
 ### Scope boundary
 
 HDR files are parsed locally through the pinned Three.js RGBELoader and stored as bounded base64 bytes in the scene's existing snapshot/autosave data. The current cap is 1 MB and 1024 × 512; this deliberately bounds local storage, undo snapshot size and GPU working set. A selected HDR image supplies image-based reflections/environment response only: the viewport retains its dark solid background, it is not a skybox, ray-traced/global illumination system, physical light transport or final render/export pipeline. WebGPU/WebGL2 orientation, PMREM/frame-time cost, mobile memory and full renderer-restore acceptance remain manual device checks.
+
+
+## v0.1.202 — Environment Rotation
+
+1. In Scene → Scene Lighting → Environment Reflections, confirm Environment Rotation starts at 0° for older scenes and the default studio environment.
+2. Import a valid local HDR file, place a low-roughness metallic sphere/cube in view, and adjust rotation through 0°, 90°, 180°, 270° and 360°. Confirm the reflection highlights move around the model while model transforms, key-light direction, scene camera and the dark viewport background do not change.
+3. Compare imported HDR and the procedural studio environment at different rotations. Strength 0 must disable the environment contribution without losing the selected map or its rotation; restoring Strength must reuse the current orientation.
+4. Change rotation, Undo/Redo, reload/local recovery, replace the HDR, clear it, and Reset Studio Lighting. Confirm one lighting history step per completed rotation edit and legacy snapshots default to 0°.
+5. Check slider behavior and label/readout synchronization on Android touch and desktop mouse/keyboard. Verify no continuous texture rebuild or HDR re-decode is triggered by rotation-only changes.
+6. Repeat on Android WebGPU and desktop WebGL2. Compare reflection direction/vertical orientation and watch PMREM cost, frame time and memory; live renderer/device acceptance remains required.

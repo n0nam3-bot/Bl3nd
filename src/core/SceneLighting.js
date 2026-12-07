@@ -4,6 +4,7 @@ export const DEFAULT_SCENE_LIGHTING = Object.freeze({
   keyIntensity: 0.45,
   fillIntensity: 0.15,
   environmentIntensity: 0.35,
+  environmentRotation: 0,
   environmentMapData: '',
   environmentMapName: '',
   environmentMapWidth: 0,
@@ -116,6 +117,7 @@ export function normalizeSceneLighting(value = {}, fallback = DEFAULT_SCENE_LIGH
     keyIntensity: clamp(finiteOr(source.keyIntensity, finiteOr(base.keyIntensity, DEFAULT_SCENE_LIGHTING.keyIntensity)), 0, 2),
     fillIntensity: clamp(finiteOr(source.fillIntensity, finiteOr(base.fillIntensity, DEFAULT_SCENE_LIGHTING.fillIntensity)), 0, 2),
     environmentIntensity: clamp(finiteOr(source.environmentIntensity, finiteOr(base.environmentIntensity, DEFAULT_SCENE_LIGHTING.environmentIntensity)), 0, 1.5),
+    environmentRotation: clamp(finiteOr(source.environmentRotation, finiteOr(base.environmentRotation, DEFAULT_SCENE_LIGHTING.environmentRotation)), 0, 360),
     environmentMapData: typeof source.environmentMapData === 'string' && source.environmentMapData.length <= 1400000
       ? source.environmentMapData : (typeof base.environmentMapData === 'string' ? base.environmentMapData : ''),
     environmentMapName: typeof source.environmentMapName === 'string' ? source.environmentMapName.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 96) : (base.environmentMapName || ''),
@@ -136,6 +138,7 @@ export function sameSceneLighting(left, right) {
     a.keyIntensity === b.keyIntensity &&
     a.fillIntensity === b.fillIntensity &&
     a.environmentIntensity === b.environmentIntensity &&
+    a.environmentRotation === b.environmentRotation &&
     a.environmentMapData === b.environmentMapData &&
     a.environmentMapName === b.environmentMapName &&
     a.environmentMapWidth === b.environmentMapWidth &&
