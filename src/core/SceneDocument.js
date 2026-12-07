@@ -17,6 +17,7 @@ import { WATER_ANIMATION_DEFAULT_ENABLED, WATER_ANIMATION_DEFAULT_SPEED, WATER_D
 import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKind, isStructureObject, readStructureDimensions, resizeStructureObject } from './StructureObject.js';
 import { TREE_DEFAULTS, normalizeTreeKind, generateTreeScatterLayout, normalizeTreeScatterOptions, isTreeObject, createTreeGeometry, createTreeMaterials, applyTreeMaterialGroups, readTreeMaterialColors } from './TreeObject.js';
 import { createGrassGeometry, generateGrassScatterLayout, isGrassObject, normalizeGrassScatterOptions } from './GrassObject.js';
+import { VEGETATION_WIND_DEFAULTS, deriveVegetationWindSeed, readVegetationWindSettings, setVegetationWindSettings } from './VegetationWind.js';
 import { createEnvironmentMaterial, applyEnvironmentTextureSet, getEnvironmentTextureSet, normalizeEnvironmentPattern, normalizeEnvironmentTextureScale, applyEnvironmentUVs } from './EnvironmentMaterials.js';
 import { applyBoxUVs, applyCylinderUVs, applyPlanarUVs, applySphereUVs, applyUVCornerOverrides, applyUVTransform, calculateBoxUVBounds, calculateCylinderUVBounds, calculatePlanarUVBounds, calculateSphereUVBounds, normalizeBoxUVBounds, normalizeCylinderUVBounds, normalizePlanarUVBounds, normalizeSphereUVBounds, normalizeUVCornerOverrides, normalizeUVMapping, normalizeUVTransform, retargetUVCornerTransform, readUVCornerCoordinates, isDefaultUVTransform } from './UVMapping.js';
 import { generateSmartUVLayout } from './UVSmartUnwrap.js';
@@ -302,6 +303,11 @@ export class SceneDocument {
     return setWaterAnimationSettings(water, settings);
   }
 
+  setVegetationWind(object = this.activeObject, settings = {}) {
+    if (!this.objects.includes(object) || (!isTreeObject(object) && !isGrassObject(object))) return false;
+    return setVegetationWindSettings(object, settings);
+  }
+
   addStructure(kind = 'wall', { dimensions = {}, at = this.cursor } = {}) {
     if (this.mode !== 'object') this.setMode('object');
     const structureKind = normalizeStructureKind(kind);
@@ -357,6 +363,8 @@ export class SceneDocument {
     tree.userData.bl3ndEnvironmentType = 'tree';
     tree.userData.bl3ndTreeKind = treeKind;
     tree.userData.bl3ndSurfacePattern = 'bark';
+    setVegetationWindSettings(tree, VEGETATION_WIND_DEFAULTS);
+    tree.userData.bl3ndVegetationWindSeed = deriveVegetationWindSeed(tree);
     tree.castShadow = true;
     tree.receiveShadow = true;
     return tree;
@@ -388,6 +396,8 @@ export class SceneDocument {
     grass.userData.bl3ndEnvironmentType = 'grass';
     grass.userData.bl3ndSurfacePattern = 'foliage';
     grass.userData.bl3ndGrassSeed = safeSeed;
+    setVegetationWindSettings(grass, VEGETATION_WIND_DEFAULTS);
+    grass.userData.bl3ndVegetationWindSeed = safeSeed;
     grass.castShadow = true;
     grass.receiveShadow = true;
     return grass;
@@ -1408,6 +1418,8 @@ export class SceneDocument {
         duplicate.userData.bl3ndEnvironmentType = 'tree';
         duplicate.userData.bl3ndTreeKind = source.userData.bl3ndTreeKind;
         duplicate.userData.bl3ndSurfacePattern = 'bark';
+        setVegetationWindSettings(duplicate, readVegetationWindSettings(source));
+        duplicate.userData.bl3ndVegetationWindSeed = deriveVegetationWindSeed(duplicate);
         duplicate.castShadow = true;
         duplicate.receiveShadow = true;
       }
@@ -1415,6 +1427,8 @@ export class SceneDocument {
         duplicate.userData.bl3ndEnvironmentType = 'grass';
         duplicate.userData.bl3ndGrassSeed = Number(source.userData.bl3ndGrassSeed) >>> 0;
         duplicate.userData.bl3ndSurfacePattern = 'foliage';
+        setVegetationWindSettings(duplicate, readVegetationWindSettings(source));
+        duplicate.userData.bl3ndVegetationWindSeed = deriveVegetationWindSeed(duplicate);
       }
       if (source.userData.bl3ndSurfacePattern && !duplicate.userData.bl3ndSurfacePattern) {
         duplicate.userData.bl3ndSurfacePattern = source.userData.bl3ndSurfacePattern;
@@ -1639,6 +1653,8 @@ export class SceneDocument {
         treeKind: isTreeObject(mesh) ? mesh.userData.bl3ndTreeKind : null,
         treeMaterialColors: isTreeObject(mesh) ? readTreeMaterialColors(mesh) : null,
         grassSeed: isGrassObject(mesh) ? Number(mesh.userData.bl3ndGrassSeed) >>> 0 : null,
+        vegetationWind: isTreeObject(mesh) || isGrassObject(mesh) ? readVegetationWindSettings(mesh) : null,
+        vegetationWindSeed: isTreeObject(mesh) || isGrassObject(mesh) ? deriveVegetationWindSeed(mesh) : null,
         selectionLocked: mesh.userData.selectionLocked === true
       };
       if (shouldYield()) await yieldControl();
@@ -1838,6 +1854,8 @@ export class SceneDocument {
           mesh.userData.bl3ndEnvironmentType = 'tree';
           mesh.userData.bl3ndTreeKind = normalizeTreeKind(item.treeKind);
           mesh.userData.bl3ndSurfacePattern = 'bark';
+          setVegetationWindSettings(mesh, item.vegetationWind || VEGETATION_WIND_DEFAULTS);
+          mesh.userData.bl3ndVegetationWindSeed = Number.isSafeInteger(Number(item.vegetationWindSeed)) ? Number(item.vegetationWindSeed) >>> 0 : deriveVegetationWindSeed(mesh);
           mesh.castShadow = item.castShadow !== false;
           mesh.receiveShadow = item.receiveShadow !== false;
         }
@@ -1845,6 +1863,8 @@ export class SceneDocument {
           mesh.userData.bl3ndEnvironmentType = 'grass';
           mesh.userData.bl3ndGrassSeed = Number(item.grassSeed) >>> 0;
           mesh.userData.bl3ndSurfacePattern = 'foliage';
+          setVegetationWindSettings(mesh, item.vegetationWind || VEGETATION_WIND_DEFAULTS);
+          mesh.userData.bl3ndVegetationWindSeed = Number.isSafeInteger(Number(item.vegetationWindSeed)) ? Number(item.vegetationWindSeed) >>> 0 : deriveVegetationWindSeed(mesh);
           mesh.castShadow = item.castShadow !== false;
           mesh.receiveShadow = item.receiveShadow !== false;
         }

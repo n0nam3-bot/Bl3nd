@@ -15,6 +15,7 @@ import { isGroundObject, normalizeGroundSurfacePreset, readGroundSize } from './
 import { isWaterObject, readWaterAnimationSettings, readWaterSize, normalizeWaterWaveSpeed } from './core/WaterObject.js';
 import { isStructureObject, readStructureDimensions } from './core/StructureObject.js';
 import { isTreeObject, readTreeMaterialColors } from './core/TreeObject.js';
+import { isVegetationWindObject, readVegetationWindSettings } from './core/VegetationWind.js';
 import { CommandBus } from './core/CommandBus.js';
 import { SceneDocument } from './core/SceneDocument.js';
 import { SceneAutosave } from './core/SceneAutosave.js';
@@ -1362,6 +1363,21 @@ function registerCommands() {
     viewport.invalidateAnimatedWaterSurfaces();
     refresh();
     status(updated.enabled ? `Water waves · animated at ${updated.speed.toFixed(2)}× speed` : 'Water waves · paused');
+    return updated;
+  });
+
+  commandBus.register('object.set_vegetation_wind', ({ object = sceneDocument.activeObject, enabled, speed, strength } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
+    const previousSettings = readVegetationWindSettings(object);
+    if (previousSettings && viewport.vegetationWindMeshes.includes(object)) {
+      viewport.advanceVegetationWindClock(object, performance.now(), previousSettings.enabled, previousSettings.speed);
+    }
+    const updated = sceneDocument.setVegetationWind(object, { enabled, speed, strength });
+    if (!updated) return false;
+    if (!updated.enabled) viewport.resetAnimatedVegetationMesh(object);
+    viewport.invalidateVegetationWindRegistry();
+    refresh();
+    status(updated.enabled ? `Vegetation wind · ${updated.strength.toFixed(2)} strength · ${updated.speed.toFixed(2)}× speed` : 'Vegetation wind · paused');
     return updated;
   });
   commandBus.register('scene.structure.add', ({ kind = 'wall', dimensions } = {}) => {
@@ -3651,6 +3667,27 @@ function refresh() {
   const treeAppearance = $('#tree-appearance-settings');
   if (treeAppearance) treeAppearance.hidden = !activeTree;
   const treeColors = activeTree ? readTreeMaterialColors(activeTree) : null;
+  const activeVegetation = sceneDocument.activeSelectionKind === 'mesh' && isVegetationWindObject(sceneDocument.activeObject) ? sceneDocument.activeObject : null;
+  const vegetationWind = readVegetationWindSettings(activeVegetation);
+  const vegetationWindSettings = $('#vegetation-wind-settings');
+  const vegetationWindEnabled = $('#vegetation-wind-enabled');
+  const vegetationWindSpeed = $('#vegetation-wind-speed');
+  const vegetationWindStrength = $('#vegetation-wind-strength');
+  if (vegetationWindSettings) vegetationWindSettings.hidden = !activeVegetation;
+  if (vegetationWindEnabled) {
+    vegetationWindEnabled.checked = vegetationWind?.enabled === true;
+    vegetationWindEnabled.disabled = !activeVegetation;
+  }
+  if (vegetationWindSpeed) {
+    if (document.activeElement !== vegetationWindSpeed && vegetationWind) vegetationWindSpeed.value = String(vegetationWind.speed);
+    vegetationWindSpeed.disabled = !activeVegetation;
+  }
+  if (vegetationWindStrength) {
+    if (document.activeElement !== vegetationWindStrength && vegetationWind) vegetationWindStrength.value = String(vegetationWind.strength);
+    vegetationWindStrength.disabled = !activeVegetation;
+  }
+  $('#vegetation-wind-speed-value').textContent = vegetationWind ? `${vegetationWind.speed.toFixed(2)}×` : '—';
+  $('#vegetation-wind-strength-value').textContent = vegetationWind ? vegetationWind.strength.toFixed(2) : '—';
   for (const slot of ['bark', 'foliage']) {
     const control = $(`#tree-${slot}-color`);
     if (control) {
@@ -4454,6 +4491,16 @@ $('#water-size').addEventListener('change', event => run('object.set_water_size'
 $('#water-animate').addEventListener('change', event => run('object.set_water_animation', { object: sceneDocument.activeObject, enabled: event.target.checked }));
 $('#water-wave-speed').addEventListener('input', event => { $('#water-wave-speed-value').textContent = `${normalizeWaterWaveSpeed(event.target.value).toFixed(2)}×`; });
 $('#water-wave-speed').addEventListener('change', event => run('object.set_water_animation', { object: sceneDocument.activeObject, speed: Number(event.target.value) }));
+$('#vegetation-wind-enabled').addEventListener('change', event => run('object.set_vegetation_wind', { object: sceneDocument.activeObject, enabled: event.target.checked }));
+$('#vegetation-wind-speed').addEventListener('input', event => { $('#vegetation-wind-speed-value').textContent = `${Number(event.target.value).toFixed(2)}×`; });
+$('#vegetation-wind-speed').addEventListener('change', event => run('object.set_vegetation_wind', { object: sceneDocument.activeObject, speed: Number(event.target.value) }));
+$('#vegetation-wind-strength').addEventListener('input', event => { $('#vegetation-wind-strength-value').textContent = Number(event.target.value).toFixed(2); });
+$('#vegetation-wind-strength').addEventListener('change', event => run('object.set_vegetation_wind', { object: sceneDocument.activeObject, strength: Number(event.target.value) }));
+$('#vegetation-wind-enabled').addEventListener('change', event => run('object.set_vegetation_wind', { object: sceneDocument.activeObject, enabled: event.target.checked }));
+$('#vegetation-wind-speed').addEventListener('input', event => { $('#vegetation-wind-speed-value').textContent = `${Number(event.target.value).toFixed(2)}×`; });
+$('#vegetation-wind-speed').addEventListener('change', event => run('object.set_vegetation_wind', { object: sceneDocument.activeObject, speed: Number(event.target.value) }));
+$('#vegetation-wind-strength').addEventListener('input', event => { $('#vegetation-wind-strength-value').textContent = Number(event.target.value).toFixed(2); });
+$('#vegetation-wind-strength').addEventListener('change', event => run('object.set_vegetation_wind', { object: sceneDocument.activeObject, strength: Number(event.target.value) }));
 const readTreeScatterOptions = () => ({
   count: Number($('#tree-scatter-count').value),
   radius: Number($('#tree-scatter-radius').value),

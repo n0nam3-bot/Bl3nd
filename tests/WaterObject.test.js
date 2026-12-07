@@ -291,13 +291,13 @@ test('Water is exposed through Add, selectable Scene size controls and offline a
   assert.match(viewportSource, /previousMeshes = new Set\(this\.waterAnimationMeshes\)/);
   assert.match(viewportSource, /captureWaterSurfaceBaseHeights/);
   assert.match(viewportSource, /restoreWaterSurfaceBaseHeights/);
-  assert.match(viewportSource, /if \(!this\.editOverlay\) this\.resetAllWaterSurfacesToSourcePose\(\)/);
+  assert.match(viewportSource, /if \(!this\.editOverlay\) \{\s*this\.resetAllWaterSurfacesToSourcePose\(\);\s*this\.resetAllVegetationWindToSourcePose\(\);\s*\}/);
   assert.match(viewportSource, /this\.resetAllWaterSurfacesToSourcePose\(\);/);
   assert.match(viewportSource, /pauseWaterAnimationsForExport/);
   assert.match(viewportSource, /resetAllWaterSurfacesToSourcePose\(\)/);
   assert.match(modelIOSource, /pauseWaterAnimationsForExport/);
   assert.match(modelIOSource, /finally \{\s*resumeWaterAnimation\?\.\(\);/);
   assert.match(historySource, /'object\.set_water_animation': 'Adjust Water Wave Motion'/);
-  assert.match(indexSource, /APP_RELEASE = '0\.1\.206'/);
-  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.206'/);
+  assert.match(indexSource, /APP_RELEASE = '0\.1\.207'/);
+  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.207'/);
 });

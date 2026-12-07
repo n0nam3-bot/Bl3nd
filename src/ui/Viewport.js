@@ -14,6 +14,7 @@ import { DEFAULT_SCENE_LIGHTING, STUDIO_ENVIRONMENT_WIDTH, STUDIO_ENVIRONMENT_HE
 import { resolveViewportScenePick } from '../core/ViewportScenePick.js';
 import { decodeEnvironmentMapData, inspectRadianceHDRHeader } from '../core/EnvironmentMapAsset.js';
 import { WATER_ANIMATION_BOUND_PADDING, WATER_ANIMATION_DEFAULT_SPEED, WATER_ANIMATION_FRAME_INTERVAL_MS, WATER_ANIMATION_MAX_SURFACES, WATER_ANIMATION_VERTEX_BUDGET, advanceWaterAnimationClockState, applyAnimatedWaterWaveDisplacement, captureWaterSurfaceBaseHeights, isWaterObject, readWaterAnimationSettings, restoreWaterSurfaceBaseHeights, selectAnimatedWaterMeshes } from '../core/WaterObject.js';
+import { VEGETATION_WIND_LIMITS, advanceVegetationWindClockState, deriveVegetationWindSeed, applyVegetationWind, captureVegetationWindBaseline, isVegetationWindObject, readVegetationWindSettings, restoreVegetationWindBaseline, selectVegetationWindMeshes } from '../core/VegetationWind.js';
 
 function createRadianceEnvironmentTexture(data) {
   const buffer = decodeEnvironmentMapData(data);
@@ -234,6 +235,13 @@ export class Viewport {
     this.waterAnimationBasePositions = new WeakMap();
     this.waterAnimationDeformedGeometries = new WeakSet();
     this.waterAnimationClocks = new WeakMap();
+    this.vegetationWindMeshes = [];
+    this.vegetationWindLastScan = -Infinity;
+    this.vegetationWindLastUpdate = -Infinity;
+    this.vegetationWindExportPaused = false;
+    this.vegetationWindBaseGeometry = new WeakMap();
+    this.vegetationWindDeformedGeometries = new WeakSet();
+    this.vegetationWindClocks = new WeakMap();
     this.running = true;
     this.setupStage(); this.resizeObserver = new ResizeObserver(() => this.resize()); this.resizeObserver.observe(container); this.resize();
     this.trackPointer = event => {
@@ -452,14 +460,20 @@ export class Viewport {
 
   pauseWaterAnimationsForExport() {
     const wasPaused = this.waterAnimationExportPaused;
+    const wasVegetationPaused = this.vegetationWindExportPaused;
     this.waterAnimationExportPaused = true;
-    // Exporters may traverse objects outside the currently budgeted/visible preview set.
-    // Reset every Water render mesh so hidden or over-budget surfaces also export consistently.
+    this.vegetationWindExportPaused = true;
+    // Exporters may traverse objects outside the currently budgeted/visible preview sets.
+    // Restore every dynamic environment mesh so export uses its exact saved source pose.
     this.resetAllWaterSurfacesToSourcePose();
+    this.resetAllVegetationWindToSourcePose();
     return () => {
       this.waterAnimationExportPaused = wasPaused;
+      this.vegetationWindExportPaused = wasVegetationPaused;
       this.waterAnimationLastUpdate = -Infinity;
+      this.vegetationWindLastUpdate = -Infinity;
       this.resetAnimatedWaterClockTimestamps();
+      this.resetVegetationWindClockTimestamps();
     };
   }
 
@@ -489,6 +503,124 @@ export class Viewport {
       const result = applyAnimatedWaterWaveDisplacement(positions, size, phaseSeconds, 1);
       if (!result) continue;
       this.waterAnimationDeformedGeometries.add(geometry);
+      geometry.computeVertexNormals?.();
+      updated += result.vertexCount;
+    }
+    return updated;
+  }
+
+  advanceVegetationWindClock(mesh, timestamp, enabled, speed) {
+    const next = advanceVegetationWindClockState(this.vegetationWindClocks.get(mesh), timestamp, enabled, speed);
+    this.vegetationWindClocks.set(mesh, next);
+    return next.phaseSeconds;
+  }
+
+  resetVegetationWindClockTimestamps(timestamp = performance.now()) {
+    for (const mesh of this.vegetationWindMeshes) {
+      const clock = this.vegetationWindClocks.get(mesh);
+      if (clock) this.vegetationWindClocks.set(mesh, { ...clock, lastTimestamp: timestamp });
+    }
+  }
+
+  captureVegetationWindSurface(mesh) {
+    if (!isVegetationWindObject(mesh)) return null;
+    const geometry = mesh.geometry;
+    if (!geometry || this.vegetationWindBaseGeometry.has(geometry)) return this.vegetationWindBaseGeometry.get(geometry) || null;
+    const baseline = captureVegetationWindBaseline(mesh);
+    if (!baseline) return null;
+    this.vegetationWindBaseGeometry.set(geometry, baseline);
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere?.();
+    if (geometry.boundingSphere) geometry.boundingSphere.radius += VEGETATION_WIND_LIMITS.maxDisplacement;
+    return baseline;
+  }
+
+  resetAnimatedVegetationMesh(mesh) {
+    if (!isVegetationWindObject(mesh)) return false;
+    const geometry = mesh.geometry;
+    if (!geometry || !this.vegetationWindDeformedGeometries.has(geometry)) return false;
+    const positions = geometry.getAttribute?.('position');
+    const baseline = this.vegetationWindBaseGeometry.get(geometry);
+    const result = restoreVegetationWindBaseline(positions, baseline);
+    if (!result) return false;
+    this.vegetationWindDeformedGeometries.delete(geometry);
+    geometry.computeVertexNormals?.();
+    return result;
+  }
+
+  invalidateVegetationWindRegistry() {
+    this.vegetationWindLastScan = -Infinity;
+  }
+
+  refreshVegetationWindRegistry(timestamp = performance.now()) {
+    const now = Number.isFinite(Number(timestamp)) ? Number(timestamp) : performance.now();
+    if (now - this.vegetationWindLastScan < 500) return this.vegetationWindMeshes;
+    this.vegetationWindLastScan = now;
+    const candidates = [];
+    this.scene.traverse(object => {
+      if (!object?.isMesh || !isVegetationWindObject(object)) return;
+      let visible = true;
+      for (let parent = object; parent; parent = parent.parent) {
+        if (parent.visible === false) { visible = false; break; }
+      }
+      if (visible) candidates.push(object);
+    });
+    const previous = new Set(this.vegetationWindMeshes);
+    this.vegetationWindMeshes = selectVegetationWindMeshes(candidates, {
+      maxObjects: VEGETATION_WIND_LIMITS.maxObjects,
+      vertexBudget: VEGETATION_WIND_LIMITS.vertexBudget
+    });
+    for (const mesh of this.vegetationWindMeshes) {
+      if (!previous.has(mesh)) {
+        const clock = this.vegetationWindClocks.get(mesh);
+        if (clock) this.vegetationWindClocks.set(mesh, { ...clock, lastTimestamp: now });
+      }
+      this.captureVegetationWindSurface(mesh);
+    }
+    return this.vegetationWindMeshes;
+  }
+
+  resetAllVegetationWindToSourcePose(timestamp = performance.now()) {
+    for (const mesh of this.vegetationWindMeshes) {
+      const settings = readVegetationWindSettings(mesh);
+      this.advanceVegetationWindClock(mesh, timestamp, settings?.enabled === true, settings?.speed);
+    }
+    let restored = 0;
+    this.scene.traverse(object => {
+      if (object?.isMesh && isVegetationWindObject(object) && this.resetAnimatedVegetationMesh(object)) restored++;
+    });
+    return restored;
+  }
+
+  updateAnimatedVegetationWind(timestamp = performance.now()) {
+    const now = Number.isFinite(Number(timestamp)) ? Number(timestamp) : performance.now();
+    this.refreshVegetationWindRegistry(now);
+    if (!this.running || this.vegetationWindExportPaused || this.editOverlay
+        || now - this.vegetationWindLastUpdate < VEGETATION_WIND_LIMITS.frameIntervalMs) return 0;
+    this.vegetationWindLastUpdate = now;
+    let updated = 0;
+    for (const mesh of this.vegetationWindMeshes) {
+      if (!mesh.parent || !isVegetationWindObject(mesh)) continue;
+      const settings = readVegetationWindSettings(mesh);
+      let visible = true;
+      for (let parent = mesh; parent; parent = parent.parent) {
+        if (parent.visible === false) { visible = false; break; }
+      }
+      const phaseSeconds = this.advanceVegetationWindClock(mesh, now, visible && settings?.enabled === true, settings?.speed);
+      if (!visible || !settings?.enabled) continue;
+      const geometry = mesh.geometry;
+      const positions = geometry?.getAttribute?.('position');
+      if (!positions || updated + positions.count > VEGETATION_WIND_LIMITS.vertexBudget) continue;
+      const baseline = this.captureVegetationWindSurface(mesh);
+      if (!baseline) continue;
+      const result = applyVegetationWind(positions, baseline, {
+        timeSeconds: phaseSeconds,
+        speed: 1,
+        strength: settings.strength,
+        seed: deriveVegetationWindSeed(mesh),
+        kind: mesh.userData?.bl3ndEnvironmentType
+      });
+      if (!result) continue;
+      this.vegetationWindDeformedGeometries.add(geometry);
       geometry.computeVertexNormals?.();
       updated += result.vertexCount;
     }
@@ -566,6 +698,8 @@ export class Viewport {
     if (wasEditing) {
       this.waterAnimationLastUpdate = -Infinity;
       this.resetAnimatedWaterClockTimestamps();
+      this.vegetationWindLastUpdate = -Infinity;
+      this.resetVegetationWindClockTimestamps();
     }
   }
 
@@ -795,7 +929,10 @@ export class Viewport {
 
   updateEditOverlay(mesh, selectionMode = 'face') {
     if (!mesh?.userData?.hem) { this.clearEditOverlay(); return; }
-    if (!this.editOverlay) this.resetAllWaterSurfacesToSourcePose();
+    if (!this.editOverlay) {
+      this.resetAllWaterSurfacesToSourcePose();
+      this.resetAllVegetationWindToSourcePose();
+    }
     if (this.editOverlay?.mesh !== mesh) {
       this.clearEditOverlay();
       this.editOverlay = new EditModeOverlay(mesh);
@@ -1267,6 +1404,7 @@ export class Viewport {
     this.controls.update();
     this.updateGroundGridDetail();
     this.updateAnimatedWaterSurfaces(performance.now());
+    this.updateAnimatedVegetationWind(performance.now());
     if (this.selectionOutlinesDirty) this.updateSelectionOutlines();
     this.renderer.render(this.scene,this.camera);
   };

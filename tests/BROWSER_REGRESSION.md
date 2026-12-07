@@ -1,6 +1,18 @@
+## Current candidate acceptance — v0.1.207 vegetation wind preview
+
+1. Open a newly created and a restored Tree (Pine, Oak and Cluster) and Grass Tuft. Confirm Scene → Trees & Vegetation reveals Animate Wind, Wind Speed and Wind Strength for either type and hides the controls for non-vegetation objects.
+2. Let Grass animate at its default settings. Confirm every blade root stays planted, tips sway smoothly, and changing Speed/Strength visibly changes the preview. Disable Animate Wind and confirm it returns to the exact rest shape; re-enable and confirm motion resumes without a jump.
+3. Test each tree type. Foliage should move gently while the trunk and Oak/Cluster support branches remain rigid. Different object names/seeds should not all sway in perfect synchrony. Test negative/non-uniform object scales and moved/rotated trees.
+4. Enter Edit Mode while wind is active. The editable cage and rendered geometry must use the exact source pose; edit a vertex, leave Edit Mode and confirm the preview resumes from the updated geometry. Undo/Redo must preserve the committed mesh and per-object wind settings.
+5. Export GLB and OBJ while vegetation is moving. Exported positions must match the stable saved mesh, not the moving preview. Re-import the export and compare with the visible rest pose. Test cancelling/failed export recovery so animation resumes.
+6. Duplicate, rename, save/reload local recovery and clear/restart scenes. Wind enabled/speed/strength must persist per object; a duplicate should receive a stable independent phase seed. Legacy snapshots without wind fields default to enabled at the normalized defaults.
+7. Stress 24 trees plus 32 grass clumps and add more vegetation. Preview work must stay bounded to 48 visible objects, 12,000 vertices and 20 Hz; objects beyond the budget remain static rather than causing a frame stall. Check Android WebGPU and desktop Chrome/Edge WebGL2.
+
+v0.1.207 is a CPU viewport-only vertex preview. It does not alter Half-Edge source positions, add wind physics, collide with other objects, bend tree trunks/branches, deform terrain or animate exported models. Live Android/desktop performance and visual acceptance remains pending.
+
 # Bl3nd Desktop / Mobile Browser Regression
 
-## Current candidate acceptance — v0.1.206 terrain-aware vegetation placement
+## Previous candidate acceptance — v0.1.206 terrain-aware vegetation placement
 
 ### Android Chrome / WebGPU
 1. Create a new Ground at the 3D Cursor, then move/rotate/scale it. Add one Grass Tuft and one tree at a point on the surface. Each base must meet the actual visible Ground mesh rather than use a fixed cursor-plane elevation.
