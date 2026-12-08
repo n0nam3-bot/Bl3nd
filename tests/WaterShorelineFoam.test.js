@@ -85,6 +85,20 @@ test('terrain contours create a broken near-water foam ribbon away from mesh edg
   assert.ok(samples[2] >= 0);
 });
 
+test('shoreline width contracts and expands only the shallow/boundary foam band', () => {
+  const field = buildGroundHeightField(groundGrid({ size: 4, segments: 8, height: () => -0.25 }));
+  const water = new Float32Array([1.5, 0, 0, 1.8, 0, 0, 1.6, 0.4, 0]);
+  const entries = [identityEntry(field)];
+  const narrow = buildWaterShorelineFoamSamples(water, entries, { waterSize: 20, timeSeconds: 0.8, foamWidth: 0.5 });
+  const normal = buildWaterShorelineFoamSamples(water, entries, { waterSize: 20, timeSeconds: 0.8, foamWidth: 1 });
+  const wide = buildWaterShorelineFoamSamples(water, entries, { waterSize: 20, timeSeconds: 0.8, foamWidth: 2 });
+  assert.ok(narrow && normal && wide);
+  assert.equal(narrow[0], 0, 'half width excludes the selected depth band');
+  assert.ok(wide[0] > normal[0], 'double width reaches farther into the shallow-water band');
+  const defaultWidth = buildWaterShorelineFoamSamples(water, entries, { waterSize: 20, timeSeconds: 0.8 });
+  assert.deepEqual([...normal], [...defaultWidth], 'omitting the option preserves the existing default appearance');
+});
+
 test('shallow depth, higher land and deep overlap remain distinct', () => {
   const field = buildGroundHeightField(groundGrid({ size: 2, height: () => -0.5 }));
   const water = new Float32Array([0, 0, 0, 0.9, 0.9, 0, -0.9, -0.9, 0]);
@@ -131,4 +145,5 @@ test('Viewport builds bounded horizontal-only Ground fields and composes shoreli
   assert.match(viewportSource, /settings\.foamStrength, shorelineFoam/);
   assert.match(workerSource, /\.\/src\/core\/WaterShorelineFoam\.js/);
   assert.match(htmlSource, /Shoreline foam/);
+  assert.match(viewportSource, /foamWidth: settings\.shorelineFoamWidth/);
 });

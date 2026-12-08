@@ -1,6 +1,6 @@
-## Current candidate acceptance — v0.1.226 Independent Water shoreline foam strength
+## Current candidate acceptance — v0.1.227 Adjustable Water shoreline foam width
 
-Test independent crest/shoreline controls as described in the final v0.1.226 section below; all earlier shoreline geometry/transform checks remain required.
+Test the Shoreline Foam Width control at 25%, 50%, 100%, 150% and 200%. Narrow values should tighten the ribbon around shallow boundaries/contours; wider values should extend the foam band farther into shallow water and from boundaries without whitening deep water, uniformly shallow interiors or raised land. A fresh/legacy Water object defaults to 100%, which must exactly preserve the v0.1.226 look. Change one Water while another has a different width, then exercise Undo/Redo, duplicate, local recovery, Ground/Water transforms, terrain edits, Crest/Shoreline strength sliders, Edit Mode and GLB export. Verify width affects only shoreline sample generation and never crest foam, waves, saved material/maps, vertex source colors, baked positions or topology. All earlier shoreline geometry/transform checks remain required.
 
 ### Android Chrome / WebGPU and Desktop Chrome / Edge WebGL2
 1. Add a flat Ground and Water at the same cursor location. Confirm a narrow, broken foam ribbon appears along the overlap boundary rather than whitening the whole Water surface. Compare Ground smaller than Water, Water smaller than Ground, and equal footprints.
@@ -2445,6 +2445,10 @@ Repeat the Android cases and verify that the Add → Surface → Trees → Scatt
 - The deterministic layout helper must return the same positions, kinds, yaw and scale for the same normalized seed/options, stay within the requested circular radius and never exceed 24 trees.
 - The first pass creates individually editable meshes, not `InstancedMesh` objects or a persistent collection hierarchy. Terrain-aware contact, GPU instancing, high-density forests, wind, foliage animation and LOD remain future work.
 
+
+### v0.1.227 — Adjustable Shoreline Foam Width
+
+On Android Chrome/WebGPU and desktop Chrome/Edge WebGL2, test 25%, 50%, 100%, 150% and 200% width with flat and sloped Ground. Narrow widths must tighten the shallow-depth/boundary ribbon; wider widths must extend it farther into shallow water and from Ground/Water edges while leaving deep overlap, raised land and uniformly shallow interiors clear. Default 100% must preserve the previous v0.1.226 output. Confirm width is independent per Water, survives duplication, Undo/Redo and local recovery, and is unaffected by the two foam strength controls. Re-test supported XY/yaw/scaling transforms and unsupported tilted or irregular surfaces. Edit Mode and GLB export must restore exact source Z/color buffers and never serialize width-derived render samples.
 
 ### v0.1.226 — independent Shoreline Foam Strength
 
