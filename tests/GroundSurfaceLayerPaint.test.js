@@ -12,6 +12,10 @@ import {
   GROUND_SURFACE_PAINT_STRENGTH_MIN,
   GROUND_SURFACE_PAINT_STRENGTH_MAX,
   normalizeGroundSurfacePaintMask,
+  normalizeGroundSurfacePaintMasks,
+  getGroundSurfacePaintMask,
+  setGroundSurfacePaintMask,
+  serializeGroundSurfacePaintMasks,
   sampleGroundSurfacePaintMask,
   applyGroundSurfacePaintStroke
 } from '../src/core/GroundSurfaceLayerPaint.js';
@@ -147,10 +151,13 @@ test('Ground paint mask is duplicated, serialized, restored and applied to both 
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   const worker = await readFile(new URL('../sw.js', import.meta.url), 'utf8');
   assert.match(scene, /paintGroundSurfaceLayer\(ground = this\.activeObject/);
-  assert.match(scene, /bl3ndGroundSurfaceLayerPaintMask = normalizeGroundSurfacePaintMask\(source\.userData\.bl3ndGroundSurfaceLayerPaintMask\)/);
-  assert.match(scene, /groundSurfaceLayerPaintMask: mesh\.userData\.bl3ndEnvironmentType === 'ground'/);
-  assert.match(scene, /bl3ndGroundSurfaceLayerPaintMask = normalizeGroundSurfacePaintMask\(item\.groundSurfaceLayerPaintMask\)/);
-  assert.match(scene, /paintMask: normalizeGroundSurfacePaintMask\(mesh\.userData\.bl3ndGroundSurfaceLayerPaintMask\)/);
+  assert.match(scene, /bl3ndGroundSurfaceLayerPaintMasks = normalizeGroundSurfacePaintMasks\(/);
+  assert.match(scene, /groundSurfaceLayerPaintMasks: mesh\.userData\.bl3ndEnvironmentType === 'ground'/);
+  assert.match(scene, /bl3ndGroundSurfaceLayerPaintMasks = restoredGroundPaintMasks/);
+  assert.match(scene, /getGroundSurfacePaintMask\(normalizeGroundSurfacePaintMasks\(/);
+  assert.match(scene, /setGroundSurfacePaintMask\(masks, profile\.profile, result\.mask\)/);
+  assert.match(main, /profile: session\.settings\.profile/);
+  assert.match(main, /settings: \{ \.\.\.groundPaintSettings, profile: layerSettings\.profile \}/);
   assert.match(main, /commandBus\.register\('object\.paint_ground_surface_layer'/);
   assert.match(main, /run\('object\.paint_ground_surface_layer'/);
   assert.match(main, /setGroundPaintMode/);
@@ -161,4 +168,53 @@ test('Ground paint mask is duplicated, serialized, restored and applied to both 
   assert.match(html, /ground-paint-radius/);
   assert.match(html, /ground-paint-strength/);
   assert.match(worker, /\.\/src\/core\/GroundSurfaceLayerPaint\.js/);
+});
+
+
+test('Ground paint masks are isolated per biome while legacy shared masks migrate unchanged', () => {
+  const legacy = painted('erase', { size: 256, radius: 1.25, strength: 1 }).mask;
+  assert.ok(legacy);
+  const migrated = normalizeGroundSurfacePaintMasks(undefined, legacy);
+  assert.deepEqual(Object.keys(migrated).sort(), ['alpine', 'arid', 'natural', 'rocky']);
+  assert.notEqual(migrated.natural, migrated.alpine, 'legacy coverage is copied, not aliased');
+  for (const profile of ['natural', 'alpine', 'arid', 'rocky']) {
+    assert.deepEqual([...migrated[profile]], [...legacy]);
+    assert.ok(sampleGroundSurfacePaintMask(getGroundSurfacePaintMask(migrated, profile), 0.5, 0.5) < 1);
+  }
+
+  const rocky = applyGroundSurfacePaintStroke(getGroundSurfacePaintMask(migrated, 'rocky'), [{ u: 0.5, v: 0.5 }], {
+    ...bounds, mode: 'paint', radius: 1.25, strength: 1, size: 256
+  });
+  assert.equal(rocky.changed, true);
+  const updated = setGroundSurfacePaintMask(migrated, 'rocky', rocky.mask);
+  assert.ok(sampleGroundSurfacePaintMask(getGroundSurfacePaintMask(updated, 'rocky'), 0.5, 0.5) > 0.98);
+  assert.ok(sampleGroundSurfacePaintMask(getGroundSurfacePaintMask(updated, 'natural'), 0.5, 0.5) < 1,
+    'painting Rocky does not change Natural');
+  assert.ok(sampleGroundSurfacePaintMask(getGroundSurfacePaintMask(updated, 'alpine'), 0.5, 0.5) < 1,
+    'painting Rocky does not change Alpine');
+  assert.ok(sampleGroundSurfacePaintMask(getGroundSurfacePaintMask(updated, 'arid'), 0.5, 0.5) < 1,
+    'painting Rocky does not change Arid');
+});
+
+test('Ground per-profile mask maps normalize, serialize and keep full coverage sparse', () => {
+  const partial = new Uint8Array(GROUND_SURFACE_PAINT_MASK_PIXELS).fill(255);
+  partial[100] = 64;
+  const map = normalizeGroundSurfacePaintMasks({ natural: partial, alpine: new Uint8Array(partial.length).fill(255), unknown: partial });
+  assert.deepEqual(Object.keys(map), ['natural']);
+  assert.notEqual(map.natural, partial);
+  const serialized = serializeGroundSurfacePaintMasks(map);
+  assert.equal(serialized.natural.length, GROUND_SURFACE_PAINT_MASK_PIXELS);
+  assert.equal(Object.hasOwn(serialized, 'alpine'), false);
+  const roundTrip = normalizeGroundSurfacePaintMasks(serialized);
+  assert.deepEqual([...roundTrip.natural], [...partial]);
+  assert.deepEqual(normalizeGroundSurfacePaintMasks({}), {}, 'a present empty profile map means all masks use default full coverage');
+  assert.deepEqual(setGroundSurfacePaintMask(map, 'invalid', null), null);
+  assert.deepEqual(setGroundSurfacePaintMask(map, 'natural', null), {}, 'restoring full coverage removes its stored mask');
+});
+
+test('Ground mask migration and compatibility serialize active profile while storing all profile masks', async () => {
+  const scene = await readFile(new URL('../src/core/SceneDocument.js', import.meta.url), 'utf8');
+  assert.match(scene, /normalizeGroundSurfacePaintMasks\(item\.groundSurfaceLayerPaintMasks, item\.groundSurfaceLayerPaintMask\)/);
+  assert.match(scene, /groundSurfaceLayerPaintMask: mesh\.userData\.bl3ndEnvironmentType === 'ground'[\s\S]{0,400}getGroundSurfacePaintMask/);
+  assert.match(scene, /duplicate\.userData\.bl3ndGroundSurfaceLayerPaintMasks = normalizeGroundSurfacePaintMasks/);
 });

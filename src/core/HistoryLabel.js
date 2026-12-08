@@ -140,8 +140,10 @@ export function describeHistoryAction(command, payload = {}) {
   }
   if (key === 'object.paint_ground_surface_layer') {
     const action = payload.mode === 'erase' ? 'Erase' : 'Paint';
+    const profile = ({ natural: 'Natural', alpine: 'Alpine', arid: 'Arid', rocky: 'Rocky' })[payload.profile];
+    const layer = profile ? `${profile} Layer Mask` : 'Ground Layer Mask';
     const name = String(payload.object?.name || payload.objectName || '').trim();
-    return name ? `${action} Ground Layer Mask · ${name}` : `${action} Ground Layer Mask`;
+    return name ? `${action} ${layer} · ${name}` : `${action} ${layer}`;
   }
   if (key === 'sculpt.stroke' || key === 'sculpt.voxel_remesh') {
     const objectName = String(payload.mesh?.name || payload.objectName || '').trim();

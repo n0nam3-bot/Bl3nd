@@ -92,3 +92,10 @@ test('UV boundary circularization receives a distinct readable History label', (
   assert.equal(describeHistoryAction('object.circularize_uv_boundary', { objectName: 'Cylinder' }), 'Circularize UV Boundaries · Cylinder');
   assert.equal(formatHistoryLabel('object.circularize_uv_boundary'), 'Circularize UV Boundaries');
 });
+
+
+test('Ground layer paint History identifies the independent biome mask being edited', () => {
+  assert.equal(describeHistoryAction('object.paint_ground_surface_layer', { mode: 'paint', profile: 'natural', object: { name: 'Ground.001' } }), 'Paint Natural Layer Mask · Ground.001');
+  assert.equal(describeHistoryAction('object.paint_ground_surface_layer', { mode: 'erase', profile: 'rocky', objectName: 'Ground.002' }), 'Erase Rocky Layer Mask · Ground.002');
+  assert.equal(describeHistoryAction('object.paint_ground_surface_layer', { mode: 'erase' }), 'Erase Ground Layer Mask');
+});

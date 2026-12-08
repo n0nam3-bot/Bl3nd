@@ -27,6 +27,59 @@ export function normalizeGroundSurfacePaintMask(value, { size = GROUND_SURFACE_P
   return mask;
 }
 
+export const GROUND_SURFACE_PAINT_PROFILES = Object.freeze(['natural', 'alpine', 'arid', 'rocky']);
+
+function isFullCoverageMask(mask) {
+  if (!mask) return true;
+  for (let index = 0; index < mask.length; index++) if (mask[index] !== 255) return false;
+  return true;
+}
+
+/**
+ * Normalize the four independent biome masks. A missing profile means full
+ * procedural coverage. Legacy single-mask records are copied to every profile
+ * so existing v0.1.217 scenes retain their exact visible result after migration.
+ */
+export function normalizeGroundSurfacePaintMasks(value, legacyMask = null) {
+  const isProfileMap = value && typeof value === 'object' && !Array.isArray(value)
+    && !ArrayBuffer.isView(value) && !(value instanceof ArrayBuffer);
+  const result = {};
+  if (isProfileMap) {
+    for (const profile of GROUND_SURFACE_PAINT_PROFILES) {
+      const mask = normalizeGroundSurfacePaintMask(value[profile]);
+      if (mask && !isFullCoverageMask(mask)) result[profile] = mask;
+    }
+    return result;
+  }
+  const legacy = normalizeGroundSurfacePaintMask(legacyMask ?? value);
+  if (!legacy || isFullCoverageMask(legacy)) return result;
+  for (const profile of GROUND_SURFACE_PAINT_PROFILES) result[profile] = new Uint8Array(legacy);
+  return result;
+}
+
+export function getGroundSurfacePaintMask(masksValue, profile) {
+  const key = String(profile || '').trim().toLowerCase();
+  if (!GROUND_SURFACE_PAINT_PROFILES.includes(key)) return null;
+  const masks = normalizeGroundSurfacePaintMasks(masksValue);
+  return masks[key] || null;
+}
+
+/** Return a fresh map with only the requested profile's coverage changed. */
+export function setGroundSurfacePaintMask(masksValue, profile, maskValue) {
+  const key = String(profile || '').trim().toLowerCase();
+  if (!GROUND_SURFACE_PAINT_PROFILES.includes(key)) return null;
+  const masks = normalizeGroundSurfacePaintMasks(masksValue);
+  const mask = normalizeGroundSurfacePaintMask(maskValue);
+  if (!mask || isFullCoverageMask(mask)) delete masks[key];
+  else masks[key] = mask;
+  return masks;
+}
+
+export function serializeGroundSurfacePaintMasks(masksValue) {
+  const masks = normalizeGroundSurfacePaintMasks(masksValue);
+  return Object.fromEntries(Object.entries(masks).map(([profile, mask]) => [profile, Array.from(mask)]));
+}
+
 export function sampleGroundSurfacePaintMask(maskValue, u, v, size = GROUND_SURFACE_PAINT_MASK_SIZE) {
   const mask = maskValue;
   if (!mask) return 1;

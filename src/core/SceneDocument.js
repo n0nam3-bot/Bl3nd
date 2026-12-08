@@ -25,7 +25,7 @@ import { createEnvironmentMaterial, applyEnvironmentTextureSet, getEnvironmentTe
 import { applyBoxUVs, applyCylinderUVs, applyPlanarUVs, applySphereUVs, applyUVCornerOverrides, applyUVTransform, calculateBoxUVBounds, calculateCylinderUVBounds, calculatePlanarUVBounds, calculateSphereUVBounds, normalizeBoxUVBounds, normalizeCylinderUVBounds, normalizePlanarUVBounds, normalizeSphereUVBounds, normalizeUVCornerOverrides, normalizeUVMapping, normalizeUVTransform, retargetUVCornerTransform, readUVCornerCoordinates, isDefaultUVTransform } from './UVMapping.js';
 import { generateSmartUVLayout } from './UVSmartUnwrap.js';
 import { applyGroundSurfaceLayerUVs, createGroundSurfaceLayerMap } from './GroundSurfaceLayerTexture.js';
-import { applyGroundSurfacePaintStroke, normalizeGroundSurfacePaintMask } from './GroundSurfaceLayerPaint.js';
+import { applyGroundSurfacePaintStroke, getGroundSurfacePaintMask, normalizeGroundSurfacePaintMask, normalizeGroundSurfacePaintMasks, serializeGroundSurfacePaintMasks, setGroundSurfacePaintMask } from './GroundSurfaceLayerPaint.js';
 import { normalizeUVPinnedTriangles, updateUVPinnedTriangles } from './UVIslandPins.js';
 import { normalizeUVVertexPins, updateUVVertexPins } from './UVVertexPins.js';
 
@@ -295,6 +295,7 @@ export class SceneDocument {
     ground.userData.bl3ndGroundSurfaceLayerProfile = 'off';
     ground.userData.bl3ndGroundSurfaceLayerStrength = 1;
     ground.userData.bl3ndGroundSurfaceLayerControls = normalizeGroundSurfaceLayerControls();
+    ground.userData.bl3ndGroundSurfaceLayerPaintMasks = {};
     ground.userData.bl3ndGroundSurfaceLayerPaintMask = null;
     ground.userData.bl3ndGroundSurfaceLayerSourceMap = material.map;
     ground.userData.bl3ndSurfacePattern = 'soil';
@@ -399,6 +400,9 @@ export class SceneDocument {
     ground.userData.bl3ndGroundSurfaceLayerProfile = next.profile;
     ground.userData.bl3ndGroundSurfaceLayerStrength = next.strength;
     ground.userData.bl3ndGroundSurfaceLayerControls = nextControls;
+    const paintMasks = normalizeGroundSurfacePaintMasks(ground.userData.bl3ndGroundSurfaceLayerPaintMasks, ground.userData.bl3ndGroundSurfaceLayerPaintMask);
+    ground.userData.bl3ndGroundSurfaceLayerPaintMasks = paintMasks;
+    ground.userData.bl3ndGroundSurfaceLayerPaintMask = getGroundSurfacePaintMask(paintMasks, next.profile);
     this.updateMesh(ground);
     this.syncObjectSelectionAppearance();
     return { ...next, ...nextControls, label: ({ off: 'Off', natural: 'Natural', alpine: 'Alpine', arid: 'Arid', rocky: 'Rocky' })[next.profile] };
@@ -419,11 +423,16 @@ export class SceneDocument {
       minX = Math.min(minX, x); maxX = Math.max(maxX, x);
       minY = Math.min(minY, y); maxY = Math.max(maxY, y);
     }
+    const masks = normalizeGroundSurfacePaintMasks(
+      ground.userData.bl3ndGroundSurfaceLayerPaintMasks,
+      ground.userData.bl3ndGroundSurfaceLayerPaintMask
+    );
+    const activeMask = getGroundSurfacePaintMask(masks, profile.profile);
     const result = applyGroundSurfacePaintStroke(
-      normalizeGroundSurfacePaintMask(ground.userData.bl3ndGroundSurfaceLayerPaintMask), points,
-      { ...settings, minX, maxX, minY, maxY }
+      activeMask, points, { ...settings, minX, maxX, minY, maxY }
     );
     if (!result.changed) return false;
+    ground.userData.bl3ndGroundSurfaceLayerPaintMasks = setGroundSurfacePaintMask(masks, profile.profile, result.mask);
     ground.userData.bl3ndGroundSurfaceLayerPaintMask = normalizeGroundSurfacePaintMask(result.mask);
     this.updateMesh(ground);
     this.syncObjectSelectionAppearance();
@@ -431,6 +440,7 @@ export class SceneDocument {
       changedPixels: result.changedPixels,
       work: result.work,
       mode: result.mode,
+      profile: profile.profile,
       radius: result.radius,
       strength: result.strength
     };
@@ -1137,12 +1147,12 @@ export class SceneDocument {
       uvTransform: mesh.userData.bl3ndUVTransform || null,
       uvCornerOverrides: mesh.userData.bl3ndUVCornerOverrides || null,
       groundSurfaceLayers: groundLayersEnabled
-        ? { ...groundSurfaceLayers, size: normalizeGroundSize(mesh.userData.bl3ndGroundBaseSize), paintMask: normalizeGroundSurfacePaintMask(mesh.userData.bl3ndGroundSurfaceLayerPaintMask) } : null,
+        ? { ...groundSurfaceLayers, size: normalizeGroundSize(mesh.userData.bl3ndGroundBaseSize), paintMask: getGroundSurfacePaintMask(normalizeGroundSurfacePaintMasks(mesh.userData.bl3ndGroundSurfaceLayerPaintMasks, mesh.userData.bl3ndGroundSurfaceLayerPaintMask), groundSurfaceLayers.profile) } : null,
       inheritActive: false
     });
     if (isGroundObject(mesh)) {
       const textured = groundLayersEnabled && applyGroundSurfaceLayerMap(THREE, mesh, mesh.geometry, {
-        ...groundSurfaceLayers, paintMask: normalizeGroundSurfacePaintMask(mesh.userData.bl3ndGroundSurfaceLayerPaintMask)
+        ...groundSurfaceLayers, paintMask: getGroundSurfacePaintMask(normalizeGroundSurfacePaintMasks(mesh.userData.bl3ndGroundSurfaceLayerPaintMasks, mesh.userData.bl3ndGroundSurfaceLayerPaintMask), groundSurfaceLayers.profile)
       });
       if (!textured) {
         for (const target of groundMaterialList(mesh)) {
@@ -1951,7 +1961,12 @@ export class SceneDocument {
         duplicate.userData.bl3ndGroundSurfaceLayerProfile = groundLayers.profile;
         duplicate.userData.bl3ndGroundSurfaceLayerStrength = groundLayers.strength;
         duplicate.userData.bl3ndGroundSurfaceLayerControls = normalizeGroundSurfaceLayerControls(source.userData.bl3ndGroundSurfaceLayerControls);
-        duplicate.userData.bl3ndGroundSurfaceLayerPaintMask = normalizeGroundSurfacePaintMask(source.userData.bl3ndGroundSurfaceLayerPaintMask);
+        duplicate.userData.bl3ndGroundSurfaceLayerPaintMasks = normalizeGroundSurfacePaintMasks(
+          source.userData.bl3ndGroundSurfaceLayerPaintMasks, source.userData.bl3ndGroundSurfaceLayerPaintMask
+        );
+        duplicate.userData.bl3ndGroundSurfaceLayerPaintMask = getGroundSurfacePaintMask(
+          duplicate.userData.bl3ndGroundSurfaceLayerPaintMasks, groundLayers.profile
+        );
         const sourceBaseMap = source.userData.bl3ndGroundSurfaceLayerSourceMap || source.material?.map;
         duplicate.userData.bl3ndGroundSurfaceLayerSourceMap = sourceBaseMap || null;
         if (sourceBaseMap) for (const target of groundMaterialList(duplicate)) target.map = sourceBaseMap;
@@ -2225,8 +2240,10 @@ export class SceneDocument {
         groundSurfaceLayerProfile: mesh.userData.bl3ndEnvironmentType === 'ground' ? normalizeGroundSurfaceLayerSettings(mesh.userData.bl3ndGroundSurfaceLayerProfile, mesh.userData.bl3ndGroundSurfaceLayerStrength).profile : null,
         groundSurfaceLayerStrength: mesh.userData.bl3ndEnvironmentType === 'ground' ? normalizeGroundSurfaceLayerSettings(mesh.userData.bl3ndGroundSurfaceLayerProfile, mesh.userData.bl3ndGroundSurfaceLayerStrength).strength : null,
         groundSurfaceLayerControls: mesh.userData.bl3ndEnvironmentType === 'ground' ? normalizeGroundSurfaceLayerControls(mesh.userData.bl3ndGroundSurfaceLayerControls) : null,
-        groundSurfaceLayerPaintMask: mesh.userData.bl3ndEnvironmentType === 'ground' && mesh.userData.bl3ndGroundSurfaceLayerPaintMask
-          ? Array.from(normalizeGroundSurfacePaintMask(mesh.userData.bl3ndGroundSurfaceLayerPaintMask) || []) : null,
+        groundSurfaceLayerPaintMasks: mesh.userData.bl3ndEnvironmentType === 'ground'
+          ? serializeGroundSurfacePaintMasks(normalizeGroundSurfacePaintMasks(mesh.userData.bl3ndGroundSurfaceLayerPaintMasks, mesh.userData.bl3ndGroundSurfaceLayerPaintMask)) : null,
+        groundSurfaceLayerPaintMask: mesh.userData.bl3ndEnvironmentType === 'ground'
+          ? (() => { const profile = normalizeGroundSurfaceLayerSettings(mesh.userData.bl3ndGroundSurfaceLayerProfile, mesh.userData.bl3ndGroundSurfaceLayerStrength).profile; const mask = getGroundSurfacePaintMask(normalizeGroundSurfacePaintMasks(mesh.userData.bl3ndGroundSurfaceLayerPaintMasks, mesh.userData.bl3ndGroundSurfaceLayerPaintMask), profile); return mask ? Array.from(mask) : null; })() : null,
         surfacePattern: mesh.userData.bl3ndSurfacePattern ? normalizeEnvironmentPattern(mesh.userData.bl3ndSurfacePattern) : null,
         waterBaseSize: mesh.userData.bl3ndEnvironmentType === 'water' ? (Number(mesh.userData.bl3ndWaterBaseSize) || WATER_DEFAULT_SIZE) : null,
         waterAnimated: mesh.userData.bl3ndEnvironmentType === 'water' ? (readWaterAnimationSettings(mesh)?.enabled ?? WATER_ANIMATION_DEFAULT_ENABLED) : null,
@@ -2310,9 +2327,12 @@ export class SceneDocument {
         checkAbort();
 
         const materialSettings = normalizeMaterialSettings(item.materialSettings || { color: item.color });
+        const restoredGroundPaintMasks = item.environmentType === 'ground'
+          ? normalizeGroundSurfacePaintMasks(item.groundSurfaceLayerPaintMasks, item.groundSurfaceLayerPaintMask) : {};
         const groundSurfaceLayers = item.environmentType === 'ground'
-          ? { ...normalizeGroundSurfaceLayerSettings(item.groundSurfaceLayerProfile, item.groundSurfaceLayerStrength), ...normalizeGroundSurfaceLayerControls(item.groundSurfaceLayerControls), paintMask: normalizeGroundSurfacePaintMask(item.groundSurfaceLayerPaintMask) }
+          ? { ...normalizeGroundSurfaceLayerSettings(item.groundSurfaceLayerProfile, item.groundSurfaceLayerStrength), ...normalizeGroundSurfaceLayerControls(item.groundSurfaceLayerControls) }
           : { profile: 'off', strength: 1, ...normalizeGroundSurfaceLayerControls() };
+        if (item.environmentType === 'ground') groundSurfaceLayers.paintMask = getGroundSurfacePaintMask(restoredGroundPaintMasks, groundSurfaceLayers.profile);
         let geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.BufferAttribute(buffers.positions, 3));
         geometry.setAttribute('normal', new THREE.BufferAttribute(buffers.normals, 3));
@@ -2357,7 +2377,7 @@ export class SceneDocument {
         if (item.environmentType === 'ground' && groundSurfaceLayers.profile !== 'off' && groundSurfaceLayers.strength > 0) {
           const colors = buildGroundSurfaceLayerColors(
             geometry.getAttribute('position'), geometry.getAttribute('normal'),
-            { ...groundSurfaceLayers, size: normalizeGroundSize(item.groundBaseSize), paintMask: normalizeGroundSurfacePaintMask(item.groundSurfaceLayerPaintMask) }
+            { ...groundSurfaceLayers, size: normalizeGroundSize(item.groundBaseSize), paintMask: getGroundSurfacePaintMask(restoredGroundPaintMasks, groundSurfaceLayers.profile) }
           );
           if (colors) geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
         }
@@ -2442,7 +2462,8 @@ export class SceneDocument {
           mesh.userData.bl3ndGroundSurfaceLayerProfile = groundSurfaceLayers.profile;
           mesh.userData.bl3ndGroundSurfaceLayerStrength = groundSurfaceLayers.strength;
           mesh.userData.bl3ndGroundSurfaceLayerControls = normalizeGroundSurfaceLayerControls(groundSurfaceLayers);
-          mesh.userData.bl3ndGroundSurfaceLayerPaintMask = normalizeGroundSurfacePaintMask(item.groundSurfaceLayerPaintMask);
+          mesh.userData.bl3ndGroundSurfaceLayerPaintMasks = restoredGroundPaintMasks;
+          mesh.userData.bl3ndGroundSurfaceLayerPaintMask = getGroundSurfacePaintMask(restoredGroundPaintMasks, groundSurfaceLayers.profile);
           mesh.userData.bl3ndSurfacePattern = restoredSurfacePattern;
           mesh.castShadow = false;
           mesh.receiveShadow = true;

@@ -1019,7 +1019,7 @@ function beginGroundPaintStroke(event) {
   const matrixWorld = mesh.matrixWorld.clone();
   const session = {
     mesh, sourceGeometry: mesh.geometry, matrixWorld, inverseWorld: matrixWorld.clone().invert(), bounds,
-    samples: [], settings: { ...groundPaintSettings }
+    samples: [], settings: { ...groundPaintSettings, profile: layerSettings.profile }
   };
   const sample = groundPaintSurfaceSample(event, session);
   if (!sample) {
@@ -1066,7 +1066,7 @@ async function finishGroundPaintStroke() {
   if (!session.samples.length) return false;
   return run('object.paint_ground_surface_layer', {
     object: session.mesh, points: session.samples, radius: session.settings.radius,
-    strength: session.settings.strength, mode: session.settings.mode
+    strength: session.settings.strength, mode: session.settings.mode, profile: session.settings.profile
   });
 }
 
@@ -1545,7 +1545,7 @@ function registerCommands() {
     return updated;
   });
 
-  commandBus.register('object.paint_ground_surface_layer', ({ object = sceneDocument.activeObject, points = [], radius = 2, strength = 0.65, mode = 'paint' } = {}) => {
+  commandBus.register('object.paint_ground_surface_layer', ({ object = sceneDocument.activeObject, points = [], radius = 2, strength = 0.65, mode = 'paint', profile } = {}) => {
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
     const result = sceneDocument.paintGroundSurfaceLayer(object, points, { radius, strength, mode });
     if (!result) return false;

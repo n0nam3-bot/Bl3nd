@@ -1,4 +1,21 @@
-## Current candidate acceptance — v0.1.217 Manual Ground Layer Mask Painting
+## Current candidate acceptance — v0.1.218 Independent Per-Profile Ground Masks
+
+### Android Chrome / WebGPU
+1. Load an existing v0.1.217 scene that already has erased Ground coverage. Confirm its legacy shared mask migrates identically to Natural, Alpine, Arid and Rocky so the initial visible appearance is unchanged.
+2. On a Ground, select Natural and erase a clearly visible region. Switch to Alpine and erase a different region. Switch to Arid and Rocky and erase distinct shapes. Return to every profile and confirm its mask is independent; a stroke in one biome does not change any other biome's coverage.
+3. Paint coverage back into only one profile and verify the other three remain erased exactly as before. Toggle Layer Blend Off, change presets/strength/rock exposure/snow line/softness/detail scale, then return to each profile. Masks must remain stored while Off or while another profile is active.
+4. Change the selected profile while not in Paint Mode and confirm brush settings/cursor/session state exit cleanly. Enter Paint Mode and confirm the current profile is the one changed. History labels should identify Paint/Erase plus the affected biome and Ground name.
+5. Undo/Redo strokes from different profiles in alternating order. Each released stroke must restore only the affected profile, preserve the others, and remain one History step. Escape/pointer cancel must change no profile. Verify duplicate Ground copies all four masks but subsequent edits are independent between source and duplicate.
+6. Refresh and restore from IndexedDB; confirm every profile mask returns in both the 256×256 composite and vertex-color fallback. Check serialized snapshots include a sparse profile map and a legacy single-mask field representing the currently selected profile for older-client compatibility. Missing profile entries mean full coverage.
+7. Test Flat/Rolling Hills/Hills/Mountains, transformed Grounds, imported Base Color images, and over-budget texture fallback. Confirm painting never changes Ground topology, terrain heights, UV0/UV1, source material maps or non-Ground objects.
+
+### Desktop Chrome / Edge — WebGL2
+Repeat profile independence, legacy migration, paint/erase restoration, Off/profile switching, alternating Undo/Redo, duplicate isolation, refresh recovery and both rendering paths. Compare mask alignment and stroke behavior against Android WebGPU.
+
+### Scope boundary
+v0.1.218 replaces the v0.1.217 shared Ground coverage mask with four sparse independent 256×256 profile masks. Paint/Erase changes only the active Natural, Alpine, Arid or Rocky mask. Existing v0.1.217 shared masks migrate as copies to all four profiles to preserve appearance; missing masks mean full coverage. Scene snapshots persist all changed masks while retaining a single active-profile compatibility field for older clients. Each released stroke remains one atomic CommandBus/Undo step; terrain geometry, topology, UVs and source PBR maps are unchanged. This is still procedural layer coverage, not arbitrary RGBA texture painting or separate physical material stacks. Live Android/desktop appearance and performance acceptance remains pending.
+
+## Previous candidate acceptance — v0.1.217 Manual Ground Layer Mask Painting
 
 ### Android Chrome / WebGPU
 1. Create a Ground, select it in List, and enable Natural, Alpine, Arid or Rocky in Scene → Ground Settings → Terrain Surface Layers. Confirm Manual Layer Mask controls are enabled only for a visible, selected, unlocked Ground with no active modifiers.
@@ -14,7 +31,7 @@
 Repeat Paint/Erase, brush radius/strength, cursor projection, transformed Ground sampling, profile switching, Cancel, one-step Undo/Redo, duplicate independence, reload recovery, modifier rejection and work-cap rollback. Confirm normal viewport orbit/selection returns immediately after Stop Painting/Escape and ordinary tools work after exiting. Compare brush radius and softness with Android WebGPU.
 
 ### Scope boundary
-v0.1.217 adds one 256×256, 8-bit coverage mask per Ground for the active deterministic terrain-layer profile. Paint restores coverage; Erase removes it locally. The mask is shared when switching Natural/Alpine/Arid/Rocky and is applied to the 256×256 Base Color composite or the v0.1.214 vertex-color fallback. It is copied/serialized with each Ground and changed through one CommandBus/Undo transaction per released stroke. Strokes are bounded to 512 input points, 8,192 interpolated stamps and 1,500,000 raster pixel visits; invalid/over-budget edits reject without mutation. This is not independent paint layers per biome, multi-channel texture painting, a general sculpt brush, or a change to the editable terrain mesh. Live Android/desktop appearance and performance acceptance remains pending.
+v0.1.217 adds one 256×256, 8-bit coverage mask per Ground for the active deterministic terrain-layer profile. Paint restores coverage; Erase removes it locally. The v0.1.217 shared mask is migrated into all four profile masks by v0.1.218; the current renderer applies only the active profile mask to the 256×256 Base Color composite or the v0.1.214 vertex-color fallback. It is copied/serialized with each Ground and changed through one CommandBus/Undo transaction per released stroke. Strokes are bounded to 512 input points, 8,192 interpolated stamps and 1,500,000 raster pixel visits; invalid/over-budget edits reject without mutation. This is not independent paint layers per biome, multi-channel texture painting, a general sculpt brush, or a change to the editable terrain mesh. Live Android/desktop appearance and performance acceptance remains pending.
 
 ## Previous candidate acceptance — v0.1.216 Ground Surface Layer Controls
 
