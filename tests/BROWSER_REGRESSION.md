@@ -1,4 +1,21 @@
-## Current candidate acceptance — v0.1.218 Independent Per-Profile Ground Masks
+## Current candidate acceptance — v0.1.219 Profile-Driven Ground Roughness Detail
+
+### Android Chrome / WebGPU
+1. Create a Ground and enable Natural, Alpine, Arid and Rocky in turn with a preset that has a Roughness map. Under a directional/grazing light or bright environment reflection, compare each profile's subtle surface response. Roughness changes should be profile-specific and should not look like a new color tint or mesh displacement.
+2. Change Layer Blend Strength and Layer Detail Scale across their ranges. Confirm both Base Color variation and roughness frequency/intensity respond to the same controls. The roughness response should stay bounded and deterministic; the 256×256 raster work remains subject to the existing 50,000-vertex, 100,000-triangle and 4,000,000-pixel-bound-work limits.
+3. Paint/erase a distinct region in each profile. Roughness variation must follow only that profile's sparse mask, just like Base Color. Switching profiles, toggling Off/On, and undoing/redoing strokes must restore the correct roughness and color composites without stale maps or accumulated modulation.
+4. Import a custom Roughness image into Material → Roughness for the Ground. Confirm the generated linear composite samples its green channel, preserves the original source image record/map, and restores the exact source map when the layer is turned Off. Replace and clear the image, switch Surface Presets, and verify each rebuild uses the current source map rather than stale pixels.
+5. Confirm the source Normal map and primary UV0 remain unchanged. Generated Base Color and roughness composites use UV1; roughness is a linear/no-color-space DataTexture and uses the material's green roughness channel. The generated composite must not become the saved source map or be serialized as user image data.
+6. Repeat with a missing/unreadable Base Color source but a readable Roughness source, and with a Roughness source that cannot be read. Confirm each rendering path fails closed safely: roughness can rasterize independently when needed, and no source material data is mutated. Ground terrain positions/topology, transforms, shadow receiving, and unrelated materials remain unchanged.
+7. Duplicate the Ground, edit each copy independently, change profile/mask/roughness image, and confirm Undo/Redo, scene snapshots and IndexedDB recovery rebuild both composites from each Ground's own saved settings and source image records. Test Flat/Rolling Hills/Hills/Mountains and rotated/scaled Grounds.
+
+### Desktop Chrome / Edge — WebGL2
+Repeat the Android profile, control, paint-mask, custom Roughness image, source restoration, UV0/UV1, duplicate, Undo/Redo and recovery checks. Compare PBR roughness response with Android WebGPU, inspect the console for shader/texture warnings, and record Ground triangle count plus rebuild latency for preset and image-backed sources.
+
+### Scope boundary
+v0.1.219 adds a subtle deterministic roughness multiplier field for Natural, Alpine, Arid and Rocky terrain profiles. It modulates only an existing source Roughness map's green channel in a new linear 256×256 DataTexture on UV1; the source Roughness map, source Normal map, Base Color source and UV0 are retained independently. The selected profile's paint mask and existing Blend Strength/Layer Detail Scale apply to both generated fields. When both source maps are readable, color and roughness fields share a single bounded triangle-raster pass; color-only callers do not allocate the extra roughness buffer. This is render-only material response, not displacement, physical erosion, or a separate freely painted roughness layer. Live Android/desktop appearance and performance acceptance remains pending.
+
+## Previous candidate acceptance — v0.1.218 Independent Per-Profile Ground Masks
 
 ### Android Chrome / WebGPU
 1. Load an existing v0.1.217 scene that already has erased Ground coverage. Confirm its legacy shared mask migrates identically to Natural, Alpine, Arid and Rocky so the initial visible appearance is unchanged.

@@ -61,7 +61,9 @@ export function buildGroundSurfaceLayerTextureField(positions, normals, indices,
   const vertexCount = values.length / 3;
   const triangleCount = indexValues.length / 3;
   if (vertexCount > GROUND_SURFACE_LAYER_MAX_VERTICES || triangleCount > GROUND_SURFACE_LAYER_MAX_TRIANGLES) return null;
+  const includeRoughnessField = options.includeRoughnessField === true;
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  let minZ = Infinity, maxZ = -Infinity;
   for (let vertex = 0; vertex < vertexCount; vertex++) {
     const offset = vertex * 3;
     const x = Number(values[offset]), y = Number(values[offset + 1]), z = Number(values[offset + 2]);
@@ -69,6 +71,7 @@ export function buildGroundSurfaceLayerTextureField(positions, normals, indices,
     if (normalValues && ![Number(normalValues[offset]), Number(normalValues[offset + 1]), Number(normalValues[offset + 2])].every(Number.isFinite)) return null;
     minX = Math.min(minX, x); maxX = Math.max(maxX, x);
     minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+    if (includeRoughnessField) { minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z); }
   }
   const spanX = maxX - minX, spanY = maxY - minY;
   if (spanX <= 1e-8 || spanY <= 1e-8) return null;
@@ -76,11 +79,13 @@ export function buildGroundSurfaceLayerTextureField(positions, normals, indices,
   if (!vertexColors) return null;
 
   const field = new Float32Array(side * side * 3);
+  const roughnessField = includeRoughnessField ? new Float32Array(side * side).fill(1) : null;
   const layerControls = normalizeGroundSurfaceLayerControls(options);
   field.fill(1);
   const covered = new Uint8Array(side * side);
   let coveredCount = 0;
   let rasterWork = 0;
+  const heightRange = includeRoughnessField ? maxZ - minZ : 0;
   for (let triangle = 0; triangle < indexValues.length; triangle += 3) {
     const ia = Number(indexValues[triangle]), ib = Number(indexValues[triangle + 1]), ic = Number(indexValues[triangle + 2]);
     if (![ia, ib, ic].every(index => Number.isInteger(index) && index >= 0 && index < vertexCount)) return null;
@@ -126,13 +131,91 @@ export function buildGroundSurfaceLayerTextureField(positions, normals, indices,
           const maskedTint = 1 + (tint * fineGrain - 1) * coverage;
           field[offset + channel] = Math.max(0.2, Math.min(2, maskedTint));
         }
+        if (roughnessField) {
+          const z = Number(values[aOffset + 2]) * wa + Number(values[bOffset + 2]) * wb + Number(values[cOffset + 2]) * wc;
+          const height = heightRange > 1e-8 ? clamp01((z - minZ) / heightRange) : 0.36;
+          let nx = 0, ny = 0, nz = 1;
+          if (normalValues) {
+            nx = Number(normalValues[aOffset]) * wa + Number(normalValues[bOffset]) * wb + Number(normalValues[cOffset]) * wc;
+            ny = Number(normalValues[aOffset + 1]) * wa + Number(normalValues[bOffset + 1]) * wb + Number(normalValues[cOffset + 1]) * wc;
+            nz = Number(normalValues[aOffset + 2]) * wa + Number(normalValues[bOffset + 2]) * wb + Number(normalValues[cOffset + 2]) * wc;
+          }
+          const normalLength = Math.hypot(nx, ny, nz);
+          const slope = normalLength > 1e-8 ? clamp01(Math.hypot(nx, ny) / normalLength) : 0;
+          const profileMultiplier = groundSurfaceRoughnessMultiplier(settings.profile, height, slope, u, v, layerControls.detailScale, layerControls.snowLine);
+          roughnessField[pixel] = 1 + (profileMultiplier - 1) * settings.strength * coverage;
+        }
         covered[pixel] = 1;
         coveredCount++;
       }
     }
   }
   if (coveredCount < Math.floor(side * side * 0.92)) return null;
-  return { size: side, minX, maxX, minY, maxY, values: field, coveredCount };
+  return { size: side, minX, maxX, minY, maxY, values: field, ...(roughnessField ? { roughnessValues: roughnessField } : {}), coveredCount };
+}
+
+
+function clamp01(value) {
+  return Math.max(0, Math.min(1, value));
+}
+
+function smoothstep(edge0, edge1, value) {
+  const span = edge1 - edge0;
+  const t = span === 0 ? 0 : clamp01((value - edge0) / span);
+  return t * t * (3 - 2 * t);
+}
+
+function groundSurfaceRoughnessMultiplier(profile, height, slope, u, v, detailScale, snowLine) {
+  const coarse = tileNoise(u, v, Math.max(1, Math.round(9 * detailScale)), 419);
+  const middle = tileNoise(u, v, Math.max(1, Math.round(27 * detailScale)), 421);
+  const fine = tileNoise(u, v, Math.max(1, Math.round(83 * detailScale)), 431);
+  const grain = tileNoise(u, v, Math.max(1, Math.round(167 * detailScale)), 433);
+  const broad = coarse - 0.5;
+  const breakup = middle - 0.5;
+  const micro = fine - 0.5;
+  const grit = grain - 0.5;
+  let variation = 0;
+  if (profile === 'natural') {
+    const vegetation = 1 - smoothstep(0.38, 0.78, slope);
+    variation = broad * 0.075 + breakup * 0.075 + micro * 0.055 + grit * 0.035 - vegetation * 0.018;
+  } else if (profile === 'alpine') {
+    const snow = smoothstep(snowLine, Math.min(1, snowLine + 0.12), height);
+    const exposedRock = clamp01(slope * 1.15 + height * 0.18 - 0.3);
+    const crystal = (grit * 0.07 + Math.abs(micro) * 0.045);
+    const rockGrain = broad * 0.08 + breakup * 0.09 + micro * 0.06;
+    variation = rockGrain * (0.55 + exposedRock * 0.7) * (1 - snow * 0.48) + crystal * (0.35 + snow * 0.35) - snow * 0.035;
+  } else if (profile === 'arid') {
+    const ripple = 0.5 + 0.5 * Math.sin((v * 36 * detailScale + coarse * 1.8) * Math.PI * 2);
+    variation = (ripple - 0.5) * 0.13 + breakup * 0.055 + micro * 0.045 + grit * 0.025;
+  } else if (profile === 'rocky') {
+    const ridge = 1 - Math.abs(middle * 2 - 1);
+    const fissure = 1 - Math.abs(fine * 2 - 1);
+    variation = (ridge - 0.5) * 0.15 + (fissure - 0.5) * 0.09 + broad * 0.07 + grit * 0.045 + (slope - 0.35) * 0.035;
+  }
+  return Math.max(0.72, Math.min(1.28, 1 + variation));
+}
+
+/**
+ * Build a subtle, profile-specific roughness response from the same editable
+ * Ground triangles and active profile paint mask used by the color composite.
+ * Values are multipliers around 1, so a zero-coverage pixel leaves the source
+ * roughness map unchanged. No source material pixels or mesh data are mutated.
+ */
+export function buildGroundSurfaceLayerRoughnessField(positions, normals, indices, options = {}) {
+  const field = buildGroundSurfaceLayerTextureField(positions, normals, indices, {
+    ...options,
+    includeRoughnessField: true
+  });
+  if (!field?.roughnessValues) return null;
+  return {
+    size: field.size,
+    minX: field.minX,
+    maxX: field.maxX,
+    minY: field.minY,
+    maxY: field.maxY,
+    values: field.roughnessValues,
+    coveredCount: field.coveredCount
+  };
 }
 
 /** Extract raw pixels from DataTexture or locally loaded image textures. */
@@ -184,6 +267,33 @@ function sampleBaseTexture(source, u, v) {
     const c = read(x0raw, y0raw + 1, sourceChannel), d = read(x0raw + 1, y0raw + 1, sourceChannel);
     const top = a + (b - a) * tx, bottom = c + (d - c) * tx;
     output.push(channel === 3 && channels === 3 ? 1 : top + (bottom - top) * ty);
+  }
+  return output;
+}
+
+
+/** Composite profile roughness into the green channel used by MeshStandardMaterial. */
+export function compositeGroundSurfaceLayerRoughnessTexture(source, field, {
+  textureScale = 1, patternUnits = 4
+} = {}) {
+  if (!source?.data || !Number.isInteger(source.width) || !Number.isInteger(source.height)
+    || !field?.values || !Number.isInteger(field.size) || field.values.length !== field.size * field.size) return null;
+  const side = field.size;
+  const output = new Uint8Array(side * side * 4);
+  const safeScale = Number.isFinite(Number(textureScale)) ? Math.max(0.25, Math.min(8, Number(textureScale))) : 1;
+  for (let y = 0; y < side; y++) {
+    const localY = field.minY + ((y + 0.5) / side) * (field.maxY - field.minY);
+    for (let x = 0; x < side; x++) {
+      const localX = field.minX + ((x + 0.5) / side) * (field.maxX - field.minX);
+      const base = sampleBaseTexture(source, localX / patternUnits * safeScale, localY / patternUnits * safeScale);
+      const offset = (y * side + x) * 4;
+      const roughness = Math.max(0, Math.min(1, base[1] * field.values[y * side + x]));
+      const value = Math.round(roughness * 255);
+      output[offset] = value;
+      output[offset + 1] = value;
+      output[offset + 2] = value;
+      output[offset + 3] = 255;
+    }
   }
   return output;
 }
@@ -243,7 +353,7 @@ export function createGroundSurfaceLayerMap(THREE, baseTexture, geometry, settin
   if (!source || typeof THREE?.DataTexture !== 'function') return null;
   const field = buildGroundSurfaceLayerTextureField(
     geometry?.getAttribute?.('position'), geometry?.getAttribute?.('normal'), geometry?.index,
-    { ...settings, size: GROUND_SURFACE_LAYER_TEXTURE_SIZE }
+    { ...settings, includeRoughnessField: settings.includeRoughnessField === true, size: GROUND_SURFACE_LAYER_TEXTURE_SIZE }
   );
   if (!field) return null;
   const pixels = compositeGroundSurfaceLayerTexture(source, field, settings);
@@ -260,5 +370,41 @@ export function createGroundSurfaceLayerMap(THREE, baseTexture, geometry, settin
   texture.needsUpdate = true;
   texture.userData ||= {};
   texture.userData.bl3ndGroundSurfaceLayerMap = true;
+  if (settings.includeRoughnessField === true && field.roughnessValues) {
+    texture.userData.bl3ndGroundSurfaceLayerRoughnessField = {
+      size: field.size, minX: field.minX, maxX: field.maxX, minY: field.minY, maxY: field.maxY,
+      values: field.roughnessValues, coveredCount: field.coveredCount
+    };
+  }
   return texture;
 }
+
+/** Build a linear roughness DataTexture on the Ground's normalized second UV set. */
+export function createGroundSurfaceLayerRoughnessMap(THREE, roughnessTexture, geometry, settings = {}) {
+  const source = readGroundBaseTexturePixels(roughnessTexture);
+  if (!source || typeof THREE?.DataTexture !== 'function') return null;
+  const reusableField = settings.field;
+  const field = reusableField?.values?.length === GROUND_SURFACE_LAYER_TEXTURE_SIZE ** 2
+    ? reusableField
+    : buildGroundSurfaceLayerRoughnessField(
+      geometry?.getAttribute?.('position'), geometry?.getAttribute?.('normal'), geometry?.index,
+      { ...settings, size: GROUND_SURFACE_LAYER_TEXTURE_SIZE }
+    );
+  if (!field) return null;
+  const pixels = compositeGroundSurfaceLayerRoughnessTexture(source, field, settings);
+  if (!pixels) return null;
+  const texture = new THREE.DataTexture(pixels, field.size, field.size, THREE.RGBAFormat);
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter || THREE.LinearFilter;
+  texture.generateMipmaps = true;
+  texture.flipY = false;
+  texture.channel = 1;
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.needsUpdate = true;
+  texture.userData ||= {};
+  texture.userData.bl3ndGroundSurfaceLayerRoughnessMap = true;
+  return texture;
+}
+

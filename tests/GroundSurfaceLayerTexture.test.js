@@ -4,10 +4,13 @@ import {
   GROUND_SURFACE_LAYER_TEXTURE_SIZE,
   GROUND_SURFACE_LAYER_MAX_RASTER_WORK,
   buildGroundSurfaceLayerTextureField,
+  buildGroundSurfaceLayerRoughnessField,
   readGroundBaseTexturePixels,
   compositeGroundSurfaceLayerTexture,
+  compositeGroundSurfaceLayerRoughnessTexture,
   applyGroundSurfaceLayerUVs,
-  createGroundSurfaceLayerMap
+  createGroundSurfaceLayerMap,
+  createGroundSurfaceLayerRoughnessMap
 } from '../src/core/GroundSurfaceLayerTexture.js';
 
 const square = {
@@ -71,6 +74,87 @@ test('Ground texture mask responds to the custom rock, snow, softness and detail
   assert.notDeepEqual([...lowExposure.values], [...highExposure.values]);
   assert.notDeepEqual([...lowSnow.values], [...highSnow.values]);
   assert.notDeepEqual([...defaultField.values], [...fineDetail.values]);
+});
+
+
+
+test('Ground color and roughness fields share one bounded triangle raster pass when requested', () => {
+  const combined = buildGroundSurfaceLayerTextureField(square.positions, square.normals, square.indices, {
+    profile: 'alpine', strength: 1, size: 64, includeRoughnessField: true
+  });
+  const roughnessOnly = buildGroundSurfaceLayerRoughnessField(square.positions, square.normals, square.indices, {
+    profile: 'alpine', strength: 1, size: 64
+  });
+  const colorOnly = buildGroundSurfaceLayerTextureField(square.positions, square.normals, square.indices, {
+    profile: 'alpine', strength: 1, size: 64
+  });
+  assert.ok(combined?.roughnessValues);
+  assert.deepEqual([...combined.roughnessValues], [...roughnessOnly.values]);
+  assert.equal(colorOnly.roughnessValues, undefined, 'color-only callers do not allocate the extra 256×256 field');
+});
+
+test('Ground profile roughness fields add distinct bounded response for every biome profile', () => {
+  const profiles = ['natural', 'alpine', 'arid', 'rocky'];
+  const fields = profiles.map(profile => buildGroundSurfaceLayerRoughnessField(
+    square.positions, square.normals, square.indices, { profile, strength: 1, size: 64 }
+  ));
+  for (const field of fields) {
+    assert.ok(field);
+    assert.equal(field.values.length, 64 * 64);
+    assert.ok(field.coveredCount >= 64 * 64 * 0.92);
+    for (const value of field.values) assert.ok(Number.isFinite(value) && value >= 0.72 && value <= 1.28);
+  }
+  assert.notDeepEqual([...fields[0].values], [...fields[1].values]);
+  assert.notDeepEqual([...fields[1].values], [...fields[2].values]);
+  assert.notDeepEqual([...fields[2].values], [...fields[3].values]);
+});
+
+test('Ground roughness field honors the active profile mask, strength and detail scale', () => {
+  const full = buildGroundSurfaceLayerRoughnessField(square.positions, square.normals, square.indices, {
+    profile: 'rocky', strength: 1, size: 64
+  });
+  const erased = buildGroundSurfaceLayerRoughnessField(square.positions, square.normals, square.indices, {
+    profile: 'rocky', strength: 1, size: 64, paintMask: new Uint8Array(256 * 256)
+  });
+  const subtle = buildGroundSurfaceLayerRoughnessField(square.positions, square.normals, square.indices, {
+    profile: 'rocky', strength: 0.4, size: 64
+  });
+  const fine = buildGroundSurfaceLayerRoughnessField(square.positions, square.normals, square.indices, {
+    profile: 'rocky', strength: 1, size: 64, detailScale: 2.5
+  });
+  const lowSnow = buildGroundSurfaceLayerRoughnessField(square.positions, square.normals, square.indices, {
+    profile: 'alpine', strength: 1, size: 64, snowLine: 0.55
+  });
+  const highSnow = buildGroundSurfaceLayerRoughnessField(square.positions, square.normals, square.indices, {
+    profile: 'alpine', strength: 1, size: 64, snowLine: 0.95
+  });
+  assert.ok(full && erased && subtle && fine && lowSnow && highSnow);
+  assert.ok([...erased.values].every(value => value === 1), 'erased coverage leaves the source roughness unchanged');
+  const fullDeviation = full.values.reduce((sum, value) => sum + Math.abs(value - 1), 0);
+  const subtleDeviation = subtle.values.reduce((sum, value) => sum + Math.abs(value - 1), 0);
+  assert.ok(subtleDeviation < fullDeviation);
+  assert.notDeepEqual([...full.values], [...fine.values]);
+  assert.notDeepEqual([...lowSnow.values], [...highSnow.values], 'Alpine roughness follows its saved snow-line threshold');
+  assert.equal(buildGroundSurfaceLayerRoughnessField(square.positions, square.normals, square.indices, { profile: 'off' }), null);
+  assert.equal(buildGroundSurfaceLayerRoughnessField(square.positions, square.normals, [0, 1, 99], { profile: 'natural' }), null);
+});
+
+test('Ground roughness composite modulates the source green channel without mutating it', () => {
+  const source = { data: new Uint8Array([220, 180, 140, 255]), width: 1, height: 1, channels: 4, flipY: false };
+  const field = { size: 2, minX: -2, maxX: 2, minY: -2, maxY: 2, values: new Float32Array([0.8, 0.9, 1.1, 1.2]) };
+  const original = [...source.data];
+  const output = compositeGroundSurfaceLayerRoughnessTexture(source, field);
+  assert.equal(output.length, 2 * 2 * 4);
+  assert.deepEqual([...source.data], original);
+  assert.ok(output[1] < 180);
+  assert.ok(output[5] < 180);
+  assert.ok(output[9] > 180);
+  assert.ok(output[13] > 180);
+  for (let index = 0; index < output.length; index += 4) {
+    assert.equal(output[index], output[index + 1]);
+    assert.equal(output[index + 1], output[index + 2]);
+    assert.equal(output[index + 3], 255);
+  }
 });
 
 test('Ground base texture reader handles DataTexture pixels without canvas access', () => {
@@ -144,8 +228,15 @@ test('Ground texture layer map integration stays renderer-compatible and rebuild
   assert.match(scene, /applyGroundSurfaceLayerUVs\(THREE, geometry/);
   assert.match(scene, /bl3ndGroundSurfaceLayerSourceMap/);
   assert.match(scene, /bl3ndGroundSurfaceLayerCompositeMap/);
+  assert.match(scene, /createGroundSurfaceLayerRoughnessMap/);
+  assert.match(scene, /includeRoughnessField: Boolean\(sourceRoughnessMap\)/);
+  assert.match(scene, /field: reusableRoughnessField/);
+  assert.match(scene, /delete texture\.userData\.bl3ndGroundSurfaceLayerRoughnessField/);
+  assert.match(scene, /bl3ndGroundSurfaceLayerSourceRoughnessMap/);
+  assert.match(scene, /bl3ndGroundSurfaceLayerRoughnessMap/);
   assert.match(worker, /\.\/src\/core\/GroundSurfaceLayerTexture\.js/);
   assert.match(html, /Texture-driven terrain masks/);
+  assert.match(html, /profile-driven roughness/);
   assert.equal(GROUND_SURFACE_LAYER_TEXTURE_SIZE, 256);
 });
 
@@ -201,6 +292,46 @@ test('Ground layer map fails closed when a browser cannot read a source texture'
   assert.match(scene, /if \(!textured\) \{\s*for \(const target of groundMaterialList\(mesh\)\)/);
   assert.match(scene, /const enabled = groundLayersEnabled;/);
   assert.match(scene, /target\.vertexColors !== enabled/);
-  assert.match(scene, /if \(target\.map === composite\) target\.map = sourceMap \|\| null/);
+  assert.match(scene, /if \(composite && target\.map === composite\) target\.map = sourceMap \|\| null/);
+  assert.match(scene, /if \(roughnessComposite && target\.roughnessMap === roughnessComposite\) target\.roughnessMap = sourceRoughnessMap \|\| null/);
   assert.equal(createGroundSurfaceLayerMap({ DataTexture: class {} }, { image: {} }, {}, { profile: 'natural' }), null);
 });
+
+test('Ground profile roughness map uses UV1 and a linear data texture', () => {
+  const sourcePixels = new Uint8Array(4 * 4 * 4);
+  for (let index = 0; index < sourcePixels.length; index += 4) {
+    sourcePixels[index] = 170;
+    sourcePixels[index + 1] = 210;
+    sourcePixels[index + 2] = 240;
+    sourcePixels[index + 3] = 255;
+  }
+  const source = { image: { data: sourcePixels, width: 4, height: 4 }, flipY: false };
+  const attributes = { position: { array: square.positions }, normal: { array: square.normals } };
+  const geometry = { index: { array: square.indices }, getAttribute(name) { return attributes[name] || null; } };
+  class DataTexture {
+    constructor(data, width, height, format) { this.image = { data, width, height }; this.format = format; }
+    dispose() { this.disposed = true; }
+  }
+  const THREE = {
+    DataTexture, RGBAFormat: 'rgba', ClampToEdgeWrapping: 'clamp', LinearFilter: 'linear',
+    LinearMipmapLinearFilter: 'mipmap-linear', NoColorSpace: 'linear'
+  };
+  const colorSource = { image: { data: sourcePixels, width: 4, height: 4 }, flipY: false };
+  const colorMap = createGroundSurfaceLayerMap(THREE, colorSource, geometry, {
+    profile: 'natural', strength: 1, includeRoughnessField: true
+  });
+  const reusableField = colorMap?.userData?.bl3ndGroundSurfaceLayerRoughnessField;
+  assert.ok(reusableField, 'the color raster pass makes its roughness result available to the paired map');
+  const map = createGroundSurfaceLayerRoughnessMap(THREE, source, geometry, {
+    profile: 'natural', strength: 1, field: reusableField
+  });
+  assert.ok(map);
+  assert.equal(map.image.width, GROUND_SURFACE_LAYER_TEXTURE_SIZE);
+  assert.equal(map.image.height, GROUND_SURFACE_LAYER_TEXTURE_SIZE);
+  assert.equal(map.channel, 1);
+  assert.equal(map.flipY, false);
+  assert.equal(map.colorSpace, 'linear');
+  assert.equal(map.userData.bl3ndGroundSurfaceLayerRoughnessMap, true);
+  assert.equal(source.image.data, sourcePixels);
+});
+
