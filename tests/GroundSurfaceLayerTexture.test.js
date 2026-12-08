@@ -5,12 +5,15 @@ import {
   GROUND_SURFACE_LAYER_MAX_RASTER_WORK,
   buildGroundSurfaceLayerTextureField,
   buildGroundSurfaceLayerRoughnessField,
+  buildGroundSurfaceLayerNormalField,
   readGroundBaseTexturePixels,
   compositeGroundSurfaceLayerTexture,
   compositeGroundSurfaceLayerRoughnessTexture,
+  compositeGroundSurfaceLayerNormalTexture,
   applyGroundSurfaceLayerUVs,
   createGroundSurfaceLayerMap,
-  createGroundSurfaceLayerRoughnessMap
+  createGroundSurfaceLayerRoughnessMap,
+  createGroundSurfaceLayerNormalMap
 } from '../src/core/GroundSurfaceLayerTexture.js';
 
 const square = {
@@ -109,6 +112,54 @@ test('Ground profile roughness fields add distinct bounded response for every bi
   assert.notDeepEqual([...fields[2].values], [...fields[3].values]);
 });
 
+test('Ground profile normal-height fields are bounded, deterministic and distinct for every terrain profile', () => {
+  const profiles = ['natural', 'alpine', 'arid', 'rocky'];
+  const fields = profiles.map(profile => buildGroundSurfaceLayerNormalField(
+    square.positions, square.normals, square.indices, { profile, strength: 1, size: 64 }
+  ));
+  for (const field of fields) {
+    assert.ok(field);
+    assert.equal(field.values.length, 64 * 64);
+    assert.ok(field.coveredCount >= 64 * 64 * 0.92);
+    assert.ok([...field.values].every(value => Number.isFinite(value) && Math.abs(value) <= 0.15));
+  }
+  assert.deepEqual([...fields[0].values], [...buildGroundSurfaceLayerNormalField(
+    square.positions, square.normals, square.indices, { profile: 'natural', strength: 1, size: 64 }
+  ).values]);
+  assert.notDeepEqual([...fields[0].values], [...fields[1].values]);
+  assert.notDeepEqual([...fields[1].values], [...fields[2].values]);
+  assert.notDeepEqual([...fields[2].values], [...fields[3].values]);
+});
+
+test('Ground normal-height field follows paint coverage, strength, detail scale and Alpine snow line', () => {
+  const full = buildGroundSurfaceLayerNormalField(square.positions, square.normals, square.indices, {
+    profile: 'rocky', strength: 1, size: 64
+  });
+  const erased = buildGroundSurfaceLayerNormalField(square.positions, square.normals, square.indices, {
+    profile: 'rocky', strength: 1, size: 64, paintMask: new Uint8Array(256 * 256)
+  });
+  const subtle = buildGroundSurfaceLayerNormalField(square.positions, square.normals, square.indices, {
+    profile: 'rocky', strength: 0.4, size: 64
+  });
+  const fine = buildGroundSurfaceLayerNormalField(square.positions, square.normals, square.indices, {
+    profile: 'rocky', strength: 1, size: 64, detailScale: 2.5
+  });
+  const lowSnow = buildGroundSurfaceLayerNormalField(square.positions, square.normals, square.indices, {
+    profile: 'alpine', strength: 1, size: 64, snowLine: 0.55
+  });
+  const highSnow = buildGroundSurfaceLayerNormalField(square.positions, square.normals, square.indices, {
+    profile: 'alpine', strength: 1, size: 64, snowLine: 0.95
+  });
+  assert.ok(full && erased && subtle && fine && lowSnow && highSnow);
+  assert.ok([...erased.values].every(value => value === 0));
+  const fullEnergy = full.values.reduce((sum, value) => sum + Math.abs(value), 0);
+  const subtleEnergy = subtle.values.reduce((sum, value) => sum + Math.abs(value), 0);
+  assert.ok(subtleEnergy < fullEnergy);
+  assert.notDeepEqual([...full.values], [...fine.values]);
+  assert.notDeepEqual([...lowSnow.values], [...highSnow.values]);
+  assert.equal(buildGroundSurfaceLayerNormalField(square.positions, square.normals, square.indices, { profile: 'off' }), null);
+});
+
 test('Ground roughness field honors the active profile mask, strength and detail scale', () => {
   const full = buildGroundSurfaceLayerRoughnessField(square.positions, square.normals, square.indices, {
     profile: 'rocky', strength: 1, size: 64
@@ -154,6 +205,34 @@ test('Ground roughness composite modulates the source green channel without muta
     assert.equal(output[index], output[index + 1]);
     assert.equal(output[index + 1], output[index + 2]);
     assert.equal(output[index + 3], 255);
+  }
+});
+
+test('Ground normal composite preserves the source normal when the active paint mask is empty', () => {
+  const source = { data: new Uint8Array([128, 128, 255, 255]), width: 1, height: 1, channels: 4, flipY: false };
+  const field = { size: 4, minX: -2, maxX: 2, minY: -2, maxY: 2, values: new Float32Array(16) };
+  const before = [...source.data];
+  const output = compositeGroundSurfaceLayerNormalTexture(source, field);
+  assert.equal(output.length, 4 * 4 * 4);
+  for (let index = 0; index < output.length; index += 4) assert.deepEqual([...output.slice(index, index + 4)], before);
+  assert.deepEqual([...source.data], before, 'the source normal texture is never mutated');
+});
+
+test('Ground normal composite adds bounded tangent-space detail without changing alpha', () => {
+  const source = { data: new Uint8Array([128, 128, 255, 96]), width: 1, height: 1, channels: 4, flipY: false };
+  const values = new Float32Array([
+    0, 0.01, 0.02, 0.03,
+    0, 0.01, 0.02, 0.03,
+    0, 0.01, 0.02, 0.03,
+    0, 0.01, 0.02, 0.03
+  ]);
+  const field = { size: 4, minX: 0, maxX: 4, minY: 0, maxY: 4, values };
+  const output = compositeGroundSurfaceLayerNormalTexture(source, field);
+  assert.ok(output.some((value, index) => index % 4 !== 3 && value !== 128 && value !== 255));
+  for (let index = 0; index < output.length; index += 4) {
+    const length = Math.hypot(output[index] * 2 / 255 - 1, output[index + 1] * 2 / 255 - 1, output[index + 2] * 2 / 255 - 1);
+    assert.ok(length > 0.96 && length < 1.04);
+    assert.equal(output[index + 3], 96);
   }
 });
 
@@ -229,14 +308,21 @@ test('Ground texture layer map integration stays renderer-compatible and rebuild
   assert.match(scene, /bl3ndGroundSurfaceLayerSourceMap/);
   assert.match(scene, /bl3ndGroundSurfaceLayerCompositeMap/);
   assert.match(scene, /createGroundSurfaceLayerRoughnessMap/);
+  assert.match(scene, /createGroundSurfaceLayerNormalMap/);
   assert.match(scene, /includeRoughnessField: Boolean\(sourceRoughnessMap\)/);
   assert.match(scene, /field: reusableRoughnessField/);
   assert.match(scene, /delete texture\.userData\.bl3ndGroundSurfaceLayerRoughnessField/);
+  assert.match(scene, /delete texture\.userData\.bl3ndGroundSurfaceLayerNormalHeightField/);
   assert.match(scene, /bl3ndGroundSurfaceLayerSourceRoughnessMap/);
   assert.match(scene, /bl3ndGroundSurfaceLayerRoughnessMap/);
+  assert.match(scene, /bl3ndGroundSurfaceLayerSourceNormalMap/);
+  assert.match(scene, /bl3ndGroundSurfaceLayerNormalMap/);
+  assert.match(scene, /includeNormalField: Boolean\(sourceNormalMap\)/);
+  assert.match(scene, /field: reusableNormalField/);
+  assert.match(scene, /mesh\.userData\.bl3ndGroundSurfaceLayerSourceNormalMap = groundMaterialList\(mesh\)\[0\]\?\.normalMap \|\| null/);
   assert.match(worker, /\.\/src\/core\/GroundSurfaceLayerTexture\.js/);
   assert.match(html, /Texture-driven terrain masks/);
-  assert.match(html, /profile-driven roughness/);
+  assert.match(html, /profile-driven (linear )?Roughness/);
   assert.equal(GROUND_SURFACE_LAYER_TEXTURE_SIZE, 256);
 });
 
@@ -294,6 +380,9 @@ test('Ground layer map fails closed when a browser cannot read a source texture'
   assert.match(scene, /target\.vertexColors !== enabled/);
   assert.match(scene, /if \(composite && target\.map === composite\) target\.map = sourceMap \|\| null/);
   assert.match(scene, /if \(roughnessComposite && target\.roughnessMap === roughnessComposite\) target\.roughnessMap = sourceRoughnessMap \|\| null/);
+  assert.match(scene, /if \(normalComposite && target\.normalMap === normalComposite\) target\.normalMap = sourceNormalMap \|\| null/);
+  assert.match(scene, /disposeResource\(mesh\.userData\?\.bl3ndGroundSurfaceLayerNormalMap\)/);
+  assert.match(scene, /clearGroundSurfaceLayerMap\(mesh, \{ fallbackVertexColors: false \}\)/);
   assert.equal(createGroundSurfaceLayerMap({ DataTexture: class {} }, { image: {} }, {}, { profile: 'natural' }), null);
 });
 
@@ -335,3 +424,74 @@ test('Ground profile roughness map uses UV1 and a linear data texture', () => {
   assert.equal(source.image.data, sourcePixels);
 });
 
+
+
+test('Ground Base Color raster shares one triangle pass with roughness and normal-height fields', () => {
+  const sourcePixels = new Uint8Array(4 * 4 * 4);
+  for (let index = 0; index < sourcePixels.length; index += 4) {
+    sourcePixels[index] = 118;
+    sourcePixels[index + 1] = 144;
+    sourcePixels[index + 2] = 92;
+    sourcePixels[index + 3] = 255;
+  }
+  const source = { image: { data: sourcePixels, width: 4, height: 4 }, flipY: false };
+  const attributes = { position: { array: square.positions }, normal: { array: square.normals } };
+  const geometry = { index: { array: square.indices }, getAttribute(name) { return attributes[name] || null; } };
+  class DataTexture {
+    constructor(data, width, height, format) { this.image = { data, width, height }; this.format = format; }
+    dispose() { this.disposed = true; }
+  }
+  const THREE = {
+    DataTexture, RGBAFormat: 'rgba', ClampToEdgeWrapping: 'clamp', LinearFilter: 'linear',
+    LinearMipmapLinearFilter: 'mipmap-linear', SRGBColorSpace: 'srgb', NoColorSpace: 'linear'
+  };
+  const colorMap = createGroundSurfaceLayerMap(THREE, source, geometry, {
+    profile: 'rocky', strength: 1, includeRoughnessField: true, includeNormalField: true, size: 64
+  });
+  const roughnessField = colorMap?.userData?.bl3ndGroundSurfaceLayerRoughnessField;
+  const normalField = colorMap?.userData?.bl3ndGroundSurfaceLayerNormalHeightField;
+  assert.ok(roughnessField?.values?.length === GROUND_SURFACE_LAYER_TEXTURE_SIZE ** 2);
+  assert.ok(normalField?.values?.length === GROUND_SURFACE_LAYER_TEXTURE_SIZE ** 2);
+  assert.ok(normalField.values.some(value => Math.abs(value) > 1e-5));
+  assert.equal(normalField.coveredCount, roughnessField.coveredCount);
+  assert.equal(source.image.data, sourcePixels);
+});
+
+test('Ground profile Normal DataTexture reuses the shared field and stays linear on UV1', () => {
+  const normalPixels = new Uint8Array(4 * 4 * 4);
+  for (let index = 0; index < normalPixels.length; index += 4) {
+    normalPixels[index] = 128;
+    normalPixels[index + 1] = 128;
+    normalPixels[index + 2] = 255;
+    normalPixels[index + 3] = 255;
+  }
+  const source = { image: { data: normalPixels, width: 4, height: 4 }, flipY: false };
+  const attributes = { position: { array: square.positions }, normal: { array: square.normals } };
+  const geometry = { index: { array: square.indices }, getAttribute(name) { return attributes[name] || null; } };
+  class DataTexture {
+    constructor(data, width, height, format) { this.image = { data, width, height }; this.format = format; }
+    dispose() { this.disposed = true; }
+  }
+  const THREE = {
+    DataTexture, RGBAFormat: 'rgba', ClampToEdgeWrapping: 'clamp', LinearFilter: 'linear',
+    LinearMipmapLinearFilter: 'mipmap-linear', NoColorSpace: 'linear'
+  };
+  const sharedMap = createGroundSurfaceLayerMap(THREE, {
+    image: { data: new Uint8Array(4 * 4 * 4).fill(180), width: 4, height: 4 }, flipY: false
+  }, geometry, { profile: 'alpine', strength: 1, includeNormalField: true });
+  const sharedField = sharedMap?.userData?.bl3ndGroundSurfaceLayerNormalHeightField;
+  assert.ok(sharedField);
+  const map = createGroundSurfaceLayerNormalMap(THREE, source, geometry, {
+    profile: 'alpine', strength: 1, field: sharedField, textureScale: 1.5
+  });
+  assert.ok(map);
+  assert.equal(map.image.width, GROUND_SURFACE_LAYER_TEXTURE_SIZE);
+  assert.equal(map.image.height, GROUND_SURFACE_LAYER_TEXTURE_SIZE);
+  assert.equal(map.image.data.length, GROUND_SURFACE_LAYER_TEXTURE_SIZE ** 2 * 4);
+  assert.equal(map.channel, 1);
+  assert.equal(map.flipY, false);
+  assert.equal(map.colorSpace, 'linear');
+  assert.equal(map.userData.bl3ndGroundSurfaceLayerNormalMap, true);
+  assert.notDeepEqual([...map.image.data.slice(0, 3)], [128, 128, 255]);
+  assert.deepEqual([...normalPixels.slice(0, 4)], [128, 128, 255, 255]);
+});

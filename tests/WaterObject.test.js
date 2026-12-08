@@ -298,6 +298,6 @@ test('Water is exposed through Add, selectable Scene size controls and offline a
   assert.match(modelIOSource, /pauseWaterAnimationsForExport/);
   assert.match(modelIOSource, /finally \{\s*resumeWaterAnimation\?\.\(\);/);
   assert.match(historySource, /'object\.set_water_animation': 'Adjust Water Wave Motion'/);
-  assert.match(indexSource, /APP_RELEASE = '0\.1\.221'/);
-  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.221'/);
+  assert.match(indexSource, /APP_RELEASE = '0\.1\.222'/);
+  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.222'/);
 });

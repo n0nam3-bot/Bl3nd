@@ -62,6 +62,7 @@ export function buildGroundSurfaceLayerTextureField(positions, normals, indices,
   const triangleCount = indexValues.length / 3;
   if (vertexCount > GROUND_SURFACE_LAYER_MAX_VERTICES || triangleCount > GROUND_SURFACE_LAYER_MAX_TRIANGLES) return null;
   const includeRoughnessField = options.includeRoughnessField === true;
+  const includeNormalField = options.includeNormalField === true;
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   let minZ = Infinity, maxZ = -Infinity;
   for (let vertex = 0; vertex < vertexCount; vertex++) {
@@ -71,7 +72,7 @@ export function buildGroundSurfaceLayerTextureField(positions, normals, indices,
     if (normalValues && ![Number(normalValues[offset]), Number(normalValues[offset + 1]), Number(normalValues[offset + 2])].every(Number.isFinite)) return null;
     minX = Math.min(minX, x); maxX = Math.max(maxX, x);
     minY = Math.min(minY, y); maxY = Math.max(maxY, y);
-    if (includeRoughnessField) { minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z); }
+    if (includeRoughnessField || includeNormalField) { minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z); }
   }
   const spanX = maxX - minX, spanY = maxY - minY;
   if (spanX <= 1e-8 || spanY <= 1e-8) return null;
@@ -80,12 +81,13 @@ export function buildGroundSurfaceLayerTextureField(positions, normals, indices,
 
   const field = new Float32Array(side * side * 3);
   const roughnessField = includeRoughnessField ? new Float32Array(side * side).fill(1) : null;
+  const normalHeightField = includeNormalField ? new Float32Array(side * side) : null;
   const layerControls = normalizeGroundSurfaceLayerControls(options);
   field.fill(1);
   const covered = new Uint8Array(side * side);
   let coveredCount = 0;
   let rasterWork = 0;
-  const heightRange = includeRoughnessField ? maxZ - minZ : 0;
+  const heightRange = includeRoughnessField || includeNormalField ? maxZ - minZ : 0;
   for (let triangle = 0; triangle < indexValues.length; triangle += 3) {
     const ia = Number(indexValues[triangle]), ib = Number(indexValues[triangle + 1]), ic = Number(indexValues[triangle + 2]);
     if (![ia, ib, ic].every(index => Number.isInteger(index) && index >= 0 && index < vertexCount)) return null;
@@ -131,7 +133,7 @@ export function buildGroundSurfaceLayerTextureField(positions, normals, indices,
           const maskedTint = 1 + (tint * fineGrain - 1) * coverage;
           field[offset + channel] = Math.max(0.2, Math.min(2, maskedTint));
         }
-        if (roughnessField) {
+        if (roughnessField || normalHeightField) {
           const z = Number(values[aOffset + 2]) * wa + Number(values[bOffset + 2]) * wb + Number(values[cOffset + 2]) * wc;
           const height = heightRange > 1e-8 ? clamp01((z - minZ) / heightRange) : 0.36;
           let nx = 0, ny = 0, nz = 1;
@@ -142,8 +144,14 @@ export function buildGroundSurfaceLayerTextureField(positions, normals, indices,
           }
           const normalLength = Math.hypot(nx, ny, nz);
           const slope = normalLength > 1e-8 ? clamp01(Math.hypot(nx, ny) / normalLength) : 0;
-          const profileMultiplier = groundSurfaceRoughnessMultiplier(settings.profile, height, slope, u, v, layerControls.detailScale, layerControls.snowLine);
-          roughnessField[pixel] = 1 + (profileMultiplier - 1) * settings.strength * coverage;
+          if (roughnessField) {
+            const profileMultiplier = groundSurfaceRoughnessMultiplier(settings.profile, height, slope, u, v, layerControls.detailScale, layerControls.snowLine);
+            roughnessField[pixel] = 1 + (profileMultiplier - 1) * settings.strength * coverage;
+          }
+          if (normalHeightField) {
+            normalHeightField[pixel] = groundSurfaceNormalHeight(settings.profile, height, slope, u, v, layerControls.detailScale, layerControls.snowLine)
+              * settings.strength * coverage;
+          }
         }
         covered[pixel] = 1;
         coveredCount++;
@@ -151,7 +159,7 @@ export function buildGroundSurfaceLayerTextureField(positions, normals, indices,
     }
   }
   if (coveredCount < Math.floor(side * side * 0.92)) return null;
-  return { size: side, minX, maxX, minY, maxY, values: field, ...(roughnessField ? { roughnessValues: roughnessField } : {}), coveredCount };
+  return { size: side, minX, maxX, minY, maxY, values: field, ...(roughnessField ? { roughnessValues: roughnessField } : {}), ...(normalHeightField ? { normalHeightValues: normalHeightField } : {}), coveredCount };
 }
 
 
@@ -195,6 +203,43 @@ function groundSurfaceRoughnessMultiplier(profile, height, slope, u, v, detailSc
   return Math.max(0.72, Math.min(1.28, 1 + variation));
 }
 
+
+/**
+ * A low-amplitude, tileable micro-height field for tangent-space normal detail.
+ * Profile identity, local terrain height/slope, controls and the active paint
+ * mask all contribute. The field is kept as height so the final composite can
+ * derive normals with stable finite differences at the fixed texture size.
+ */
+function groundSurfaceNormalHeight(profile, height, slope, u, v, detailScale, snowLine) {
+  const scale = Math.max(0.5, Math.min(2.5, Number(detailScale) || 1));
+  const noise = (cells, salt) => tileNoise(u, v, Math.max(1, Math.min(120, Math.round(cells * scale))), salt) - 0.5;
+  const broad = noise(9, 541);
+  const middle = noise(29, 547);
+  const fine = noise(71, 557);
+  const grain = noise(103, 563);
+  if (profile === 'natural') {
+    const softSoil = 1 - smoothstep(0.45, 0.9, slope) * 0.28;
+    return (broad * 0.046 + middle * 0.025 + fine * 0.013 + grain * 0.006) * softSoil;
+  }
+  if (profile === 'alpine') {
+    const snow = smoothstep(snowLine, Math.min(1, snowLine + 0.12), height);
+    const exposedRock = clamp01(slope * 1.15 + height * 0.18 - 0.3);
+    const rock = broad * 0.048 + middle * 0.03 + fine * 0.015;
+    const crystal = Math.abs(grain) * 0.01;
+    return rock * (0.45 + exposedRock * 0.8) * (1 - snow * 0.68) + crystal * (0.35 + snow * 0.65);
+  }
+  if (profile === 'arid') {
+    const ripple = Math.sin((v * 18 * scale + (broad + 0.5) * 1.3) * Math.PI * 2) * 0.028;
+    return ripple + middle * 0.022 + fine * 0.012 + grain * 0.005;
+  }
+  if (profile === 'rocky') {
+    const ridge = 1 - Math.abs((middle + 0.5) * 2 - 1);
+    const fissure = 1 - Math.abs((fine + 0.5) * 2 - 1);
+    return (ridge - 0.5) * 0.055 + (fissure - 0.5) * 0.028 + broad * 0.022 + grain * 0.008 + (slope - 0.35) * 0.004;
+  }
+  return 0;
+}
+
 /**
  * Build a subtle, profile-specific roughness response from the same editable
  * Ground triangles and active profile paint mask used by the color composite.
@@ -214,6 +259,27 @@ export function buildGroundSurfaceLayerRoughnessField(positions, normals, indice
     minY: field.minY,
     maxY: field.maxY,
     values: field.roughnessValues,
+    coveredCount: field.coveredCount
+  };
+}
+
+/**
+ * Build profile-specific tangent-space micro-height from the same bounded
+ * triangle raster pass used by Base Color and Roughness.
+ */
+export function buildGroundSurfaceLayerNormalField(positions, normals, indices, options = {}) {
+  const field = buildGroundSurfaceLayerTextureField(positions, normals, indices, {
+    ...options,
+    includeNormalField: true
+  });
+  if (!field?.normalHeightValues) return null;
+  return {
+    size: field.size,
+    minX: field.minX,
+    maxX: field.maxX,
+    minY: field.minY,
+    maxY: field.maxY,
+    values: field.normalHeightValues,
     coveredCount: field.coveredCount
   };
 }
@@ -376,6 +442,12 @@ export function createGroundSurfaceLayerMap(THREE, baseTexture, geometry, settin
       values: field.roughnessValues, coveredCount: field.coveredCount
     };
   }
+  if (settings.includeNormalField === true && field.normalHeightValues) {
+    texture.userData.bl3ndGroundSurfaceLayerNormalHeightField = {
+      size: field.size, minX: field.minX, maxX: field.maxX, minY: field.minY, maxY: field.maxY,
+      values: field.normalHeightValues, coveredCount: field.coveredCount
+    };
+  }
   return texture;
 }
 
@@ -405,6 +477,76 @@ export function createGroundSurfaceLayerRoughnessMap(THREE, roughnessTexture, ge
   texture.needsUpdate = true;
   texture.userData ||= {};
   texture.userData.bl3ndGroundSurfaceLayerRoughnessMap = true;
+  return texture;
+}
+
+/** Composite micro-height gradients with the existing tangent-space normal map. */
+export function compositeGroundSurfaceLayerNormalTexture(source, field, {
+  textureScale = 1, patternUnits = 4, normalStrength = 1
+} = {}) {
+  if (!source?.data || !Number.isInteger(source.width) || !Number.isInteger(source.height)
+    || !field?.values || !Number.isInteger(field.size) || field.values.length !== field.size * field.size) return null;
+  const side = field.size;
+  const output = new Uint8Array(side * side * 4);
+  const safeScale = Number.isFinite(Number(textureScale)) ? Math.max(0.25, Math.min(8, Number(textureScale))) : 1;
+  const safeStrength = Number.isFinite(Number(normalStrength)) ? Math.max(0, Math.min(2, Number(normalStrength))) : 1;
+  const derivativeScale = 0.18 * safeStrength;
+  const readHeight = (x, y) => field.values[Math.max(0, Math.min(side - 1, y)) * side + Math.max(0, Math.min(side - 1, x))];
+  for (let y = 0; y < side; y++) {
+    const localY = field.minY + ((y + 0.5) / side) * (field.maxY - field.minY);
+    for (let x = 0; x < side; x++) {
+      const localX = field.minX + ((x + 0.5) / side) * (field.maxX - field.minX);
+      const base = sampleBaseTexture(source, localX / patternUnits * safeScale, localY / patternUnits * safeScale);
+      const heightLeft = readHeight(x - 1, y), heightRight = readHeight(x + 1, y);
+      const heightDown = readHeight(x, y - 1), heightUp = readHeight(x, y + 1);
+      const detailX = -(heightRight - heightLeft) * side * 0.5 * derivativeScale;
+      const detailY = -(heightUp - heightDown) * side * 0.5 * derivativeScale;
+      const offset = (y * side + x) * 4;
+      if (Math.abs(detailX) + Math.abs(detailY) < 1e-7) {
+        for (let channel = 0; channel < 4; channel++) output[offset + channel] = Math.round(base[channel] * 255);
+        continue;
+      }
+      const sourceX = base[0] * 2 - 1;
+      const sourceY = base[1] * 2 - 1;
+      const sourceZ = Math.max(0.15, base[2] * 2 - 1);
+      const slopeX = sourceX / sourceZ + detailX;
+      const slopeY = sourceY / sourceZ + detailY;
+      const length = Math.hypot(slopeX, slopeY, 1) || 1;
+      output[offset] = Math.round((slopeX / length * 0.5 + 0.5) * 255);
+      output[offset + 1] = Math.round((slopeY / length * 0.5 + 0.5) * 255);
+      output[offset + 2] = Math.round((1 / length * 0.5 + 0.5) * 255);
+      output[offset + 3] = Math.round(Math.max(0, Math.min(1, base[3])) * 255);
+    }
+  }
+  return output;
+}
+
+/** Build a linear tangent-space Normal DataTexture on the Ground's second UV set. */
+export function createGroundSurfaceLayerNormalMap(THREE, normalTexture, geometry, settings = {}) {
+  const source = readGroundBaseTexturePixels(normalTexture);
+  if (!source || typeof THREE?.DataTexture !== 'function') return null;
+  const reusableField = settings.field;
+  const field = reusableField?.values?.length === GROUND_SURFACE_LAYER_TEXTURE_SIZE ** 2
+    ? reusableField
+    : buildGroundSurfaceLayerNormalField(
+      geometry?.getAttribute?.('position'), geometry?.getAttribute?.('normal'), geometry?.index,
+      { ...settings, size: GROUND_SURFACE_LAYER_TEXTURE_SIZE }
+    );
+  if (!field) return null;
+  const pixels = compositeGroundSurfaceLayerNormalTexture(source, field, settings);
+  if (!pixels) return null;
+  const texture = new THREE.DataTexture(pixels, field.size, field.size, THREE.RGBAFormat);
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter || THREE.LinearFilter;
+  texture.generateMipmaps = true;
+  texture.flipY = false;
+  texture.channel = 1;
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.needsUpdate = true;
+  texture.userData ||= {};
+  texture.userData.bl3ndGroundSurfaceLayerNormalMap = true;
   return texture;
 }
 
