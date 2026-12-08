@@ -14,6 +14,11 @@ export const WATER_ANIMATION_VERTEX_BUDGET = 8192;
 export const WATER_ANIMATION_FRAME_INTERVAL_MS = 50;
 export const WATER_ANIMATION_BOUND_PADDING = 0.08;
 
+const smoothStep = (minimum, maximum, value) => {
+  const t = Math.max(0, Math.min(1, (value - minimum) / (maximum - minimum)));
+  return t * t * (3 - 2 * t);
+};
+
 /** Keep the generated wave mesh modest for the mobile half-edge/edit pipeline. */
 export function getWaterSurfaceSegments(value = WATER_DEFAULT_SIZE) {
   return Math.max(24, Math.min(48, Math.round(normalizeWaterSize(value) * 0.8)));
@@ -79,6 +84,86 @@ export function evaluateAnimatedWaterWaveHeight(x, y, size = WATER_DEFAULT_SIZE,
   const fineRipple = Math.sin(tau * (u * 7.15 + v * 5.25) + Math.cos(v * tau * 1.15 + time * 0.24) * 0.16 - time * 1.23) * 0.012;
   const layered = swell + crossWave + fineRipple;
   return Math.max(-WATER_WAVE_HEIGHT_LIMIT, Math.min(WATER_WAVE_HEIGHT_LIMIT, layered / 0.119 * WATER_WAVE_HEIGHT_LIMIT));
+}
+
+
+
+/** Subtle crest foam is a render-only color multiplier; source material colors stay untouched. */
+export function evaluateAnimatedWaterFoam(x, y, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1) {
+  const px = Number(x), py = Number(y);
+  if (!Number.isFinite(px) || !Number.isFinite(py)) return 0;
+  const span = normalizeWaterSize(size);
+  const time = Number.isFinite(Number(timeSeconds)) ? Number(timeSeconds) * normalizeWaterWaveSpeed(speed, 1) : 0;
+  const center = evaluateAnimatedWaterWaveHeight(px, py, span, time, 1);
+  const normalizedCrest = (center / WATER_WAVE_HEIGHT_LIMIT + 1) * 0.5;
+  const crest = smoothStep(0.63, 0.94, normalizedCrest);
+  const u = px / span + 0.5, v = py / span + 0.5;
+  const grainA = Math.sin(Math.PI * 2 * (u * 8.3 + v * 3.7) - time * 0.94);
+  const grainB = Math.cos(Math.PI * 2 * (v * 6.1 - u * 2.9) + time * 0.71);
+  const breakup = smoothStep(0.12, 0.82, 0.5 + (grainA + grainB) * 0.25);
+  return Math.max(0, Math.min(0.58, crest * breakup * 0.58));
+}
+
+/** Capture an optional render-only color multiplier so Edit Mode/export can restore it exactly. */
+export function captureWaterSurfaceBaseColors(colorAttribute) {
+  const values = colorAttribute?.array || colorAttribute;
+  if (!values || typeof values.length !== 'number' || values.length < 9 || values.length % 3 !== 0) return false;
+  const colors = new Float32Array(values.length);
+  for (let index = 0; index < values.length; index++) {
+    const value = Number(values[index]);
+    if (!Number.isFinite(value)) return false;
+    colors[index] = value;
+  }
+  return colors;
+}
+
+/** Restore the original neutral/custom vertex-color multiplier exactly. */
+export function restoreWaterSurfaceBaseColors(colorAttribute, baseColors) {
+  const values = colorAttribute?.array || colorAttribute;
+  if (!values || typeof values.length !== 'number' || values.length < 9 || values.length % 3 !== 0
+      || !baseColors || baseColors.length !== values.length) return false;
+  for (let index = 0; index < values.length; index++) {
+    if (!Number.isFinite(Number(values[index])) || !Number.isFinite(Number(baseColors[index]))) return false;
+  }
+  for (let index = 0; index < values.length; index++) values[index] = baseColors[index];
+  if (colorAttribute?.array) colorAttribute.needsUpdate = true;
+  return { vertexCount: values.length / 3 };
+}
+
+/** Blend each vertex's material multiplier toward white at moving wave crests. */
+export function applyAnimatedWaterFoamColors(positionAttribute, colorAttribute, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1, baseColors = null, materialColor = [1, 1, 1]) {
+  const positions = positionAttribute?.array || positionAttribute;
+  const colors = colorAttribute?.array || colorAttribute;
+  if (!positions || typeof positions.length !== 'number' || positions.length < 9 || positions.length % 3 !== 0
+      || !colors || typeof colors.length !== 'number' || colors.length !== positions.length) return false;
+  const sourceColors = baseColors || colors;
+  if (!sourceColors || sourceColors.length !== colors.length) return false;
+  const baseMaterial = Array.isArray(materialColor) || ArrayBuffer.isView(materialColor)
+    ? materialColor : [materialColor?.r, materialColor?.g, materialColor?.b];
+  if (baseMaterial.length < 3) return false;
+  const material = [Number(baseMaterial[0]), Number(baseMaterial[1]), Number(baseMaterial[2])];
+  if (material.some(value => !Number.isFinite(value) || value < 0)) return false;
+  for (let index = 0; index < positions.length; index++) {
+    if (!Number.isFinite(Number(positions[index])) || !Number.isFinite(Number(sourceColors[index]))) return false;
+  }
+  for (const value of [size, timeSeconds, speed]) if (!Number.isFinite(Number(value))) return false;
+  const safeMaterial = material.map(value => Math.max(0.0001, value));
+  const span = normalizeWaterSize(size);
+  const phase = Number(timeSeconds);
+  const waveSpeed = normalizeWaterWaveSpeed(speed, 1);
+  let maximumFoam = 0;
+  for (let index = 0; index < positions.length; index += 3) {
+    const foam = evaluateAnimatedWaterFoam(positions[index], positions[index + 1], span, phase, waveSpeed);
+    maximumFoam = Math.max(maximumFoam, foam);
+    for (let channel = 0; channel < 3; channel++) {
+      const source = sourceColors[index + channel];
+      // Material colors are linear; multiply by the inverse baseline to approach white exactly.
+      const whiteMultiplier = 1 / safeMaterial[channel];
+      colors[index + channel] = source + foam * (whiteMultiplier - source);
+    }
+  }
+  if (colorAttribute?.array) colorAttribute.needsUpdate = true;
+  return { vertexCount: positions.length / 3, maximumFoam };
 }
 
 /** Backwards-compatible static profile used when creating/editing the source mesh. */

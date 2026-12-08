@@ -13,7 +13,7 @@ import { chooseGroundGridDetail, STUDIO_KEY_CASTS_SHADOWS, VIEWPORT_STUDIO_LIGHT
 import { DEFAULT_SCENE_LIGHTING, STUDIO_ENVIRONMENT_WIDTH, STUDIO_ENVIRONMENT_HEIGHT, createStudioEnvironmentPixels, normalizeSceneLighting, sameSceneLighting } from '../core/SceneLighting.js';
 import { resolveViewportScenePick } from '../core/ViewportScenePick.js';
 import { decodeEnvironmentMapData, inspectRadianceHDRHeader } from '../core/EnvironmentMapAsset.js';
-import { WATER_ANIMATION_BOUND_PADDING, WATER_ANIMATION_DEFAULT_SPEED, WATER_ANIMATION_FRAME_INTERVAL_MS, WATER_ANIMATION_MAX_SURFACES, WATER_ANIMATION_VERTEX_BUDGET, advanceWaterAnimationClockState, applyAnimatedWaterWaveDisplacement, captureWaterSurfaceBaseHeights, isWaterObject, readWaterAnimationSettings, restoreWaterSurfaceBaseHeights, selectAnimatedWaterMeshes } from '../core/WaterObject.js';
+import { WATER_ANIMATION_BOUND_PADDING, WATER_ANIMATION_DEFAULT_SPEED, WATER_ANIMATION_FRAME_INTERVAL_MS, WATER_ANIMATION_MAX_SURFACES, WATER_ANIMATION_VERTEX_BUDGET, advanceWaterAnimationClockState, applyAnimatedWaterFoamColors, applyAnimatedWaterWaveDisplacement, captureWaterSurfaceBaseColors, captureWaterSurfaceBaseHeights, isWaterObject, readWaterAnimationSettings, restoreWaterSurfaceBaseColors, restoreWaterSurfaceBaseHeights, selectAnimatedWaterMeshes } from '../core/WaterObject.js';
 import { VEGETATION_WIND_LIMITS, advanceVegetationWindClockState, deriveVegetationWindSeed, applyVegetationWind, captureVegetationWindBaseline, isVegetationWindObject, readVegetationWindSettings, restoreVegetationWindBaseline, selectVegetationWindMeshes } from '../core/VegetationWind.js';
 
 function createRadianceEnvironmentTexture(data) {
@@ -268,6 +268,8 @@ export class Viewport {
     this.waterAnimationExportPaused = false;
     this.waterAnimationExpandedGeometries = new WeakSet();
     this.waterAnimationBasePositions = new WeakMap();
+    this.waterAnimationBaseColors = new WeakMap();
+    this.waterAnimationOriginalVertexColors = new WeakMap();
     this.waterAnimationDeformedGeometries = new WeakSet();
     this.waterAnimationClocks = new WeakMap();
     this.vegetationWindMeshes = [];
@@ -415,6 +417,34 @@ export class Viewport {
   prepareAnimatedWaterSurface(mesh) {
     const geometry = mesh?.geometry;
     if (!geometry || !this.captureAnimatedWaterBaseline(mesh)) return false;
+    let colors = geometry.getAttribute?.('color');
+    const positions = geometry.getAttribute?.('position');
+    if (!colors && positions?.count >= 3) {
+      const values = new Float32Array(positions.count * 3);
+      values.fill(1);
+      colors = new THREE.Float32BufferAttribute(values, 3);
+      geometry.setAttribute('color', colors);
+    }
+    if (!colors || colors.itemSize !== 3 || colors.count !== positions?.count) return false;
+    if (!this.waterAnimationBaseColors.has(geometry)) {
+      const baselineColors = captureWaterSurfaceBaseColors(colors);
+      if (!baselineColors) return false;
+      this.waterAnimationBaseColors.set(geometry, baselineColors);
+    }
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    let originalVertexColors = this.waterAnimationOriginalVertexColors.get(geometry);
+    if (!originalVertexColors) {
+      originalVertexColors = new Map();
+      this.waterAnimationOriginalVertexColors.set(geometry, originalVertexColors);
+    }
+    for (const material of materials) {
+      if (!material) continue;
+      if (!originalVertexColors.has(material)) originalVertexColors.set(material, material.vertexColors === true);
+      if (material.vertexColors !== true) {
+        material.vertexColors = true;
+        material.needsUpdate = true;
+      }
+    }
     if (!this.waterAnimationExpandedGeometries.has(geometry)) {
       if (!geometry.boundingSphere) geometry.computeBoundingSphere?.();
       if (geometry.boundingSphere) geometry.boundingSphere.radius += WATER_ANIMATION_BOUND_PADDING;
@@ -466,15 +496,33 @@ export class Viewport {
   resetAnimatedWaterSurface(mesh) {
     if (!isWaterObject(mesh)) return false;
     const geometry = mesh.geometry;
-    if (!geometry || !this.waterAnimationDeformedGeometries.has(geometry)) return false;
-    const positions = geometry.getAttribute?.('position');
-    const baseline = this.waterAnimationBasePositions.get(geometry);
-    if (!positions || !baseline || baseline.length !== positions.count) return false;
-    const result = restoreWaterSurfaceBaseHeights(positions, baseline);
-    if (!result) return false;
-    this.waterAnimationDeformedGeometries.delete(geometry);
-    geometry.computeVertexNormals?.();
-    return result;
+    if (!geometry) return false;
+    let restored = false;
+    if (this.waterAnimationDeformedGeometries.has(geometry)) {
+      const positions = geometry.getAttribute?.('position');
+      const baseline = this.waterAnimationBasePositions.get(geometry);
+      const result = positions && baseline && baseline.length === positions.count
+        ? restoreWaterSurfaceBaseHeights(positions, baseline) : false;
+      if (result) {
+        restored = true;
+        geometry.computeVertexNormals?.();
+      }
+      const colors = geometry.getAttribute?.('color');
+      const baselineColors = this.waterAnimationBaseColors.get(geometry);
+      if (colors && baselineColors && restoreWaterSurfaceBaseColors(colors, baselineColors)) restored = true;
+      this.waterAnimationDeformedGeometries.delete(geometry);
+    }
+    const originalVertexColors = this.waterAnimationOriginalVertexColors.get(geometry);
+    if (originalVertexColors) {
+      for (const [material, enabled] of originalVertexColors) {
+        if (material.vertexColors === enabled) continue;
+        material.vertexColors = enabled;
+        material.needsUpdate = true;
+        restored = true;
+      }
+      this.waterAnimationOriginalVertexColors.delete(geometry);
+    }
+    return restored;
   }
 
   invalidateAnimatedWaterSurfaces() {
@@ -537,6 +585,11 @@ export class Viewport {
       if (!this.prepareAnimatedWaterSurface(mesh)) continue;
       const result = applyAnimatedWaterWaveDisplacement(positions, size, phaseSeconds, 1);
       if (!result) continue;
+      const colors = geometry.getAttribute?.('color');
+      const baselineColors = this.waterAnimationBaseColors.get(geometry);
+      const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      const materialColor = material?.color || [1, 1, 1];
+      if (colors && baselineColors) applyAnimatedWaterFoamColors(positions, colors, size, phaseSeconds, 1, baselineColors, materialColor);
       this.waterAnimationDeformedGeometries.add(geometry);
       geometry.computeVertexNormals?.();
       updated += result.vertexCount;

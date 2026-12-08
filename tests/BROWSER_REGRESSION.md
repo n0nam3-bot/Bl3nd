@@ -1,4 +1,17 @@
-## Current candidate acceptance — v0.1.222 Profile-Driven Ground Normal Detail
+## Current candidate acceptance — v0.1.223 Animated Water Crest Foam
+
+### Android Chrome / WebGPU and Desktop Chrome / Edge WebGL2
+1. Add Water at 4, 20 and 200 units. Confirm the normal teal Water material remains intact, with sparse bright foam flecks following higher wave crests rather than a uniform white tint.
+2. Compare Animate Waves ON/OFF and Wave Speed at 0.25×, 0.70× and 2.0×. Foam should advect with the crests and remain deterministic for the same saved scene/time phase; it should not flicker randomly between frames.
+3. Change Water's Base Color and confirm foam still blends toward white without rewriting the chosen material color. Confirm the Material panel continues to show the saved color and Undo/Redo restore color edits correctly.
+4. Enter Edit Mode and confirm both wave displacement and foam return to the exact baked source pose. Exit Edit Mode and confirm the preview resumes. Export GLB while waves are moving; exported geometry/material must contain only the baked source pose and neutral vertex-color multipliers.
+5. Duplicate Water, resize it, toggle animation independently and test refresh/local recovery. Confirm generated color buffers are rebuilt for replaced geometry; no Half-Edge positions/topology, UVs, saved material image records or custom map bytes change.
+6. Test 1–3 visible Water surfaces and confirm the existing 8,192-vertex / 20-Hz budget still applies to combined wave/foam updates. Record browser/backend, vertex count, frame time, foam visibility and memory.
+
+### Scope boundary
+Crest foam is a transient viewport effect derived from the existing deterministic wave height and a bounded advected breakup field. It uses render-only vertex-color multipliers and leaves the Water's source material color, editable topology, saved mesh positions and exported static shape unchanged. It is not shoreline foam, fluid simulation, wind coupling, refraction, buoyancy or physical foam transport.
+
+## Previous acceptance — v0.1.222 Profile-Driven Ground Normal Detail
 
 ### Android Chrome / WebGPU and Desktop Chrome / Edge WebGL2
 1. Add a Ground with its default procedural Soil maps. Set Terrain Surface Layers to Natural, Alpine, Arid and Rocky in turn. Confirm each active profile changes fine surface response as well as color/roughness, while Off restores the preset-only source maps. Repeat on Flat, Rolling Hills, Hills and Mountains, at multiple Layer Detail Scale and Blend Strength values.

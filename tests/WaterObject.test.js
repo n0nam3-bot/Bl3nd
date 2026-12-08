@@ -7,7 +7,8 @@ import {
   WATER_WAVE_HEIGHT_LIMIT, WATER_WAVE_CENTER_OFFSET, WATER_ANIMATION_DEFAULT_ENABLED, WATER_ANIMATION_DEFAULT_SPEED,
   WATER_ANIMATION_MAX_SURFACES, WATER_ANIMATION_VERTEX_BUDGET, WATER_ANIMATION_FRAME_INTERVAL_MS,
   normalizeWaterSize, normalizeWaterWaveSpeed, advanceWaterAnimationClockState, getWaterPlacement, getWaterSurfaceSegments,
-  evaluateWaterWaveHeight, evaluateAnimatedWaterWaveHeight, applyWaterWaveDisplacement, applyAnimatedWaterWaveDisplacement,
+  evaluateWaterWaveHeight, evaluateAnimatedWaterWaveHeight, evaluateAnimatedWaterFoam, applyWaterWaveDisplacement, applyAnimatedWaterWaveDisplacement,
+  applyAnimatedWaterFoamColors, captureWaterSurfaceBaseColors, restoreWaterSurfaceBaseColors,
   captureWaterSurfaceBaseHeights, restoreWaterSurfaceBaseHeights,
   isWaterObject, readWaterSize, readWaterAnimationSettings, setWaterAnimationSettings, selectAnimatedWaterMeshes, resizeWaterObject
 } from '../src/core/WaterObject.js';
@@ -196,6 +197,53 @@ test('Water animation restores each object’s exact saved vertex profile, inclu
   assert.deepEqual(Array.from(valid), before, 'malformed saved positions must reject before changing the buffer');
 });
 
+test('Water crest foam is deterministic, bounded and advects with the wave phase', () => {
+  const points = [];
+  for (let y = -10; y <= 10; y += 2) for (let x = -10; x <= 10; x += 2) points.push([x, y]);
+  const first = points.map(([x, y]) => evaluateAnimatedWaterFoam(x, y, 20, 0.4, 1));
+  const repeat = points.map(([x, y]) => evaluateAnimatedWaterFoam(x, y, 20, 0.4, 1));
+  const later = points.map(([x, y]) => evaluateAnimatedWaterFoam(x, y, 20, 2.4, 1));
+  assert.deepEqual(first, repeat);
+  assert.ok(first.every(value => Number.isFinite(value) && value >= 0 && value <= 0.58));
+  assert.ok(first.some(value => value > 0.05), 'foam should appear on a subset of wave crests');
+  assert.notDeepEqual(first, later, 'foam breakup should move as the wave phase advances');
+  assert.equal(evaluateAnimatedWaterFoam(NaN, 0, 20, 0), 0);
+});
+
+test('Water crest foam modifies only transient vertex-color multipliers and restores exact source colors', () => {
+  const positions = new Float32Array([
+    -10, -10, 0, 0, -10, 0, 10, -10, 0,
+    -10, 0, 0, 0, 0, 0, 10, 0, 0,
+    -10, 10, 0, 0, 10, 0, 10, 10, 0
+  ]);
+  const colorSource = new Float32Array(positions.length).fill(1);
+  const colors = { array: new Float32Array(colorSource), needsUpdate: false };
+  const baseline = captureWaterSurfaceBaseColors(colors);
+  const positionsBefore = Array.from(positions);
+  const result = applyAnimatedWaterFoamColors(positions, colors, 20, 0.7, 1, baseline, { r: 0.017, g: 0.22, b: 0.25 });
+  assert.equal(result.vertexCount, 9);
+  assert.ok(result.maximumFoam > 0);
+  assert.equal(colors.needsUpdate, true);
+  assert.deepEqual(Array.from(positions), positionsBefore, 'appearance must not alter the wave geometry');
+  assert.ok(Array.from(colors.array).some(value => value > 1), 'white crest foam must brighten the existing material without changing its color');
+  const restored = restoreWaterSurfaceBaseColors(colors, baseline);
+  assert.equal(restored.vertexCount, 9);
+  assert.deepEqual(Array.from(colors.array), Array.from(colorSource));
+  assert.equal(colors.needsUpdate, true);
+});
+
+test('Water foam color update validates all source buffers before mutating any value', () => {
+  const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  const colors = new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 1]);
+  const before = Array.from(colors);
+  assert.equal(applyAnimatedWaterFoamColors(positions, colors, 20, 1, 1, [1, 1, NaN, 1, 1, 1, 1, 1, 1]), false);
+  assert.equal(applyAnimatedWaterFoamColors(positions, colors, 20, Infinity, 1), false);
+  assert.equal(applyAnimatedWaterFoamColors(positions, new Float32Array([1, 1, 1]), 20, 1), false);
+  assert.deepEqual(Array.from(colors), before);
+  assert.equal(captureWaterSurfaceBaseColors(new Float32Array([1, 1, NaN, 1, 1, 1, 1, 1, 1])), false);
+  assert.equal(restoreWaterSurfaceBaseColors(colors, [1, 1, 1]), false);
+});
+
 test('Water animation candidate selection enforces per-frame surface and total vertex budgets', () => {
   const make = (count, enabled = true, visible = true) => ({
     visible, userData: { bl3ndEnvironmentType: 'water', bl3ndWaterAnimated: enabled },
@@ -284,6 +332,10 @@ test('Water is exposed through Add, selectable Scene size controls and offline a
   assert.match(viewportSource, /updated \+ positions\.count > WATER_ANIMATION_VERTEX_BUDGET/);
   assert.match(viewportSource, /prepareAnimatedWaterSurface\(mesh\)/);
   assert.match(viewportSource, /waterAnimationBasePositions = new WeakMap\(\)/);
+  assert.match(viewportSource, /waterAnimationBaseColors = new WeakMap\(\)/);
+  assert.match(viewportSource, /applyAnimatedWaterFoamColors\(positions, colors, size, phaseSeconds, 1, baselineColors, materialColor\)/);
+  assert.match(viewportSource, /material\.vertexColors = true/);
+  assert.match(viewportSource, /restoreWaterSurfaceBaseColors\(colors, baselineColors\)/);
   assert.match(viewportSource, /waterAnimationDeformedGeometries = new WeakSet\(\)/);
   assert.match(viewportSource, /waterAnimationDeformedGeometries\.delete\(geometry\)/);
   assert.match(viewportSource, /waterAnimationDeformedGeometries\.add\(geometry\)/);
@@ -298,6 +350,16 @@ test('Water is exposed through Add, selectable Scene size controls and offline a
   assert.match(modelIOSource, /pauseWaterAnimationsForExport/);
   assert.match(modelIOSource, /finally \{\s*resumeWaterAnimation\?\.\(\);/);
   assert.match(historySource, /'object\.set_water_animation': 'Adjust Water Wave Motion'/);
-  assert.match(indexSource, /APP_RELEASE = '0\.1\.222'/);
-  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.222'/);
+  assert.match(indexSource, /APP_RELEASE = '0\.1\.223'/);
+  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.223'/);
 });
+
+test('Water crest foam restores original material vertex-color flags on reset', async () => {
+  const viewportSource = await readFile(new URL('../src/ui/Viewport.js', import.meta.url), 'utf8');
+  assert.match(viewportSource, /waterAnimationOriginalVertexColors = new WeakMap\(\)/);
+  assert.match(viewportSource, /originalVertexColors\.set\(material, material\.vertexColors === true\)/);
+  assert.match(viewportSource, /material\.vertexColors = enabled/);
+  assert.match(viewportSource, /this\.waterAnimationOriginalVertexColors\.delete\(geometry\)/);
+  assert.match(viewportSource, /restoreWaterSurfaceBaseColors\(colors, baselineColors\)/);
+});
+
