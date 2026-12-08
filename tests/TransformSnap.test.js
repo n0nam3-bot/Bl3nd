@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_MOVE_SNAP_SETTINGS,
+  applyScaleTransformPrecision,
+  applyTransformPrecision,
   getMoveSnapStep,
   getTransformSnapSettingKeys,
   getTransformSnapStep,

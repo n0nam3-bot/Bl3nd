@@ -78,6 +78,7 @@ export class KeyboardController {
     if ((event.ctrlKey||event.metaKey) && key==='b') { event.preventDefault(); if(doc.mode==='edit') await this.dispatch('mesh.bevel'); return; }
     if ((event.ctrlKey||event.metaKey) && key==='r') { event.preventDefault(); if(doc.mode==='edit') await this.dispatch('mesh.loop_cut'); return; }
     if (this.modal.active) {
+      if (key==='f' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); await this.dispatch('transform.modal_precision_toggle'); return; }
       if (key==='o' && doc.mode==='edit') { event.preventDefault(); await this.dispatch('transform.proportional_toggle'); return; }
       if (key===',') { event.preventDefault(); await this.dispatch('transform.modal_orientation_toggle'); return; }
       if (key==='escape') { event.preventDefault(); await this.dispatch('transform.modal_cancel'); return; }

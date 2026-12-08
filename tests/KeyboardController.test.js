@@ -261,3 +261,32 @@ test('P separation shortcut ignores Object Mode and browser-modified shortcuts',
     controller.dispose();
   }
 });
+
+
+test('F toggles fine pointer sensitivity only while a G/R/S transform modal is active', async () => {
+  const { controller, calls } = makeController('object');
+  controller.modal.active = true;
+  const event = keyEvent({ key: 'f', code: 'KeyF' });
+  await controller.onKeyDown(event);
+  assert.equal(event.prevented, true);
+  assert.deepEqual(calls.map(call => call.name), ['transform.modal_precision_toggle']);
+  controller.dispose();
+});
+
+test('F does not steal browser shortcuts or run outside an active transform modal', async () => {
+  for (const options of [
+    { modal: false, key: 'f' },
+    { modal: true, key: 'f', ctrlKey: true },
+    { modal: true, key: 'f', metaKey: true },
+    { modal: true, key: 'f', altKey: true },
+    { modal: true, key: 'F', shiftKey: true }
+  ]) {
+    const { controller, calls } = makeController('object');
+    controller.modal.active = options.modal;
+    const event = keyEvent({ key: options.key, code: 'KeyF', ctrlKey: options.ctrlKey, metaKey: options.metaKey, altKey: options.altKey, shiftKey: options.shiftKey });
+    await controller.onKeyDown(event);
+    assert.equal(event.prevented, false);
+    assert.equal(calls.length, 0);
+    controller.dispose();
+  }
+});

@@ -102,3 +102,24 @@ export function resolveScaleSnapFactor(factor, settings, orientation = 'global',
   const snapped = 1 + snapMoveAmount(value - 1, step);
   return Number(Math.min(1000, Math.max(0.001, snapped)).toPrecision(12));
 }
+
+
+/**
+ * Reduce pointer-driven transform sensitivity to ten percent. Callers must
+ * keep typed numeric input on its existing exact-value path.
+ */
+export function applyTransformPrecision(amount, enabled = false) {
+  const value = Number(amount);
+  if (!Number.isFinite(value) || enabled !== true) return value;
+  return Number((value * 0.1).toPrecision(12));
+}
+
+/**
+ * Reduce an already-quantized scale factor toward its neutral value (1.0).
+ * This preserves the configured snap grid while exposing finer increments.
+ */
+export function applyScaleTransformPrecision(factor, enabled = false) {
+  const value = Number(factor);
+  if (!Number.isFinite(value) || enabled !== true) return value;
+  return Number((1 + (value - 1) * 0.1).toPrecision(12));
+}

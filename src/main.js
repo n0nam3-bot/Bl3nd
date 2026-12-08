@@ -2768,6 +2768,7 @@ function registerCommands() {
   commandBus.register('transform.modal_update', ({ point }) => { modalTransform.pointerMove(point); }, { recordUndo: false });
   commandBus.register('transform.modal_axis', ({ axis, plane = false }) => { modalTransform.setAxis(axis, plane); ui.refreshModal(); }, { recordUndo: false });
   commandBus.register('transform.modal_orientation_toggle', () => modalTransform.toggleOrientation(), { recordUndo: false });
+  commandBus.register('transform.modal_precision_toggle', () => modalTransform.togglePrecisionMode(), { recordUndo: false });
   commandBus.register('transform.modal_input', ({ value }) => { modalTransform.appendNumeric(value); ui.refreshModal(); }, { recordUndo: false });
   commandBus.register('transform.snap_settings', ({ settings }) => {
     const next = modalTransform.setTransformSnapSettings(settings);
@@ -4420,6 +4421,17 @@ ui = {
   refreshModal(){
     viewport.updateTransformGuide(modalTransform.active ? modalTransform.getGuideState() : null);
     const readout=$('#modal-readout'),pad=$('#numeric-pad'),padTitle=pad.querySelector('.pad-title');
+    const mobilePrecisionButton=$('#pad-transform-precision-toggle');
+    const desktopPrecisionButton=$('#desktop-transform-precision-toggle');
+    const precisionLabel=modalTransform.precisionMode?'FINE 10% ON · F':'FINE 10% OFF · F';
+    for(const button of [mobilePrecisionButton,desktopPrecisionButton]){
+      button.textContent=precisionLabel;
+      button.classList.toggle('is-enabled',modalTransform.precisionMode);
+      button.setAttribute('aria-pressed',String(modalTransform.precisionMode));
+      button.title=modalTransform.precisionMode?'Pointer-driven G/R/S sensitivity is 10%; typed numeric values remain exact.':'Enable 10% pointer-driven G/R/S sensitivity. Typed numeric values remain exact.';
+    }
+    mobilePrecisionButton.hidden=!modalTransform.active || !capabilities.tier.includes('Mobile');
+    desktopPrecisionButton.hidden=!modalTransform.active || capabilities.tier.includes('Mobile');
     const axisButtons=pad.querySelectorAll('[data-axis]');
     const orientationButton=$('#pad-transform-orientation');
     const proportionalControls=$('#pad-proportional-controls');
@@ -4574,6 +4586,7 @@ ui = {
     const proportionalReadout = sceneDocument.mode === 'edit' && modalTransform.proportionalSettings.enabled
       ? ` · PROP ${modalTransform.proportionalSettings.falloff.toUpperCase()} r ${modalTransform.proportionalSettings.radius.toFixed(2)} · ${modalTransform.proportionalInfluencedCount} influenced`
       : '';
+    const precisionReadout = modalTransform.precisionMode ? ' · FINE 10%' : '';
     let moveReadout=null;
     let transformPadValue='0';
     if(modalTransform.type==='move'){
@@ -4600,7 +4613,7 @@ ui = {
         ? numeric ? (snapSettings.enabled?' · EXACT INPUT (SNAP BYPASSED)':' · EXACT INPUT')
           : snapSettings.enabled ? ` · SNAP ${formatSnapStep(activeSnapStep)}` : ' · SNAP OFF'
         : '';
-      readout.textContent=`MOVE${axis} · ${numeric?`VALUE ${modalTransform.numeric}`:primaryLabel}${snapFeedback}${proportionalReadout} · ${moveReadout.targetText} · Enter apply / Esc cancel`;
+      readout.textContent=`MOVE${axis} · ${numeric?`VALUE ${modalTransform.numeric}`:primaryLabel}${snapFeedback}${precisionReadout}${proportionalReadout} · ${moveReadout.targetText} · Enter apply / Esc cancel`;
       padTitle.textContent=!numeric && primaryPosition
         ? `${positionKind} ${moveReadout.positionAxis} POSITION`
         : numeric ? 'MOVE INPUT · WORLD UNITS' : 'MOVE DISTANCE · WORLD UNITS';
@@ -4626,12 +4639,12 @@ ui = {
         const angle=modalTransform.rotationPointerDegrees();
         transformPadValue=modalTransform.numeric || (angle===null?'TRACKBALL':`${angle.toFixed(2)}°`);
         const angleReadout=modalTransform.numeric ? `VALUE ${modalTransform.numeric}` : angle===null ? 'TRACKBALL' : `ANGLE ${angle.toFixed(2)}°`;
-        readout.textContent=`ROTATE${axis} · ${angleReadout}${snapFeedback}${proportionalReadout} · , switches Global/Local · Enter apply / Esc cancel`;
+        readout.textContent=`ROTATE${axis} · ${angleReadout}${snapFeedback}${precisionReadout}${proportionalReadout} · F fine · , Global/Local · Enter apply / Esc cancel`;
         padTitle.textContent='ROTATION · DEGREES';
       }else{
         const factor=modalTransform.scaleFactor(numeric);
         transformPadValue=modalTransform.numeric || `${factor.toFixed(3)}×`;
-        readout.textContent=`SCALE${axis} · ${numeric?`VALUE ${modalTransform.numeric}`:`FACTOR ${factor.toFixed(3)}×`}${snapFeedback}${proportionalReadout} · , switches Global/Local · Enter apply / Esc cancel`;
+        readout.textContent=`SCALE${axis} · ${numeric?`VALUE ${modalTransform.numeric}`:`FACTOR ${factor.toFixed(3)}×`}${snapFeedback}${precisionReadout}${proportionalReadout} · F fine · , Global/Local · Enter apply / Esc cancel`;
         padTitle.textContent='SCALE FACTOR';
       }
     }
@@ -5760,7 +5773,9 @@ $('#pie-menu').addEventListener('click',async event=>{
   else if(command.startsWith('shade_')) await run('shading.set',{mode:command.slice(6)});
 });
 $('#shading-btn').addEventListener('click',()=>ui.togglePie('shading'));
+$('#desktop-transform-precision-toggle').addEventListener('click',()=>run('transform.modal_precision_toggle'));
 $('#numeric-pad').addEventListener('click',async event=>{
+  if(modalTransform.active && event.target.closest('#pad-transform-precision-toggle')){await run('transform.modal_precision_toggle');return;}
   if(modalTransform.active && event.target.closest('#pad-transform-snap-settings-toggle')){
     transformSnapSettingsOpen=!transformSnapSettingsOpen;
     ui.refreshModal();

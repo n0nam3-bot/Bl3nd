@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { resolveTransformAxis } from '../core/TransformOrientation.js';
 import { groupSelectedTransformVertices, resolveObjectTransformPivot, resolveTransformPivotPoint } from '../core/TransformPivot.js';
-import { getTransformSnapStep, normalizeTransformSnapSettings, resolveMoveSnapAmount, resolveRotateSnapDegrees, resolveScaleSnapFactor } from '../core/TransformSnap.js';
+import { applyScaleTransformPrecision, applyTransformPrecision, getTransformSnapStep, normalizeTransformSnapSettings, resolveMoveSnapAmount, resolveRotateSnapDegrees, resolveScaleSnapFactor } from '../core/TransformSnap.js';
 import { buildProportionalInfluence, normalizeProportionalSettings } from '../core/ProportionalEditing.js';
 import { cameraUnitsPerPixel } from '../core/CameraProjection.js';
 import { resolveSceneTransformTarget } from '../core/SceneTransformTarget.js';
@@ -32,6 +32,7 @@ export class ModalTransform {
     this.axis = null;
     this.planeNormal = null;
     this.numeric = '';
+    this.precisionMode = false;
     this.startPointer = { x: 0, y: 0 };
     this.lastPointer = { x: 0, y: 0 };
     this.before = null;
@@ -73,6 +74,7 @@ export class ModalTransform {
     this.axis = null;
     this.planeNormal = null;
     this.numeric = '';
+    this.precisionMode = false;
     this.targetKind = target.kind;
     this.object = target.object;
     this.originalLightSettings = target.kind === 'light'
@@ -375,16 +377,21 @@ export class ModalTransform {
     const delta = this.screenDelta;
     if (this.axis) {
       const rawAmount = this.axisMouseAmount(this.axis);
-      const amount = resolveMoveSnapAmount(rawAmount, this.transformSnapSettings, this.orientation, false);
+      const amount = applyTransformPrecision(
+        resolveMoveSnapAmount(rawAmount, this.transformSnapSettings, this.orientation, false),
+        this.precisionMode
+      );
       return this.axisVector(this.axis).multiplyScalar(amount);
     }
     if (this.planeNormal) {
       const { u, v } = this.planeBasis(this.planeNormal);
       return u.multiplyScalar(delta.x * this.viewFrame.unitsPerPixel)
-        .add(v.multiplyScalar(delta.y * this.viewFrame.unitsPerPixel));
+        .add(v.multiplyScalar(delta.y * this.viewFrame.unitsPerPixel))
+        .multiplyScalar(this.precisionMode ? 0.1 : 1);
     }
     return this.viewFrame.right.clone().multiplyScalar(delta.x * this.viewFrame.unitsPerPixel)
-      .add(this.viewFrame.up.clone().multiplyScalar(delta.y * this.viewFrame.unitsPerPixel));
+      .add(this.viewFrame.up.clone().multiplyScalar(delta.y * this.viewFrame.unitsPerPixel))
+      .multiplyScalar(this.precisionMode ? 0.1 : 1);
   }
 
   mapArcball(point) {
@@ -407,9 +414,10 @@ export class ModalTransform {
       ? new THREE.Vector2(1, 0)
       : new THREE.Vector2(-projected.y, projected.x).normalize();
     const rawDegrees = THREE.MathUtils.radToDeg(this.screenDelta.dot(tangent) * 0.01);
-    return this.axis
+    const snappedDegrees = this.axis
       ? resolveRotateSnapDegrees(rawDegrees, this.transformSnapSettings, this.orientation, false)
       : rawDegrees;
+    return applyTransformPrecision(snappedDegrees, this.precisionMode);
   }
 
   rotationDelta(numeric) {
@@ -426,6 +434,7 @@ export class ModalTransform {
     }
     const current = this.mapArcball(this.lastPointer);
     const cameraDelta = new THREE.Quaternion().setFromUnitVectors(this.arcballStart, current);
+    if (this.precisionMode) cameraDelta.slerp(new THREE.Quaternion(), 0.9);
     const cameraQuaternion = this.viewFrame.camera?.getWorldQuaternion(new THREE.Quaternion()) || new THREE.Quaternion();
     return cameraQuaternion.clone().multiply(cameraDelta).multiply(cameraQuaternion.clone().invert()).normalize();
   }
@@ -439,10 +448,17 @@ export class ModalTransform {
         ? -this.pointerDelta.y * 0.01
         : this.screenDelta.dot(projected.normalize()) * 0.01;
     } else exponent = this.screenDelta.y * 0.01;
-    const factor = clamp(Math.exp(clamp(exponent, -6, 6)), 0.001, 1000);
-    return this.axis
+    const snapEnabled = this.axis && this.transformSnapSettings.enabled;
+    const responsiveExponent = this.precisionMode && !snapEnabled
+      ? applyTransformPrecision(exponent, true)
+      : exponent;
+    const factor = clamp(Math.exp(clamp(responsiveExponent, -6, 6)), 0.001, 1000);
+    const snappedFactor = this.axis
       ? resolveScaleSnapFactor(factor, this.transformSnapSettings, this.orientation, false)
       : factor;
+    return snapEnabled
+      ? applyScaleTransformPrecision(snappedFactor, this.precisionMode)
+      : snappedFactor;
   }
 
   scaleWorldOffset(offset, factor) {
@@ -562,6 +578,21 @@ export class ModalTransform {
       const offset = item.worldPosition.clone().sub(pivot);
       this.setObjectWorldPosition(pivot.clone().add(this.scaleWorldOffset(offset, factor)), item.object);
     }
+  }
+
+  setPrecisionMode(enabled) {
+    if (!this.active) return false;
+    const next = enabled === true;
+    if (this.precisionMode === next) return next;
+    this.precisionMode = next;
+    this.apply();
+    this.status?.(`${this.type.toUpperCase()} · FINE 10% POINTER SENSITIVITY ${next ? 'ON' : 'OFF'} · typed values stay exact · F toggles`);
+    this.onChange?.();
+    return next;
+  }
+
+  togglePrecisionMode() {
+    return this.setPrecisionMode(!this.precisionMode);
   }
 
   setAxis(axis, plane = false, pointer = null) {
@@ -759,6 +790,7 @@ export class ModalTransform {
     this.axis = null;
     this.planeNormal = null;
     this.numeric = '';
+    this.precisionMode = false;
     this.before = null;
     this.undoLabel = null;
     this.object = null;

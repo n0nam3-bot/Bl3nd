@@ -1,3 +1,19 @@
+## Current candidate acceptance — v0.1.220 G/R/S Fine Pointer Sensitivity
+
+### Android Chrome / WebGPU
+1. Select a mesh and start Move, Rotate and Scale separately. Tap **FINE 10%** on the modal numeric pad. Drag the free viewport area, each X/Y/Z handle, each Move/Scale plane and each Rotate ring. Confirm the pointer response is approximately one tenth of normal and the readout/button visibly reports the active state.
+2. Toggle Fine 10% off and repeat the same gestures. Normal sensitivity must return immediately without jumping or accumulating preview error. Repeat in Edit Mode with Vertex, Edge and Face selections, proportional editing on/off, and with multiple selected objects in Object Mode.
+3. Enable transform snapping, constrain Move/Rotate/Scale to an axis and toggle Fine 10%. Confirm the configured snap increment is first applied, then reduced to one tenth (for example, a 1-unit Move increment becomes 0.1 units). Fine mode must not change the stored Global/Local snap steps.
+4. Enter typed numeric Move, Rotate and Scale values while Fine 10% is on. Confirm typed values remain exact and bypass both pointer sensitivity and pointer snapping. Clear the numeric entry and confirm pointer-driven fine sensitivity resumes.
+5. Tap the control repeatedly and use the F key where a hardware keyboard is available. Confirm the state stays synchronized. Shift+X/Y/Z still select plane constraints; F must not activate outside a G/R/S modal.
+6. Apply, Undo/Redo and Esc-cancel with Fine 10% on and off. Confirm one normal History entry for Apply, exact rollback for Cancel, and the existing selection, camera navigation, proportional-editing and transform-pointer recovery paths remain unchanged.
+
+### Desktop Chrome / Edge — WebGL2
+Repeat free/axis/plane/ring gestures using the visible **FINE 10%** viewport control and F shortcut. Verify snap-then-precision behavior, exact numeric input, Shift+axis planes, multiple-object/Edit Mode transforms and Apply/Undo/Redo/Cancel. Confirm the button remains clickable without intercepting blank-area drags or SVG gizmo handles.
+
+### Scope boundary
+v0.1.220 adds a modal-only precision toggle that reduces pointer-driven Move/Rotate/Scale sensitivity to 10%. Axis snapping is quantized first and then scaled to the finer response; free and plane transforms use reduced pointer deltas/rotation. Typed numeric input remains exact, does not inherit Fine 10%, and is still independent of pointer snapping. The mode is transient, resets on each new modal and does not alter saved preferences, scene data, Undo snapshots or geometry algorithms. Live Android WebGPU and desktop Chrome/Edge WebGL2 acceptance remains pending.
+
 ## Current candidate acceptance — v0.1.219 Profile-Driven Ground Roughness Detail
 
 ### Android Chrome / WebGPU

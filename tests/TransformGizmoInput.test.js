@@ -5,6 +5,8 @@ import { readFile } from 'node:fs/promises';
 
 const viewportSource = await readFile(new URL('../src/ui/Viewport.js', import.meta.url), 'utf8');
 const mainSource = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
+const modalTransformSource = await readFile(new URL('../src/operators/ModalTransform.js', import.meta.url), 'utf8');
+const entrySource = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 
 test('axis handles accept only the three canonical axes', () => {
   for (const axis of ['x', 'y', 'z']) {
@@ -216,4 +218,21 @@ test('interrupted G/R/S recovery dispatches the normal transactional Cancel comm
   const cancel = mainSource.slice(mainSource.indexOf("commandBus.register('transform.modal_cancel'"), mainSource.indexOf("commandBus.register('transform.modal_update'"));
   assert.ok(confirm.includes('viewport.resetTransformPointerOwners()'));
   assert.ok(cancel.includes('viewport.resetTransformPointerOwners()'));
+});
+
+
+test('Fine 10% is wired through Move, Rotate and Scale pointer paths but not typed input', () => {
+  assert.match(modalTransformSource, /applyTransformPrecision\([\s\S]*?this\.precisionMode\s*\)/);
+  assert.match(modalTransformSource, /applyScaleTransformPrecision\(snappedFactor, this\.precisionMode\)/);
+  assert.match(modalTransformSource, /if \(numeric\) return Math\.max\(0\.001, Number\(this\.numeric\)\)/);
+  assert.match(modalTransformSource, /if \(numeric\) \{[\s\S]*?setFromAxisAngle\(axis, THREE\.MathUtils\.degToRad\(Number\(this\.numeric\)\)\)/);
+  assert.match(modalTransformSource, /cameraDelta\.slerp\(new THREE\.Quaternion\(\), 0\.9\)/);
+});
+
+test('Fine 10% has direct desktop and touch controls inside the existing transform UI', () => {
+  assert.match(entrySource, /id="desktop-transform-precision-toggle"/);
+  assert.match(entrySource, /id="pad-transform-precision-toggle"/);
+  assert.match(entrySource, /<summary>Fine G\/R\/S transforms<\/summary>/);
+  assert.match(mainSource, /transform\.modal_precision_toggle/);
+  assert.match(mainSource, /desktop-transform-precision-toggle/);
 });
