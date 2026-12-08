@@ -6,6 +6,7 @@ import {
   WATER_DEFAULT_SIZE, WATER_MIN_SIZE, WATER_MAX_SIZE, WATER_CONTACT_OFFSET,
   WATER_WAVE_HEIGHT_LIMIT, WATER_WAVE_CENTER_OFFSET, WATER_ANIMATION_DEFAULT_ENABLED, WATER_ANIMATION_DEFAULT_SPEED,
   WATER_ANIMATION_MAX_SURFACES, WATER_ANIMATION_VERTEX_BUDGET, WATER_ANIMATION_FRAME_INTERVAL_MS,
+  WATER_FOAM_DEFAULT_STRENGTH, normalizeWaterFoamStrength,
   normalizeWaterSize, normalizeWaterWaveSpeed, advanceWaterAnimationClockState, getWaterPlacement, getWaterSurfaceSegments,
   evaluateWaterWaveHeight, evaluateAnimatedWaterWaveHeight, evaluateAnimatedWaterFoam, applyWaterWaveDisplacement, applyAnimatedWaterWaveDisplacement,
   applyAnimatedWaterFoamColors, captureWaterSurfaceBaseColors, restoreWaterSurfaceBaseColors,
@@ -167,11 +168,29 @@ test('animated water deformation changes only Z, restores the baked pose at time
 
 test('Water animation settings default on for legacy objects and remain independently editable', () => {
   const object = water();
-  assert.deepEqual(readWaterAnimationSettings(object), { enabled: WATER_ANIMATION_DEFAULT_ENABLED, speed: WATER_ANIMATION_DEFAULT_SPEED });
-  assert.deepEqual(setWaterAnimationSettings(object, { enabled: false, speed: 1.25 }), { enabled: false, speed: 1.25 });
-  assert.deepEqual(readWaterAnimationSettings(object), { enabled: false, speed: 1.25 });
-  assert.deepEqual(setWaterAnimationSettings(object, { speed: 99 }), { enabled: false, speed: 2 });
+  assert.deepEqual(readWaterAnimationSettings(object), { enabled: WATER_ANIMATION_DEFAULT_ENABLED, speed: WATER_ANIMATION_DEFAULT_SPEED, foamStrength: WATER_FOAM_DEFAULT_STRENGTH });
+  assert.deepEqual(setWaterAnimationSettings(object, { enabled: false, speed: 1.25 }), { enabled: false, speed: 1.25, foamStrength: WATER_FOAM_DEFAULT_STRENGTH });
+  assert.deepEqual(readWaterAnimationSettings(object), { enabled: false, speed: 1.25, foamStrength: WATER_FOAM_DEFAULT_STRENGTH });
+  assert.deepEqual(setWaterAnimationSettings(object, { speed: 99 }), { enabled: false, speed: 2, foamStrength: WATER_FOAM_DEFAULT_STRENGTH });
   assert.equal(setWaterAnimationSettings({ userData: {} }, { enabled: true }), false);
+});
+
+
+test('Water foam strength is per-object, defaults to the existing full look and clamps safely', () => {
+  const object = water();
+  assert.equal(readWaterAnimationSettings(object).foamStrength, WATER_FOAM_DEFAULT_STRENGTH);
+  assert.equal(normalizeWaterFoamStrength(NaN), 1);
+  assert.equal(normalizeWaterFoamStrength(-2), 0);
+  assert.equal(normalizeWaterFoamStrength(2), 1);
+  assert.equal(normalizeWaterFoamStrength(0.35), 0.35);
+  assert.deepEqual(setWaterAnimationSettings(object, { foamStrength: 0.35 }), {
+    enabled: WATER_ANIMATION_DEFAULT_ENABLED, speed: WATER_ANIMATION_DEFAULT_SPEED, foamStrength: 0.35
+  });
+  assert.equal(object.userData.bl3ndWaterFoamStrength, 0.35);
+  assert.deepEqual(setWaterAnimationSettings(object, { foamStrength: 0 }), {
+    enabled: WATER_ANIMATION_DEFAULT_ENABLED, speed: WATER_ANIMATION_DEFAULT_SPEED, foamStrength: 0
+  });
+  assert.equal(readWaterAnimationSettings(water({ base: 12 })).foamStrength, 1, 'legacy water objects keep the existing foam appearance');
 });
 
 
@@ -231,6 +250,27 @@ test('Water crest foam modifies only transient vertex-color multipliers and rest
   assert.deepEqual(Array.from(colors.array), Array.from(colorSource));
   assert.equal(colors.needsUpdate, true);
 });
+
+test('Water foam strength scales transient whitening without changing the saved baseline', () => {
+  const positions = new Float32Array([
+    -10, -10, 0, 0, -10, 0, 10, -10, 0,
+    -10, 0, 0, 0, 0, 0, 10, 0, 0,
+    -10, 10, 0, 0, 10, 0, 10, 10, 0
+  ]);
+  const baseline = new Float32Array(positions.length).fill(1);
+  const makeColors = () => ({ array: new Float32Array(baseline), needsUpdate: false });
+  const full = makeColors(), half = makeColors(), none = makeColors();
+  const fullResult = applyAnimatedWaterFoamColors(positions, full, 20, 0.7, 1, baseline, { r: 0.017, g: 0.22, b: 0.25 });
+  const halfResult = applyAnimatedWaterFoamColors(positions, half, 20, 0.7, 1, baseline, { r: 0.017, g: 0.22, b: 0.25 }, 0.5);
+  const noneResult = applyAnimatedWaterFoamColors(positions, none, 20, 0.7, 1, baseline, { r: 0.017, g: 0.22, b: 0.25 }, 0);
+  assert.ok(fullResult.maximumFoam > 0);
+  assert.equal(halfResult.maximumFoam, fullResult.maximumFoam * 0.5);
+  assert.equal(noneResult.maximumFoam, 0);
+  assert.ok(Math.max(...half.array) < Math.max(...full.array));
+  assert.deepEqual(Array.from(none.array), Array.from(baseline));
+  assert.deepEqual(Array.from(baseline), new Array(positions.length).fill(1));
+});
+
 
 test('Water foam color update validates all source buffers before mutating any value', () => {
   const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
@@ -303,6 +343,9 @@ test('Water type and bounded base footprint survive duplicate, snapshot and rest
   assert.match(sceneSource, /duplicate\.userData\.bl3ndEnvironmentType = 'water'/);
   assert.match(sceneSource, /duplicate\.userData\.bl3ndWaterBaseSize/);
   assert.match(sceneSource, /duplicate\.userData\.bl3ndWaterAnimated = waterAnimation\?\.enabled/);
+  assert.match(sceneSource, /duplicate\.userData\.bl3ndWaterFoamStrength = waterAnimation\?\.foamStrength/);
+  assert.match(sceneSource, /waterFoamStrength: mesh\.userData\.bl3ndEnvironmentType === 'water'/);
+  assert.match(sceneSource, /foamStrength: item\.waterFoamStrength === undefined \? WATER_FOAM_DEFAULT_STRENGTH : item\.waterFoamStrength/);
   assert.match(sceneSource, /waterAnimated: mesh\.userData\.bl3ndEnvironmentType === 'water'/);
   assert.match(sceneSource, /typeof item\.waterAnimated === 'boolean' \? item\.waterAnimated : WATER_ANIMATION_DEFAULT_ENABLED/);
   assert.match(sceneSource, /waterBaseSize: mesh\.userData\.bl3ndEnvironmentType === 'water'/);
@@ -319,11 +362,15 @@ test('Water is exposed through Add, selectable Scene size controls and offline a
   assert.match(mainSource, /advanceAnimatedWaterClock\(object, performance\.now\(\), previousSettings\.enabled, previousSettings\.speed\)/);
   assert.match(mainSource, /#water-animate'\)\.addEventListener\('change'/);
   assert.match(mainSource, /#water-wave-speed'\)\.addEventListener\('change'/);
+  assert.match(mainSource, /commandBus\.register\('object\.set_water_foam_strength'/);
+  assert.match(mainSource, /#water-foam-strength'\)\.addEventListener\('change'/);
   assert.match(indexSource, /Add → Surface → Water/);
   assert.match(indexSource, /id="water-size"[^>]+min="4"[^>]+max="200"/);
   assert.match(indexSource, /id="water-settings" hidden/);
   assert.match(indexSource, /id="water-animate" type="checkbox"/);
   assert.match(indexSource, /id="water-wave-speed"[^>]+min="0\.25"[^>]+max="2"/);
+  assert.match(indexSource, /id="water-foam-strength"[^>]+min="0"[^>]+max="1"/);
+  assert.match(indexSource, /Crest Foam Strength/);
   assert.match(workerSource, /\.\/src\/core\/WaterObject\.js/);
   assert.match(viewportSource, /updateAnimatedWaterSurfaces\(performance\.now\(\)\)/);
   assert.match(viewportSource, /computeVertexNormals/);
@@ -333,7 +380,7 @@ test('Water is exposed through Add, selectable Scene size controls and offline a
   assert.match(viewportSource, /prepareAnimatedWaterSurface\(mesh\)/);
   assert.match(viewportSource, /waterAnimationBasePositions = new WeakMap\(\)/);
   assert.match(viewportSource, /waterAnimationBaseColors = new WeakMap\(\)/);
-  assert.match(viewportSource, /applyAnimatedWaterFoamColors\(positions, colors, size, phaseSeconds, 1, baselineColors, materialColor\)/);
+  assert.match(viewportSource, /applyAnimatedWaterFoamColors\(positions, colors, size, phaseSeconds, 1, baselineColors, materialColor, settings\.foamStrength\)/);
   assert.match(viewportSource, /material\.vertexColors = true/);
   assert.match(viewportSource, /restoreWaterSurfaceBaseColors\(colors, baselineColors\)/);
   assert.match(viewportSource, /waterAnimationDeformedGeometries = new WeakSet\(\)/);
@@ -350,8 +397,9 @@ test('Water is exposed through Add, selectable Scene size controls and offline a
   assert.match(modelIOSource, /pauseWaterAnimationsForExport/);
   assert.match(modelIOSource, /finally \{\s*resumeWaterAnimation\?\.\(\);/);
   assert.match(historySource, /'object\.set_water_animation': 'Adjust Water Wave Motion'/);
-  assert.match(indexSource, /APP_RELEASE = '0\.1\.223'/);
-  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.223'/);
+  assert.match(historySource, /'object\.set_water_foam_strength': 'Adjust Water Crest Foam'/);
+  assert.match(indexSource, /APP_RELEASE = '0\.1\.224'/);
+  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.224'/);
 });
 
 test('Water crest foam restores original material vertex-color flags on reset', async () => {

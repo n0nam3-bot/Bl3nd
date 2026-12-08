@@ -45,6 +45,7 @@ const LABELS = {
   'scene.water.add': 'Add Water Surface',
   'object.set_water_size': 'Resize Water Surface',
   'object.set_water_animation': 'Adjust Water Wave Motion',
+  'object.set_water_foam_strength': 'Adjust Water Crest Foam',
   'object.set_vegetation_wind': 'Adjust Vegetation Wind',
   'object.set_ground_surface_preset': 'Set Ground Surface Preset',
   'object.set_ground_surface_layers': 'Adjust Ground Terrain Layers',

@@ -13,6 +13,9 @@ export const WATER_ANIMATION_MAX_SURFACES = 3;
 export const WATER_ANIMATION_VERTEX_BUDGET = 8192;
 export const WATER_ANIMATION_FRAME_INTERVAL_MS = 50;
 export const WATER_ANIMATION_BOUND_PADDING = 0.08;
+export const WATER_FOAM_DEFAULT_STRENGTH = 1;
+export const WATER_FOAM_MIN_STRENGTH = 0;
+export const WATER_FOAM_MAX_STRENGTH = 1;
 
 const smoothStep = (minimum, maximum, value) => {
   const t = Math.max(0, Math.min(1, (value - minimum) / (maximum - minimum)));
@@ -50,11 +53,22 @@ export function advanceWaterAnimationClockState(state, timestamp, enabled, speed
   };
 }
 
+export function normalizeWaterFoamStrength(value, fallback = WATER_FOAM_DEFAULT_STRENGTH) {
+  const fallbackNumber = Number(fallback);
+  const safeFallback = Number.isFinite(fallbackNumber)
+    ? Math.min(WATER_FOAM_MAX_STRENGTH, Math.max(WATER_FOAM_MIN_STRENGTH, fallbackNumber))
+    : WATER_FOAM_DEFAULT_STRENGTH;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return safeFallback;
+  return Math.min(WATER_FOAM_MAX_STRENGTH, Math.max(WATER_FOAM_MIN_STRENGTH, number));
+}
+
 export function readWaterAnimationSettings(object) {
   if (!isWaterObject(object)) return null;
   return {
     enabled: object.userData?.bl3ndWaterAnimated !== false,
-    speed: normalizeWaterWaveSpeed(object.userData?.bl3ndWaterWaveSpeed)
+    speed: normalizeWaterWaveSpeed(object.userData?.bl3ndWaterWaveSpeed),
+    foamStrength: normalizeWaterFoamStrength(object.userData?.bl3ndWaterFoamStrength)
   };
 }
 
@@ -63,10 +77,12 @@ export function setWaterAnimationSettings(object, settings = {}) {
   const current = readWaterAnimationSettings(object);
   const next = {
     enabled: typeof settings.enabled === 'boolean' ? settings.enabled : current.enabled,
-    speed: settings.speed === undefined ? current.speed : normalizeWaterWaveSpeed(settings.speed)
+    speed: settings.speed === undefined ? current.speed : normalizeWaterWaveSpeed(settings.speed),
+    foamStrength: settings.foamStrength === undefined ? current.foamStrength : normalizeWaterFoamStrength(settings.foamStrength)
   };
   object.userData.bl3ndWaterAnimated = next.enabled;
   object.userData.bl3ndWaterWaveSpeed = next.speed;
+  object.userData.bl3ndWaterFoamStrength = next.foamStrength;
   return next;
 }
 
@@ -131,7 +147,7 @@ export function restoreWaterSurfaceBaseColors(colorAttribute, baseColors) {
 }
 
 /** Blend each vertex's material multiplier toward white at moving wave crests. */
-export function applyAnimatedWaterFoamColors(positionAttribute, colorAttribute, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1, baseColors = null, materialColor = [1, 1, 1]) {
+export function applyAnimatedWaterFoamColors(positionAttribute, colorAttribute, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1, baseColors = null, materialColor = [1, 1, 1], foamStrength = WATER_FOAM_DEFAULT_STRENGTH) {
   const positions = positionAttribute?.array || positionAttribute;
   const colors = colorAttribute?.array || colorAttribute;
   if (!positions || typeof positions.length !== 'number' || positions.length < 9 || positions.length % 3 !== 0
@@ -148,12 +164,13 @@ export function applyAnimatedWaterFoamColors(positionAttribute, colorAttribute, 
   }
   for (const value of [size, timeSeconds, speed]) if (!Number.isFinite(Number(value))) return false;
   const safeMaterial = material.map(value => Math.max(0.0001, value));
+  const safeFoamStrength = normalizeWaterFoamStrength(foamStrength);
   const span = normalizeWaterSize(size);
   const phase = Number(timeSeconds);
   const waveSpeed = normalizeWaterWaveSpeed(speed, 1);
   let maximumFoam = 0;
   for (let index = 0; index < positions.length; index += 3) {
-    const foam = evaluateAnimatedWaterFoam(positions[index], positions[index + 1], span, phase, waveSpeed);
+    const foam = evaluateAnimatedWaterFoam(positions[index], positions[index + 1], span, phase, waveSpeed) * safeFoamStrength;
     maximumFoam = Math.max(maximumFoam, foam);
     for (let channel = 0; channel < 3; channel++) {
       const source = sourceColors[index + channel];

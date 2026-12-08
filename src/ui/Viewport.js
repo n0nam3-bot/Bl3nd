@@ -589,7 +589,7 @@ export class Viewport {
       const baselineColors = this.waterAnimationBaseColors.get(geometry);
       const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
       const materialColor = material?.color || [1, 1, 1];
-      if (colors && baselineColors) applyAnimatedWaterFoamColors(positions, colors, size, phaseSeconds, 1, baselineColors, materialColor);
+      if (colors && baselineColors) applyAnimatedWaterFoamColors(positions, colors, size, phaseSeconds, 1, baselineColors, materialColor, settings.foamStrength);
       this.waterAnimationDeformedGeometries.add(geometry);
       geometry.computeVertexNormals?.();
       updated += result.vertexCount;
