@@ -1,4 +1,17 @@
-## Current candidate acceptance — v0.1.224 Adjustable Water Crest Foam
+## Current candidate acceptance — v0.1.225 Shallow Water shoreline foam
+
+### Android Chrome / WebGPU and Desktop Chrome / Edge WebGL2
+1. Add a flat Ground and Water at the same cursor location. Confirm a narrow, broken foam ribbon appears along the overlap boundary rather than whitening the whole Water surface. Compare Ground smaller than Water, Water smaller than Ground, and equal footprints.
+2. Switch Ground among Flat, Rolling Hills, Hills and Mountains. Confirm sloped near-water contours can gain foam, regions above the Water surface do not, and deep overlap remains clear. Move/rotate/scale Ground and Water in XY and around world Z; the sample must follow their relative transforms. Tilt either surface away from horizontal and confirm the shoreline preview safely skips it.
+3. Add multiple visible Grounds/Water objects. Confirm each Water samples only supported overlaps and unsupported, malformed, invisible or over-budget Ground is ignored without blocking crest foam or waves. Verify a maximum of four Ground height fields / 10,000 Ground source vertices and the existing three-Water / 8,192-vertex / 20-Hz animation limits.
+4. Set Crest Foam Strength to 0% and confirm both shoreline and crest foam turn off while waves continue. Restore 100% and confirm previous crest foam remains intact. Change Water Base Color and Ground material/profile/paint settings; saved source maps, scene materials and masks must remain unchanged.
+5. Move or resize the Ground and Water, change terrain shape/height, duplicate, Undo/Redo and refresh/local-recover. Confirm shoreline sampling rebuilds from current editable Ground positions and transform matrices without stale height fields.
+6. Enter Edit Mode and export GLB while animation runs. Confirm exact source Water Z/color buffers and source Ground Half-Edge positions/topology are restored; no shoreline data or helper meshes are serialized or exported.
+
+### Scope boundary
+Shoreline foam is a CPU-bounded viewport vertex-color preview, sampled from a small regular-grid height field built only from editable Ground half-edge positions. It supports horizontal planes, including XY translation, yaw and positive non-uniform scale; tilted Ground/Water and irregular/non-grid Ground are deliberately skipped. It does not deform either mesh, add a foam object/texture, change material source maps or simulate fluid flow.
+
+## Previous acceptance — v0.1.224 Adjustable Water Crest Foam
 
 ### Android Chrome / WebGPU and Desktop Chrome / Edge WebGL2
 1. Add Water at 4, 20 and 200 units. Confirm the normal teal Water material remains intact, with sparse bright foam flecks following higher wave crests rather than a uniform white tint.

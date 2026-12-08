@@ -10,6 +10,8 @@ import { orbitOffsetBySteps, rotateViewUpByHorizontalSteps } from '../core/Viewp
 import { cameraUnitsPerPixel, orthographicFrustum, orthographicViewHeight, perspectiveDistanceForViewHeight, perspectiveViewHeight } from '../core/CameraProjection.js';
 import { createRendererWithFallback } from '../core/RendererSelection.js';
 import { chooseGroundGridDetail, STUDIO_KEY_CASTS_SHADOWS, VIEWPORT_STUDIO_LIGHTING } from '../core/ViewportVisualPolicy.js';
+import { isGroundObject } from '../core/GroundObject.js';
+import { buildGroundHeightField, buildWaterShorelineFoamSamples } from '../core/WaterShorelineFoam.js';
 import { DEFAULT_SCENE_LIGHTING, STUDIO_ENVIRONMENT_WIDTH, STUDIO_ENVIRONMENT_HEIGHT, createStudioEnvironmentPixels, normalizeSceneLighting, sameSceneLighting } from '../core/SceneLighting.js';
 import { resolveViewportScenePick } from '../core/ViewportScenePick.js';
 import { decodeEnvironmentMapData, inspectRadianceHDRHeader } from '../core/EnvironmentMapAsset.js';
@@ -263,6 +265,7 @@ export class Viewport {
     this.raycaster = new THREE.Raycaster(); this.pointer = new THREE.Vector2();
     this.clock = new THREE.Clock();
     this.waterAnimationMeshes = [];
+    this.waterShorelineGrounds = [];
     this.waterAnimationLastScan = -Infinity;
     this.waterAnimationLastUpdate = -Infinity;
     this.waterAnimationExportPaused = false;
@@ -458,14 +461,29 @@ export class Viewport {
     if (now - this.waterAnimationLastScan < 500) return this.waterAnimationMeshes;
     this.waterAnimationLastScan = now;
     const candidates = [];
+    const groundCandidates = [];
+    let groundVertexBudget = 0;
     this.scene.traverse(object => {
-      if (!object?.isMesh || !isWaterObject(object)) return;
+      if (!object?.isMesh) return;
       let visible = true;
       for (let parent = object; parent; parent = parent.parent) {
         if (parent.visible === false) { visible = false; break; }
       }
-      if (visible) candidates.push(object);
+      if (!visible) return;
+      if (isWaterObject(object)) {
+        candidates.push(object);
+        return;
+      }
+      if (!isGroundObject(object) || groundCandidates.length >= 4) return;
+      const positions = object.userData?.hem?.positions;
+      const count = Array.isArray(positions) ? positions.length : 0;
+      if (count < 9 || groundVertexBudget + count > 10000) return;
+      const field = buildGroundHeightField(positions);
+      if (!field) return;
+      groundVertexBudget += count;
+      groundCandidates.push({ mesh: object, field });
     });
+    this.waterShorelineGrounds = groundCandidates;
     const previousMeshes = new Set(this.waterAnimationMeshes);
     this.waterAnimationMeshes = selectAnimatedWaterMeshes(candidates, {
       maxSurfaces: WATER_ANIMATION_MAX_SURFACES,
@@ -479,6 +497,44 @@ export class Viewport {
       this.prepareAnimatedWaterSurface(mesh);
     }
     return this.waterAnimationMeshes;
+  }
+
+  getWaterShorelineGroundEntries(waterMesh) {
+    if (!waterMesh || !this.waterShorelineGrounds?.length) return [];
+    waterMesh.updateWorldMatrix?.(true, false);
+    const waterQuaternion = waterMesh.getWorldQuaternion?.(new THREE.Quaternion());
+    if (!waterQuaternion) return [];
+    const worldUp = new THREE.Vector3(0, 0, 1);
+    const waterUp = worldUp.clone().applyQuaternion(waterQuaternion).normalize();
+    if (!Number.isFinite(waterUp.z) || waterUp.z < 0.995) return [];
+    const waterScale = waterMesh.getWorldScale?.(new THREE.Vector3());
+    if (!waterScale || Math.abs(waterScale.x) <= 1e-5 || Math.abs(waterScale.y) <= 1e-5) return [];
+    const entries = [];
+    for (const item of this.waterShorelineGrounds) {
+      const ground = item?.mesh;
+      if (!ground?.parent || !ground.matrixWorld) continue;
+      ground.updateWorldMatrix?.(true, false);
+      const groundQuaternion = ground.getWorldQuaternion?.(new THREE.Quaternion());
+      if (!groundQuaternion) continue;
+      const groundUp = worldUp.clone().applyQuaternion(groundQuaternion).normalize();
+      if (!Number.isFinite(groundUp.z) || groundUp.z < 0.995) continue;
+      const groundScale = ground.getWorldScale?.(new THREE.Vector3());
+      if (!groundScale || groundScale.z <= 1e-5 || Math.abs(groundScale.x) <= 1e-5 || Math.abs(groundScale.y) <= 1e-5) continue;
+      const inverse = ground.matrixWorld.clone();
+      const determinant = inverse.determinant?.();
+      if (Number.isFinite(determinant) && Math.abs(determinant) <= 1e-10) continue;
+      inverse.invert().multiply(waterMesh.matrixWorld);
+      const matrixElements = inverse.elements?.slice?.();
+      if (!matrixElements || matrixElements.length !== 16 || !matrixElements.every(Number.isFinite)) continue;
+      entries.push({
+        field: item.field,
+        matrixElements,
+        verticalScale: groundScale.z,
+        horizontalScaleX: Math.abs(groundScale.x),
+        horizontalScaleY: Math.abs(groundScale.y)
+      });
+    }
+    return entries;
   }
 
   captureAnimatedWaterBaseline(mesh) {
@@ -589,7 +645,15 @@ export class Viewport {
       const baselineColors = this.waterAnimationBaseColors.get(geometry);
       const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
       const materialColor = material?.color || [1, 1, 1];
-      if (colors && baselineColors) applyAnimatedWaterFoamColors(positions, colors, size, phaseSeconds, 1, baselineColors, materialColor, settings.foamStrength);
+      const shorelineEntries = this.getWaterShorelineGroundEntries(mesh);
+      const worldScale = mesh.getWorldScale?.(new THREE.Vector3()) || new THREE.Vector3(1, 1, 1);
+      const shorelineFoam = shorelineEntries.length ? buildWaterShorelineFoamSamples(positions, shorelineEntries, {
+        waterSize: size,
+        timeSeconds: phaseSeconds,
+        waterScaleX: worldScale.x,
+        waterScaleY: worldScale.y
+      }) : null;
+      if (colors && baselineColors) applyAnimatedWaterFoamColors(positions, colors, size, phaseSeconds, 1, baselineColors, materialColor, settings.foamStrength, shorelineFoam);
       this.waterAnimationDeformedGeometries.add(geometry);
       geometry.computeVertexNormals?.();
       updated += result.vertexCount;

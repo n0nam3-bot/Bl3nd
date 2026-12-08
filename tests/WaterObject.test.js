@@ -380,7 +380,7 @@ test('Water is exposed through Add, selectable Scene size controls and offline a
   assert.match(viewportSource, /prepareAnimatedWaterSurface\(mesh\)/);
   assert.match(viewportSource, /waterAnimationBasePositions = new WeakMap\(\)/);
   assert.match(viewportSource, /waterAnimationBaseColors = new WeakMap\(\)/);
-  assert.match(viewportSource, /applyAnimatedWaterFoamColors\(positions, colors, size, phaseSeconds, 1, baselineColors, materialColor, settings\.foamStrength\)/);
+  assert.match(viewportSource, /applyAnimatedWaterFoamColors\(positions, colors, size, phaseSeconds, 1, baselineColors, materialColor, settings\.foamStrength, shorelineFoam\)/);
   assert.match(viewportSource, /material\.vertexColors = true/);
   assert.match(viewportSource, /restoreWaterSurfaceBaseColors\(colors, baselineColors\)/);
   assert.match(viewportSource, /waterAnimationDeformedGeometries = new WeakSet\(\)/);
@@ -398,8 +398,8 @@ test('Water is exposed through Add, selectable Scene size controls and offline a
   assert.match(modelIOSource, /finally \{\s*resumeWaterAnimation\?\.\(\);/);
   assert.match(historySource, /'object\.set_water_animation': 'Adjust Water Wave Motion'/);
   assert.match(historySource, /'object\.set_water_foam_strength': 'Adjust Water Crest Foam'/);
-  assert.match(indexSource, /APP_RELEASE = '0\.1\.224'/);
-  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.224'/);
+  assert.match(indexSource, /APP_RELEASE = '0\.1\.225'/);
+  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.225'/);
 });
 
 test('Water crest foam restores original material vertex-color flags on reset', async () => {

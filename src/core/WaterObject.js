@@ -16,6 +16,7 @@ export const WATER_ANIMATION_BOUND_PADDING = 0.08;
 export const WATER_FOAM_DEFAULT_STRENGTH = 1;
 export const WATER_FOAM_MIN_STRENGTH = 0;
 export const WATER_FOAM_MAX_STRENGTH = 1;
+export const WATER_SHORELINE_FOAM_MAX = 0.46;
 
 const smoothStep = (minimum, maximum, value) => {
   const t = Math.max(0, Math.min(1, (value - minimum) / (maximum - minimum)));
@@ -147,7 +148,7 @@ export function restoreWaterSurfaceBaseColors(colorAttribute, baseColors) {
 }
 
 /** Blend each vertex's material multiplier toward white at moving wave crests. */
-export function applyAnimatedWaterFoamColors(positionAttribute, colorAttribute, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1, baseColors = null, materialColor = [1, 1, 1], foamStrength = WATER_FOAM_DEFAULT_STRENGTH) {
+export function applyAnimatedWaterFoamColors(positionAttribute, colorAttribute, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1, baseColors = null, materialColor = [1, 1, 1], foamStrength = WATER_FOAM_DEFAULT_STRENGTH, shorelineFoam = null) {
   const positions = positionAttribute?.array || positionAttribute;
   const colors = colorAttribute?.array || colorAttribute;
   if (!positions || typeof positions.length !== 'number' || positions.length < 9 || positions.length % 3 !== 0
@@ -164,13 +165,19 @@ export function applyAnimatedWaterFoamColors(positionAttribute, colorAttribute, 
   }
   for (const value of [size, timeSeconds, speed]) if (!Number.isFinite(Number(value))) return false;
   const safeMaterial = material.map(value => Math.max(0.0001, value));
+  if (shorelineFoam && (typeof shorelineFoam.length !== 'number' || shorelineFoam.length !== positions.length / 3)) return false;
+  if (shorelineFoam) for (let index = 0; index < shorelineFoam.length; index++) {
+    if (!Number.isFinite(Number(shorelineFoam[index]))) return false;
+  }
   const safeFoamStrength = normalizeWaterFoamStrength(foamStrength);
   const span = normalizeWaterSize(size);
   const phase = Number(timeSeconds);
   const waveSpeed = normalizeWaterWaveSpeed(speed, 1);
   let maximumFoam = 0;
   for (let index = 0; index < positions.length; index += 3) {
-    const foam = evaluateAnimatedWaterFoam(positions[index], positions[index + 1], span, phase, waveSpeed) * safeFoamStrength;
+    const crestFoam = evaluateAnimatedWaterFoam(positions[index], positions[index + 1], span, phase, waveSpeed);
+    const shoreFoam = shorelineFoam ? Math.max(0, Math.min(WATER_SHORELINE_FOAM_MAX, Number(shorelineFoam[index / 3]))) : 0;
+    const foam = Math.max(crestFoam, shoreFoam) * safeFoamStrength;
     maximumFoam = Math.max(maximumFoam, foam);
     for (let channel = 0; channel < 3; channel++) {
       const source = sourceColors[index + channel];
