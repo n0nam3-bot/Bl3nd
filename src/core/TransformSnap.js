@@ -104,6 +104,11 @@ export function resolveScaleSnapFactor(factor, settings, orientation = 'global',
 }
 
 
+/** Fine sensitivity is active from either the modal F toggle or held Shift. */
+export function isTransformPrecisionEnabled(toggleEnabled = false, shiftHeld = false) {
+  return toggleEnabled === true || shiftHeld === true;
+}
+
 /**
  * Reduce pointer-driven transform sensitivity to ten percent. Callers must
  * keep typed numeric input on its existing exact-value path.

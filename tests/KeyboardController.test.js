@@ -290,3 +290,18 @@ test('F does not steal browser shortcuts or run outside an active transform moda
     controller.dispose();
   }
 });
+
+
+test('Shift+X/Y/Z still selects the perpendicular transform plane during a modal', async () => {
+  for (const axis of ['x', 'y', 'z']) {
+    const { controller, calls } = makeController('object');
+    controller.modal.active = true;
+    const event = keyEvent({ key: axis.toUpperCase(), code: `Key${axis.toUpperCase()}`, shiftKey: true });
+    await controller.onKeyDown(event);
+    assert.equal(event.prevented, true);
+    assert.deepEqual(calls.map(call => [call.name, call.payload.axis, call.payload.plane]), [
+      ['transform.modal_axis', axis, true]
+    ]);
+    controller.dispose();
+  }
+});

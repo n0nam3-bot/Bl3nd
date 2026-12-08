@@ -4,6 +4,7 @@ import {
   DEFAULT_MOVE_SNAP_SETTINGS,
   applyScaleTransformPrecision,
   applyTransformPrecision,
+  isTransformPrecisionEnabled,
   getMoveSnapStep,
   getTransformSnapSettingKeys,
   getTransformSnapStep,
@@ -158,4 +159,14 @@ test('new snap preferences extend older saved Move-only preferences without losi
   assert.equal(settings.localStep, 0.125);
   assert.equal(settings.globalRotationStep, 15);
   assert.equal(settings.globalScaleStep, 0.1);
+});
+
+
+test('Fine sensitivity is active for either the F toggle or held Shift, and clears when both are off', () => {
+  assert.equal(isTransformPrecisionEnabled(false, false), false);
+  assert.equal(isTransformPrecisionEnabled(true, false), true);
+  assert.equal(isTransformPrecisionEnabled(false, true), true);
+  assert.equal(isTransformPrecisionEnabled(true, true), true);
+  assert.equal(isTransformPrecisionEnabled(1, true), true);
+  assert.equal(isTransformPrecisionEnabled(true, 1), true);
 });

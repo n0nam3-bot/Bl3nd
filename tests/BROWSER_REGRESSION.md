@@ -1,3 +1,19 @@
+## Current candidate acceptance — v0.1.221 Temporary Shift Fine G/R/S Sensitivity
+
+### Desktop Chrome / Edge — WebGL2
+1. Start Move, Rotate and Scale separately. Hold Shift before pressing and throughout the blank viewport drag; confirm pointer sensitivity is reduced to approximately 10% and the readout identifies **SHIFT FINE 10%**. Release the pointer and verify the preview remains exactly at the last fine-adjusted position while the temporary modifier clears.
+2. Repeat with X/Y/Z axis handles, Move/Scale plane handles and Rotate rings. Verify both blank-area and SVG-handle routes read Shift from the gesture's owning pointer only; a second pointer must not inherit or clear the active gesture's precision state.
+3. With the persistent FINE 10% toggle OFF, hold Shift before a drag, release the pointer, then start another drag without Shift. Confirm the new drag uses normal sensitivity. With the F toggle ON, hold and release Shift; Fine 10% must remain ON until explicitly toggled OFF.
+4. Hold Shift while snapping is enabled for constrained Move, Rotate and Scale. Confirm the existing snap-then-precision order and stored Global/Local step sizes remain unchanged. Type numeric values during Fine 10%; they must remain exact.
+5. Press Shift+X/Y/Z without dragging to select the corresponding YZ/XZ/XY plane. Confirm the keyboard shortcut still constrains the transform rather than changing the persistent F toggle. Verify F still toggles persistent Fine 10% only while a G/R/S modal is active.
+6. Repeat in Edit Mode with proportional editing, multiple selected objects, and scene lights. Apply/Undo/Redo and Esc/Cancel must retain their existing transactional behavior. After pointer release, one-finger orbit/right-drag pan and ordinary selection must resume without a stale modifier or pointer owner.
+
+### Android Chrome / WebGPU
+The hardware-Shift modifier is a desktop convenience and is not required on touch-only devices. Confirm the existing Fine 10% numeric-pad control and F shortcut continue to work as the persistent touch-accessible option. Apply/Cancel, numeric values, snap settings, pointer ownership, interruption rollback and immediate viewport navigation must remain unchanged.
+
+### Scope boundary
+v0.1.221 adds temporary Fine 10% sensitivity while Shift is held during an active pointer drag. It combines with the v0.1.220 persistent F toggle; releasing the owning blank-area pointer clears only the temporary modifier without recomputing or jumping the last preview. Axis/ring handle gestures already confirm on release and clear their modal state. Shift+X/Y/Z keyboard plane constraints remain unchanged. This adds no saved preference, scene data, Undo record, API, dependency or new touch control. Live Android and desktop acceptance remains pending.
+
 ## Current candidate acceptance — v0.1.220 G/R/S Fine Pointer Sensitivity
 
 ### Android Chrome / WebGPU

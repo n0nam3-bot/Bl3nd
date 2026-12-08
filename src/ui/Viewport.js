@@ -201,7 +201,9 @@ export class Viewport {
       this.onModalTransformPointerMove?.({ x: event.clientX, y: event.clientY }, event);
     };
     this.modalTransformPointerEnd = event => {
-      if (isTransformPointerOwner(this.modalTransformPointerId, event)) this.modalTransformPointerId = null;
+      if (!isTransformPointerOwner(this.modalTransformPointerId, event)) return;
+      this.modalTransformPointerId = null;
+      this.onModalTransformPointerEnd?.({ x: event.clientX, y: event.clientY }, event);
     };
     this.transformGestureInterrupted = event => {
       const interruption = resolveTransformGestureInterruption(event, {
@@ -1000,6 +1002,7 @@ export class Viewport {
     this.gizmoPointer = null;
     try { this.transformGuideSvg.releasePointerCapture(event.pointerId); } catch { /* The pointer may already have been released. */ }
     if (gesture.moved) this.onTransformGizmoEnd?.({ x: event.clientX, y: event.clientY }, event);
+    this.onTransformGizmoPointerEnd?.({ x: event.clientX, y: event.clientY }, event);
   }
 
   onTransformGuidePointerCancel(event) {

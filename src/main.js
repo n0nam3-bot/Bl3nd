@@ -561,13 +561,16 @@ const commandBus = new CommandBus({
   },
   onCommand: () => scheduleSceneAutosave()
 });
-viewport.onTransformGizmoStart = ({ handle, point }) => {
+viewport.onTransformGizmoStart = ({ handle, point, event }) => {
   if (!modalTransform.active) return false;
-  if (handle.kind === 'free') return modalTransform.setFreeConstraint(point);
-  if (handle.kind === 'plane') return (modalTransform.setAxis(handle.axis, true, point), true);
-  return (modalTransform.setAxis(handle.axis, false, point), true);
+  const modifier = { shiftKey: event?.shiftKey === true };
+  if (handle.kind === 'free') return modalTransform.setFreeConstraint(point, modifier);
+  if (handle.kind === 'plane') return (modalTransform.setAxis(handle.axis, true, point, modifier), true);
+  return (modalTransform.setAxis(handle.axis, false, point, modifier), true);
 };
-viewport.onModalTransformPointerStart = point => modalTransform.reanchorPointer(point);
+viewport.onModalTransformPointerStart = (point, event) => modalTransform.reanchorPointer(point, { shiftKey: event?.shiftKey === true });
+viewport.onModalTransformPointerEnd = () => modalTransform.clearPointerPrecisionModifier();
+viewport.onTransformGizmoPointerEnd = () => modalTransform.clearPointerPrecisionModifier();
 viewport.onTransformGestureInterrupted = ({ reason } = {}) => {
   if (!modalTransform.active) return;
   const label = ({
@@ -4586,7 +4589,9 @@ ui = {
     const proportionalReadout = sceneDocument.mode === 'edit' && modalTransform.proportionalSettings.enabled
       ? ` · PROP ${modalTransform.proportionalSettings.falloff.toUpperCase()} r ${modalTransform.proportionalSettings.radius.toFixed(2)} · ${modalTransform.proportionalInfluencedCount} influenced`
       : '';
-    const precisionReadout = modalTransform.precisionMode ? ' · FINE 10%' : '';
+    const precisionReadout = modalTransform.finePrecisionEnabled
+      ? modalTransform.pointerPrecisionModifier && !modalTransform.precisionMode ? ' · SHIFT FINE 10%' : ' · FINE 10%'
+      : '';
     let moveReadout=null;
     let transformPadValue='0';
     if(modalTransform.type==='move'){
