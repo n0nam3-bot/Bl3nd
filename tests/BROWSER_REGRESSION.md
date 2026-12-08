@@ -1,10 +1,12 @@
-## Current candidate acceptance — v0.1.225 Shallow Water shoreline foam
+## Current candidate acceptance — v0.1.226 Independent Water shoreline foam strength
+
+Test independent crest/shoreline controls as described in the final v0.1.226 section below; all earlier shoreline geometry/transform checks remain required.
 
 ### Android Chrome / WebGPU and Desktop Chrome / Edge WebGL2
 1. Add a flat Ground and Water at the same cursor location. Confirm a narrow, broken foam ribbon appears along the overlap boundary rather than whitening the whole Water surface. Compare Ground smaller than Water, Water smaller than Ground, and equal footprints.
 2. Switch Ground among Flat, Rolling Hills, Hills and Mountains. Confirm sloped near-water contours can gain foam, regions above the Water surface do not, and deep overlap remains clear. Move/rotate/scale Ground and Water in XY and around world Z; the sample must follow their relative transforms. Tilt either surface away from horizontal and confirm the shoreline preview safely skips it.
 3. Add multiple visible Grounds/Water objects. Confirm each Water samples only supported overlaps and unsupported, malformed, invisible or over-budget Ground is ignored without blocking crest foam or waves. Verify a maximum of four Ground height fields / 10,000 Ground source vertices and the existing three-Water / 8,192-vertex / 20-Hz animation limits.
-4. Set Crest Foam Strength to 0% and confirm both shoreline and crest foam turn off while waves continue. Restore 100% and confirm previous crest foam remains intact. Change Water Base Color and Ground material/profile/paint settings; saved source maps, scene materials and masks must remain unchanged.
+4. Set Crest Foam Strength to 0% while Shoreline Foam Strength stays at 100%; only moving peak foam should disappear while shoreline ribbons remain. Set Crest to 100% and Shoreline to 0%; only shoreline ribbons should disappear while peak foam remains. Check 50% on each control independently, then restore both to 100%. Change Water Base Color and Ground material/profile/paint settings; saved source maps, scene materials and masks must remain unchanged.
 5. Move or resize the Ground and Water, change terrain shape/height, duplicate, Undo/Redo and refresh/local-recover. Confirm shoreline sampling rebuilds from current editable Ground positions and transform matrices without stale height fields.
 6. Enter Edit Mode and export GLB while animation runs. Confirm exact source Water Z/color buffers and source Ground Half-Edge positions/topology are restored; no shoreline data or helper meshes are serialized or exported.
 
@@ -2442,3 +2444,8 @@ Repeat the Android cases and verify that the Add → Surface → Trees → Scatt
 - A failed mid-batch creation must remove every partially added tree and restore the original selection/mode without leaving a partial scene mutation.
 - The deterministic layout helper must return the same positions, kinds, yaw and scale for the same normalized seed/options, stay within the requested circular radius and never exceed 24 trees.
 - The first pass creates individually editable meshes, not `InstancedMesh` objects or a persistent collection hierarchy. Terrain-aware contact, GPU instancing, high-density forests, wind, foliage animation and LOD remain future work.
+
+
+### v0.1.226 — independent Shoreline Foam Strength
+
+On Android Chrome/WebGPU and desktop Chrome/Edge WebGL2, select each of at least two Water objects and set Crest Foam Strength and Shoreline Foam Strength independently to 0%, 50% and 100%. Confirm Crest at 0% with Shoreline at 100% removes only moving peak foam, while Shoreline at 0% with Crest at 100% keeps only crest foam. Verify 50% scales only the selected layer. Check the controls update/read independently when switching active Water objects; changing one surface must not alter another. Exercise one-step Undo/Redo, duplication, local recovery/reload, wave animation/speed changes, Ground overlap, Water/Ground transforms, Edit Mode and GLB export. Legacy scenes missing the new field must default to 100% shoreline foam. The setting is transient-preview control only: material color/maps, vertex source colors, baked Z profile, Half-Edge topology and exported geometry must remain unchanged.

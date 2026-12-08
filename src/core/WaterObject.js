@@ -16,6 +16,7 @@ export const WATER_ANIMATION_BOUND_PADDING = 0.08;
 export const WATER_FOAM_DEFAULT_STRENGTH = 1;
 export const WATER_FOAM_MIN_STRENGTH = 0;
 export const WATER_FOAM_MAX_STRENGTH = 1;
+export const WATER_SHORELINE_FOAM_DEFAULT_STRENGTH = 1;
 export const WATER_SHORELINE_FOAM_MAX = 0.46;
 
 const smoothStep = (minimum, maximum, value) => {
@@ -69,7 +70,8 @@ export function readWaterAnimationSettings(object) {
   return {
     enabled: object.userData?.bl3ndWaterAnimated !== false,
     speed: normalizeWaterWaveSpeed(object.userData?.bl3ndWaterWaveSpeed),
-    foamStrength: normalizeWaterFoamStrength(object.userData?.bl3ndWaterFoamStrength)
+    foamStrength: normalizeWaterFoamStrength(object.userData?.bl3ndWaterFoamStrength),
+    shorelineFoamStrength: normalizeWaterFoamStrength(object.userData?.bl3ndWaterShorelineFoamStrength, WATER_SHORELINE_FOAM_DEFAULT_STRENGTH)
   };
 }
 
@@ -79,11 +81,13 @@ export function setWaterAnimationSettings(object, settings = {}) {
   const next = {
     enabled: typeof settings.enabled === 'boolean' ? settings.enabled : current.enabled,
     speed: settings.speed === undefined ? current.speed : normalizeWaterWaveSpeed(settings.speed),
-    foamStrength: settings.foamStrength === undefined ? current.foamStrength : normalizeWaterFoamStrength(settings.foamStrength)
+    foamStrength: settings.foamStrength === undefined ? current.foamStrength : normalizeWaterFoamStrength(settings.foamStrength),
+    shorelineFoamStrength: settings.shorelineFoamStrength === undefined ? current.shorelineFoamStrength : normalizeWaterFoamStrength(settings.shorelineFoamStrength)
   };
   object.userData.bl3ndWaterAnimated = next.enabled;
   object.userData.bl3ndWaterWaveSpeed = next.speed;
   object.userData.bl3ndWaterFoamStrength = next.foamStrength;
+  object.userData.bl3ndWaterShorelineFoamStrength = next.shorelineFoamStrength;
   return next;
 }
 
@@ -148,7 +152,7 @@ export function restoreWaterSurfaceBaseColors(colorAttribute, baseColors) {
 }
 
 /** Blend each vertex's material multiplier toward white at moving wave crests. */
-export function applyAnimatedWaterFoamColors(positionAttribute, colorAttribute, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1, baseColors = null, materialColor = [1, 1, 1], foamStrength = WATER_FOAM_DEFAULT_STRENGTH, shorelineFoam = null) {
+export function applyAnimatedWaterFoamColors(positionAttribute, colorAttribute, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1, baseColors = null, materialColor = [1, 1, 1], foamStrength = WATER_FOAM_DEFAULT_STRENGTH, shorelineFoam = null, shorelineFoamStrength = WATER_SHORELINE_FOAM_DEFAULT_STRENGTH) {
   const positions = positionAttribute?.array || positionAttribute;
   const colors = colorAttribute?.array || colorAttribute;
   if (!positions || typeof positions.length !== 'number' || positions.length < 9 || positions.length % 3 !== 0
@@ -170,6 +174,7 @@ export function applyAnimatedWaterFoamColors(positionAttribute, colorAttribute, 
     if (!Number.isFinite(Number(shorelineFoam[index]))) return false;
   }
   const safeFoamStrength = normalizeWaterFoamStrength(foamStrength);
+  const safeShorelineFoamStrength = normalizeWaterFoamStrength(shorelineFoamStrength, WATER_SHORELINE_FOAM_DEFAULT_STRENGTH);
   const span = normalizeWaterSize(size);
   const phase = Number(timeSeconds);
   const waveSpeed = normalizeWaterWaveSpeed(speed, 1);
@@ -177,7 +182,7 @@ export function applyAnimatedWaterFoamColors(positionAttribute, colorAttribute, 
   for (let index = 0; index < positions.length; index += 3) {
     const crestFoam = evaluateAnimatedWaterFoam(positions[index], positions[index + 1], span, phase, waveSpeed);
     const shoreFoam = shorelineFoam ? Math.max(0, Math.min(WATER_SHORELINE_FOAM_MAX, Number(shorelineFoam[index / 3]))) : 0;
-    const foam = Math.max(crestFoam, shoreFoam) * safeFoamStrength;
+    const foam = Math.max(crestFoam * safeFoamStrength, shoreFoam * safeShorelineFoamStrength);
     maximumFoam = Math.max(maximumFoam, foam);
     for (let channel = 0; channel < 3; channel++) {
       const source = sourceColors[index + channel];
