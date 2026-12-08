@@ -105,6 +105,39 @@ export class Viewport {
     this.editOverlay = null;
     this.selectionTool = 'tap';
     this.sculptModeEnabled = false;
+    this.groundPaintModeEnabled = false;
+    this.groundPaintPointerId = null;
+    this.onGroundPaintPointerStart = null;
+    this.onGroundPaintPointerMove = null;
+    this.onGroundPaintPointerEnd = null;
+    this.onGroundPaintPointerCancel = null;
+    this.groundPaintCursor = document.createElement('div');
+    this.groundPaintCursor.className = 'ground-paint-cursor';
+    this.groundPaintCursor.hidden = true;
+    this.container.appendChild(this.groundPaintCursor);
+    this.groundPaintPointerMove = event => {
+      if (this.groundPaintPointerId === null || event.pointerId !== this.groundPaintPointerId) return;
+      event.preventDefault();
+      this.lastPointer = { x: event.clientX, y: event.clientY };
+      this.onGroundPaintPointerMove?.(event);
+    };
+    this.groundPaintPointerEnd = event => {
+      if (this.groundPaintPointerId === null || event.pointerId !== this.groundPaintPointerId) return;
+      const pointerId = this.groundPaintPointerId;
+      this.groundPaintPointerId = null;
+      this.hideGroundPaintCursor();
+      this.onGroundPaintPointerEnd?.(event, pointerId);
+    };
+    this.groundPaintPointerCancel = event => {
+      if (this.groundPaintPointerId === null || event.pointerId !== this.groundPaintPointerId) return;
+      const pointerId = this.groundPaintPointerId;
+      this.groundPaintPointerId = null;
+      this.hideGroundPaintCursor();
+      this.onGroundPaintPointerCancel?.(event, pointerId);
+    };
+    window.addEventListener('pointermove', this.groundPaintPointerMove, { capture: true, passive: false });
+    window.addEventListener('pointerup', this.groundPaintPointerEnd, true);
+    window.addEventListener('pointercancel', this.groundPaintPointerCancel, true);
     this.sculptPointerId = null;
     this.onSculptPointerStart = null;
     this.onSculptPointerMove = null;
@@ -679,6 +712,56 @@ export class Viewport {
     this.contentGroup = group; this.scene.add(group);
   }
 
+  setGroundPaintModeEnabled(enabled) {
+    const next = Boolean(enabled);
+    if (!next && this.groundPaintPointerId !== null) {
+      const pointerId = this.groundPaintPointerId;
+      this.groundPaintPointerId = null;
+      this.hideGroundPaintCursor();
+      this.onGroundPaintPointerCancel?.(null, pointerId);
+      try { this.renderer.domElement.releasePointerCapture(pointerId); } catch { /* pointer may already be released */ }
+    }
+    this.groundPaintModeEnabled = next;
+    this.controls.enabled = !next && !this.sculptModeEnabled && !this.modalOperationActive;
+    if (!next) this.hideGroundPaintCursor();
+    return this.groundPaintModeEnabled;
+  }
+
+  updateGroundPaintCursor(ground, localPoint, radius, mode = 'paint') {
+    if (!this.groundPaintModeEnabled || !ground || !localPoint || !Number.isFinite(Number(radius))) {
+      this.hideGroundPaintCursor();
+      return false;
+    }
+    ground.updateWorldMatrix?.(true, false);
+    this.camera.updateMatrixWorld?.(true);
+    const center = localPoint.clone().applyMatrix4(ground.matrixWorld);
+    const edgeX = localPoint.clone().add(new THREE.Vector3(Number(radius), 0, 0)).applyMatrix4(ground.matrixWorld);
+    const edgeY = localPoint.clone().add(new THREE.Vector3(0, Number(radius), 0)).applyMatrix4(ground.matrixWorld);
+    const rect = this.container.getBoundingClientRect();
+    const project = point => {
+      const ndc = point.clone().project(this.camera);
+      return { x: rect.width * (ndc.x + 1) * 0.5, y: rect.height * (1 - ndc.y) * 0.5, z: ndc.z };
+    };
+    const centerScreen = project(center), xScreen = project(edgeX), yScreen = project(edgeY);
+    if (![centerScreen.x, centerScreen.y, xScreen.x, xScreen.y, yScreen.x, yScreen.y].every(Number.isFinite)) {
+      this.hideGroundPaintCursor();
+      return false;
+    }
+    const radiusPixels = Math.max(4, Math.min(180, (Math.hypot(xScreen.x - centerScreen.x, xScreen.y - centerScreen.y)
+      + Math.hypot(yScreen.x - centerScreen.x, yScreen.y - centerScreen.y)) * 0.5));
+    this.groundPaintCursor.hidden = false;
+    this.groundPaintCursor.style.left = `${centerScreen.x}px`;
+    this.groundPaintCursor.style.top = `${centerScreen.y}px`;
+    this.groundPaintCursor.style.width = `${radiusPixels * 2}px`;
+    this.groundPaintCursor.style.height = `${radiusPixels * 2}px`;
+    this.groundPaintCursor.classList.toggle('erase', mode === 'erase');
+    return true;
+  }
+
+  hideGroundPaintCursor() {
+    if (this.groundPaintCursor) this.groundPaintCursor.hidden = true;
+  }
+
   setSculptModeEnabled(enabled) {
     const next = Boolean(enabled);
     if (!next && this.sculptPointerId !== null) {
@@ -687,7 +770,7 @@ export class Viewport {
       try { this.renderer.domElement.releasePointerCapture(pointerId); } catch { /* pointer capture may already be released */ }
     }
     this.sculptModeEnabled = next;
-    this.controls.enabled = !next && !this.modalOperationActive;
+    this.controls.enabled = !next && !this.groundPaintModeEnabled && !this.modalOperationActive;
     return this.sculptModeEnabled;
   }
 
@@ -973,6 +1056,18 @@ export class Viewport {
       this.onModalTransformPointerStart?.({ x: event.clientX, y: event.clientY }, event);
       this.onModalPointerStart?.(event);
       try { this.renderer.domElement.setPointerCapture(event.pointerId); } catch { /* capture is unavailable for some synthetic pointers */ }
+      return;
+    }
+    if (this.groundPaintModeEnabled && event.button === 0) {
+      // Ground paint reserves the primary pointer; orbit/selection must not
+      // begin under a brush stroke. A rejected start remains non-destructive.
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (this.groundPaintPointerId !== null) return;
+      const accepted = this.onGroundPaintPointerStart?.(event);
+      if (!accepted) return;
+      this.groundPaintPointerId = event.pointerId;
+      try { this.renderer.domElement.setPointerCapture(event.pointerId); } catch { /* some synthetic pointers cannot be captured */ }
       return;
     }
     if (this.sculptModeEnabled && event.button === 0) {
@@ -1413,6 +1508,7 @@ export class Viewport {
     this.running = false;
     this.clearEditOverlay();
     this.transformGuideSvg?.remove();
+    this.groundPaintCursor?.remove();
     window.removeEventListener('pointermove', this.trackPointer);
     window.removeEventListener('pointermove', this.transformGuidePointerMove);
     window.removeEventListener('pointermove', this.modalTransformPointerMove, true);
@@ -1420,6 +1516,9 @@ export class Viewport {
     window.removeEventListener('pointerup', this.modalTransformPointerEnd, true);
     window.removeEventListener('pointercancel', this.transformGuidePointerCancel);
     window.removeEventListener('pointercancel', this.modalTransformPointerEnd, true);
+    window.removeEventListener('pointermove', this.groundPaintPointerMove, true);
+    window.removeEventListener('pointerup', this.groundPaintPointerEnd, true);
+    window.removeEventListener('pointercancel', this.groundPaintPointerCancel, true);
     window.removeEventListener('pointermove', this.sculptPointerMove, true);
     window.removeEventListener('pointerup', this.sculptPointerEnd, true);
     window.removeEventListener('pointercancel', this.sculptPointerCancel, true);

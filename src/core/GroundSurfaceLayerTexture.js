@@ -1,4 +1,5 @@
 import { GROUND_DEFAULT_SIZE, buildGroundSurfaceLayerColors, normalizeGroundSize, normalizeGroundSurfaceLayerControls, normalizeGroundSurfaceLayerSettings } from './GroundObject.js';
+import { sampleGroundSurfacePaintMask } from './GroundSurfaceLayerPaint.js';
 
 export const GROUND_SURFACE_LAYER_TEXTURE_SIZE = 256;
 export const GROUND_SURFACE_LAYER_MAX_VERTICES = 50_000;
@@ -71,7 +72,7 @@ export function buildGroundSurfaceLayerTextureField(positions, normals, indices,
   }
   const spanX = maxX - minX, spanY = maxY - minY;
   if (spanX <= 1e-8 || spanY <= 1e-8) return null;
-  const vertexColors = buildGroundSurfaceLayerColors(values, normalValues, settings);
+  const vertexColors = buildGroundSurfaceLayerColors(values, normalValues, { ...settings, paintMask: null });
   if (!vertexColors) return null;
 
   const field = new Float32Array(side * side * 3);
@@ -117,11 +118,13 @@ export function buildGroundSurfaceLayerTextureField(positions, normals, indices,
           + tileNoise(u, v, Math.max(1, Math.round(181 * layerControls.detailScale)), 313) * 0.18;
         const fineGrain = 0.94 + detailNoise * 0.12;
         const offset = pixel * 3;
+        const coverage = sampleGroundSurfacePaintMask(options.paintMask, u, v);
         for (let channel = 0; channel < 3; channel++) {
           const tint = vertexColors[aOffset + channel] * wa
             + vertexColors[bOffset + channel] * wb
             + vertexColors[cOffset + channel] * wc;
-          field[offset + channel] = Math.max(0.2, Math.min(2, tint * fineGrain));
+          const maskedTint = 1 + (tint * fineGrain - 1) * coverage;
+          field[offset + channel] = Math.max(0.2, Math.min(2, maskedTint));
         }
         covered[pixel] = 1;
         coveredCount++;

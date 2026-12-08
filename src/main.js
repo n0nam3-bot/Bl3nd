@@ -378,6 +378,9 @@ let uvPreviewQualityVisible = false;
 let uvPreviewDrag = null;
 let sculptModeEnabled = false;
 let sculptSession = null;
+let groundPaintModeEnabled = false;
+let groundPaintSession = null;
+let groundPaintSettings = { mode: 'paint', radius: 2, strength: 0.65 };
 let sculptSettings = normalizeSculptSettings(DEFAULT_SCULPT_SETTINGS);
 let activeSculptRemeshJob = null;
 let sculptTopologyPreviewScheduler = null;
@@ -547,6 +550,8 @@ const commandBus = new CommandBus({
     // keyboard/touch paths that dispatch directly instead of going through run().
     if (!name.startsWith('sculpt.') && sculptSession) cancelSculptStroke();
     if (!name.startsWith('sculpt.') && !name.startsWith('view.') && sculptModeEnabled) setSculptMode(false, { announce: false });
+    if (name !== 'object.paint_ground_surface_layer' && groundPaintSession) cancelGroundPaintStroke();
+    if (name !== 'object.paint_ground_surface_layer' && !name.startsWith('view.') && groundPaintModeEnabled) void setGroundPaintMode(false, { announce: false });
     // Keyboard/touch controllers can dispatch directly; restore transient stage
     // geometry before every scene command, not only commands routed through run().
     if (!name.startsWith('view.') && modifierStack?.isPreviewing) {
@@ -961,10 +966,178 @@ async function finishSculptStroke() {
   return run('sculpt.stroke', { mesh: session.mesh, samples: session.samples, settings: session.settings, symmetryPlanes: session.symmetryPlanes });
 }
 
+function groundPaintBounds(mesh) {
+  const positions = mesh?.userData?.hem?.positions;
+  if (!Array.isArray(positions) || positions.length < 3) return null;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const position of positions) {
+    const x = Number(position?.[0]), y = Number(position?.[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+  }
+  if (maxX - minX <= 1e-6 || maxY - minY <= 1e-6) return null;
+  return { minX, maxX, minY, maxY, spanX: maxX - minX, spanY: maxY - minY };
+}
+
+function groundPaintSurfaceSample(event, session) {
+  const hit = sculptSurfaceSample(event, session);
+  if (!hit?.point) return null;
+  const local = new THREE.Vector3(...hit.point).applyMatrix4(session.inverseWorld);
+  const { minX, minY, spanX, spanY } = session.bounds;
+  const u = (local.x - minX) / spanX;
+  const v = (local.y - minY) / spanY;
+  if (!Number.isFinite(u) || !Number.isFinite(v) || u < -1e-4 || u > 1.0001 || v < -1e-4 || v > 1.0001) return null;
+  return { u: Math.max(0, Math.min(1, u)), v: Math.max(0, Math.min(1, v)), localPoint: local };
+}
+
+function beginGroundPaintStroke(event) {
+  if (!groundPaintModeEnabled || sceneDocument.mode !== 'object') return false;
+  if (modifierStack.busy || modifierStack.isPreviewing || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive || sculptModeEnabled) {
+    notify('Finish the current operation before painting Ground.', 'error');
+    return false;
+  }
+  const mesh = sceneDocument.activeObject;
+  const layerSettings = mesh && normalizeGroundSurfaceLayerSettings(
+    mesh.userData?.bl3ndGroundSurfaceLayerProfile, mesh.userData?.bl3ndGroundSurfaceLayerStrength
+  );
+  if (!mesh || sceneDocument.activeSelectionKind !== 'mesh' || !isGroundObject(mesh) || mesh.visible === false || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) {
+    notify('Select a visible, unlocked Ground before painting its layer mask.', 'error');
+    return false;
+  }
+  if ((mesh.userData.modifiers || []).some(modifier => modifier?.enabled !== false)) {
+    notify('Disable active modifiers before painting the editable Ground surface.', 'error');
+    return false;
+  }
+  if (layerSettings?.profile === 'off' || layerSettings?.strength <= 0) {
+    notify('Enable Natural, Alpine, Arid or Rocky under Terrain Surface Layers before painting.', 'error');
+    return false;
+  }
+  const bounds = groundPaintBounds(mesh);
+  if (!bounds) return false;
+  mesh.updateWorldMatrix(true, false);
+  const matrixWorld = mesh.matrixWorld.clone();
+  const session = {
+    mesh, sourceGeometry: mesh.geometry, matrixWorld, inverseWorld: matrixWorld.clone().invert(), bounds,
+    samples: [], settings: { ...groundPaintSettings }
+  };
+  const sample = groundPaintSurfaceSample(event, session);
+  if (!sample) {
+    status('Paint stroke not started · press directly on the active Ground surface');
+    return false;
+  }
+  session.samples.push({ u: sample.u, v: sample.v });
+  groundPaintSession = session;
+  viewport.updateGroundPaintCursor(mesh, sample.localPoint, session.settings.radius, session.settings.mode);
+  status(`${session.settings.mode === 'erase' ? 'Erase' : 'Paint'} Ground layer · drag across Ground · release applies one Undo step`);
+  return true;
+}
+
+function moveGroundPaintStroke(event) {
+  const session = groundPaintSession;
+  if (!session || event.pointerId !== viewport.groundPaintPointerId) return false;
+  const sample = groundPaintSurfaceSample(event, session);
+  if (!sample) { viewport.hideGroundPaintCursor(); return false; }
+  const previous = session.samples.at(-1);
+  const spacing = Math.max(0.025, session.settings.radius * 0.10);
+  const distance = Math.hypot((sample.u - previous.u) * session.bounds.spanX, (sample.v - previous.v) * session.bounds.spanY);
+  viewport.updateGroundPaintCursor(session.mesh, sample.localPoint, session.settings.radius, session.settings.mode);
+  if (distance < spacing) return false;
+  session.samples.push({ u: sample.u, v: sample.v });
+  if (session.samples.length > 512) {
+    session.samples = session.samples.filter((_, index) => index % 2 === 0).concat(session.samples.at(-1));
+  }
+  return true;
+}
+
+function cancelGroundPaintStroke() {
+  if (!groundPaintSession) return false;
+  groundPaintSession = null;
+  viewport.hideGroundPaintCursor();
+  status('Ground layer paint cancelled · mask unchanged');
+  return true;
+}
+
+async function finishGroundPaintStroke() {
+  const session = groundPaintSession;
+  if (!session) return false;
+  groundPaintSession = null;
+  viewport.hideGroundPaintCursor();
+  if (!session.samples.length) return false;
+  return run('object.paint_ground_surface_layer', {
+    object: session.mesh, points: session.samples, radius: session.settings.radius,
+    strength: session.settings.strength, mode: session.settings.mode
+  });
+}
+
+async function setGroundPaintMode(enabled, { announce = true } = {}) {
+  const next = Boolean(enabled);
+  if (next === groundPaintModeEnabled) return true;
+  if (next) {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the current operation before painting Ground.', 'error');
+      return false;
+    }
+    const mesh = sceneDocument.activeObject;
+    if (!mesh || sceneDocument.activeSelectionKind !== 'mesh' || !isGroundObject(mesh) || mesh.visible === false || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) {
+      notify('Select a visible, unlocked Ground in the List or viewport first.', 'error');
+      return false;
+    }
+    const layers = normalizeGroundSurfaceLayerSettings(mesh.userData.bl3ndGroundSurfaceLayerProfile, mesh.userData.bl3ndGroundSurfaceLayerStrength);
+    if ((mesh.userData.modifiers || []).some(modifier => modifier?.enabled !== false)) {
+      notify('Disable active modifiers before painting the editable Ground surface.', 'error');
+      return false;
+    }
+    if (layers.profile === 'off' || layers.strength <= 0) {
+      notify('Choose a Terrain Surface Layer profile before enabling painting.', 'error');
+      return false;
+    }
+    if (sceneDocument.mode !== 'object') {
+      const changed = await run('mode.set', { mode: 'object' });
+      if (changed === false) return false;
+    }
+    if (sculptModeEnabled) await setSculptMode(false, { announce: false });
+  } else {
+    cancelGroundPaintStroke();
+  }
+  groundPaintModeEnabled = next;
+  viewport.setGroundPaintModeEnabled(next);
+  syncGroundPaintUI();
+  if (announce) notify(next ? 'Ground Paint on · drag to paint or erase layer coverage · Esc exits.' : 'Ground Paint off · viewport navigation restored.', 'success');
+  status(next ? 'Ground Paint · drag on the selected Ground · each stroke is one Undo step' : 'Ground Paint off · navigation restored');
+  return true;
+}
+
+function syncGroundPaintUI() {
+  const button = $('#ground-paint-mode-btn');
+  const action = $('#ground-paint-action');
+  const radius = $('#ground-paint-radius');
+  const radiusValue = $('#ground-paint-radius-value');
+  const strength = $('#ground-paint-strength');
+  const strengthValue = $('#ground-paint-strength-value');
+  const activeGround = sceneDocument.activeSelectionKind === 'mesh' && isGroundObject(sceneDocument.activeObject) ? sceneDocument.activeObject : null;
+  const layers = activeGround ? normalizeGroundSurfaceLayerSettings(activeGround.userData.bl3ndGroundSurfaceLayerProfile, activeGround.userData.bl3ndGroundSurfaceLayerStrength) : null;
+  const canPaint = Boolean(activeGround && activeGround.visible !== false && activeGround.userData.selectionLocked !== true
+    && !(activeGround.userData.modifiers || []).some(modifier => modifier?.enabled !== false)
+    && layers?.profile !== 'off' && layers?.strength > 0);
+  if (button) {
+    button.disabled = !canPaint;
+    button.classList.toggle('active', groundPaintModeEnabled);
+    button.setAttribute('aria-pressed', String(groundPaintModeEnabled));
+    button.textContent = groundPaintModeEnabled ? 'Stop Painting' : 'Paint Layer Mask';
+  }
+  if (action) { if (document.activeElement !== action) action.value = groundPaintSettings.mode; action.disabled = !canPaint; }
+  if (radius) { if (document.activeElement !== radius) radius.value = String(groundPaintSettings.radius); radius.disabled = !canPaint; }
+  if (radiusValue) radiusValue.textContent = `${groundPaintSettings.radius.toFixed(2)} units`;
+  if (strength) { if (document.activeElement !== strength) strength.value = String(groundPaintSettings.strength); strength.disabled = !canPaint; }
+  if (strengthValue) strengthValue.textContent = `${Math.round(groundPaintSettings.strength * 100)}%`;
+}
+
 async function setSculptMode(enabled, { announce = true } = {}) {
   const next = Boolean(enabled);
   if (next === sculptModeEnabled) return true;
   if (next) {
+    if (groundPaintModeEnabled) await setGroundPaintMode(false, { announce: false });
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish the current operation before entering Sculpt Mode.', 'error');
       return false;
@@ -1048,6 +1221,10 @@ viewport.onSculptPointerStart = event => beginSculptStroke(event);
 viewport.onSculptPointerMove = event => moveSculptStroke(event);
 viewport.onSculptPointerEnd = () => { void finishSculptStroke(); };
 viewport.onSculptPointerCancel = () => cancelSculptStroke();
+viewport.onGroundPaintPointerStart = event => beginGroundPaintStroke(event);
+viewport.onGroundPaintPointerMove = event => moveGroundPaintStroke(event);
+viewport.onGroundPaintPointerEnd = () => { void finishGroundPaintStroke(); };
+viewport.onGroundPaintPointerCancel = () => cancelGroundPaintStroke();
 const cancelSculptOnEscape = event => {
   if (event.key !== 'Escape' || (!sculptSession && !(sculptModeEnabled && activeSculptRemeshJob))) return;
   event.preventDefault();
@@ -1055,6 +1232,14 @@ const cancelSculptOnEscape = event => {
   cancelSculptOperation();
 };
 window.addEventListener('keydown', cancelSculptOnEscape, true);
+const cancelGroundPaintOnEscape = event => {
+  if (event.key !== 'Escape' || !groundPaintModeEnabled) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (groundPaintSession) cancelGroundPaintStroke();
+  else void setGroundPaintMode(false);
+};
+window.addEventListener('keydown', cancelGroundPaintOnEscape, true);
 
 sceneExplorer = new SceneExplorer($('#panel-explorer'), {
   getDocument: () => sceneDocument,
@@ -1358,6 +1543,16 @@ function registerCommands() {
     refresh();
     status(`Ground terrain layers · ${updated.label} · ${updated.strength.toFixed(2)}× blend`);
     return updated;
+  });
+
+  commandBus.register('object.paint_ground_surface_layer', ({ object = sceneDocument.activeObject, points = [], radius = 2, strength = 0.65, mode = 'paint' } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
+    const result = sceneDocument.paintGroundSurfaceLayer(object, points, { radius, strength, mode });
+    if (!result) return false;
+    refresh();
+    const action = result.mode === 'erase' ? 'Erased' : 'Painted';
+    status(`${action} Ground layer coverage · ${result.changedPixels.toLocaleString()} mask pixels · one Undo step`);
+    return result;
   });
   commandBus.register('scene.water.add', ({ size } = {}) => {
     if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
@@ -3770,6 +3965,7 @@ function refresh() {
     }
     if (readout) readout.textContent = value !== undefined ? format(value) : '—';
   }
+  syncGroundPaintUI();
   const groundTerrainShape = $('#ground-terrain-shape');
   const groundTerrainHeight = $('#ground-terrain-height');
   const groundTerrainHeightValue = $('#ground-terrain-height-value');
@@ -4710,6 +4906,23 @@ for (const [id, key, format] of [
     updateGroundSurfaceLayers($('#ground-surface-layer-profile').value, Number($('#ground-surface-layer-strength').value));
   });
 }
+
+$('#ground-paint-mode-btn').addEventListener('click', () => { void setGroundPaintMode(!groundPaintModeEnabled); });
+$('#ground-paint-action').addEventListener('change', event => {
+  groundPaintSettings = { ...groundPaintSettings, mode: event.target.value === 'erase' ? 'erase' : 'paint' };
+  syncGroundPaintUI();
+  status(`Ground brush · ${groundPaintSettings.mode === 'erase' ? 'Erase' : 'Paint'}`);
+});
+$('#ground-paint-radius').addEventListener('input', event => {
+  const value = Math.max(0.15, Math.min(8, Number(event.target.value) || 2));
+  groundPaintSettings = { ...groundPaintSettings, radius: value };
+  syncGroundPaintUI();
+});
+$('#ground-paint-strength').addEventListener('input', event => {
+  const value = Math.max(0.05, Math.min(1, Number(event.target.value) || 0.65));
+  groundPaintSettings = { ...groundPaintSettings, strength: value };
+  syncGroundPaintUI();
+});
 $('#ground-terrain-shape').addEventListener('change', event => {
   const defaults = getGroundTerrainDefaults(normalizeGroundTerrainShape(event.target.value));
   const height = $('#ground-terrain-height');

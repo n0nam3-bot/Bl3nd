@@ -1,4 +1,22 @@
-## Current candidate acceptance — v0.1.216 Ground Surface Layer Controls
+## Current candidate acceptance — v0.1.217 Manual Ground Layer Mask Painting
+
+### Android Chrome / WebGPU
+1. Create a Ground, select it in List, and enable Natural, Alpine, Arid or Rocky in Scene → Ground Settings → Terrain Surface Layers. Confirm Manual Layer Mask controls are enabled only for a visible, selected, unlocked Ground with no active modifiers.
+2. Tap **Paint Layer Mask**. Confirm viewport orbit/selection is suspended and a soft circular brush cursor follows the surface. Drag on the Ground and release. Only the current layer's coverage should be painted; the existing Ground Base Color, imported image, normal/roughness/metalness maps, terrain height, UV0/UV1 and Half-Edge topology remain unchanged.
+3. Change Brush Action to **Erase Coverage** and drag over a painted region. It should reveal the selected base Surface Preset/image underneath while retaining the same Ground geometry and material maps. Switch back to Paint and restore that same region. The cursor changes to an erase tint, and coverage has a smooth radial falloff rather than a hard circle.
+4. Adjust Brush Radius from 0.15 to 8 local Ground units and Brush Strength from 5% to 100%. Check small detail strokes, broad strokes, slow drags and quick long drags. Interpolated brush stamps must leave no gaps. A single release creates exactly one readable History step regardless of pointer-move count; Undo restores the exact previous mask and Redo restores the stroke. Escape during an active stroke must cancel it without adding History.
+5. Paint several separated regions and switch between Natural, Alpine, Arid and Rocky. The coverage mask is shared across profiles: painted/erased regions stay in the same place while the palette changes. Turning Layer Blend Off restores the original preset-only appearance but retains the mask for when a profile is enabled again.
+6. Duplicate a painted Ground. The duplicate starts with an independent copy of the mask; further painting or erasing on either Ground must not affect the other. Save, refresh and recover the scene; the mask must rebuild through both the 256×256 Base Color composite and the vertex-color fallback. Older Ground snapshots with no mask must retain full default layer coverage.
+7. Test rotated/scaled Ground and uneven Rolling Hills/Hills/Mountains. Painting must follow the visible transformed mesh and map to local Ground UV space, not screen-space positions. Misses outside the Ground, clicks on other objects, hidden/locked Grounds and active modifier results must not change the mask. Disable modifiers before painting. Switching selection or leaving the scene must exit Paint Mode and restore viewport navigation.
+8. Exercise slow/large strokes that approach the 512-point, 8,192-stamp and 1,500,000-pixel-work caps. Over-budget or malformed strokes must roll back atomically, keep the source mask unchanged, and not stall the browser. Verify mobile scrolling, Scene panel controls and brush pointer capture do not conflict.
+
+### Desktop Chrome / Edge — WebGL2
+Repeat Paint/Erase, brush radius/strength, cursor projection, transformed Ground sampling, profile switching, Cancel, one-step Undo/Redo, duplicate independence, reload recovery, modifier rejection and work-cap rollback. Confirm normal viewport orbit/selection returns immediately after Stop Painting/Escape and ordinary tools work after exiting. Compare brush radius and softness with Android WebGPU.
+
+### Scope boundary
+v0.1.217 adds one 256×256, 8-bit coverage mask per Ground for the active deterministic terrain-layer profile. Paint restores coverage; Erase removes it locally. The mask is shared when switching Natural/Alpine/Arid/Rocky and is applied to the 256×256 Base Color composite or the v0.1.214 vertex-color fallback. It is copied/serialized with each Ground and changed through one CommandBus/Undo transaction per released stroke. Strokes are bounded to 512 input points, 8,192 interpolated stamps and 1,500,000 raster pixel visits; invalid/over-budget edits reject without mutation. This is not independent paint layers per biome, multi-channel texture painting, a general sculpt brush, or a change to the editable terrain mesh. Live Android/desktop appearance and performance acceptance remains pending.
+
+## Previous candidate acceptance — v0.1.216 Ground Surface Layer Controls
 
 ### Android Chrome / WebGPU
 1. Create Ground, enable each Natural/Alpine/Arid/Rocky profile, and confirm all four controls appear below Blend Strength. Compare default settings against v0.1.215: Rock Exposure 0.50, Snow Line 79.5%, Boundary Softness 1× and Layer Detail Scale 1× must reproduce the prior look.

@@ -48,6 +48,7 @@ const LABELS = {
   'object.set_vegetation_wind': 'Adjust Vegetation Wind',
   'object.set_ground_surface_preset': 'Set Ground Surface Preset',
   'object.set_ground_surface_layers': 'Adjust Ground Terrain Layers',
+  'object.paint_ground_surface_layer': 'Paint Ground Layer Mask',
   'scene.ground.reground_environment': 'Reground Vegetation & Rocks',
   'scene.structure.add': 'Add Blockout Structure',
   'scene.tree.add': 'Add Tree',
@@ -136,6 +137,11 @@ export function describeHistoryAction(command, payload = {}) {
     const action = payload.visible === false ? 'Hide' : 'Show';
     const name = String(payload.light?.name || '').trim();
     return name ? `${action} Light · ${name}` : `${action} Light`;
+  }
+  if (key === 'object.paint_ground_surface_layer') {
+    const action = payload.mode === 'erase' ? 'Erase' : 'Paint';
+    const name = String(payload.object?.name || payload.objectName || '').trim();
+    return name ? `${action} Ground Layer Mask · ${name}` : `${action} Ground Layer Mask`;
   }
   if (key === 'sculpt.stroke' || key === 'sculpt.voxel_remesh') {
     const objectName = String(payload.mesh?.name || payload.objectName || '').trim();

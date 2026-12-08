@@ -1,3 +1,4 @@
+import { sampleGroundSurfacePaintMask } from './GroundSurfaceLayerPaint.js';
 export const GROUND_DEFAULT_SIZE = 20;
 export const GROUND_MIN_SIZE = 4;
 export const GROUND_MAX_SIZE = 200;
@@ -175,10 +176,14 @@ export function buildGroundSurfaceLayerColors(positions, normals, options = {}) 
     }
   }
   const count = values.length / 3;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   let minZ = Infinity, maxZ = -Infinity;
   for (let index = 0; index < count; index++) {
     const z = Number(values[index * 3 + 2]);
     if (!Number.isFinite(Number(values[index * 3])) || !Number.isFinite(Number(values[index * 3 + 1])) || !Number.isFinite(z)) return null;
+    const x = Number(values[index * 3]), y = Number(values[index * 3 + 1]);
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y); maxY = Math.max(maxY, y);
     minZ = Math.min(minZ, z);
     maxZ = Math.max(maxZ, z);
   }
@@ -216,9 +221,13 @@ export function buildGroundSurfaceLayerColors(positions, normals, options = {}) 
       for (let channel = 0; channel < 3; channel++) tint[channel] += (layerTint[channel] - 1) * weight;
     }
     const grain = 0.97 + noise * 0.06;
+    const paintCoverage = sampleGroundSurfacePaintMask(
+      options.paintMask, (x - minX) / Math.max(1e-8, maxX - minX), (y - minY) / Math.max(1e-8, maxY - minY)
+    );
     for (let channel = 0; channel < 3; channel++) {
       const intensified = 1 + (tint[channel] - 1) * settings.strength;
-      colors[offset + channel] = Math.max(0.35, Math.min(1.6, intensified * grain));
+      const masked = 1 + (intensified * grain - 1) * paintCoverage;
+      colors[offset + channel] = Math.max(0.35, Math.min(1.6, masked));
     }
   }
   return colors;

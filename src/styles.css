@@ -454,3 +454,12 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .lighting-environment-actions .lighting-reset-button:disabled { opacity: 0.45; cursor: default; }
 
 .tree-scatter-create{display:block;width:100%;min-height:36px;margin:8px 0 14px;padding:8px 10px;background:#343b45;border-color:#596575;color:#edf2f7;font-size:10px;font-weight:700;text-align:center}.tree-scatter-create:disabled{opacity:.4;cursor:not-allowed}
+
+
+/* Ground layer painting: direct touch-friendly controls and a non-interactive projected brush cursor. */
+.ground-paint-action{width:100%;min-height:40px;margin:6px 0 9px;background:#302b24;border-color:#806044;color:#ffd0a7;font-size:11px;font-weight:850;letter-spacing:.25px}
+.ground-paint-action.active{background:#23392f;border-color:#4d966e;color:#a6e6bd;box-shadow:inset 0 0 0 1px #75c99a33}
+.ground-paint-cursor{position:absolute;z-index:5;transform:translate(-50%,-50%);border:1px solid #aee7c7;border-radius:50%;background:#75d49b12;box-shadow:0 0 0 1px #10171088,inset 0 0 0 1px #aee7c744;pointer-events:none}
+.ground-paint-cursor.erase{border-color:#ffaaa7;background:#e66e7315;box-shadow:0 0 0 1px #24101099,inset 0 0 0 1px #ffaaa744}
+.ground-paint-cursor[hidden]{display:none!important}
+@media(max-width:650px){.ground-paint-action{min-height:46px}.ground-paint-cursor{border-width:1.5px}}
