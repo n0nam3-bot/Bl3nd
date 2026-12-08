@@ -48,6 +48,7 @@ const LABELS = {
   'object.set_water_foam_strength': 'Adjust Water Crest Foam',
   'object.set_water_shoreline_foam_strength': 'Adjust Water Shoreline Foam',
   'object.set_water_shoreline_foam_width': 'Adjust Water Shoreline Foam Width',
+  'object.set_water_shoreline_foam_patch_scale': 'Adjust Water Shoreline Foam Patch Size',
   'object.set_vegetation_wind': 'Adjust Vegetation Wind',
   'object.set_ground_surface_preset': 'Set Ground Surface Preset',
   'object.set_ground_surface_layers': 'Adjust Ground Terrain Layers',

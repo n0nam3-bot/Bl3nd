@@ -147,3 +147,22 @@ test('Viewport builds bounded horizontal-only Ground fields and composes shoreli
   assert.match(htmlSource, /Shoreline foam/);
   assert.match(viewportSource, /foamWidth: settings\.shorelineFoamWidth/);
 });
+
+test('shoreline foam patch size changes spatial breakup without changing the shallow band', () => {
+  const field = buildGroundHeightField(groundGrid({ size: 4, segments: 16, height: () => -0.07 }));
+  const water = [];
+  for (let index = 0; index <= 16; index++) {
+    const y = -2 + index * 0.25;
+    water.push(2, y, 0);
+  }
+  const positions = new Float32Array(water);
+  const normal = buildWaterShorelineFoamSamples(positions, [identityEntry(field)], { waterSize: 4, timeSeconds: 0.8, foamWidth: 1 });
+  const explicitDefault = buildWaterShorelineFoamSamples(positions, [identityEntry(field)], { waterSize: 4, timeSeconds: 0.8, foamWidth: 1, foamPatchScale: 1 });
+  const compact = buildWaterShorelineFoamSamples(positions, [identityEntry(field)], { waterSize: 4, timeSeconds: 0.8, foamWidth: 1, foamPatchScale: 0.5 });
+  const broad = buildWaterShorelineFoamSamples(positions, [identityEntry(field)], { waterSize: 4, timeSeconds: 0.8, foamWidth: 1, foamPatchScale: 2 });
+  assert.deepEqual([...explicitDefault], [...normal]);
+  assert.ok(normal.some(value => value > 0));
+  assert.notDeepEqual([...compact], [...normal]);
+  assert.notDeepEqual([...broad], [...normal]);
+});
+

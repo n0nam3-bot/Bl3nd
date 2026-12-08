@@ -13,7 +13,7 @@ import { normalizeCameraObjectSettings, sameCameraObjectSettings, serializeCamer
 import { normalizeSceneLightSettings, resolveSceneLightShadowSettings, sameSceneLightSettings, serializeSceneLight } from './SceneLightObject.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { GROUND_CONTACT_OFFSET, GROUND_DEFAULT_SIZE, GROUND_MATERIAL_COLOR, GROUND_TERRAIN_PROFILE, GROUND_TERRAIN_HEIGHT_LIMIT, applyGroundTerrainDisplacement, applyGroundTerrainRelief, buildGroundRepositionPlan, buildGroundSurfaceLayerColors, getGroundTerrainDefaults, getGroundPlacement, getGroundSurfacePreset, getGroundSurfaceSegments, inferGroundSurfacePreset, isGroundObject, normalizeGroundSize, normalizeGroundSurfaceLayerControls, normalizeGroundSurfaceLayerSettings, normalizeGroundSurfacePreset, normalizeGroundTerrainShape, normalizeGroundTerrainSettings, readGroundSize, resizeGroundObject, sampleGroundSurfaceAt } from './GroundObject.js';
-import { WATER_ANIMATION_DEFAULT_ENABLED, WATER_ANIMATION_DEFAULT_SPEED, WATER_FOAM_DEFAULT_STRENGTH, WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, WATER_SHORELINE_FOAM_DEFAULT_WIDTH, WATER_DEFAULT_SIZE, WATER_MATERIAL_COLOR, applyWaterWaveDisplacement, getWaterPlacement, getWaterSurfaceSegments, isWaterObject, normalizeWaterSize, readWaterAnimationSettings, readWaterSize, resizeWaterObject, setWaterAnimationSettings } from './WaterObject.js';
+import { WATER_ANIMATION_DEFAULT_ENABLED, WATER_ANIMATION_DEFAULT_SPEED, WATER_FOAM_DEFAULT_STRENGTH, WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, WATER_SHORELINE_FOAM_DEFAULT_WIDTH, WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE, WATER_DEFAULT_SIZE, WATER_MATERIAL_COLOR, applyWaterWaveDisplacement, getWaterPlacement, getWaterSurfaceSegments, isWaterObject, normalizeWaterSize, readWaterAnimationSettings, readWaterSize, resizeWaterObject, setWaterAnimationSettings } from './WaterObject.js';
 import { STRUCTURE_DEFAULTS, normalizeStructureDimensions, normalizeStructureKind, isStructureObject, readStructureDimensions, resizeStructureObject } from './StructureObject.js';
 import { TREE_DEFAULTS, normalizeTreeKind, generateTreeScatterLayout, normalizeTreeScatterOptions, isTreeObject, createTreeGeometry, createTreeMaterials, applyTreeMaterialGroups, readTreeMaterialColors } from './TreeObject.js';
 import { createGrassGeometry, generateGrassScatterLayout, isGrassObject, normalizeGrassScatterOptions } from './GrassObject.js';
@@ -2059,6 +2059,7 @@ export class SceneDocument {
         duplicate.userData.bl3ndWaterFoamStrength = waterAnimation?.foamStrength ?? WATER_FOAM_DEFAULT_STRENGTH;
         duplicate.userData.bl3ndWaterShorelineFoamStrength = waterAnimation?.shorelineFoamStrength ?? WATER_SHORELINE_FOAM_DEFAULT_STRENGTH;
         duplicate.userData.bl3ndWaterShorelineFoamWidth = waterAnimation?.shorelineFoamWidth ?? WATER_SHORELINE_FOAM_DEFAULT_WIDTH;
+        duplicate.userData.bl3ndWaterShorelineFoamPatchScale = waterAnimation?.shorelineFoamPatchScale ?? WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE;
         duplicate.castShadow = false;
         duplicate.receiveShadow = true;
       }
@@ -2334,6 +2335,7 @@ export class SceneDocument {
         waterFoamStrength: mesh.userData.bl3ndEnvironmentType === 'water' ? (readWaterAnimationSettings(mesh)?.foamStrength ?? WATER_FOAM_DEFAULT_STRENGTH) : null,
         waterShorelineFoamStrength: mesh.userData.bl3ndEnvironmentType === 'water' ? (readWaterAnimationSettings(mesh)?.shorelineFoamStrength ?? WATER_SHORELINE_FOAM_DEFAULT_STRENGTH) : null,
         waterShorelineFoamWidth: mesh.userData.bl3ndEnvironmentType === 'water' ? (readWaterAnimationSettings(mesh)?.shorelineFoamWidth ?? WATER_SHORELINE_FOAM_DEFAULT_WIDTH) : null,
+        waterShorelineFoamPatchScale: mesh.userData.bl3ndEnvironmentType === 'water' ? (readWaterAnimationSettings(mesh)?.shorelineFoamPatchScale ?? WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE) : null,
         structureKind: isStructureObject(mesh) ? mesh.userData.bl3ndStructureKind : null,
         structureBaseDimensions: isStructureObject(mesh) ? { ...mesh.userData.bl3ndStructureBaseDimensions } : null,
         treeKind: isTreeObject(mesh) ? mesh.userData.bl3ndTreeKind : null,
@@ -2563,7 +2565,8 @@ export class SceneDocument {
             speed: item.waterWaveSpeed === undefined ? WATER_ANIMATION_DEFAULT_SPEED : item.waterWaveSpeed,
             foamStrength: item.waterFoamStrength === undefined ? WATER_FOAM_DEFAULT_STRENGTH : item.waterFoamStrength,
             shorelineFoamStrength: item.waterShorelineFoamStrength === undefined ? WATER_SHORELINE_FOAM_DEFAULT_STRENGTH : item.waterShorelineFoamStrength,
-            shorelineFoamWidth: item.waterShorelineFoamWidth === undefined ? WATER_SHORELINE_FOAM_DEFAULT_WIDTH : item.waterShorelineFoamWidth
+            shorelineFoamWidth: item.waterShorelineFoamWidth === undefined ? WATER_SHORELINE_FOAM_DEFAULT_WIDTH : item.waterShorelineFoamWidth,
+            shorelineFoamPatchScale: item.waterShorelineFoamPatchScale === undefined ? WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE : item.waterShorelineFoamPatchScale
           });
           mesh.userData.bl3ndWaterAnimated = waterAnimation.enabled;
           mesh.userData.bl3ndWaterWaveSpeed = waterAnimation.speed;

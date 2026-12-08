@@ -652,7 +652,8 @@ export class Viewport {
         timeSeconds: phaseSeconds,
         waterScaleX: worldScale.x,
         waterScaleY: worldScale.y,
-        foamWidth: settings.shorelineFoamWidth
+        foamWidth: settings.shorelineFoamWidth,
+        foamPatchScale: settings.shorelineFoamPatchScale
       }) : null;
       if (colors && baselineColors) applyAnimatedWaterFoamColors(positions, colors, size, phaseSeconds, 1, baselineColors, materialColor, settings.foamStrength, shorelineFoam, settings.shorelineFoamStrength);
       this.waterAnimationDeformedGeometries.add(geometry);

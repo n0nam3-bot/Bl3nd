@@ -112,16 +112,17 @@ function transformedPoint(elements, x, y, z) {
   return [px, py, pz].every(Number.isFinite) ? { x: px, y: py, z: pz } : null;
 }
 
-function evaluateShorelineBand(depth, x, y, size, timeSeconds, foamWidth = 1) {
+function evaluateShorelineBand(depth, x, y, size, timeSeconds, foamWidth = 1, patchScale = 1) {
   const width = Math.max(0.25, Math.min(2, Number.isFinite(Number(foamWidth)) ? Number(foamWidth) : 1));
   if (!Number.isFinite(depth) || depth <= 0 || depth >= 0.42 * width) return 0;
   const shallowBand = smoothStep(0.008 * width, 0.045 * width, depth) * (1 - smoothStep(0.15 * width, 0.38 * width, depth));
   if (shallowBand <= 0) return 0;
   const span = Math.max(4, Number(size) || 20);
   const u = x / span + 0.5, v = y / span + 0.5;
+  const scale = Math.max(0.5, Math.min(2, Number.isFinite(Number(patchScale)) ? Number(patchScale) : 1));
   const time = Number.isFinite(Number(timeSeconds)) ? Number(timeSeconds) : 0;
-  const grainA = Math.sin(Math.PI * 2 * (u * 7.1 + v * 3.4) - time * 0.62);
-  const grainB = Math.cos(Math.PI * 2 * (v * 5.2 - u * 2.7) + time * 0.47);
+  const grainA = Math.sin(Math.PI * 2 * ((u * 7.1 + v * 3.4) / scale) - time * 0.62);
+  const grainB = Math.cos(Math.PI * 2 * ((v * 5.2 - u * 2.7) / scale) + time * 0.47);
   const breakup = smoothStep(0.08, 0.92, 0.5 + (grainA + grainB) * 0.25);
   return Math.min(MAX_SHORELINE_FOAM, shallowBand * breakup * 0.46);
 }
@@ -139,7 +140,8 @@ export function buildWaterShorelineFoamSamples(positionAttribute, groundEntries 
   timeSeconds = 0,
   waterScaleX = 1,
   waterScaleY = 1,
-  foamWidth = 1
+  foamWidth = 1,
+  foamPatchScale = 1
 } = {}) {
   const positions = positionAttribute?.array || positionAttribute;
   if (!positions || typeof positions.length !== 'number' || positions.length < 9 || positions.length % 3 !== 0
@@ -184,7 +186,7 @@ export function buildWaterShorelineFoamSamples(positionAttribute, groundEntries 
       const slopeBand = smoothStep(0.035, 0.22, Math.hypot(gx, gy));
       const shorelineWeight = Math.max(edgeBand, slopeBand * 0.72);
       if (shorelineWeight <= 0) continue;
-      const band = evaluateShorelineBand(depth, x, y, waterSize, timeSeconds, safeFoamWidth);
+      const band = evaluateShorelineBand(depth, x, y, waterSize, timeSeconds, safeFoamWidth, foamPatchScale);
       strongest = Math.max(strongest, band * shorelineWeight);
       if (strongest >= MAX_SHORELINE_FOAM) break;
     }

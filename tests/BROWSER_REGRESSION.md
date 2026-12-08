@@ -1,4 +1,13 @@
-## Current candidate acceptance — v0.1.227 Adjustable Water shoreline foam width
+## Current candidate acceptance — v0.1.228 Shoreline Foam Patch Size
+
+Test Shoreline Foam Patch Size at 50%, 75%, 100%, 150% and 200%. Smaller values should make the procedural broken-foam islands finer; larger values should make the islands broader. The 100% default must reproduce the v0.1.227 spatial breakup exactly. Patch Size changes only spatial breakup frequency: it must not change shallow-depth band width, shoreline strength, crest strength, wave height or wave speed. Verify per-Water values, active-object slider/readout synchronization, duplicate independence, Undo/Redo and local recovery. Test with different shoreline widths, both strengths at 0/50/100%, flat/sloped Ground, supported XY/yaw/non-uniform scaling and the existing unsupported-transform/geometry fallback. Edit Mode and GLB export must restore exact source buffers, saved materials and editable topology.
+
+### Android Chrome / WebGPU and Desktop Chrome / Edge WebGL2
+1. With a flat Ground and Water overlap, compare 50%, 100% and 200% Patch Size. Confirm the number/size of broken foam islands changes spatially while the occupied shallow-water band remains the same.
+2. Repeat at Shoreline Foam Width 25%, 100% and 200%, then change Shoreline Foam Strength and Crest Foam Strength independently. The patch-size control must not change either strength or ribbon width.
+3. Create at least two Water surfaces and set different patch sizes. Switch active objects, duplicate, Undo/Redo, refresh and recover; each surface must retain its own value and the old-scene default remains 100%.
+4. Animate waves at 0.25×, 0.70× and 2×. Patch pattern should advect at the same temporal rate; only spatial patch size changes. Animate Waves OFF, enter Edit Mode and export GLB to confirm no patch-size-derived geometry or color data is saved.
+5. Record browser/backend, Water/Ground vertex counts, slider values, frame time and visible patch quality.
 
 Test the Shoreline Foam Width control at 25%, 50%, 100%, 150% and 200%. Narrow values should tighten the ribbon around shallow boundaries/contours; wider values should extend the foam band farther into shallow water and from boundaries without whitening deep water, uniformly shallow interiors or raised land. A fresh/legacy Water object defaults to 100%, which must exactly preserve the v0.1.226 look. Change one Water while another has a different width, then exercise Undo/Redo, duplicate, local recovery, Ground/Water transforms, terrain edits, Crest/Shoreline strength sliders, Edit Mode and GLB export. Verify width affects only shoreline sample generation and never crest foam, waves, saved material/maps, vertex source colors, baked positions or topology. All earlier shoreline geometry/transform checks remain required.
 
@@ -2446,7 +2455,7 @@ Repeat the Android cases and verify that the Add → Surface → Trees → Scatt
 - The first pass creates individually editable meshes, not `InstancedMesh` objects or a persistent collection hierarchy. Terrain-aware contact, GPU instancing, high-density forests, wind, foliage animation and LOD remain future work.
 
 
-### v0.1.227 — Adjustable Shoreline Foam Width
+## Previous acceptance — v0.1.227 Adjustable Shoreline Foam Width
 
 On Android Chrome/WebGPU and desktop Chrome/Edge WebGL2, test 25%, 50%, 100%, 150% and 200% width with flat and sloped Ground. Narrow widths must tighten the shallow-depth/boundary ribbon; wider widths must extend it farther into shallow water and from Ground/Water edges while leaving deep overlap, raised land and uniformly shallow interiors clear. Default 100% must preserve the previous v0.1.226 output. Confirm width is independent per Water, survives duplication, Undo/Redo and local recovery, and is unaffected by the two foam strength controls. Re-test supported XY/yaw/scaling transforms and unsupported tilted or irregular surfaces. Edit Mode and GLB export must restore exact source Z/color buffers and never serialize width-derived render samples.
 

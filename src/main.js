@@ -1620,6 +1620,16 @@ function registerCommands() {
     return updated;
   });
 
+  commandBus.register('object.set_water_shoreline_foam_patch_scale', ({ object = sceneDocument.activeObject, scale } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
+    const updated = sceneDocument.setWaterAnimation(object, { shorelineFoamPatchScale: scale });
+    if (!updated) return false;
+    viewport.invalidateAnimatedWaterSurfaces();
+    refresh();
+    status(`Water shoreline foam patch size · ${Math.round(updated.shorelineFoamPatchScale * 100)}%`);
+    return updated;
+  });
+
   commandBus.register('object.set_vegetation_wind', ({ object = sceneDocument.activeObject, enabled, speed, strength } = {}) => {
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
     const previousSettings = readVegetationWindSettings(object);
@@ -4064,6 +4074,13 @@ function refresh() {
     waterShorelineFoamWidth.disabled = !activeWater;
   }
   if (waterShorelineFoamWidthValue) waterShorelineFoamWidthValue.textContent = waterAnimation ? `${Math.round(waterAnimation.shorelineFoamWidth * 100)}%` : '—';
+  const waterShorelineFoamPatchScale = $('#water-shoreline-foam-patch-scale');
+  const waterShorelineFoamPatchScaleValue = $('#water-shoreline-foam-patch-scale-value');
+  if (waterShorelineFoamPatchScale) {
+    if (document.activeElement !== waterShorelineFoamPatchScale && waterAnimation) waterShorelineFoamPatchScale.value = String(waterAnimation.shorelineFoamPatchScale);
+    waterShorelineFoamPatchScale.disabled = !activeWater;
+  }
+  if (waterShorelineFoamPatchScaleValue) waterShorelineFoamPatchScaleValue.textContent = waterAnimation ? `${Math.round(waterAnimation.shorelineFoamPatchScale * 100)}%` : '—';
   const activeStructure = sceneDocument.activeSelectionKind === 'mesh' && isStructureObject(sceneDocument.activeObject) ? sceneDocument.activeObject : null;
   const structureSettings = $('#structure-settings');
   const structureDimensions = activeStructure ? readStructureDimensions(activeStructure) : null;
@@ -5026,6 +5043,8 @@ $('#water-shoreline-foam-strength').addEventListener('input', event => { $('#wat
 $('#water-shoreline-foam-strength').addEventListener('change', event => run('object.set_water_shoreline_foam_strength', { object: sceneDocument.activeObject, strength: Number(event.target.value) }));
 $('#water-shoreline-foam-width').addEventListener('input', event => { $('#water-shoreline-foam-width-value').textContent = `${Math.round(Number(event.target.value) * 100)}%`; });
 $('#water-shoreline-foam-width').addEventListener('change', event => run('object.set_water_shoreline_foam_width', { object: sceneDocument.activeObject, width: Number(event.target.value) }));
+$('#water-shoreline-foam-patch-scale').addEventListener('input', event => { $('#water-shoreline-foam-patch-scale-value').textContent = `${Math.round(Number(event.target.value) * 100)}%`; });
+$('#water-shoreline-foam-patch-scale').addEventListener('change', event => run('object.set_water_shoreline_foam_patch_scale', { object: sceneDocument.activeObject, scale: Number(event.target.value) }));
 $('#vegetation-wind-enabled').addEventListener('change', event => run('object.set_vegetation_wind', { object: sceneDocument.activeObject, enabled: event.target.checked }));
 $('#vegetation-wind-speed').addEventListener('input', event => { $('#vegetation-wind-speed-value').textContent = `${Number(event.target.value).toFixed(2)}×`; });
 $('#vegetation-wind-speed').addEventListener('change', event => run('object.set_vegetation_wind', { object: sceneDocument.activeObject, speed: Number(event.target.value) }));

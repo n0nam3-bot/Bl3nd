@@ -20,6 +20,9 @@ export const WATER_SHORELINE_FOAM_DEFAULT_STRENGTH = 1;
 export const WATER_SHORELINE_FOAM_DEFAULT_WIDTH = 1;
 export const WATER_SHORELINE_FOAM_MIN_WIDTH = 0.25;
 export const WATER_SHORELINE_FOAM_MAX_WIDTH = 2;
+export const WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE = 1;
+export const WATER_SHORELINE_FOAM_MIN_PATCH_SCALE = 0.5;
+export const WATER_SHORELINE_FOAM_MAX_PATCH_SCALE = 2;
 export const WATER_SHORELINE_FOAM_MAX = 0.46;
 
 const smoothStep = (minimum, maximum, value) => {
@@ -78,6 +81,16 @@ export function normalizeWaterShorelineFoamWidth(value, fallback = WATER_SHORELI
   return Math.min(WATER_SHORELINE_FOAM_MAX_WIDTH, Math.max(WATER_SHORELINE_FOAM_MIN_WIDTH, number));
 }
 
+export function normalizeWaterShorelineFoamPatchScale(value, fallback = WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE) {
+  const fallbackNumber = Number(fallback);
+  const safeFallback = Number.isFinite(fallbackNumber)
+    ? Math.min(WATER_SHORELINE_FOAM_MAX_PATCH_SCALE, Math.max(WATER_SHORELINE_FOAM_MIN_PATCH_SCALE, fallbackNumber))
+    : WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return safeFallback;
+  return Math.min(WATER_SHORELINE_FOAM_MAX_PATCH_SCALE, Math.max(WATER_SHORELINE_FOAM_MIN_PATCH_SCALE, number));
+}
+
 export function readWaterAnimationSettings(object) {
   if (!isWaterObject(object)) return null;
   return {
@@ -85,7 +98,8 @@ export function readWaterAnimationSettings(object) {
     speed: normalizeWaterWaveSpeed(object.userData?.bl3ndWaterWaveSpeed),
     foamStrength: normalizeWaterFoamStrength(object.userData?.bl3ndWaterFoamStrength),
     shorelineFoamStrength: normalizeWaterFoamStrength(object.userData?.bl3ndWaterShorelineFoamStrength, WATER_SHORELINE_FOAM_DEFAULT_STRENGTH),
-    shorelineFoamWidth: normalizeWaterShorelineFoamWidth(object.userData?.bl3ndWaterShorelineFoamWidth, WATER_SHORELINE_FOAM_DEFAULT_WIDTH)
+    shorelineFoamWidth: normalizeWaterShorelineFoamWidth(object.userData?.bl3ndWaterShorelineFoamWidth, WATER_SHORELINE_FOAM_DEFAULT_WIDTH),
+    shorelineFoamPatchScale: normalizeWaterShorelineFoamPatchScale(object.userData?.bl3ndWaterShorelineFoamPatchScale, WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE)
   };
 }
 
@@ -97,13 +111,15 @@ export function setWaterAnimationSettings(object, settings = {}) {
     speed: settings.speed === undefined ? current.speed : normalizeWaterWaveSpeed(settings.speed),
     foamStrength: settings.foamStrength === undefined ? current.foamStrength : normalizeWaterFoamStrength(settings.foamStrength),
     shorelineFoamStrength: settings.shorelineFoamStrength === undefined ? current.shorelineFoamStrength : normalizeWaterFoamStrength(settings.shorelineFoamStrength),
-    shorelineFoamWidth: settings.shorelineFoamWidth === undefined ? current.shorelineFoamWidth : normalizeWaterShorelineFoamWidth(settings.shorelineFoamWidth)
+    shorelineFoamWidth: settings.shorelineFoamWidth === undefined ? current.shorelineFoamWidth : normalizeWaterShorelineFoamWidth(settings.shorelineFoamWidth),
+    shorelineFoamPatchScale: settings.shorelineFoamPatchScale === undefined ? current.shorelineFoamPatchScale : normalizeWaterShorelineFoamPatchScale(settings.shorelineFoamPatchScale)
   };
   object.userData.bl3ndWaterAnimated = next.enabled;
   object.userData.bl3ndWaterWaveSpeed = next.speed;
   object.userData.bl3ndWaterFoamStrength = next.foamStrength;
   object.userData.bl3ndWaterShorelineFoamStrength = next.shorelineFoamStrength;
   object.userData.bl3ndWaterShorelineFoamWidth = next.shorelineFoamWidth;
+  object.userData.bl3ndWaterShorelineFoamPatchScale = next.shorelineFoamPatchScale;
   return next;
 }
 
