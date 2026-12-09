@@ -1,3 +1,12 @@
+## v0.1.254 — Bounded Larger-Atlas UV Stretch Optimization
+
+1. Open a mesh with 9–16 UV charts and no more than 1,200 triangles / 6,000 used source vertices. Run **Analyze UV Quality** and confirm the current layout is completely analyzed. The action label should switch to **Optimize Larger UV Atlas**; small atlases should retain **Optimize Existing UV Stretch**.
+2. Run the optimizer on a 16-chart atlas with several higher-distortion charts. Confirm only the three largest chart contributions are chosen for that run, the other eligible charts remain exact fixed obstacles, and the complete atlas score improves after packing. Record selected/deferred candidate counts, iteration count and estimated work; the latter must stay at or below 540,000 triangle evaluations and iterations at or below 8.
+3. Pin one whole chart and one vertex-pinned chart, analyze again, then optimize. Confirm pinned charts, mixed-winding charts, ambiguous UV-seam charts and deferred candidates retain exact UV corner coordinates. Movable candidates may repack only into the available 0–1 tile space and must retain consistent triangle orientation/nonzero area.
+4. Confirm one successful run creates one UV-corner CommandBus History entry. Undo, Redo and reload/local recovery must restore the complete layout. Mesh position/index buffers, Half-Edge topology, materials, image maps, seams and pin records must remain unchanged.
+5. Confirm the small-atlas route is unchanged at 8 charts / 512 triangles / 4,096 used vertices. Larger-atlas mode must reject more than 16 charts, more than 1,200 triangles, more than 6,000 used vertices, partial/stale analysis, impossible fixed-obstacle packing, non-finite UVs and a candidate that fails the final complete-atlas improvement test without changing UVs or History.
+6. Test Android Chrome/WebGPU and desktop Chrome/Edge WebGL2. Record the chart/triangle/vertex counts, selected and deferred candidates, pin count, before/after score, budget estimate, responsiveness, Undo/Redo and reload results. Atlases above the medium tier remain intentionally unsupported by this action.
+
 ## v0.1.253 — Optimize Existing UV Stretch
 
 1. Open a scene with an editable indexed mesh, choose Scene → Material → UV Editor, and ensure a UV layout already exists. Run **Analyze UV Quality** and confirm the analysis is complete (not sampled/partial) before using **Optimize Existing UV Stretch**.

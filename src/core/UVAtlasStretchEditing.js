@@ -7,6 +7,19 @@ export const UV_ATLAS_STRETCH_EDIT_LIMITS = Object.freeze({
   maxVertices: 4096,
   maxTriangleEvaluations: 180000,
   iterations: 36,
+  maxCandidateCharts: Infinity,
+  padding: 0.018,
+  coordinateLimit: 16,
+  improvementEpsilon: 1e-5
+});
+
+export const UV_ATLAS_STRETCH_LARGE_LIMITS = Object.freeze({
+  maxCharts: 16,
+  maxTriangles: 1200,
+  maxVertices: 6000,
+  maxTriangleEvaluations: 540000,
+  iterations: 8,
+  maxCandidateCharts: 3,
   padding: 0.018,
   coordinateLimit: 16,
   improvementEpsilon: 1e-5
@@ -60,9 +73,9 @@ function buildChart(island, indices, corners) {
   return { triangles, uvByVertex, eligible: vertexConsistent, vertexConsistent, seenCorners };
 }
 
-function validateIslandPartition(islands, triangleCount, cornerCount, positions, indices) {
-  if (!Array.isArray(islands) || islands.length < 1 || islands.length > UV_ATLAS_STRETCH_EDIT_LIMITS.maxCharts) {
-    return 'Existing-layout stretch refinement is limited to 1–8 UV charts.';
+function validateIslandPartition(islands, triangleCount, cornerCount, positions, indices, limits) {
+  if (!Array.isArray(islands) || islands.length < 1 || islands.length > limits.maxCharts) {
+    return `Existing-layout stretch refinement is limited to 1–${limits.maxCharts} UV charts.`;
   }
   const owner = new Int16Array(triangleCount).fill(-1);
   const ids = new Set();
@@ -99,7 +112,7 @@ function validateIslandPartition(islands, triangleCount, cornerCount, positions,
   if (assigned !== triangleCount || owner.some(value => value < 0) || cornerCount !== triangleCount * 3) {
     return 'The UV chart map must cover every triangle and UV corner exactly once.';
   }
-  if (usedVertices.size > UV_ATLAS_STRETCH_EDIT_LIMITS.maxVertices) return 'The atlas exceeds the 4,096 source-vertex work limit.';
+  if (usedVertices.size > limits.maxVertices) return `The atlas exceeds the ${limits.maxVertices.toLocaleString()} source-vertex work limit.`;
   return null;
 }
 
@@ -149,8 +162,8 @@ export function optimizeExistingUVLayout(geometry, islands, cornerUVs, pinnedTri
     return { ok: false, reason: 'The active mesh has incomplete indexed UV data.' };
   }
   const triangleCount = data.indices.length / 3;
-  if (triangleCount > limits.maxTriangles) return { ok: false, reason: 'Existing-layout refinement is limited to 512 triangles.' };
-  const partitionError = validateIslandPartition(islands, triangleCount, cornerUVs.length / 2, data.positions, data.indices);
+  if (triangleCount > limits.maxTriangles) return { ok: false, reason: `Existing-layout refinement is limited to ${limits.maxTriangles.toLocaleString()} triangles.` };
+  const partitionError = validateIslandPartition(islands, triangleCount, cornerUVs.length / 2, data.positions, data.indices, limits);
   if (partitionError) return { ok: false, reason: partitionError };
   if (cornerUVs.length !== data.indices.length * 2) return { ok: false, reason: 'The active mesh UV corner buffer does not match its triangle index buffer.' };
 
@@ -189,7 +202,8 @@ export function optimizeExistingUVLayout(geometry, islands, cornerUVs, pinnedTri
     maxTriangles: limits.maxTriangles,
     maxVertices: limits.maxVertices,
     maxTriangleEvaluations: limits.maxTriangleEvaluations,
-    iterations: limits.iterations
+    iterations: limits.iterations,
+    maxCandidateCharts: limits.maxCandidateCharts
   });
   if (!optimized.ok) return { ok: false, reason: optimized.reason || 'The UV atlas could not be refined safely.' };
   if (optimized.improvedCharts < 1) return { ok: false, reason: 'The current atlas has no eligible chart with a measurable stretch improvement.' };
@@ -253,6 +267,17 @@ export function optimizeExistingUVLayout(geometry, islands, cornerUVs, pinnedTri
     triangleCount,
     vertexCount: new Set(Array.from(data.indices, Number)).size,
     triangleEvaluationBudget: optimized.triangleEvaluationBudget,
-    iterationsPerChart: optimized.iterationsPerChart
+    iterationsPerChart: optimized.iterationsPerChart,
+    candidateCharts: optimized.candidateCharts,
+    candidateChartIndexes: optimized.candidateChartIndexes,
+    availableCandidateCharts: optimized.availableCandidateCharts,
+    deferredCandidateCharts: optimized.deferredCandidateCharts,
+    limits: {
+      maxCharts: limits.maxCharts,
+      maxTriangles: limits.maxTriangles,
+      maxVertices: limits.maxVertices,
+      maxTriangleEvaluations: limits.maxTriangleEvaluations,
+      maxCandidateCharts: limits.maxCandidateCharts
+    }
   };
 }

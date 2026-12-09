@@ -95,13 +95,14 @@ export function measureUVAtlasStretch(charts, positions) {
       if (!orientation) orientation = sign;
       totalArea += area;
       totalUVArea += uvArea;
-      jacobians.push({ area, a, b, c, d });
+      jacobians.push({ area, a, b, c, d, chartIndex });
     }
     if (mixedOrientation) mixedOrientationCharts.push(chartIndex);
   }
   const globalScaleSquared = totalUVArea / totalArea;
   if (!Number.isFinite(globalScaleSquared) || globalScaleSquared < 1e-15) return null;
   let weightedEnergy = 0;
+  const chartEnergy = charts.map(() => ({ area: 0, weightedEnergy: 0 }));
   for (const item of jacobians) {
     const trace = item.a * item.a + item.b * item.b + item.c * item.c + item.d * item.d;
     const determinantSquared = (item.a * item.d - item.b * item.c) ** 2;
@@ -111,11 +112,21 @@ export function measureUVAtlasStretch(charts, positions) {
     if (!Number.isFinite(largest) || !Number.isFinite(smallest) || smallest < 1e-12) return null;
     const energy = largest + smallest + 1 / largest + 1 / smallest;
     if (!Number.isFinite(energy)) return null;
-    weightedEnergy += item.area * energy;
+    const contribution = item.area * energy;
+    weightedEnergy += contribution;
+    const chart = chartEnergy[item.chartIndex];
+    chart.area += item.area;
+    chart.weightedEnergy += contribution;
   }
   const score = weightedEnergy / totalArea;
+  const chartScores = chartEnergy.map((chart, index) => ({
+    index,
+    area: chart.area,
+    score: chart.area > 0 ? chart.weightedEnergy / chart.area : null,
+    weightedExcess: chart.area > 0 ? Math.max(0, chart.weightedEnergy - chart.area * 4) : 0
+  }));
   return Number.isFinite(score)
-    ? { score, meshArea: totalArea, uvArea: totalUVArea, globalTexelDensity: Math.sqrt(globalScaleSquared), triangleCount: jacobians.length, mixedOrientationCharts }
+    ? { score, meshArea: totalArea, uvArea: totalUVArea, globalTexelDensity: Math.sqrt(globalScaleSquared), triangleCount: jacobians.length, mixedOrientationCharts, chartScores }
     : null;
 }
 
@@ -128,7 +139,8 @@ export function optimizeUVAtlasStretch(charts, positions, {
   maxTriangles = 512,
   maxVertices = 4096,
   maxTriangleEvaluations = 180000,
-  iterations = 36
+  iterations = 36,
+  maxCandidateCharts = Infinity
 } = {}) {
   if (!Array.isArray(charts) || !charts.length || charts.length > maxCharts) {
     return { ok: false, reason: 'Atlas stretch refinement is limited to small chart sets.', improvedCharts: 0 };
@@ -150,11 +162,28 @@ export function optimizeUVAtlasStretch(charts, positions, {
   const before = measureUVAtlasStretch(normalized, positions);
   if (!before) return { ok: false, reason: 'The atlas contains invalid UV triangles.', improvedCharts: 0, triangleCount, vertexCount };
   const mixedOrientation = new Set(before.mixedOrientationCharts || []);
-  const candidateIndexes = normalized.flatMap((chart, index) => {
+  let candidateIndexes = normalized.flatMap((chart, index) => {
     if (chart.pinned || mixedOrientation.has(index) || chart.eligible === false || chart.triangles.length < 2
       || chart.triangles.some(triangle => triangle.ids.some(vertex => !chart.uvByVertex.has(vertex)))) return [];
     return [index];
   });
+  const availableCandidateCharts = candidateIndexes.length;
+  const candidateLimit = Number.isFinite(Number(maxCandidateCharts))
+    ? Math.max(0, Math.floor(Number(maxCandidateCharts))) : Infinity;
+  if (candidateIndexes.length > candidateLimit) {
+    const rank = new Map((before.chartScores || []).map(chart => [chart.index, chart]));
+    candidateIndexes = candidateIndexes
+      .slice()
+      .sort((a, b) => {
+        const left = rank.get(a) || { weightedExcess: 0, score: 0 };
+        const right = rank.get(b) || { weightedExcess: 0, score: 0 };
+        return right.weightedExcess - left.weightedExcess
+          || (right.score || 0) - (left.score || 0)
+          || a - b;
+      })
+      .slice(0, candidateLimit)
+      .sort((a, b) => a - b);
+  }
   // Reserve for the initial score, each candidate's chart/global measurements,
   // each post-density global measurement and conservative fixed overhead.
   const fixedMeasurementReserve = triangleCount * (normalized.length * 3 + 4);
@@ -166,7 +195,8 @@ export function optimizeUVAtlasStretch(charts, positions, {
     : 0;
   if (!candidateCharts || iterationLimit < 1 || evaluationBudget < fullPassPerIteration) {
     return {
-      ok: true, charts: normalized, improvedCharts: 0, candidateCharts, before: before.score, after: before.score,
+      ok: true, charts: normalized, improvedCharts: 0, candidateCharts, availableCandidateCharts, candidateChartIndexes: candidateIndexes.slice(),
+      deferredCandidateCharts: Math.max(0, availableCandidateCharts - candidateCharts), before: before.score, after: before.score,
       reductionPercent: 0, triangleCount, vertexCount, iterationsPerChart: 0,
       triangleEvaluationBudget: fixedMeasurementReserve,
       skippedPinnedCharts: normalized.filter(chart => chart.pinned).length
@@ -230,6 +260,9 @@ export function optimizeUVAtlasStretch(charts, positions, {
     charts: working,
     improvedCharts,
     candidateCharts,
+    availableCandidateCharts,
+    candidateChartIndexes: candidateIndexes.slice(),
+    deferredCandidateCharts: Math.max(0, availableCandidateCharts - candidateCharts),
     before: before.score,
     after: currentMetric.score,
     reductionPercent,

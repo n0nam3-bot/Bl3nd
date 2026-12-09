@@ -9,6 +9,7 @@ import { getUVVertexPinTriangleIndices } from './core/UVVertexPins.js';
 import { analyzeUVChartQuality, uvStretchHeatColor, uvCornerLayoutSignature } from './core/UVChartDiagnostics.js';
 import { normalizeAndPackUVTexelDensity } from './core/UVTexelDensity.js';
 import { optimizeExistingUVLayout } from './core/UVAtlasStretchEditing.js';
+import { UV_ATLAS_STRETCH_EDIT_LIMITS, UV_ATLAS_STRETCH_LARGE_LIMITS } from './core/UVAtlasStretchEditing.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLighting.js';
 import { resolveCursorSnapTarget } from './core/CursorSnap.js';
 import { hasSelectedAncestor, resolveSurfaceNormalAlignment } from './core/SurfaceNormalAlignment.js';
@@ -4126,14 +4127,27 @@ function refreshUVPreview(cornerOverrides = null) {
   }
   const optimizeStretchButton = $('#uv-optimize-stretch');
   if (optimizeStretchButton) {
-    const withinStretchLimits = islands.length <= 8 && (uvPreviewIslandCache?.triangleCount || 0) <= 512
-      && (geometry?.getAttribute?.('position')?.count || geometry?.getAttribute?.('position')?.array?.length / 3 || 0) <= 4096;
-    optimizeStretchButton.disabled = !completeQuality || !withinStretchLimits || islandEditBlocked;
+    const atlasTriangles = uvPreviewIslandCache?.triangleCount || 0;
+    const indexAttribute = geometry?.getIndex?.() || geometry?.index;
+    const indexArray = indexAttribute?.array || indexAttribute;
+    const usedVertexCount = atlasTriangles <= UV_ATLAS_STRETCH_LARGE_LIMITS.maxTriangles && indexArray?.length
+      ? new Set(Array.from(indexArray, Number)).size : Infinity;
+    const withinSmallStretchLimits = islands.length <= UV_ATLAS_STRETCH_EDIT_LIMITS.maxCharts
+      && atlasTriangles <= UV_ATLAS_STRETCH_EDIT_LIMITS.maxTriangles
+      && usedVertexCount <= UV_ATLAS_STRETCH_EDIT_LIMITS.maxVertices;
+    const withinLargeStretchLimits = islands.length <= UV_ATLAS_STRETCH_LARGE_LIMITS.maxCharts
+      && atlasTriangles <= UV_ATLAS_STRETCH_LARGE_LIMITS.maxTriangles
+      && usedVertexCount <= UV_ATLAS_STRETCH_LARGE_LIMITS.maxVertices;
+    optimizeStretchButton.textContent = withinSmallStretchLimits
+      ? 'Optimize Existing UV Stretch' : 'Optimize Larger UV Atlas';
+    optimizeStretchButton.disabled = !completeQuality || !withinLargeStretchLimits || islandEditBlocked;
     optimizeStretchButton.title = !completeQuality
       ? 'Run a complete UV quality analysis of the current layout first.'
-      : withinStretchLimits
+      : withinSmallStretchLimits
         ? 'Refine the current chart shapes, preserve pinned/unsupported charts, and repack only when the complete atlas stretch improves.'
-        : 'Existing-layout stretch refinement supports at most 8 charts, 512 triangles and 4,096 vertices.';
+        : withinLargeStretchLimits
+          ? 'Larger-atlas mode supports 16 charts, 1,200 triangles and 6,000 used vertices. It refines the three largest distortion contributors per run under a 540,000-evaluation cap.'
+          : 'Existing-layout refinement supports at most 16 charts, 1,200 triangles and 6,000 used vertices.';
   }
   const selectedIslandAvailable = Boolean(owner && selectedIsland && !selectedIslandPinned && !selectedIslandVertexPinned && !islandEditBlocked && !uvPreviewIslandCache?.truncated);
   const selectedIslandBoundaryAvailable = Boolean(owner && selectedIsland && !selectedIslandPinned && !islandEditBlocked && !uvPreviewIslandCache?.truncated);
@@ -6228,8 +6242,16 @@ $('#uv-optimize-stretch').addEventListener('click', async () => {
   const object = sceneDocument.activeObject;
   const geometry = object?.geometry;
   const state = uvPreviewIslandCache;
-  if (!object || !geometry || !state?.islands?.length || state.truncated || state.islands.length > 8
-    || (state.triangleCount || 0) > 512 || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
+  if (!object || !geometry || !state?.islands?.length || state.truncated || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
+  const indexAttribute = geometry.getIndex?.() || geometry.index;
+  const indexArray = indexAttribute?.array || indexAttribute;
+  const usedVertexCount = indexArray?.length ? new Set(Array.from(indexArray, Number)).size : Infinity;
+  const largeAtlas = state.islands.length > UV_ATLAS_STRETCH_EDIT_LIMITS.maxCharts
+    || (state.triangleCount || 0) > UV_ATLAS_STRETCH_EDIT_LIMITS.maxTriangles
+    || usedVertexCount > UV_ATLAS_STRETCH_EDIT_LIMITS.maxVertices;
+  const limits = largeAtlas ? UV_ATLAS_STRETCH_LARGE_LIMITS : UV_ATLAS_STRETCH_EDIT_LIMITS;
+  if (state.islands.length > limits.maxCharts || (state.triangleCount || 0) > limits.maxTriangles
+    || usedVertexCount > limits.maxVertices) return;
   const corners = readUVCornerCoordinates(geometry);
   const signature = uvCornerLayoutSignature(corners);
   if (!uvPreviewQualityAnalysis?.ok || uvPreviewQualityAnalysis.partial || uvPreviewQualityAnalysis.invalidTriangles !== 0
@@ -6242,13 +6264,13 @@ $('#uv-optimize-stretch').addEventListener('click', async () => {
     ...(object.userData?.bl3ndUVPinnedTriangles || []),
     ...getUVVertexPinTriangleIndices(object.userData?.bl3ndUVVertexPins || [])
   ];
-  const result = optimizeExistingUVLayout(geometry, state.islands, corners, fixedTriangles);
+  const result = optimizeExistingUVLayout(geometry, state.islands, corners, fixedTriangles, limits);
   if (!result.ok) {
     notify(result.reason || 'Existing UV stretch could not be improved safely.', 'error');
     return;
   }
   const accepted = await run('object.set_uv_corner_overrides', { cornerUVs: Array.from(result.cornerUVs), object });
-  if (accepted) notify(`UV stretch optimized · ${result.improvedCharts} chart(s) improved · ${result.reductionPercent.toFixed(1)}% atlas stretch reduction · ${result.fixedCharts} chart(s) kept fixed.`);
+  if (accepted) notify(`UV stretch optimized · ${result.improvedCharts} chart(s) improved · ${result.reductionPercent.toFixed(1)}% atlas stretch reduction · ${result.fixedCharts} fixed · ${result.deferredCandidateCharts || 0} eligible chart(s) deferred.`);
 });
 
 $('#uv-mark-seams').addEventListener('click', async () => {
