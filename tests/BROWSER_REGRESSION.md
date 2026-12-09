@@ -1,3 +1,10 @@
+## v0.1.236 Water Wave Phase Offset
+
+- In Scene → Water Settings, set Wave Speed to a fixed value and compare Wave Phase Offset at 0°, 45°, 90°, 180°, 270° and 360°. The 0° and 360° surfaces/crest foam must match exactly; intermediate offsets should shift the animated swell, cross-ripples, choppy oscillations, turbulence and crest-foam pattern without changing playback rate.
+- Keep Current Strength at 0×, then enable current and vary Current Direction/Strength. Confirm the phase offset does not alter the current vector/advection distance. Vary Wave Direction separately and rotate the Water object to confirm both remain object-local and independent.
+- Exercise Phase Offset with Wave Turbulence at 0%/50%/100% and Choppiness at 0×/1×/2×. Confirm the existing controls retain their individual roles; all wave heights remain within ±0.04 units and Ground clearance is retained.
+- Test multiple Water objects, per-object phase settings, duplicate independence, History labels, Undo/Redo, refresh/local recovery, legacy objects (missing phase defaults to 0°), Animate Waves OFF/ON, Edit Mode freeze, exact source-pose restoration and GLB export. Record renderer/backend, browser, Water dimensions/subdivisions, phase/speed values and frame time.
+
 ## v0.1.235 Wave Turbulence
 
 - In Scene → Water Settings, confirm **Wave Turbulence** defaults to 0% on new and legacy Water objects and is disabled for non-Water selections. Test 0%, 25%, 50%, 75% and 100%; 0% must reproduce the v0.1.234 profile exactly, while higher values add slowly evolving irregularity to the underlying swell/cross-ripple pattern and its crest-foam breakup.

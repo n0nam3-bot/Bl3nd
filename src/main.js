@@ -12,7 +12,7 @@ import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLigh
 import { prepareEnvironmentMapFile } from './core/EnvironmentMapAsset.js';
 import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
 import { getGroundTerrainDefaults, isGroundObject, normalizeGroundSurfaceLayerControls, normalizeGroundSurfaceLayerSettings, normalizeGroundSurfacePreset, normalizeGroundTerrainShape, normalizeGroundTerrainSettings, readGroundSize } from './core/GroundObject.js';
-import { isWaterObject, readWaterAnimationSettings, readWaterSize, normalizeWaterWaveSpeed, normalizeWaterWaveChoppiness, normalizeWaterWaveLength, normalizeWaterWaveProfileSharpness, normalizeWaterWaveAmplitude, normalizeWaterWaveTurbulence } from './core/WaterObject.js';
+import { isWaterObject, readWaterAnimationSettings, readWaterSize, normalizeWaterWaveSpeed, normalizeWaterWaveChoppiness, normalizeWaterWaveLength, normalizeWaterWaveProfileSharpness, normalizeWaterWaveAmplitude, normalizeWaterWaveTurbulence, normalizeWaterWavePhaseOffset } from './core/WaterObject.js';
 import { isStructureObject, readStructureDimensions } from './core/StructureObject.js';
 import { isTreeObject, readTreeMaterialColors } from './core/TreeObject.js';
 import { isVegetationWindObject, readVegetationWindSettings } from './core/VegetationWind.js';
@@ -1697,6 +1697,16 @@ function registerCommands() {
     viewport.invalidateAnimatedWaterSurfaces();
     refresh();
     status(`Water wave turbulence · ${Math.round(updated.waveTurbulence * 100)}%`);
+    return updated;
+  });
+
+  commandBus.register('object.set_water_wave_phase_offset', ({ object = sceneDocument.activeObject, phaseOffset } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
+    const updated = sceneDocument.setWaterAnimation(object, { wavePhaseOffset: phaseOffset });
+    if (!updated) return false;
+    viewport.invalidateAnimatedWaterSurfaces();
+    refresh();
+    status(`Water wave phase offset · ${Math.round(updated.wavePhaseOffset)}°`);
     return updated;
   });
 
@@ -4123,6 +4133,13 @@ function refresh() {
     waterWaveSpeed.disabled = !activeWater;
   }
   if (waterWaveSpeedValue) waterWaveSpeedValue.textContent = waterAnimation ? `${waterAnimation.speed.toFixed(2)}×` : '—';
+  const waterWavePhaseOffset = $('#water-wave-phase-offset');
+  const waterWavePhaseOffsetValue = $('#water-wave-phase-offset-value');
+  if (waterWavePhaseOffset) {
+    if (document.activeElement !== waterWavePhaseOffset && waterAnimation) waterWavePhaseOffset.value = String(waterAnimation.wavePhaseOffset);
+    waterWavePhaseOffset.disabled = !activeWater;
+  }
+  if (waterWavePhaseOffsetValue) waterWavePhaseOffsetValue.textContent = waterAnimation ? `${Math.round(waterAnimation.wavePhaseOffset)}°` : '—';
   const waterWaveChoppiness = $('#water-wave-choppiness');
   const waterWaveChoppinessValue = $('#water-wave-choppiness-value');
   if (waterWaveChoppiness) {
@@ -5163,6 +5180,8 @@ $('#water-size').addEventListener('change', event => run('object.set_water_size'
 $('#water-animate').addEventListener('change', event => run('object.set_water_animation', { object: sceneDocument.activeObject, enabled: event.target.checked }));
 $('#water-wave-speed').addEventListener('input', event => { $('#water-wave-speed-value').textContent = `${normalizeWaterWaveSpeed(event.target.value).toFixed(2)}×`; });
 $('#water-wave-speed').addEventListener('change', event => run('object.set_water_animation', { object: sceneDocument.activeObject, speed: Number(event.target.value) }));
+$('#water-wave-phase-offset').addEventListener('input', event => { $('#water-wave-phase-offset-value').textContent = `${Math.round(normalizeWaterWavePhaseOffset(event.target.value))}°`; });
+$('#water-wave-phase-offset').addEventListener('change', event => run('object.set_water_wave_phase_offset', { object: sceneDocument.activeObject, phaseOffset: Number(event.target.value) }));
 $('#water-wave-choppiness').addEventListener('input', event => { $('#water-wave-choppiness-value').textContent = `${normalizeWaterWaveChoppiness(event.target.value).toFixed(2)}×`; });
 $('#water-wave-choppiness').addEventListener('change', event => run('object.set_water_wave_choppiness', { object: sceneDocument.activeObject, choppiness: Number(event.target.value) }));
 $('#water-wave-length').addEventListener('input', event => { $('#water-wave-length-value').textContent = `${normalizeWaterWaveLength(event.target.value).toFixed(2)}×`; });
