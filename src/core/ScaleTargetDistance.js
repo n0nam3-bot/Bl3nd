@@ -1,11 +1,19 @@
 const SCALE_TARGET_MODES = Object.freeze(['off', 'uniform', 'local-x', 'local-y', 'local-z']);
+const SCALE_TARGET_ELEMENT_MODES = Object.freeze(['vertex', 'edge', 'edge-midpoint', 'face-center']);
 
-export { SCALE_TARGET_MODES };
+export { SCALE_TARGET_MODES, SCALE_TARGET_ELEMENT_MODES };
 
 export function normalizeScaleTargetMode(value, fallback = 'off') {
   return SCALE_TARGET_MODES.includes(value)
     ? value
     : SCALE_TARGET_MODES.includes(fallback) ? fallback : 'off';
+}
+
+/** Normalize the matching source/target geometric element policy. */
+export function normalizeScaleTargetElement(value, fallback = 'vertex') {
+  return SCALE_TARGET_ELEMENT_MODES.includes(value)
+    ? value
+    : SCALE_TARGET_ELEMENT_MODES.includes(fallback) ? fallback : 'vertex';
 }
 
 function finitePoint(value) {

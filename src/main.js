@@ -5006,6 +5006,9 @@ ui = {
     const scaleTargetModeInput=$('#transform-scale-target-mode');
     if(document.activeElement!==scaleTargetModeInput) scaleTargetModeInput.value=snapSettings.scaleTargetMode || 'off';
     scaleTargetModeInput.disabled=modalTransform.active;
+    const scaleTargetElementInput=$('#transform-scale-target-element');
+    if(document.activeElement!==scaleTargetElementInput) scaleTargetElementInput.value=snapSettings.scaleTargetElement || 'vertex';
+    scaleTargetElementInput.disabled=modalTransform.active;
     const snapEnabledInput=$('#transform-snap-enabled');
     const snapType=modalTransform.active ? modalTransform.type : 'move';
     const snapKeys=getTransformSnapSettingKeys(snapType);
@@ -6321,6 +6324,7 @@ $$('[data-material-setting]').forEach(input=>{
 });
 $('#transform-snap-enabled').addEventListener('change',event=>run('transform.snap_settings',{settings:{enabled:event.target.checked}}));
 $('#transform-scale-target-mode').addEventListener('change',event=>run('transform.snap_settings',{settings:{scaleTargetMode:event.target.value}}));
+$('#transform-scale-target-element').addEventListener('change',event=>run('transform.snap_settings',{settings:{scaleTargetElement:event.target.value}}));
 const mobileSnapInputRoles=[
   [$('#pad-transform-snap-global-step'),'global'],
   [$('#pad-transform-snap-local-step'),'local']

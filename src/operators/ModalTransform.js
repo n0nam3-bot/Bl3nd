@@ -61,6 +61,7 @@ export class ModalTransform {
     this.startWorldQuaternion = new THREE.Quaternion();
     this.transformSnapSettings = normalizeTransformSnapSettings(transformSnapSettings);
     this.activeScaleTargetMode = 'off';
+    this.activeScaleTargetElement = 'vertex';
     this.scaleTargetSource = null;
     this.scaleTargetCandidates = null;
     this.scaleTargetExcludedObjects = [];
@@ -90,6 +91,7 @@ export class ModalTransform {
     this.axis = null;
     this.planeNormal = null;
     this.activeScaleTargetMode = type === 'scale' ? this.transformSnapSettings.scaleTargetMode : 'off';
+    this.activeScaleTargetElement = type === 'scale' ? this.transformSnapSettings.scaleTargetElement : 'vertex';
     this.scaleTargetSource = null;
     this.scaleTargetCandidates = null;
     this.scaleTargetExcludedObjects = [];
@@ -223,7 +225,7 @@ export class ModalTransform {
       : '';
     const targetNote = this.targetKind === 'light' ? ` · LIGHT · ${this.object.name || 'Scene Light'}` : '';
     const scaleTargetNote = this.activeScaleTargetMode !== 'off'
-      ? ` · SCALE TARGET ${this.activeScaleTargetMode.toUpperCase()}${this.scaleTargetSource ? ' READY' : ' UNAVAILABLE'}`
+      ? ` · SCALE TARGET ${this.activeScaleTargetMode.toUpperCase()} · ${this.activeScaleTargetElement.toUpperCase()}${this.scaleTargetSource ? ' READY' : ' UNAVAILABLE'}`
       : '';
     const targetBudgetNote = this.transformSnapCandidates?.occlusionTruncated
       ? ' · target snap paused (visible-object cap)'
@@ -518,6 +520,7 @@ export class ModalTransform {
 
   disableScaleTargetForModal(reason) {
     this.activeScaleTargetMode = 'off';
+    this.activeScaleTargetElement = 'vertex';
     this.scaleTargetSource = null;
     this.scaleTargetCandidates = null;
     this.scaleTargetExcludedObjects = [];
@@ -561,7 +564,7 @@ export class ModalTransform {
     }
 
     if (this.document.mode === 'edit' && (!this.vertexIds.length || !this.object?.userData?.hem)) {
-      return this.disableScaleTargetForModal('select editable vertices before starting Scale.');
+      return this.disableScaleTargetForModal('select editable mesh elements before starting Scale.');
     }
     if (!['object', 'edit'].includes(this.document.mode)) {
       return this.disableScaleTargetForModal('use Object Mode or Edit Mode.');
@@ -591,27 +594,40 @@ export class ModalTransform {
       return this.disableScaleTargetForModal('the visible-mesh occlusion budget is incomplete.');
     }
     this.scaleTargetExcludedObjects = [...objects];
-    const sourceElements = this.document.mode === 'edit'
-      ? new Set(this.vertexIds)
-      : null;
+    const sourceHem = this.document.mode === 'edit' ? this.object?.userData?.hem : null;
+    let sourceElements = null;
+    if (sourceHem) {
+      if (this.activeScaleTargetElement === 'vertex') sourceElements = new Set(this.vertexIds);
+      else if (this.activeScaleTargetElement === 'edge' || this.activeScaleTargetElement === 'edge-midpoint') {
+        sourceElements = new Set(sourceHem.edgeSelection || []);
+      } else if (this.activeScaleTargetElement === 'face-center') {
+        sourceElements = new Set(sourceHem.faceSelection || []);
+      }
+      if (!sourceElements.size) {
+        const required = this.activeScaleTargetElement === 'face-center' ? 'face' :
+          this.activeScaleTargetElement === 'vertex' ? 'vertex' : 'edge';
+        return this.disableScaleTargetForModal(`select at least one ${required} source element for the chosen Scale target policy.`);
+      }
+    }
     const sourceProbe = this.pointerProbeAtScreen(this.startPointer);
     if (!sourceProbe) return this.disableScaleTargetForModal('the starting pointer is outside the viewport.');
     const source = this.viewport.resolveTransformTargetSnap({
-      mode: 'vertex',
+      mode: this.activeScaleTargetElement,
       point: sourceProbe,
       candidates: this.scaleTargetCandidates,
       allowedObjects: objects,
       allowedElementIds: sourceElements
     });
     if (!source?.worldPoint?.every(Number.isFinite)) {
-      return this.disableScaleTargetForModal('start Scale with the pointer within 18 px (mouse) or 27 px (touch) of a visible selected vertex.');
+      const labels = { vertex: 'selected vertex', edge: 'selected edge', 'edge-midpoint': 'selected edge midpoint', 'face-center': 'selected planar face center' };
+      return this.disableScaleTargetForModal(`start Scale within 18 px (mouse) or 27 px (touch) of a visible ${labels[this.activeScaleTargetElement] || 'selected element'}.`);
     }
     const sourceOffset = new THREE.Vector3(...source.worldPoint).sub(this.worldPivot);
     const sourceDistance = axisMatch
       ? Math.abs(sourceOffset.dot(this.axisVector(this.axis)))
       : sourceOffset.length();
     if (!Number.isFinite(sourceDistance) || sourceDistance <= 1e-8) {
-      return this.disableScaleTargetForModal('the source vertex must be a non-zero distance from the active pivot.');
+      return this.disableScaleTargetForModal('the source snap point must be a non-zero distance from the active pivot.');
     }
     this.scaleTargetSource = source;
     this.activeTargetSnap = null;
@@ -621,7 +637,7 @@ export class ModalTransform {
   resolveActiveScaleTarget(numeric = false) {
     this.activeTargetSnap = null;
     if (numeric || this.activeScaleTargetMode === 'off' || !this.scaleTargetSource || !this.scaleTargetCandidates) return null;
-    const signature = `${this.activeScaleTargetMode}:${this.lastPointer.x}:${this.lastPointer.y}`;
+    const signature = `${this.activeScaleTargetMode}:${this.activeScaleTargetElement}:${this.lastPointer.x}:${this.lastPointer.y}`;
     if (this.scaleTargetResolutionCache?.signature === signature) {
       this.activeTargetSnap = this.scaleTargetResolutionCache.target || null;
       return this.scaleTargetResolutionCache.factor;
@@ -632,7 +648,7 @@ export class ModalTransform {
       return null;
     }
     const target = this.viewport?.resolveTransformTargetSnap?.({
-      mode: 'vertex',
+      mode: this.activeScaleTargetElement,
       point: probe,
       candidates: this.scaleTargetCandidates,
       excludedObjects: this.scaleTargetExcludedObjects
@@ -652,7 +668,7 @@ export class ModalTransform {
       this.scaleTargetResolutionCache = { signature, factor: null, target: null };
       return null;
     }
-    this.activeTargetSnap = { ...target, kind: 'scale-distance' };
+    this.activeTargetSnap = { ...target, kind: 'scale-distance', scaleTargetElement: this.activeScaleTargetElement };
     this.scaleTargetResolutionCache = { signature, factor, target: this.activeTargetSnap };
     return factor;
   }
@@ -1084,6 +1100,7 @@ export class ModalTransform {
     if (this.scaleTargetOriginalOrientation) this.orientation = this.scaleTargetOriginalOrientation;
     this.scaleTargetOriginalOrientation = null;
     this.activeScaleTargetMode = 'off';
+    this.activeScaleTargetElement = 'vertex';
     this.scaleTargetSource = null;
     this.scaleTargetCandidates = null;
     this.scaleTargetExcludedObjects = [];

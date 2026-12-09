@@ -10,9 +10,11 @@ const [modal, viewport, snap, html, main, worker, version] = await Promise.all([
 
 test('scale-to-target is a separate opt-in preference and remains off by default', () => {
   assert.match(snap, /scaleTargetMode: 'off'/);
+  assert.match(snap, /scaleTargetElement: 'vertex'/);
   assert.match(snap, /\['off', 'uniform', 'local-x', 'local-y', 'local-z'\]/);
   assert.match(html, /id="transform-scale-target-mode"/);
   assert.match(main, /settings:\{scaleTargetMode:event\.target\.value\}/);
+  assert.match(main, /settings:\{scaleTargetElement:event\.target\.value\}/);
 });
 
 test('scale target source is a selected visible vertex and target is an unselected visible vertex', () => {
@@ -62,12 +64,14 @@ test('Scale-to-Target has direct Scene-panel control and the existing Help hub e
   assert.match(html, /Numeric scale input bypasses target alignment/);
   assert.match(main, /scaleTargetModeInput\.value=snapSettings\.scaleTargetMode/);
   assert.match(main, /scaleTargetModeInput\.disabled=modalTransform\.active/);
+  assert.match(main, /scaleTargetElementInput\.value=snapSettings\.scaleTargetElement/);
+  assert.match(main, /scaleTargetElementInput\.disabled=modalTransform\.active/);
   assert.match(main, /SCALE TO TARGET DISTANCE/);
 });
 
 test('new scale target helper is part of the offline shell and release markers agree', () => {
   assert.match(worker, /\.\/src\/core\/ScaleTargetDistance\.js/);
-  assert.match(worker, /0\.1\.250/);
-  assert.match(html, /APP_RELEASE = '0\.1\.250'/);
-  assert.equal(JSON.parse(version).version, '0.1.250');
+  assert.match(worker, /0\.1\.251/);
+  assert.match(html, /APP_RELEASE = '0\.1\.251'/);
+  assert.equal(JSON.parse(version).version, '0.1.251');
 });

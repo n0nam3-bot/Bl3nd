@@ -1,3 +1,16 @@
+## v0.1.251 — Scale-to-Target Element Policies
+
+### Android Chrome / WebGPU and desktop Chrome / WebGL2
+
+1. Confirm the app badge reads `APP v0.1.251`. Open Scene → Transform Snapping and leave Scale-to-Target set to Uniform; cycle the Element selector through Vertex, Edge (nearest point), Edge Midpoint and Face Center. Confirm Vertex remains the backward-compatible default.
+2. In Object Mode, select one editable source mesh and start Scale with the pointer on each selected source element type. Drag to the matching element type on a different unselected mesh. Verify the source/target element types match, the correct distance ratio drives Scale, and the active pivot stays fixed.
+3. In Edit Mode, repeat with a selected vertex, selected edge, selected edge midpoint and selected planar face. Confirm the corresponding element selection is required at Scale start; wrong/empty selection types disable only Scale-to-Target and leave ordinary Scale available.
+4. Confirm Edge uses the screen-nearest point along a selected/target edge, Edge Midpoint uses the actual geometric midpoint, and Face Center uses the supported planar polygon centroid. Non-planar, degenerate, malformed and over-budget faces are omitted. Concave face centers must remain inside their polygon.
+5. Verify target filtering excludes every moving object, selected ancestry, hidden/Local-View-excluded meshes, modifier/evaluated geometry, animated Water/vegetation and targets hidden behind nearer visible meshes. The 18 CSS px mouse / 27 CSS px touch radius and the existing candidate/occluder caps remain enforced.
+6. Test Uniform and Local X/Y/Z with each element policy. Local modes must retain same-world-orientation requirements for multi-selection and reject zero, opposite-side or out-of-range distance ratios without introducing negative scale.
+7. Enter an exact numeric Scale value; confirm target matching is bypassed and the exact value remains. Test misses, pointer movement, target switching, Apply, Cancel, Undo, Redo, refresh and local recovery. Saved Element preference must persist and legacy settings must default to Vertex.
+8. With Scale active, confirm both Scale mode and Element selectors are disabled; changing Move Target modes must not alter Scale-to-Target policy.
+
 ## v0.1.250 — Scale-to-Target Distance Alignment
 
 ### Android Chrome / WebGPU

@@ -1,7 +1,10 @@
+import { normalizeScaleTargetElement } from './ScaleTargetDistance.js';
+
 export const DEFAULT_TRANSFORM_SNAP_SETTINGS = Object.freeze({
   enabled: false,
   targetMode: 'off',
   scaleTargetMode: 'off',
+  scaleTargetElement: 'vertex',
   globalStep: 1,
   localStep: 1,
   globalRotationStep: 15,
@@ -44,6 +47,7 @@ export function normalizeTransformSnapSettings(settings = {}, fallback = DEFAULT
     scaleTargetMode: ['off', 'uniform', 'local-x', 'local-y', 'local-z'].includes(source.scaleTargetMode)
       ? source.scaleTargetMode
       : ['off', 'uniform', 'local-x', 'local-y', 'local-z'].includes(defaults.scaleTargetMode) ? defaults.scaleTargetMode : 'off',
+    scaleTargetElement: normalizeScaleTargetElement(source.scaleTargetElement, normalizeScaleTargetElement(defaults.scaleTargetElement)),
     globalStep: positiveStep(source.globalStep, positiveStep(defaults.globalStep, 1)),
     localStep: positiveStep(source.localStep, positiveStep(defaults.localStep, 1)),
     globalRotationStep: positiveStep(source.globalRotationStep, positiveStep(defaults.globalRotationStep, 15)),
