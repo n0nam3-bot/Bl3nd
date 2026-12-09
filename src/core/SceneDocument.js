@@ -1755,7 +1755,11 @@ export class SceneDocument {
       vertexPinCount: result.vertexPinCount || 0,
       anchoredChartCount: result.anchoredChartCount || 0,
       stretchOptimizedCharts: result.stretchOptimizedCharts || 0,
-      stretchReductionPercent: result.stretchReductionPercent || 0
+      stretchReductionPercent: result.stretchReductionPercent || 0,
+      stretchOptimizationMode: result.stretchOptimizationMode || 'per-chart',
+      stretchTriangleEvaluationBudget: result.stretchTriangleEvaluationBudget || 0,
+      stretchIterationsPerChart: result.stretchIterationsPerChart || 0,
+      stretchSkippedPinnedCharts: result.stretchSkippedPinnedCharts || 0
     };
     this.updateMesh(mesh);
     return { ...result, settings: this.getUVEditorSettings(mesh) };

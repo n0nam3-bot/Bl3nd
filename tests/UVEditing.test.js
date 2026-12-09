@@ -192,4 +192,11 @@ test('Per-vertex UV pins are source-corner constrained, undoable, persistent and
   assert.match(smart, /anchoredChartCount/);
   assert.match(scene, /stretchOptimizedCharts: result\.stretchOptimizedCharts/);
   assert.match(scene, /stretchReductionPercent: result\.stretchReductionPercent/);
+  assert.match(scene, /stretchOptimizationMode: result\.stretchOptimizationMode/);
+  assert.match(scene, /stretchTriangleEvaluationBudget: result\.stretchTriangleEvaluationBudget/);
+  assert.match(main, /result\.stretchOptimizationMode === 'atlas-global'/);
+  assert.match(smart, /optimizeUVAtlasStretch/);
+  assert.match(smart, /maxTriangleEvaluations: 180000/);
+  assert.match(html, /one shared atlas-wide texel-density reference/);
+  assert.match(html, /uniformly resize a movable chart toward the area-weighted density/);
 });

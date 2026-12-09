@@ -52,6 +52,195 @@ export function measureUVChartStretch(chartTriangles, positions, uvByVertex) {
   return Number.isFinite(score) ? { score, area: totalArea, triangleCount: jacobians.length } : null;
 }
 
+function uvPointForTriangle(uvByVertex, triangle, corner) {
+  const vertex = triangle.ids[corner];
+  const byVertex = uvByVertex?.get(vertex);
+  if (byVertex?.length >= 2) return byVertex;
+  return uvByVertex?.get(`${triangle.index}:${corner}`) || null;
+}
+
+/**
+ * Area-weighted symmetric-Dirichlet score normalized against one shared
+ * surface-to-UV density for every chart in the atlas.
+ */
+export function measureUVAtlasStretch(charts, positions) {
+  const safePositions = positions?.array || positions;
+  if (!Array.isArray(charts) || !charts.length) return null;
+  const jacobians = [];
+  let totalArea = 0, totalUVArea = 0;
+  const mixedOrientationCharts = [];
+  for (let chartIndex = 0; chartIndex < charts.length; chartIndex++) {
+    const chart = charts[chartIndex];
+    if (!Array.isArray(chart?.triangles) || !chart.triangles.length || !(chart.uvByVertex instanceof Map)) return null;
+    let orientation = 0, mixedOrientation = false;
+    for (const triangle of chart.triangles) {
+      if (!Array.isArray(triangle?.ids) || triangle.ids.length !== 3) return null;
+      const points = triangle.ids.map(vertex => pointAt(safePositions, vertex));
+      const uv = [0, 1, 2].map(corner => uvPointForTriangle(chart.uvByVertex, triangle, corner));
+      if (points.some(point => !point) || uv.some(point => !point || point.length < 2 || !point.every(Number.isFinite))) return null;
+      const e1 = subtract(points[1], points[0]), e2 = subtract(points[2], points[0]);
+      const x1 = length(e1), y2 = length(cross(e1, e2)) / Math.max(x1, 1e-20);
+      const x2 = dot(e2, e1) / Math.max(x1, 1e-20);
+      const area = x1 * y2 * 0.5;
+      if (!Number.isFinite(area) || area < 1e-13 || x1 < 1e-10 || y2 < 1e-12) return null;
+      const du1 = uv[1][0] - uv[0][0], dv1 = uv[1][1] - uv[0][1];
+      const du2 = uv[2][0] - uv[0][0], dv2 = uv[2][1] - uv[0][1];
+      const a = du1 / x1, c = dv1 / x1;
+      const b = (du2 - a * x2) / y2, d = (dv2 - c * x2) / y2;
+      const determinant = a * d - b * c;
+      const uvArea = Math.abs(determinant) * area;
+      if (![a, b, c, d, determinant, uvArea].every(Number.isFinite) || uvArea < 1e-14 || Math.abs(determinant) < 1e-12) return null;
+      const sign = Math.sign(determinant);
+      if (orientation && sign !== orientation) mixedOrientation = true;
+      if (!orientation) orientation = sign;
+      totalArea += area;
+      totalUVArea += uvArea;
+      jacobians.push({ area, a, b, c, d });
+    }
+    if (mixedOrientation) mixedOrientationCharts.push(chartIndex);
+  }
+  const globalScaleSquared = totalUVArea / totalArea;
+  if (!Number.isFinite(globalScaleSquared) || globalScaleSquared < 1e-15) return null;
+  let weightedEnergy = 0;
+  for (const item of jacobians) {
+    const trace = item.a * item.a + item.b * item.b + item.c * item.c + item.d * item.d;
+    const determinantSquared = (item.a * item.d - item.b * item.c) ** 2;
+    const discriminant = Math.max(0, trace * trace - 4 * determinantSquared);
+    const largest = (trace + Math.sqrt(discriminant)) * 0.5 / globalScaleSquared;
+    const smallest = (trace - Math.sqrt(discriminant)) * 0.5 / globalScaleSquared;
+    if (!Number.isFinite(largest) || !Number.isFinite(smallest) || smallest < 1e-12) return null;
+    const energy = largest + smallest + 1 / largest + 1 / smallest;
+    if (!Number.isFinite(energy)) return null;
+    weightedEnergy += item.area * energy;
+  }
+  const score = weightedEnergy / totalArea;
+  return Number.isFinite(score)
+    ? { score, meshArea: totalArea, uvArea: totalUVArea, globalTexelDensity: Math.sqrt(globalScaleSquared), triangleCount: jacobians.length, mixedOrientationCharts }
+    : null;
+}
+
+/**
+ * Bounded coordinate-descent refinement using one atlas-wide density reference.
+ * Fixed/pinned charts contribute to the objective but are never candidates.
+ */
+export function optimizeUVAtlasStretch(charts, positions, {
+  maxCharts = 8,
+  maxTriangles = 512,
+  maxVertices = 4096,
+  maxTriangleEvaluations = 180000,
+  iterations = 36
+} = {}) {
+  if (!Array.isArray(charts) || !charts.length || charts.length > maxCharts) {
+    return { ok: false, reason: 'Atlas stretch refinement is limited to small chart sets.', improvedCharts: 0 };
+  }
+  let triangleCount = 0, vertexCount = 0;
+  const normalized = [];
+  for (const chart of charts) {
+    if (!Array.isArray(chart?.triangles) || !chart.triangles.length || !(chart.uvByVertex instanceof Map)) {
+      return { ok: false, reason: 'The chart data is incomplete for atlas stretch refinement.', improvedCharts: 0 };
+    }
+    triangleCount += chart.triangles.length;
+    const vertices = new Set(chart.triangles.flatMap(triangle => triangle.ids || []));
+    vertexCount += vertices.size;
+    normalized.push({ ...chart, triangles: chart.triangles, uvByVertex: chart.uvByVertex });
+  }
+  if (triangleCount > maxTriangles || vertexCount > maxVertices) {
+    return { ok: false, reason: 'The atlas exceeds the bounded global stretch work limits.', improvedCharts: 0, triangleCount, vertexCount };
+  }
+  const before = measureUVAtlasStretch(normalized, positions);
+  if (!before) return { ok: false, reason: 'The atlas contains invalid UV triangles.', improvedCharts: 0, triangleCount, vertexCount };
+  const mixedOrientation = new Set(before.mixedOrientationCharts || []);
+  const candidateIndexes = normalized.flatMap((chart, index) => {
+    if (chart.pinned || mixedOrientation.has(index) || chart.eligible === false || chart.triangles.length < 2
+      || chart.triangles.some(triangle => triangle.ids.some(vertex => !chart.uvByVertex.has(vertex)))) return [];
+    return [index];
+  });
+  // Reserve for the initial score, each candidate's chart/global measurements,
+  // each post-density global measurement and conservative fixed overhead.
+  const fixedMeasurementReserve = triangleCount * (normalized.length * 3 + 4);
+  const evaluationBudget = Math.max(0, Math.floor(Number(maxTriangleEvaluations) || 180000) - fixedMeasurementReserve);
+  const candidateCharts = candidateIndexes.length;
+  const fullPassPerIteration = Math.max(1, triangleCount * 13 * Math.max(1, candidateCharts));
+  const iterationLimit = candidateCharts
+    ? Math.min(36, Math.max(0, Math.floor(Number(iterations) || 36)), Math.floor(evaluationBudget / fullPassPerIteration))
+    : 0;
+  if (!candidateCharts || iterationLimit < 1 || evaluationBudget < fullPassPerIteration) {
+    return {
+      ok: true, charts: normalized, improvedCharts: 0, candidateCharts, before: before.score, after: before.score,
+      reductionPercent: 0, triangleCount, vertexCount, iterationsPerChart: 0,
+      triangleEvaluationBudget: fixedMeasurementReserve,
+      skippedPinnedCharts: normalized.filter(chart => chart.pinned).length
+    };
+  }
+  let working = normalized.slice();
+  let currentMetric = before;
+  let improvedCharts = 0;
+  const skippedPinnedCharts = normalized.filter(chart => chart.pinned).length;
+  for (const index of candidateIndexes) {
+    const chart = working[index];
+    const local = optimizeUVChartStretch(chart.triangles, positions, chart.uvByVertex, { iterations: iterationLimit });
+    const shapeChart = { ...chart, uvByVertex: local.improved ? local.uvByVertex : chart.uvByVertex };
+    const shapeCandidate = working.slice();
+    shapeCandidate[index] = shapeChart;
+    const shapeMetric = measureUVAtlasStretch(shapeCandidate, positions);
+    const threshold = Math.max(1e-7, currentMetric.score * 1e-5);
+    let bestCandidate = shapeMetric && shapeMetric.score < currentMetric.score - threshold ? shapeCandidate : null;
+    let bestMetric = bestCandidate ? shapeMetric : currentMetric;
+
+    // Align this movable chart's mean texel density to the remaining atlas.
+    // Scaling is uniform around the chart centroid, so it cannot change shape
+    // or winding; the full atlas objective still decides whether it is kept.
+    const chartMetric = measureUVAtlasStretch([shapeChart], positions);
+    if (chartMetric && chartMetric.meshArea > 1e-12) {
+      const otherMeshArea = shapeMetric?.meshArea - chartMetric.meshArea;
+      const otherUVArea = shapeMetric?.uvArea - chartMetric.uvArea;
+      if (otherMeshArea > 1e-12 && otherUVArea > 1e-14) {
+        const chartDensitySquared = chartMetric.uvArea / chartMetric.meshArea;
+        const otherDensitySquared = otherUVArea / otherMeshArea;
+        const scaleFactor = Math.sqrt(otherDensitySquared / chartDensitySquared);
+        if (Number.isFinite(scaleFactor) && scaleFactor >= 0.25 && scaleFactor <= 4
+          && Math.abs(scaleFactor - 1) > 1e-5) {
+          const entries = [...shapeChart.uvByVertex.entries()];
+          const center = entries.reduce((sum, [, uv]) => [sum[0] + uv[0] / entries.length, sum[1] + uv[1] / entries.length], [0, 0]);
+          const scaledMap = new Map(entries.map(([vertex, uv]) => [
+            vertex,
+            [center[0] + (uv[0] - center[0]) * scaleFactor, center[1] + (uv[1] - center[1]) * scaleFactor]
+          ]));
+          const scaledCandidate = working.slice();
+          scaledCandidate[index] = { ...shapeChart, uvByVertex: scaledMap };
+          const scaledMetric = measureUVAtlasStretch(scaledCandidate, positions);
+          const comparisonScore = bestMetric === currentMetric ? currentMetric.score : bestMetric.score;
+          if (scaledMetric && scaledMetric.score < comparisonScore - threshold) {
+            bestCandidate = scaledCandidate;
+            bestMetric = scaledMetric;
+          }
+        }
+      }
+    }
+    if (bestCandidate) {
+      working = bestCandidate;
+      currentMetric = bestMetric;
+      improvedCharts++;
+    }
+  }
+  const reductionPercent = before.score > 1e-10
+    ? Math.max(0, (before.score - currentMetric.score) / before.score * 100) : 0;
+  return {
+    ok: true,
+    charts: working,
+    improvedCharts,
+    candidateCharts,
+    before: before.score,
+    after: currentMetric.score,
+    reductionPercent,
+    triangleCount,
+    vertexCount,
+    iterationsPerChart: iterationLimit,
+    triangleEvaluationBudget: Math.max(0, Math.min(Number(maxTriangleEvaluations) || 180000, fixedMeasurementReserve + triangleCount * iterationLimit * 13 * candidateCharts)),
+    skippedPinnedCharts
+  };
+}
+
 function farthestPair(vertices, positions) {
   const first = vertices[0], origin = pointAt(positions, first);
   if (!origin) return null;

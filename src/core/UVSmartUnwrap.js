@@ -1,6 +1,6 @@
 import { packUVIslandsWithPins } from './UVIslandPins.js';
 import { normalizeUVVertexPins, getUVVertexPinTriangleIndices } from './UVVertexPins.js';
-import { optimizeUVChartStretch } from './UVStretchOptimizer.js';
+import { optimizeUVAtlasStretch, optimizeUVChartStretch } from './UVStretchOptimizer.js';
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const finite = value => Number.isFinite(Number(value));
@@ -441,10 +441,13 @@ export function generateSmartUVLayout(positionValues, indexValues, manualSeams =
   const charts = [...grouped.values()].sort((a, b) => a[0].index - b[0].index);
   if (charts.length > maxCharts) return { ok: false, reason: `Smart UV Unwrap produced ${charts.length.toLocaleString()} charts; the safe limit is ${maxCharts.toLocaleString()}. Increase the seam angle or reduce geometry detail.`, triangleCount, chartCount: charts.length, truncated: true };
 
-  const cornerUVs = new Float32Array(indices.length * 2);
+  let cornerUVs = new Float32Array(indices.length * 2);
   const packedCharts = [];
+  const atlasCharts = [];
   let fallbackCharts = 0, anchoredChartCount = 0, stretchOptimizedCharts = 0;
   let stretchBeforeWeighted = 0, stretchAfterWeighted = 0, stretchWeight = 0;
+  let stretchBefore = null, stretchAfter = null, stretchOptimizationMode = 'per-chart';
+  let stretchTriangleEvaluationBudget = 0, stretchIterationsPerChart = 0, stretchSkippedPinnedCharts = 0;
   for (let chartIndex = 0; chartIndex < charts.length; chartIndex++) {
     const chartTriangles = charts[chartIndex];
     const loops = buildBoundaryLoops(chartTriangles.map(triangle => triangle.index), edgeUses);
@@ -480,28 +483,66 @@ export function generateSmartUVLayout(positionValues, indexValues, manualSeams =
         if (value) uvByVertex.set(`${triangle.index}:${corner}`, value);
       }
     }
-    if (chartPins.length) {
-      anchoredChartCount++;
-    } else if (loops.length === 1 && uvByVertex instanceof Map
-      && chartTriangles.every(triangle => triangle.ids.every(vertex => uvByVertex.has(vertex)))) {
-      const optimized = optimizeUVChartStretch(chartTriangles, positions, uvByVertex);
+    if (chartPins.length) anchoredChartCount++;
+    atlasCharts.push({
+      id: chartIndex,
+      triangles: chartTriangles,
+      uvByVertex,
+      pinned: chartPins.length > 0,
+      eligible: !chartPins.length && loops.length === 1
+        && chartTriangles.every(triangle => triangle.ids.every(vertex => uvByVertex.has(vertex)))
+    });
+  }
+
+  const useGlobalStretch = charts.length <= 8 && triangleCount <= 512;
+  let globalStretch = null;
+  if (useGlobalStretch) {
+    globalStretch = optimizeUVAtlasStretch(atlasCharts, positions, {
+      maxCharts: 8,
+      maxTriangles: 512,
+      maxVertices: 4096,
+      maxTriangleEvaluations: 180000,
+      iterations: 36
+    });
+  }
+  if (globalStretch?.ok) {
+    for (let index = 0; index < atlasCharts.length; index++) atlasCharts[index] = globalStretch.charts[index];
+    stretchOptimizedCharts = globalStretch.improvedCharts;
+    stretchBefore = globalStretch.before;
+    stretchAfter = globalStretch.after;
+    stretchOptimizationMode = 'atlas-global';
+    stretchTriangleEvaluationBudget = globalStretch.triangleEvaluationBudget || 0;
+    stretchIterationsPerChart = globalStretch.iterationsPerChart || 0;
+    stretchSkippedPinnedCharts = globalStretch.skippedPinnedCharts || 0;
+  } else {
+    // Preserve the established per-chart optimizer for larger/unsupported jobs.
+    for (const chart of atlasCharts) {
+      if (!chart.eligible || chart.pinned) continue;
+      const optimized = optimizeUVChartStretch(chart.triangles, positions, chart.uvByVertex);
       if (Number.isFinite(optimized.before) && Number.isFinite(optimized.after)) {
-        const areaWeight = chartTriangles.reduce((sum, triangle) => sum + triangle.area, 0);
+        const areaWeight = chart.triangles.reduce((sum, triangle) => sum + triangle.area, 0);
         stretchBeforeWeighted += optimized.before * areaWeight;
         stretchAfterWeighted += optimized.after * areaWeight;
         stretchWeight += areaWeight;
         if (optimized.improved) {
-          uvByVertex = optimized.uvByVertex;
+          chart.uvByVertex = optimized.uvByVertex;
           stretchOptimizedCharts++;
         }
       }
     }
+    stretchBefore = stretchWeight > 0 ? stretchBeforeWeighted / stretchWeight : null;
+    stretchAfter = stretchWeight > 0 ? stretchAfterWeighted / stretchWeight : null;
+    stretchOptimizationMode = useGlobalStretch ? 'per-chart-fallback' : 'per-chart';
+  }
+
+  for (let chartIndex = 0; chartIndex < atlasCharts.length; chartIndex++) {
+    const chartTriangles = atlasCharts[chartIndex].triangles;
+    const uvByVertex = atlasCharts[chartIndex].uvByVertex;
     const cornerIndices = [];
     let minU = Infinity, minV = Infinity, maxU = -Infinity, maxV = -Infinity;
     for (const triangle of chartTriangles) for (let corner = 0; corner < 3; corner++) {
       const cornerIndex = triangle.index * 3 + corner;
-      const point = uvByVertex instanceof Map && uvByVertex.has(triangle.ids[corner])
-        ? uvByVertex.get(triangle.ids[corner]) : uvByVertex.get(`${triangle.index}:${corner}`);
+      const point = uvByVertex.get(triangle.ids[corner]) || uvByVertex.get(`${triangle.index}:${corner}`);
       if (!point || !point.every(Number.isFinite)) return { ok: false, reason: `Chart ${chartIndex + 1} produced invalid UV coordinates.`, triangleCount, chartCount: charts.length };
       cornerUVs[cornerIndex * 2] = point[0];
       cornerUVs[cornerIndex * 2 + 1] = point[1];
@@ -530,10 +571,14 @@ export function generateSmartUVLayout(positionValues, indexValues, manualSeams =
     vertexPinCount: safeVertexPins.length,
     anchoredChartCount,
     stretchOptimizedCharts,
-    stretchBefore: stretchWeight > 0 ? stretchBeforeWeighted / stretchWeight : null,
-    stretchAfter: stretchWeight > 0 ? stretchAfterWeighted / stretchWeight : null,
-    stretchReductionPercent: stretchWeight > 0 && stretchBeforeWeighted > 1e-10
-      ? Math.max(0, (stretchBeforeWeighted - stretchAfterWeighted) / stretchBeforeWeighted * 100) : 0,
+    stretchBefore,
+    stretchAfter,
+    stretchOptimizationMode,
+    stretchTriangleEvaluationBudget,
+    stretchIterationsPerChart,
+    stretchSkippedPinnedCharts,
+    stretchReductionPercent: Number.isFinite(stretchBefore) && stretchBefore > 1e-10 && Number.isFinite(stretchAfter)
+      ? Math.max(0, (stretchBefore - stretchAfter) / stretchBefore * 100) : 0,
     manualSeamCount: manualKeys.size,
     existingUVSeamCount: existingUVSeams.size,
     angleSeamCount: angleSeams.size,
