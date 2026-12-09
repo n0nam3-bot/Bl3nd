@@ -12,7 +12,7 @@ import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLigh
 import { prepareEnvironmentMapFile } from './core/EnvironmentMapAsset.js';
 import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
 import { getGroundTerrainDefaults, isGroundObject, normalizeGroundSurfaceLayerControls, normalizeGroundSurfaceLayerSettings, normalizeGroundSurfacePreset, normalizeGroundTerrainShape, normalizeGroundTerrainSettings, readGroundSize } from './core/GroundObject.js';
-import { isWaterObject, readWaterAnimationSettings, readWaterSize, normalizeWaterWaveSpeed, normalizeWaterWaveChoppiness, normalizeWaterWaveLength } from './core/WaterObject.js';
+import { isWaterObject, readWaterAnimationSettings, readWaterSize, normalizeWaterWaveSpeed, normalizeWaterWaveChoppiness, normalizeWaterWaveLength, normalizeWaterWaveProfileSharpness } from './core/WaterObject.js';
 import { isStructureObject, readStructureDimensions } from './core/StructureObject.js';
 import { isTreeObject, readTreeMaterialColors } from './core/TreeObject.js';
 import { isVegetationWindObject, readVegetationWindSettings } from './core/VegetationWind.js';
@@ -1657,6 +1657,16 @@ function registerCommands() {
     viewport.invalidateAnimatedWaterSurfaces();
     refresh();
     status(`Water wave length · ${updated.waveLength.toFixed(2)}×`);
+    return updated;
+  });
+
+  commandBus.register('object.set_water_wave_profile_sharpness', ({ object = sceneDocument.activeObject, sharpness } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
+    const updated = sceneDocument.setWaterAnimation(object, { waveProfileSharpness: sharpness });
+    if (!updated) return false;
+    viewport.invalidateAnimatedWaterSurfaces();
+    refresh();
+    status(`Water profile sharpness · ${Math.round(updated.waveProfileSharpness * 100)}%`);
     return updated;
   });
 
@@ -4097,6 +4107,13 @@ function refresh() {
     waterWaveLength.disabled = !activeWater;
   }
   if (waterWaveLengthValue) waterWaveLengthValue.textContent = waterAnimation ? `${waterAnimation.waveLength.toFixed(2)}×` : '—';
+  const waterWaveProfileSharpness = $('#water-wave-profile-sharpness');
+  const waterWaveProfileSharpnessValue = $('#water-wave-profile-sharpness-value');
+  if (waterWaveProfileSharpness) {
+    if (document.activeElement !== waterWaveProfileSharpness && waterAnimation) waterWaveProfileSharpness.value = String(waterAnimation.waveProfileSharpness);
+    waterWaveProfileSharpness.disabled = !activeWater;
+  }
+  if (waterWaveProfileSharpnessValue) waterWaveProfileSharpnessValue.textContent = waterAnimation ? `${Math.round(waterAnimation.waveProfileSharpness * 100)}%` : '—';
   const waterFoamStrength = $('#water-foam-strength');
   const waterFoamStrengthValue = $('#water-foam-strength-value');
   if (waterFoamStrength) {
@@ -5099,6 +5116,8 @@ $('#water-wave-choppiness').addEventListener('input', event => { $('#water-wave-
 $('#water-wave-choppiness').addEventListener('change', event => run('object.set_water_wave_choppiness', { object: sceneDocument.activeObject, choppiness: Number(event.target.value) }));
 $('#water-wave-length').addEventListener('input', event => { $('#water-wave-length-value').textContent = `${normalizeWaterWaveLength(event.target.value).toFixed(2)}×`; });
 $('#water-wave-length').addEventListener('change', event => run('object.set_water_wave_length', { object: sceneDocument.activeObject, waveLength: Number(event.target.value) }));
+$('#water-wave-profile-sharpness').addEventListener('input', event => { $('#water-wave-profile-sharpness-value').textContent = `${Math.round(Number(event.target.value) * 100)}%`; });
+$('#water-wave-profile-sharpness').addEventListener('change', event => run('object.set_water_wave_profile_sharpness', { object: sceneDocument.activeObject, sharpness: Number(event.target.value) }));
 $('#water-foam-strength').addEventListener('input', event => { $('#water-foam-strength-value').textContent = `${Math.round(Number(event.target.value) * 100)}%`; });
 $('#water-foam-strength').addEventListener('change', event => run('object.set_water_foam_strength', { object: sceneDocument.activeObject, strength: Number(event.target.value) }));
 $('#water-shoreline-foam-strength').addEventListener('input', event => { $('#water-shoreline-foam-strength-value').textContent = `${Math.round(Number(event.target.value) * 100)}%`; });

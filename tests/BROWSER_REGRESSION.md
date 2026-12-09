@@ -1,3 +1,11 @@
+## v0.1.232 Wave Profile Sharpness
+
+- In Scene → Water Settings, confirm **Wave Profile Sharpness** defaults to 0% for new and legacy Water and is disabled for non-Water selections. Test 0%, 25%, 50%, 75% and 100%; higher values should concentrate both crests and troughs toward their peaks while keeping the same spatial spacing and phase. 0% must exactly reproduce the v0.1.231 profile.
+- Combine with Wave Length 0.5×/1×/2×, Choppiness 0×/1×/2× and Current Direction 0°/90°/180°/270°. Confirm each control has a distinct effect: sharpness changes amplitude profile, Wave Length changes spacing, Choppiness adds directional fine ripples and Current changes directional phase advection.
+- Confirm the animated height remains within ±0.04 units at all settings, Ground clearance remains, and crest foam tracks the shaped profile. Shoreline Foam Strength/Width/Patch Size stay independent.
+- Set different values on two Water objects; verify switch/duplicate independence, History, Undo/Redo, refresh/local recovery and legacy default 0%. Disable/re-enable animation, enter Edit Mode and export GLB; source Half-Edge positions/topology/material maps and exported geometry must remain the baked source state.
+- Check the existing three-surface / 8,192-vertex / 20-Hz budget on Android Chrome/WebGPU and desktop Chrome/Edge WebGL2. Record browser/backend, Water subdivision count, sharpness value, frame time and visible crest/trough quality.
+
 ## Previous acceptance — v0.1.229 Directional Water Current
 
 Test Current Direction at 0°, 90°, 180°, 270° and 360°, and Current Strength at 0×, 0.5×, 1× and 2×. Direction is measured in the selected Water object's local XY plane (0° +X, 90° +Y); rotating Water rotates the current axes. Zero strength must reproduce the v0.1.228 wave and foam patterns exactly. Non-zero current should advect animated wave height, crest-foam breakup and shoreline-foam breakup in the selected direction while leaving shallow-depth and boundary weighting, foam strengths, Water/Ground geometry, material maps and exported source pose unchanged. Verify multiple Water objects, duplicate independence, Undo/Redo, refresh/local recovery, legacy defaults and Animate Waves OFF/ON. The feature is a bounded visual preview, not a physical current or fluid solver.
