@@ -28,6 +28,7 @@ import { applyGroundSurfaceLayerUVs, createGroundSurfaceLayerMap, createGroundSu
 import { applyGroundSurfacePaintStroke, getGroundSurfacePaintMask, normalizeGroundSurfacePaintMask, normalizeGroundSurfacePaintMasks, serializeGroundSurfacePaintMasks, setGroundSurfacePaintMask } from './GroundSurfaceLayerPaint.js';
 import { normalizeUVPinnedTriangles, updateUVPinnedTriangles } from './UVIslandPins.js';
 import { normalizeUVVertexPins, updateUVVertexPins } from './UVVertexPins.js';
+import { addOriginOffsets, addTextureSpaceOffset, getObjectOriginOffset, hasValidOriginPositions, normalizeTextureSpaceOffset } from './ObjectOrigin.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -1250,26 +1251,27 @@ export class SceneDocument {
     return mesh;
   }
 
-  geometryFromHem(hem, { treeKind = null, flowerKind = null, surfacePattern = null, textureScale = 1, uvMapping = null, uvBounds = null, uvTransform = null, uvCornerOverrides = null, groundSurfaceLayers = null, inheritActive = true } = {}) {
+  geometryFromHem(hem, { treeKind = null, flowerKind = null, surfacePattern = null, textureScale = 1, uvMapping = null, uvBounds = null, uvTransform = null, uvCornerOverrides = null, groundSurfaceLayers = null, textureSpaceOffset = null, inheritActive = true } = {}) {
     if (inheritActive && !treeKind && isTreeObject(this.activeObject)) treeKind = this.activeObject.userData.bl3ndTreeKind;
     if (inheritActive && !surfacePattern && this.activeObject?.userData?.bl3ndSurfacePattern) surfacePattern = this.activeObject.userData.bl3ndSurfacePattern;
     const data = hem.toBufferGeometry(); let geometry = new THREE.BufferGeometry();
+    const texturePositions = addTextureSpaceOffset(data.positions, textureSpaceOffset);
     geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
     geometry.setIndex(new THREE.BufferAttribute(data.indices, 1));
     if (treeKind && Object.prototype.hasOwnProperty.call(TREE_DEFAULTS, treeKind)) {
       applyTreeMaterialGroups(geometry, data.positions, data.indices, treeKind);
-      applyEnvironmentUVs(THREE, geometry, data.positions, { pattern: 'bark', kind: 'tree', scale: textureScale });
+      applyEnvironmentUVs(THREE, geometry, texturePositions, { pattern: 'bark', kind: 'tree', scale: textureScale });
     } else if (flowerKind && Object.prototype.hasOwnProperty.call(FLOWER_DEFAULTS, flowerKind)) {
       applyFlowerMaterialGroups(geometry, data.positions, data.indices, flowerKind);
-      applyEnvironmentUVs(THREE, geometry, data.positions, { pattern: 'foliage', kind: 'surface', scale: textureScale });
+      applyEnvironmentUVs(THREE, geometry, texturePositions, { pattern: 'foliage', kind: 'surface', scale: textureScale });
     } else if (surfacePattern) {
-      applyEnvironmentUVs(THREE, geometry, data.positions, { pattern: surfacePattern, kind: 'surface', scale: textureScale });
+      applyEnvironmentUVs(THREE, geometry, texturePositions, { pattern: surfacePattern, kind: 'surface', scale: textureScale });
     }
     let normalsPreservedBySeamSplit = false;
-    if (uvMapping === 'planar' || uvMapping === 'smart') applyPlanarUVs(THREE, geometry, data.positions, uvBounds);
+    if (uvMapping === 'planar' || uvMapping === 'smart') applyPlanarUVs(THREE, geometry, texturePositions, uvBounds);
     else if (['box', 'cylinder', 'sphere'].includes(uvMapping)) {
       const apply = uvMapping === 'box' ? applyBoxUVs : uvMapping === 'cylinder' ? applyCylinderUVs : applySphereUVs;
-      const expanded = apply(THREE, geometry, data.positions, data.indices, uvBounds);
+      const expanded = apply(THREE, geometry, texturePositions, data.indices, uvBounds);
       if (expanded) {
         geometry.dispose();
         geometry = expanded;
@@ -1337,6 +1339,7 @@ export class SceneDocument {
       uvBounds: mesh.userData.bl3ndUVBounds || null,
       uvTransform: mesh.userData.bl3ndUVTransform || null,
       uvCornerOverrides: mesh.userData.bl3ndUVCornerOverrides || null,
+      textureSpaceOffset: mesh.userData.bl3ndTextureSpaceOffset || null,
       groundSurfaceLayers: groundLayersEnabled
         ? { ...groundSurfaceLayers, size: normalizeGroundSize(mesh.userData.bl3ndGroundBaseSize), paintMask: getGroundSurfacePaintMask(normalizeGroundSurfacePaintMasks(mesh.userData.bl3ndGroundSurfaceLayerPaintMasks, mesh.userData.bl3ndGroundSurfaceLayerPaintMask), groundSurfaceLayers.profile) } : null,
       inheritActive: false
@@ -1424,6 +1427,95 @@ export class SceneDocument {
 
   getSelectedObjects() {
     return this.objects.filter(item => this.selectedObjects.has(item));
+  }
+
+  setObjectOrigin(mode = 'geometry') {
+    if (this.mode !== 'object' || !['geometry', 'cursor'].includes(mode)) return false;
+    if (this.activeSelectionKind && this.activeSelectionKind !== 'mesh') {
+      return { changed: false, reason: 'Select a mesh object before changing its origin.' };
+    }
+    const selected = this.getSelectedObjects();
+    const targets = selected.length ? selected : this.activeObject && this.objects.includes(this.activeObject) ? [this.activeObject] : [];
+    if (!targets.length) return { changed: false, reason: 'Select one or more objects in Object Mode.' };
+
+    const plans = [];
+    for (const mesh of targets) {
+      const hem = mesh?.userData?.hem;
+      const modifiers = Array.isArray(mesh?.userData?.modifiers) ? mesh.userData.modifiers : [];
+      const positionAttribute = mesh?.geometry?.getAttribute?.('position');
+      if (!this.objects.includes(mesh) || !hasValidOriginPositions(hem?.positions) || !positionAttribute || mesh.userData?.bl3ndColdMeshRef) {
+        return { changed: false, reason: `Editable geometry for “${mesh?.name || 'Object'}” is not ready or contains invalid coordinates.` };
+      }
+      if (!Number.isInteger(positionAttribute.count) || positionAttribute.count < 1 || positionAttribute.itemSize < 3 ||
+        ![mesh.position.x, mesh.position.y, mesh.position.z, mesh.rotation.x, mesh.rotation.y, mesh.rotation.z].every(Number.isFinite)) {
+        return { changed: false, reason: `“${mesh.name || 'Object'}” has an invalid render transform or position buffer.` };
+      }
+      for (let index = 0; index < positionAttribute.count; index++) {
+        if (![positionAttribute.getX(index), positionAttribute.getY(index), positionAttribute.getZ(index)].every(Number.isFinite)) {
+          return { changed: false, reason: `“${mesh.name || 'Object'}” has invalid rendered vertices.` };
+        }
+      }
+      if (mesh.userData?.bl3ndEnvironmentType || modifiers.length || mesh.userData?.evaluatedGeometry || mesh.children?.length) {
+        return { changed: false, reason: `“${mesh.name || 'Object'}” uses a generated environment, modifier, evaluated mesh or child object that is not supported by this origin operation.` };
+      }
+      if (![mesh.scale.x, mesh.scale.y, mesh.scale.z].every(value => Number.isFinite(value) && Math.abs(value) > 1e-9)) {
+        return { changed: false, reason: `“${mesh.name || 'Object'}” has a zero or invalid scale.` };
+      }
+      const cursorLocal = mode === 'cursor'
+        ? (mesh.updateWorldMatrix?.(true, false), mesh.worldToLocal(this.cursor.clone()).toArray())
+        : null;
+      const offset = getObjectOriginOffset(hem.positions, mode, cursorLocal);
+      if (!offset || !offset.every(Number.isFinite)) return { changed: false, reason: `Could not calculate a safe origin for “${mesh.name || 'Object'}”.` };
+      if (Math.hypot(...offset) <= 1e-10) continue;
+      mesh.updateWorldMatrix?.(true, false);
+      const newOriginWorld = mesh.localToWorld(new THREE.Vector3(...offset));
+      const parent = mesh.parent;
+      parent?.updateWorldMatrix?.(true, false);
+      const newPosition = parent ? parent.worldToLocal(newOriginWorld.clone()) : newOriginWorld;
+      if (![newPosition.x, newPosition.y, newPosition.z].every(Number.isFinite)) {
+        return { changed: false, reason: `Could not preserve the world transform for “${mesh.name || 'Object'}”.` };
+      }
+      const sourceTopologySignature = (mesh.userData.bl3ndUVCornerOverrides || mesh.userData.bl3ndUVSeamEdges || mesh.userData.bl3ndUVPinnedTriangles || mesh.userData.bl3ndUVVertexPins)
+        ? getUVCornerTopologySignature(hem) : null;
+      plans.push({ mesh, offset, newPosition, nextTextureOffset: addOriginOffsets(mesh.userData.bl3ndTextureSpaceOffset, offset), sourceTopologySignature });
+    }
+    if (!plans.length) return { changed: false, reason: 'The selected object origins are already at the requested locations.' };
+
+    for (const plan of plans) {
+      const { mesh, offset, newPosition, nextTextureOffset, sourceTopologySignature } = plan;
+      const positions = mesh.userData.hem.positions;
+      for (const point of positions) {
+        point[0] -= offset[0];
+        point[1] -= offset[1];
+        point[2] -= offset[2];
+      }
+      const attribute = mesh.geometry.getAttribute('position');
+      for (let index = 0; index < attribute.count; index++) {
+        attribute.setXYZ(index, attribute.getX(index) - offset[0], attribute.getY(index) - offset[1], attribute.getZ(index) - offset[2]);
+      }
+      attribute.needsUpdate = true;
+      mesh.geometry.computeBoundingBox();
+      mesh.geometry.computeBoundingSphere();
+      mesh.position.copy(newPosition);
+      mesh.userData.bl3ndTextureSpaceOffset = nextTextureOffset;
+      if (sourceTopologySignature) {
+        const nextTopologySignature = getUVCornerTopologySignature(mesh.userData.hem);
+        const signatureFields = [
+          ['bl3ndUVCornerOverrides', 'bl3ndUVCornerSignature'],
+          ['bl3ndUVSeamEdges', 'bl3ndUVSeamSignature'],
+          ['bl3ndUVPinnedTriangles', 'bl3ndUVPinSignature'],
+          ['bl3ndUVVertexPins', 'bl3ndUVVertexPinSignature']
+        ];
+        for (const [dataKey, signatureKey] of signatureFields) {
+          if (mesh.userData[dataKey] && mesh.userData[signatureKey] === sourceTopologySignature) {
+            mesh.userData[signatureKey] = nextTopologySignature;
+          }
+        }
+      }
+      mesh.updateMatrixWorld(true);
+    }
+    this.syncObjectSelectionAppearance();
+    return { changed: true, count: plans.length, mode };
   }
 
   createCameraPair(record = {}) {
@@ -1695,6 +1787,7 @@ export class SceneDocument {
     if (next === 'smart') return false; // Smart UV requires the explicit, bounded unwrap command.
     const current = normalizeUVMapping(mesh.userData.bl3ndUVMapping);
     if (next === current && mesh.geometry?.getAttribute?.('uv')) return false;
+    delete mesh.userData.bl3ndTextureSpaceOffset;
     delete mesh.userData.bl3ndUVCornerOverrides;
     delete mesh.userData.bl3ndUVCornerSignature;
     delete mesh.userData.bl3ndUVSmartStats;
@@ -1859,6 +1952,7 @@ export class SceneDocument {
     const normalized = normalizeUVCornerOverrides(result.cornerUVs, buffers.indices.length * 2);
     if (!normalized) return { ok: false, reason: 'Smart UV Unwrap produced an invalid corner layout.' };
     mesh.userData.bl3ndUVMapping = 'smart';
+    delete mesh.userData.bl3ndTextureSpaceOffset;
     delete mesh.userData.bl3ndUVBounds;
     mesh.userData.bl3ndUVCornerOverrides = Array.from(normalized);
     mesh.userData.bl3ndUVCornerSignature = topologySignature;
@@ -2092,7 +2186,7 @@ export class SceneDocument {
       const hem = new HalfEdgeMesh(sourceHem.positions, sourceHem.faces);
       hem.setSelectionMode(this.selectionMode);
       const sourceEvaluated = source.userData.evaluatedGeometry;
-      const geometry = sourceEvaluated?.clone?.() || this.geometryFromHem(hem, { treeKind: isTreeObject(source) ? source.userData.bl3ndTreeKind : null, surfacePattern: source.userData.bl3ndSurfacePattern || null, textureScale: source.userData.bl3ndTextureScale || 1, uvMapping: source.userData.bl3ndUVMapping || null, uvBounds: source.userData.bl3ndUVBounds || null, uvTransform: source.userData.bl3ndUVTransform || null, uvCornerOverrides: source.userData.bl3ndUVCornerOverrides || null, inheritActive: false });
+      const geometry = sourceEvaluated?.clone?.() || this.geometryFromHem(hem, { treeKind: isTreeObject(source) ? source.userData.bl3ndTreeKind : null, surfacePattern: source.userData.bl3ndSurfacePattern || null, textureScale: source.userData.bl3ndTextureScale || 1, textureSpaceOffset: source.userData.bl3ndTextureSpaceOffset || null, uvMapping: source.userData.bl3ndUVMapping || null, uvBounds: source.userData.bl3ndUVBounds || null, uvTransform: source.userData.bl3ndUVTransform || null, uvCornerOverrides: source.userData.bl3ndUVCornerOverrides || null, inheritActive: false });
       const sourceMaterial = source.material;
       const material = Array.isArray(sourceMaterial)
         ? sourceMaterial.map(item => item?.clone?.() || item)
@@ -2108,6 +2202,7 @@ export class SceneDocument {
       duplicate.scale.copy(source.scale);
       duplicate.visible = true;
       duplicate.userData.bl3ndTextureScale = normalizeEnvironmentTextureScale(source.userData.bl3ndTextureScale, 1);
+      if (source.userData.bl3ndTextureSpaceOffset) duplicate.userData.bl3ndTextureSpaceOffset = normalizeTextureSpaceOffset(source.userData.bl3ndTextureSpaceOffset);
       if (['planar', 'box', 'cylinder', 'sphere', 'smart'].includes(source.userData.bl3ndUVMapping)) {
         duplicate.userData.bl3ndUVMapping = source.userData.bl3ndUVMapping;
         duplicate.userData.bl3ndUVBounds = source.userData.bl3ndUVMapping === 'box' ? normalizeBoxUVBounds(source.userData.bl3ndUVBounds)
@@ -2282,7 +2377,7 @@ export class SceneDocument {
       if (item) { item.side = THREE.DoubleSide; item.needsUpdate = true; }
     }
 
-    const separated = new THREE.Mesh(this.geometryFromHem(split.separated, { treeKind: isTreeObject(source) ? source.userData.bl3ndTreeKind : null, surfacePattern: source.userData.bl3ndSurfacePattern || null, textureScale: source.userData.bl3ndTextureScale || 1, uvMapping: source.userData.bl3ndUVMapping || null, uvBounds: source.userData.bl3ndUVBounds || null, uvTransform: source.userData.bl3ndUVTransform || null, inheritActive: false }), material);
+    const separated = new THREE.Mesh(this.geometryFromHem(split.separated, { treeKind: isTreeObject(source) ? source.userData.bl3ndTreeKind : null, surfacePattern: source.userData.bl3ndSurfacePattern || null, textureScale: source.userData.bl3ndTextureScale || 1, textureSpaceOffset: source.userData.bl3ndTextureSpaceOffset || null, uvMapping: source.userData.bl3ndUVMapping || null, uvBounds: source.userData.bl3ndUVBounds || null, uvTransform: source.userData.bl3ndUVTransform || null, inheritActive: false }), material);
     const baseObjectName = source.name.replace(/\.\d{3,}$/, '');
     separated.name = makeUniqueObjectName(`${baseObjectName}.001`, this.objects);
     separated.position.copy(source.position);
@@ -2299,6 +2394,7 @@ export class SceneDocument {
       (Array.isArray(material) ? material[0]?.color?.getHex?.() : material?.color?.getHex?.()) ?? 0xc8cbd0;
     separated.userData.selectionLocked = false;
     separated.userData.bl3ndTextureScale = normalizeEnvironmentTextureScale(source.userData.bl3ndTextureScale, 1);
+    if (source.userData.bl3ndTextureSpaceOffset) separated.userData.bl3ndTextureSpaceOffset = normalizeTextureSpaceOffset(source.userData.bl3ndTextureSpaceOffset);
     if (['planar', 'box', 'cylinder', 'sphere', 'smart'].includes(source.userData.bl3ndUVMapping)) {
       separated.userData.bl3ndUVMapping = source.userData.bl3ndUVMapping;
       separated.userData.bl3ndUVBounds = source.userData.bl3ndUVMapping === 'box' ? normalizeBoxUVBounds(source.userData.bl3ndUVBounds)
@@ -2453,6 +2549,7 @@ export class SceneDocument {
               : mesh.userData.bl3ndUVMapping === 'planar' ? normalizePlanarUVBounds(mesh.userData.bl3ndUVBounds) : null,
         uvTransform: normalizeUVTransform(mesh.userData.bl3ndUVTransform),
         uvCornerOverrides: mesh.userData.bl3ndUVCornerOverrides ? [...mesh.userData.bl3ndUVCornerOverrides] : null,
+        textureSpaceOffset: mesh.userData.bl3ndTextureSpaceOffset ? normalizeTextureSpaceOffset(mesh.userData.bl3ndTextureSpaceOffset) : null,
         uvCornerSignature: mesh.userData.bl3ndUVCornerSignature || null,
         uvSeams: mesh.userData.bl3ndUVSeamEdges ? mesh.userData.bl3ndUVSeamEdges.map(pair => [...pair]) : null,
         uvSeamSignature: mesh.userData.bl3ndUVSeamSignature || null,
@@ -2583,6 +2680,8 @@ export class SceneDocument {
           : { profile: 'off', strength: 1, ...normalizeGroundSurfaceLayerControls() };
         if (item.environmentType === 'ground') groundSurfaceLayers.paintMask = getGroundSurfacePaintMask(restoredGroundPaintMasks, groundSurfaceLayers.profile);
         let geometry = new THREE.BufferGeometry();
+        const restoredTextureSpaceOffset = normalizeTextureSpaceOffset(item.textureSpaceOffset);
+        const texturePositions = addTextureSpaceOffset(buffers.positions, restoredTextureSpaceOffset);
         geometry.setAttribute('position', new THREE.BufferAttribute(buffers.positions, 3));
         geometry.setAttribute('normal', new THREE.BufferAttribute(buffers.normals, 3));
         geometry.setIndex(new THREE.BufferAttribute(buffers.indices, 1));
@@ -2592,19 +2691,19 @@ export class SceneDocument {
           ? normalizeFlowerKind(item.flowerKind) : null;
         if (restoredTreeKind) {
           applyTreeMaterialGroups(geometry, buffers.positions, buffers.indices, restoredTreeKind);
-          applyEnvironmentUVs(THREE, geometry, buffers.positions, { pattern: 'bark', kind: 'tree', scale: materialSettings.textureScale });
+          applyEnvironmentUVs(THREE, geometry, texturePositions, { pattern: 'bark', kind: 'tree', scale: materialSettings.textureScale });
         } else if (restoredFlowerKind) {
           applyFlowerMaterialGroups(geometry, buffers.positions, buffers.indices, restoredFlowerKind);
-          applyEnvironmentUVs(THREE, geometry, buffers.positions, { pattern: 'foliage', kind: 'surface', scale: materialSettings.textureScale });
+          applyEnvironmentUVs(THREE, geometry, texturePositions, { pattern: 'foliage', kind: 'surface', scale: materialSettings.textureScale });
         }
         const restoredSurfacePattern = normalizeEnvironmentPattern(item.surfacePattern || (item.environmentType === 'ground' ? item.groundSurfacePattern : item.environmentType === 'water' ? 'water' : item.environmentType === 'structure' ? (item.structureKind === 'platform' ? 'wood' : item.structureKind === 'wall' ? 'masonry' : 'stone') : item.environmentType === 'rock' ? 'stone' : ['grass', 'flower'].includes(item.environmentType) ? 'foliage' : ''), 'soil');
         if (!restoredTreeKind && !restoredFlowerKind && (item.surfacePattern || ['ground', 'water', 'structure', 'rock'].includes(item.environmentType))) {
-          applyEnvironmentUVs(THREE, geometry, buffers.positions, { pattern: restoredSurfacePattern, kind: 'surface', scale: materialSettings.textureScale });
+          applyEnvironmentUVs(THREE, geometry, texturePositions, { pattern: restoredSurfacePattern, kind: 'surface', scale: materialSettings.textureScale });
         }
-        if (item.uvMapping === 'planar' || item.uvMapping === 'smart') applyPlanarUVs(THREE, geometry, buffers.positions, item.uvBounds);
+        if (item.uvMapping === 'planar' || item.uvMapping === 'smart') applyPlanarUVs(THREE, geometry, texturePositions, item.uvBounds);
         else if (['box', 'cylinder', 'sphere'].includes(item.uvMapping)) {
           const apply = item.uvMapping === 'box' ? applyBoxUVs : item.uvMapping === 'cylinder' ? applyCylinderUVs : applySphereUVs;
-          const expanded = apply(THREE, geometry, buffers.positions, buffers.indices, item.uvBounds);
+          const expanded = apply(THREE, geometry, texturePositions, buffers.indices, item.uvBounds);
           if (expanded) { geometry.dispose(); geometry = expanded; }
         }
         const restoredUVTransform = normalizeUVTransform(item.uvTransform);
@@ -2701,6 +2800,7 @@ export class SceneDocument {
         mesh.castShadow = item.castShadow !== false;
         mesh.receiveShadow = item.receiveShadow !== false;
         mesh.userData.hem = hem;
+        if (restoredTextureSpaceOffset.some(value => Math.abs(value) > 1e-12)) mesh.userData.bl3ndTextureSpaceOffset = restoredTextureSpaceOffset;
         if (item.environmentType === 'ground') {
           mesh.userData.bl3ndEnvironmentType = 'ground';
           mesh.userData.bl3ndGroundBaseSize = normalizeGroundSize(item.groundBaseSize);

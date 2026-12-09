@@ -595,6 +595,10 @@ const commandBus = new CommandBus({
     if (name === 'object.duplicate') {
       for (const mesh of sceneDocument.getSelectedObjects()) addColdTarget(mesh);
     }
+    if (name === 'object.set_origin') {
+      for (const mesh of sceneDocument.getSelectedObjects()) addColdTarget(mesh);
+      if (!sceneDocument.selectedObjects.size) addColdTarget(sceneDocument.activeObject);
+    }
     if (name === 'object.delete') {
       const targets = sceneDocument.getSelectedObjects();
       if (!targets.length && sceneDocument.activeObject) targets.push(sceneDocument.activeObject);
@@ -2340,6 +2344,25 @@ function registerCommands() {
     if (!updated) return false;
     refresh();
     return true;
+  });
+  commandBus.register('object.set_origin', ({ mode = 'geometry' } = {}) => {
+    if (sceneDocument.mode !== 'object') {
+      notify('Switch to Object Mode before changing object origins.', 'error');
+      return false;
+    }
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before changing object origins.', 'error');
+      return false;
+    }
+    const result = sceneDocument.setObjectOrigin(mode);
+    if (!result?.changed) {
+      notify(result?.reason || 'Object origins were not changed.', 'error');
+      return false;
+    }
+    refresh();
+    const label = mode === 'cursor' ? '3D Cursor' : 'Geometry Center';
+    notify(`Set ${result.count} object origin${result.count === 1 ? '' : 's'} to ${label}. Visible geometry stayed in place.`, 'success');
+    return result;
   });
   commandBus.register('object.rename', ({ object = sceneDocument.activeObject, name } = {}) => {
     if (sceneDocument.mode !== 'object') return false;
@@ -4402,6 +4425,13 @@ function refresh() {
     : `${lightSettings.type.toUpperCase()} light · tap its viewport guide to select it; G moves, R rotates${lightSettings.type === 'area' ? ', S scales its rectangular size' : ''}.`;
   syncProjectionUI();
   $('#pivot-select').value = ['median', 'bounds', 'individual', 'cursor'].includes(sceneDocument.pivot) ? sceneDocument.pivot : 'median';
+  const originTargets = sceneDocument.getSelectedObjects();
+  if (!originTargets.length && sceneDocument.activeObject) originTargets.push(sceneDocument.activeObject);
+  const canSetOrigin = sceneDocument.mode === 'object' && (!sceneDocument.activeSelectionKind || sceneDocument.activeSelectionKind === 'mesh') && originTargets.length > 0 && originTargets.every(mesh =>
+    !mesh.userData?.bl3ndEnvironmentType && !(mesh.userData?.modifiers || []).length && !mesh.userData?.evaluatedGeometry && !(mesh.children?.length) &&
+    [mesh.scale.x, mesh.scale.y, mesh.scale.z].every(value => Number.isFinite(value) && Math.abs(value) > 1e-9));
+  $('#origin-to-geometry').disabled = !canSetOrigin;
+  $('#origin-to-cursor').disabled = !canSetOrigin;
   const lightingSettings = sceneDocument.getLightingSettings();
   viewport.setLightingSettings(lightingSettings);
   const lightingControls = {
@@ -5147,6 +5177,8 @@ $$('[data-proportional-falloff]').forEach(select=>select.addEventListener('chang
   run('transform.proportional_settings',{settings:{falloff:event.target.value}});
 }));
 $('#pivot-select').addEventListener('change',event=>run('pivot.set',{pivot:event.target.value}));
+$('#origin-to-geometry').addEventListener('click',()=>run('object.set_origin',{mode:'geometry'}));
+$('#origin-to-cursor').addEventListener('click',()=>run('object.set_origin',{mode:'cursor'}));
 $('#camera-view').addEventListener('click', () => run('view.camera'));
 $('#camera-exit-view').addEventListener('click', () => run('view.camera.exit'));
 $('#camera-delete').addEventListener('click', async () => {

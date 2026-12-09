@@ -15,7 +15,7 @@ test('SceneDocument supports generated, planar, box, cylinder and sphere UV mapp
   assert.match(scene, /uvMapping: \['planar', 'box', 'cylinder', 'sphere', 'smart'\]\.includes\(mesh\.userData\.bl3ndUVMapping\)/);
   assert.match(scene, /mesh\.userData\.bl3ndUVMapping === 'cylinder' \? normalizeCylinderUVBounds/);
   assert.match(scene, /mesh\.userData\.bl3ndUVMapping === 'sphere' \? normalizeSphereUVBounds/);
-  assert.match(scene, /applyPlanarUVs\(THREE, geometry, buffers\.positions, item\.uvBounds\)/);
+  assert.match(scene, /applyPlanarUVs\(THREE, geometry, texturePositions, item\.uvBounds\)/);
   assert.match(scene, /applyBoxUVs : uvMapping === 'cylinder' \? applyCylinderUVs : applySphereUVs/);
   assert.match(scene, /applyCylinderUVs/);
   assert.match(scene, /applySphereUVs/);

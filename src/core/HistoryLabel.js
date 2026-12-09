@@ -18,6 +18,7 @@ const LABELS = {
   'object.duplicate': 'Duplicate Objects',
   'object.rename': 'Rename Object',
   'object.set_transform': 'Set Object Transform',
+  'object.set_origin': 'Set Object Origin',
   'object.set_material': 'Adjust Material',
   'object.set_material_slot': 'Adjust Material Slot',
   'object.set_material_image': 'Set Material Image',
@@ -117,6 +118,7 @@ export function describeHistoryAction(command, payload = {}) {
     const name = String(payload.name || '').trim();
     return name ? `Rename Object · ${name}` : withObjectContext('Rename Object', payload);
   }
+  if (key === 'object.set_origin') return payload.mode === 'cursor' ? 'Set Origin to 3D Cursor' : 'Set Origin to Geometry Center';
   if (key === 'scene.camera.rename') {
     const name = String(payload.name || payload.camera?.name || '').trim();
     return name ? `Rename Camera · ${name}` : 'Rename Camera';

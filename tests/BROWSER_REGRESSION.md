@@ -1,3 +1,12 @@
+## v0.1.242 Object Origin Operations
+
+- In Object Mode, create or import ordinary editable meshes with off-center geometry. Set Origin → Geometry Center and verify each selected object's local bounds center becomes its origin while its world-space vertices, silhouette, shading, and world transform stay visually stationary. Repeat with rotated and non-uniformly scaled objects, a parented mesh where available, and a multi-selection whose members have different offsets.
+- Set Origin → 3D Cursor with the cursor away from each object's current origin. Confirm the cursor's world position becomes each selected object's origin independently and the meshes do not jump. Check Location changes to the new origin while Rotation and Scale remain unchanged.
+- Use Undo/Redo, refresh/local recovery, and History navigation. Confirm the original or recentered vertex coordinates, object transforms, selected set and active object all return together.
+- Apply a non-default UV projection and image/procedural material before moving the origin. Trigger an Edit Mode mesh rebuild, then verify the texture placement and UV image remain stable. Mark a manual UV seam and pin an island/vertex before changing the origin; confirm valid seam, corner and pin annotations survive because their topology signatures are retargeted to the translated source. Duplicate the recentered object and Separate Selected Faces; confirm both retain the same local texture placement and world alignment. Export GLB and inspect the visible model and textures.
+- Confirm generated Ground, Water, Trees, Grass, Flowers, Rocks and Structures, objects with modifier stacks/evaluated geometry/children, zero-scale transforms, invalid positions and unsupported cold records are rejected without partial mutation. Multi-selection must preflight all members before changing any one object. A cold eligible mesh should hydrate first, then complete the origin operation as one Undo step.
+- Repeat on Android Chrome/WebGPU and desktop Chrome/Edge WebGL2. Record object count, selected count, mapping type, renderer/backend, origin mode and any material/UV drift.
+
 ## v0.1.241 Local View / Isolate Selection
 
 - In Object Mode, select one visible mesh and tap **Isolate** in the viewport toolbar. Confirm only that selected mesh remains rendered and pickable; the grid, scene cameras and scene/studio lights remain visible. Verify the View label shows `Local ·` and the button changes to **Exit**.
