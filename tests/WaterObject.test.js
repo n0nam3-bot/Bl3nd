@@ -6,7 +6,7 @@ import {
   WATER_DEFAULT_SIZE, WATER_MIN_SIZE, WATER_MAX_SIZE, WATER_CONTACT_OFFSET,
   WATER_WAVE_HEIGHT_LIMIT, WATER_WAVE_CENTER_OFFSET, WATER_ANIMATION_DEFAULT_ENABLED, WATER_ANIMATION_DEFAULT_SPEED,
   WATER_ANIMATION_MAX_SURFACES, WATER_ANIMATION_VERTEX_BUDGET, WATER_ANIMATION_FRAME_INTERVAL_MS,
-  WATER_FOAM_DEFAULT_STRENGTH, WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, WATER_SHORELINE_FOAM_DEFAULT_WIDTH, WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE, normalizeWaterFoamStrength, normalizeWaterShorelineFoamWidth, normalizeWaterShorelineFoamPatchScale,
+  WATER_FOAM_DEFAULT_STRENGTH, WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, WATER_SHORELINE_FOAM_DEFAULT_WIDTH, WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE, WATER_CURRENT_DEFAULT_DIRECTION, WATER_CURRENT_DEFAULT_STRENGTH, normalizeWaterFoamStrength, normalizeWaterShorelineFoamWidth, normalizeWaterShorelineFoamPatchScale, normalizeWaterCurrentDirection, normalizeWaterCurrentStrength, getWaterCurrentOffset,
   normalizeWaterSize, normalizeWaterWaveSpeed, advanceWaterAnimationClockState, getWaterPlacement, getWaterSurfaceSegments,
   evaluateWaterWaveHeight, evaluateAnimatedWaterWaveHeight, evaluateAnimatedWaterFoam, applyWaterWaveDisplacement, applyAnimatedWaterWaveDisplacement,
   applyAnimatedWaterFoamColors, captureWaterSurfaceBaseColors, restoreWaterSurfaceBaseColors,
@@ -185,10 +185,10 @@ test('Shoreline foam patch size is per-object, bounded and preserves the 100% pa
 
 test('Water animation settings default on for legacy objects and remain independently editable', () => {
   const object = water();
-  assert.deepEqual(readWaterAnimationSettings(object), { enabled: WATER_ANIMATION_DEFAULT_ENABLED, speed: WATER_ANIMATION_DEFAULT_SPEED, foamStrength: WATER_FOAM_DEFAULT_STRENGTH, shorelineFoamStrength: WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, shorelineFoamWidth: WATER_SHORELINE_FOAM_DEFAULT_WIDTH, shorelineFoamPatchScale: WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE });
-  assert.deepEqual(setWaterAnimationSettings(object, { enabled: false, speed: 1.25 }), { enabled: false, speed: 1.25, foamStrength: WATER_FOAM_DEFAULT_STRENGTH, shorelineFoamStrength: WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, shorelineFoamWidth: WATER_SHORELINE_FOAM_DEFAULT_WIDTH, shorelineFoamPatchScale: WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE });
-  assert.deepEqual(readWaterAnimationSettings(object), { enabled: false, speed: 1.25, foamStrength: WATER_FOAM_DEFAULT_STRENGTH, shorelineFoamStrength: WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, shorelineFoamWidth: WATER_SHORELINE_FOAM_DEFAULT_WIDTH, shorelineFoamPatchScale: WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE });
-  assert.deepEqual(setWaterAnimationSettings(object, { speed: 99 }), { enabled: false, speed: 2, foamStrength: WATER_FOAM_DEFAULT_STRENGTH, shorelineFoamStrength: WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, shorelineFoamWidth: WATER_SHORELINE_FOAM_DEFAULT_WIDTH, shorelineFoamPatchScale: WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE });
+  assert.deepEqual(readWaterAnimationSettings(object), { enabled: WATER_ANIMATION_DEFAULT_ENABLED, speed: WATER_ANIMATION_DEFAULT_SPEED, foamStrength: WATER_FOAM_DEFAULT_STRENGTH, shorelineFoamStrength: WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, shorelineFoamWidth: WATER_SHORELINE_FOAM_DEFAULT_WIDTH, shorelineFoamPatchScale: WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE, currentDirection: WATER_CURRENT_DEFAULT_DIRECTION, currentStrength: WATER_CURRENT_DEFAULT_STRENGTH });
+  assert.deepEqual(setWaterAnimationSettings(object, { enabled: false, speed: 1.25 }), { enabled: false, speed: 1.25, foamStrength: WATER_FOAM_DEFAULT_STRENGTH, shorelineFoamStrength: WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, shorelineFoamWidth: WATER_SHORELINE_FOAM_DEFAULT_WIDTH, shorelineFoamPatchScale: WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE, currentDirection: WATER_CURRENT_DEFAULT_DIRECTION, currentStrength: WATER_CURRENT_DEFAULT_STRENGTH });
+  assert.deepEqual(readWaterAnimationSettings(object), { enabled: false, speed: 1.25, foamStrength: WATER_FOAM_DEFAULT_STRENGTH, shorelineFoamStrength: WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, shorelineFoamWidth: WATER_SHORELINE_FOAM_DEFAULT_WIDTH, shorelineFoamPatchScale: WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE, currentDirection: WATER_CURRENT_DEFAULT_DIRECTION, currentStrength: WATER_CURRENT_DEFAULT_STRENGTH });
+  assert.deepEqual(setWaterAnimationSettings(object, { speed: 99 }), { enabled: false, speed: 2, foamStrength: WATER_FOAM_DEFAULT_STRENGTH, shorelineFoamStrength: WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, shorelineFoamWidth: WATER_SHORELINE_FOAM_DEFAULT_WIDTH, shorelineFoamPatchScale: WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE, currentDirection: WATER_CURRENT_DEFAULT_DIRECTION, currentStrength: WATER_CURRENT_DEFAULT_STRENGTH });
   assert.equal(setWaterAnimationSettings({ userData: {} }, { enabled: true }), false);
 });
 
@@ -201,11 +201,11 @@ test('Water foam strength is per-object, defaults to the existing full look and 
   assert.equal(normalizeWaterFoamStrength(2), 1);
   assert.equal(normalizeWaterFoamStrength(0.35), 0.35);
   assert.deepEqual(setWaterAnimationSettings(object, { foamStrength: 0.35 }), {
-    enabled: WATER_ANIMATION_DEFAULT_ENABLED, speed: WATER_ANIMATION_DEFAULT_SPEED, foamStrength: 0.35, shorelineFoamStrength: WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, shorelineFoamWidth: WATER_SHORELINE_FOAM_DEFAULT_WIDTH, shorelineFoamPatchScale: WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE
+    enabled: WATER_ANIMATION_DEFAULT_ENABLED, speed: WATER_ANIMATION_DEFAULT_SPEED, foamStrength: 0.35, shorelineFoamStrength: WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, shorelineFoamWidth: WATER_SHORELINE_FOAM_DEFAULT_WIDTH, shorelineFoamPatchScale: WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE, currentDirection: WATER_CURRENT_DEFAULT_DIRECTION, currentStrength: WATER_CURRENT_DEFAULT_STRENGTH
   });
   assert.equal(object.userData.bl3ndWaterFoamStrength, 0.35);
   assert.deepEqual(setWaterAnimationSettings(object, { foamStrength: 0 }), {
-    enabled: WATER_ANIMATION_DEFAULT_ENABLED, speed: WATER_ANIMATION_DEFAULT_SPEED, foamStrength: 0, shorelineFoamStrength: WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, shorelineFoamWidth: WATER_SHORELINE_FOAM_DEFAULT_WIDTH, shorelineFoamPatchScale: WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE
+    enabled: WATER_ANIMATION_DEFAULT_ENABLED, speed: WATER_ANIMATION_DEFAULT_SPEED, foamStrength: 0, shorelineFoamStrength: WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, shorelineFoamWidth: WATER_SHORELINE_FOAM_DEFAULT_WIDTH, shorelineFoamPatchScale: WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE, currentDirection: WATER_CURRENT_DEFAULT_DIRECTION, currentStrength: WATER_CURRENT_DEFAULT_STRENGTH
   });
   assert.equal(readWaterAnimationSettings(water({ base: 12 })).foamStrength, 1, 'legacy water objects keep the existing foam appearance');
 });
@@ -216,7 +216,7 @@ test('Water shoreline foam strength is independent, per-object and defaults to t
   assert.equal(readWaterAnimationSettings(first).shorelineFoamStrength, WATER_SHORELINE_FOAM_DEFAULT_STRENGTH);
   assert.deepEqual(setWaterAnimationSettings(first, { shorelineFoamStrength: 0.4 }), {
     enabled: WATER_ANIMATION_DEFAULT_ENABLED, speed: WATER_ANIMATION_DEFAULT_SPEED,
-    foamStrength: WATER_FOAM_DEFAULT_STRENGTH, shorelineFoamStrength: 0.4, shorelineFoamWidth: WATER_SHORELINE_FOAM_DEFAULT_WIDTH, shorelineFoamPatchScale: WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE
+    foamStrength: WATER_FOAM_DEFAULT_STRENGTH, shorelineFoamStrength: 0.4, shorelineFoamWidth: WATER_SHORELINE_FOAM_DEFAULT_WIDTH, shorelineFoamPatchScale: WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE, currentDirection: WATER_CURRENT_DEFAULT_DIRECTION, currentStrength: WATER_CURRENT_DEFAULT_STRENGTH
   });
   assert.equal(first.userData.bl3ndWaterShorelineFoamStrength, 0.4);
   assert.equal(readWaterAnimationSettings(second).shorelineFoamStrength, 1);
@@ -432,6 +432,47 @@ test('Water type and bounded base footprint survive duplicate, snapshot and rest
   assert.match(sceneSource, /mesh\.userData\.bl3ndWaterBaseSize = normalizeWaterSize\(item\.waterBaseSize\)/);
 });
 
+test('Water current settings are independent per object, bounded and preserve the previous look when disabled', () => {
+  const first = water(), second = water();
+  assert.equal(readWaterAnimationSettings(first).currentDirection, WATER_CURRENT_DEFAULT_DIRECTION);
+  assert.equal(readWaterAnimationSettings(first).currentStrength, WATER_CURRENT_DEFAULT_STRENGTH);
+  assert.equal(normalizeWaterCurrentDirection(NaN), 0);
+  assert.equal(normalizeWaterCurrentDirection(-10), 0);
+  assert.equal(normalizeWaterCurrentDirection(375), 360);
+  assert.equal(normalizeWaterCurrentDirection(135), 135);
+  assert.equal(normalizeWaterCurrentStrength(NaN), 0);
+  assert.equal(normalizeWaterCurrentStrength(-1), 0);
+  assert.equal(normalizeWaterCurrentStrength(3), 2);
+  assert.equal(normalizeWaterCurrentStrength(1.25), 1.25);
+
+  const updated = setWaterAnimationSettings(first, { currentDirection: 135, currentStrength: 1.25 });
+  assert.equal(updated.currentDirection, 135);
+  assert.equal(updated.currentStrength, 1.25);
+  assert.equal(first.userData.bl3ndWaterCurrentDirection, 135);
+  assert.equal(first.userData.bl3ndWaterCurrentStrength, 1.25);
+  assert.equal(readWaterAnimationSettings(second).currentStrength, 0);
+  assert.equal(readWaterAnimationSettings(water({ base: 8 })).currentStrength, 0, 'legacy Water retains the previous look');
+
+  assert.deepEqual(getWaterCurrentOffset(2, 0, 0), { x: 0, y: 0 });
+  const east = getWaterCurrentOffset(2, 0, 1);
+  const north = getWaterCurrentOffset(2, 90, 1);
+  const eastAt360 = getWaterCurrentOffset(2, 360, 1);
+  assert.ok(east.x > 0 && Math.abs(east.y) < 1e-10);
+  assert.ok(Math.abs(north.x) < 1e-10 && north.y > 0);
+  assert.deepEqual(eastAt360, east, '360° is equivalent to 0°');
+
+  const points = [];
+  for (let y = -6; y <= 6; y += 2) for (let x = -6; x <= 6; x += 2) points.push([x, y]);
+  const still = points.map(([x, y]) => evaluateAnimatedWaterWaveHeight(x, y, 20, 1.4, 1));
+  const disabled = points.map(([x, y]) => evaluateAnimatedWaterWaveHeight(x, y, 20, 1.4, 1, 90, 0));
+  const moving = points.map(([x, y]) => evaluateAnimatedWaterWaveHeight(x, y, 20, 1.4, 1, 90, 1.5));
+  assert.deepEqual(disabled, still, 'zero current exactly preserves existing wave evaluation');
+  assert.notDeepEqual(moving, still, 'non-zero current advects the wave profile');
+  const foamStill = points.map(([x, y]) => evaluateAnimatedWaterFoam(x, y, 20, 1.4, 1));
+  const foamMoving = points.map(([x, y]) => evaluateAnimatedWaterFoam(x, y, 20, 1.4, 1, 90, 1.5));
+  assert.notDeepEqual(foamMoving, foamStill, 'crest foam breakup follows the current');
+});
+
 test('Water is exposed through Add, selectable Scene size controls and offline app shell', () => {
   assert.match(mainSource, /commandBus\.register\('scene\.water\.add'/);
   assert.match(mainSource, /commandBus\.register\('object\.set_water_size'/);
@@ -472,7 +513,7 @@ test('Water is exposed through Add, selectable Scene size controls and offline a
   assert.match(viewportSource, /prepareAnimatedWaterSurface\(mesh\)/);
   assert.match(viewportSource, /waterAnimationBasePositions = new WeakMap\(\)/);
   assert.match(viewportSource, /waterAnimationBaseColors = new WeakMap\(\)/);
-  assert.match(viewportSource, /applyAnimatedWaterFoamColors\(positions, colors, size, phaseSeconds, 1, baselineColors, materialColor, settings\.foamStrength, shorelineFoam, settings\.shorelineFoamStrength\)/);
+  assert.match(viewportSource, /applyAnimatedWaterFoamColors\(positions, colors, size, phaseSeconds, 1, baselineColors, materialColor, settings\.foamStrength, shorelineFoam, settings\.shorelineFoamStrength, settings\.currentDirection, settings\.currentStrength\)/);
   assert.match(viewportSource, /foamWidth: settings\.shorelineFoamWidth/);
   assert.match(viewportSource, /foamPatchScale: settings\.shorelineFoamPatchScale/);
   assert.match(viewportSource, /material\.vertexColors = true/);
@@ -495,8 +536,18 @@ test('Water is exposed through Add, selectable Scene size controls and offline a
   assert.match(historySource, /'object\.set_water_shoreline_foam_strength': 'Adjust Water Shoreline Foam'/);
   assert.match(historySource, /'object\.set_water_shoreline_foam_width': 'Adjust Water Shoreline Foam Width'/);
   assert.match(historySource, /'object\.set_water_shoreline_foam_patch_scale': 'Adjust Water Shoreline Foam Patch Size'/);
-  assert.match(indexSource, /APP_RELEASE = '0\.1\.228'/);
-  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.228'/);
+  assert.match(historySource, /'object\.set_water_current': 'Adjust Water Current'/);
+  assert.match(mainSource, /commandBus\.register\('object\.set_water_current'/);
+  assert.match(mainSource, /#water-current-direction'\)\.addEventListener\('change'/);
+  assert.match(mainSource, /#water-current-strength'\)\.addEventListener\('change'/);
+  assert.match(indexSource, /id="water-current-direction"[^>]+min="0"[^>]+max="360"/);
+  assert.match(indexSource, /id="water-current-strength"[^>]+min="0"[^>]+max="2"/);
+  assert.match(sceneSource, /waterCurrentDirection:/);
+  assert.match(sceneSource, /waterCurrentStrength:/);
+  assert.match(viewportSource, /currentDirection: settings\.currentDirection/);
+  assert.match(viewportSource, /currentStrength: settings\.currentStrength/);
+  assert.match(indexSource, /APP_RELEASE = '0\.1\.229'/);
+  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.229'/);
 });
 
 test('Water crest foam restores original material vertex-color flags on reset', async () => {

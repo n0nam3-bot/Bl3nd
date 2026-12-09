@@ -1,4 +1,18 @@
-## Current candidate acceptance — v0.1.228 Shoreline Foam Patch Size
+## Current candidate acceptance — v0.1.229 Directional Water Current
+
+Test Current Direction at 0°, 90°, 180°, 270° and 360°, and Current Strength at 0×, 0.5×, 1× and 2×. Direction is measured in the selected Water object's local XY plane (0° +X, 90° +Y); rotating Water rotates the current axes. Zero strength must reproduce the v0.1.228 wave and foam patterns exactly. Non-zero current should advect animated wave height, crest-foam breakup and shoreline-foam breakup in the selected direction while leaving shallow-depth and boundary weighting, foam strengths, Water/Ground geometry, material maps and exported source pose unchanged. Verify multiple Water objects, duplicate independence, Undo/Redo, refresh/local recovery, legacy defaults and Animate Waves OFF/ON. The feature is a bounded visual preview, not a physical current or fluid solver.
+
+### Android Chrome / WebGPU and Desktop Chrome / Edge WebGL2
+1. With a Ground/Water overlap, compare 0°, 90°, 180° and 270° at 1× strength. Confirm flow follows Water-local XY and rotates with the Water object.
+2. Compare 0×, 0.5×, 1× and 2×. At 0×, the prior pattern must be unchanged; stronger values should advect waves and foam without changing Wave Speed or shoreline band width.
+3. Create two Water objects with distinct directions/strengths. Switch selection, duplicate, Undo/Redo, refresh and recover; each must retain its own settings, and legacy Water defaults to 0×.
+4. Confirm current affects wave height, crest foam and shoreline breakup only. Ground depth fields, shoreline boundary/slope weighting, foam strength controls, source maps and Half-Edge geometry must remain unchanged.
+5. Enter Edit Mode and export GLB while current/animation are active. Verify exact source Z/color buffers, materials and exported geometry. Record browser/backend, Water/Ground vertex counts and frame time.
+
+### Scope boundary
+Current is deterministic, CPU-bounded, render-only texture advection in Water-local XY. It changes sample coordinates for existing wave/foam functions; it does not apply horizontal mesh displacement, change Ground height, move objects, apply forces, solve fluid dynamics or simulate physical flow.
+
+## Previous acceptance — v0.1.228 Shoreline Foam Patch Size
 
 Test Shoreline Foam Patch Size at 50%, 75%, 100%, 150% and 200%. Smaller values should make the procedural broken-foam islands finer; larger values should make the islands broader. The 100% default must reproduce the v0.1.227 spatial breakup exactly. Patch Size changes only spatial breakup frequency: it must not change shallow-depth band width, shoreline strength, crest strength, wave height or wave speed. Verify per-Water values, active-object slider/readout synchronization, duplicate independence, Undo/Redo and local recovery. Test with different shoreline widths, both strengths at 0/50/100%, flat/sloped Ground, supported XY/yaw/non-uniform scaling and the existing unsupported-transform/geometry fallback. Edit Mode and GLB export must restore exact source buffers, saved materials and editable topology.
 

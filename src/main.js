@@ -1630,6 +1630,16 @@ function registerCommands() {
     return updated;
   });
 
+  commandBus.register('object.set_water_current', ({ object = sceneDocument.activeObject, direction, strength } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
+    const updated = sceneDocument.setWaterAnimation(object, { currentDirection: direction, currentStrength: strength });
+    if (!updated) return false;
+    viewport.invalidateAnimatedWaterSurfaces();
+    refresh();
+    status(`Water current · ${Math.round(updated.currentDirection)}° · ${updated.currentStrength.toFixed(2)}×`);
+    return updated;
+  });
+
   commandBus.register('object.set_vegetation_wind', ({ object = sceneDocument.activeObject, enabled, speed, strength } = {}) => {
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
     const previousSettings = readVegetationWindSettings(object);
@@ -4081,7 +4091,21 @@ function refresh() {
     waterShorelineFoamPatchScale.disabled = !activeWater;
   }
   if (waterShorelineFoamPatchScaleValue) waterShorelineFoamPatchScaleValue.textContent = waterAnimation ? `${Math.round(waterAnimation.shorelineFoamPatchScale * 100)}%` : '—';
-  const activeStructure = sceneDocument.activeSelectionKind === 'mesh' && isStructureObject(sceneDocument.activeObject) ? sceneDocument.activeObject : null;
+  const waterCurrentDirection = $('#water-current-direction');
+  const waterCurrentDirectionValue = $('#water-current-direction-value');
+  if (waterCurrentDirection) {
+    if (document.activeElement !== waterCurrentDirection && waterAnimation) waterCurrentDirection.value = String(waterAnimation.currentDirection);
+    waterCurrentDirection.disabled = !activeWater;
+  }
+  if (waterCurrentDirectionValue) waterCurrentDirectionValue.textContent = waterAnimation ? `${Math.round(waterAnimation.currentDirection)}°` : '—';
+  const waterCurrentStrength = $('#water-current-strength');
+  const waterCurrentStrengthValue = $('#water-current-strength-value');
+  if (waterCurrentStrength) {
+    if (document.activeElement !== waterCurrentStrength && waterAnimation) waterCurrentStrength.value = String(waterAnimation.currentStrength);
+    waterCurrentStrength.disabled = !activeWater;
+  }
+  if (waterCurrentStrengthValue) waterCurrentStrengthValue.textContent = waterAnimation ? `${waterAnimation.currentStrength.toFixed(2)}×` : '—';
+  const activeStructure = sceneDocument.activeSelectionKind === 'mesh'  && isStructureObject(sceneDocument.activeObject) ? sceneDocument.activeObject : null;
   const structureSettings = $('#structure-settings');
   const structureDimensions = activeStructure ? readStructureDimensions(activeStructure) : null;
   if (structureSettings) structureSettings.hidden = !activeStructure;
@@ -5045,6 +5069,10 @@ $('#water-shoreline-foam-width').addEventListener('input', event => { $('#water-
 $('#water-shoreline-foam-width').addEventListener('change', event => run('object.set_water_shoreline_foam_width', { object: sceneDocument.activeObject, width: Number(event.target.value) }));
 $('#water-shoreline-foam-patch-scale').addEventListener('input', event => { $('#water-shoreline-foam-patch-scale-value').textContent = `${Math.round(Number(event.target.value) * 100)}%`; });
 $('#water-shoreline-foam-patch-scale').addEventListener('change', event => run('object.set_water_shoreline_foam_patch_scale', { object: sceneDocument.activeObject, scale: Number(event.target.value) }));
+$('#water-current-direction').addEventListener('input', event => { $('#water-current-direction-value').textContent = `${Math.round(Number(event.target.value))}°`; });
+$('#water-current-direction').addEventListener('change', event => run('object.set_water_current', { object: sceneDocument.activeObject, direction: Number(event.target.value) }));
+$('#water-current-strength').addEventListener('input', event => { $('#water-current-strength-value').textContent = `${Number(event.target.value).toFixed(2)}×`; });
+$('#water-current-strength').addEventListener('change', event => run('object.set_water_current', { object: sceneDocument.activeObject, strength: Number(event.target.value) }));
 $('#vegetation-wind-enabled').addEventListener('change', event => run('object.set_vegetation_wind', { object: sceneDocument.activeObject, enabled: event.target.checked }));
 $('#vegetation-wind-speed').addEventListener('input', event => { $('#vegetation-wind-speed-value').textContent = `${Number(event.target.value).toFixed(2)}×`; });
 $('#vegetation-wind-speed').addEventListener('change', event => run('object.set_vegetation_wind', { object: sceneDocument.activeObject, speed: Number(event.target.value) }));

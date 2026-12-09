@@ -146,6 +146,23 @@ test('Viewport builds bounded horizontal-only Ground fields and composes shoreli
   assert.match(workerSource, /\.\/src\/core\/WaterShorelineFoam\.js/);
   assert.match(htmlSource, /Shoreline foam/);
   assert.match(viewportSource, /foamWidth: settings\.shorelineFoamWidth/);
+  assert.match(viewportSource, /currentDirection: settings\.currentDirection/);
+  assert.match(viewportSource, /currentStrength: settings\.currentStrength/);
+});
+
+test('directional current advects shoreline breakup without changing the shallow-water boundary', () => {
+  const field = buildGroundHeightField(groundGrid({ size: 4, segments: 16, height: () => -0.07 }));
+  const water = [];
+  for (let index = 0; index <= 16; index++) water.push(2, -2 + index * 0.25, 0);
+  const positions = new Float32Array(water);
+  const entries = [identityEntry(field)];
+  const still = buildWaterShorelineFoamSamples(positions, entries, { waterSize: 4, timeSeconds: 0.8, foamWidth: 1 });
+  const zeroCurrent = buildWaterShorelineFoamSamples(positions, entries, { waterSize: 4, timeSeconds: 0.8, foamWidth: 1, currentDirection: 270, currentStrength: 0 });
+  const east = buildWaterShorelineFoamSamples(positions, entries, { waterSize: 4, timeSeconds: 0.8, foamWidth: 1, currentDirection: 0, currentStrength: 2 });
+  const north = buildWaterShorelineFoamSamples(positions, entries, { waterSize: 4, timeSeconds: 0.8, foamWidth: 1, currentDirection: 90, currentStrength: 2 });
+  assert.deepEqual([...zeroCurrent], [...still], 'zero current preserves the previous shoreline pattern');
+  assert.notDeepEqual([...east], [...still], 'eastward current advects foam breakup');
+  assert.notDeepEqual([...north], [...still], 'northward current advects foam breakup');
 });
 
 test('shoreline foam patch size changes spatial breakup without changing the shallow band', () => {
