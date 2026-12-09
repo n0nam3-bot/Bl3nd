@@ -1,3 +1,11 @@
+## v0.1.235 Wave Turbulence
+
+- In Scene → Water Settings, confirm **Wave Turbulence** defaults to 0% on new and legacy Water objects and is disabled for non-Water selections. Test 0%, 25%, 50%, 75% and 100%; 0% must reproduce the v0.1.234 profile exactly, while higher values add slowly evolving irregularity to the underlying swell/cross-ripple pattern and its crest-foam breakup.
+- Keep Wave Amplitude at 1× and hold Wave Speed, Wave Direction, Current Direction/Strength, Wave Length, Choppiness and Profile Sharpness constant. Confirm Turbulence changes only the local spatial domain warp, not the current vector, directional orientation, choppiness axis, temporal rate or spatial-frequency setting. Rotate the Water object and confirm its local pattern follows.
+- Confirm the animated height remains within ±0.04 units at all settings. Crest foam must sample the same warped field; shoreline foam depth bands, width, patch size and independent strength controls must remain unchanged. Ground clearance, Edit Mode freeze, exact source-pose restoration and GLB export must remain intact.
+- Set different turbulence values on two Water objects; verify independent settings, duplication, History, Undo/Redo, refresh/local recovery and legacy default 0%. Confirm 0% has exact prior-profile parity and no new Water geometry or material data is serialized.
+- Confirm the existing three-surface / 8,192-vertex / 20-Hz CPU preview budget is unchanged. Repeat on Android Chrome/WebGPU and desktop Chrome/Edge WebGL2. Record browser/backend, Water dimensions/subdivisions, turbulence and other active wave settings, frame time and visible irregularity.
+
 ## v0.1.234 Wave Amplitude
 
 - In Scene → Water Settings, confirm **Wave Amplitude** defaults to 1.00× for new and legacy Water objects and is disabled for non-Water selections. Test 0×, 0.5×, 1×, 1.5× and 2×; 1× must reproduce the v0.1.233 wave/crest-foam profile exactly, 0× must remove animated vertical displacement, and stronger values should increase crest/trough height only until the existing ±0.04-unit envelope clamps it.

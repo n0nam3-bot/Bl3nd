@@ -55,6 +55,7 @@ const LABELS = {
   'object.set_water_wave_profile_sharpness': 'Adjust Water Profile Sharpness',
   'object.set_water_wave_direction': 'Adjust Water Wave Direction',
   'object.set_water_wave_amplitude': 'Adjust Water Wave Amplitude',
+  'object.set_water_wave_turbulence': 'Adjust Water Wave Turbulence',
   'object.set_vegetation_wind': 'Adjust Vegetation Wind',
   'object.set_ground_surface_preset': 'Set Ground Surface Preset',
   'object.set_ground_surface_layers': 'Adjust Ground Terrain Layers',

@@ -180,10 +180,10 @@ test('flower wind is integrated with editable per-object settings, source-pose e
   assert.match(viewportSource, /resetAllVegetationWindToSourcePose\(\)/);
   assert.match(htmlSource, /petals sway in the viewport wind preview/);
   assert.match(workerSource, /\.\/src\/core\/FlowerObject\.js/);
-  assert.match(workerSource, /0\.1\.234/);
-  assert.match(htmlSource, /APP_RELEASE = '0\.1\.234'/);
+  assert.match(workerSource, /0\.1\.235/);
+  assert.match(htmlSource, /APP_RELEASE = '0\.1\.235'/);
   assert.match(handoffSource, /v0\.1\.209.*wildflowers/i);
-  assert.equal(JSON.parse(versionSource).version, '0.1.234');
+  assert.equal(JSON.parse(versionSource).version, '0.1.235');
   assert.equal(describeHistoryAction('scene.flower.add', { kind: 'poppy' }), 'Add Poppy');
   assert.equal(describeHistoryAction('scene.flower.scatter', { count: 21, kind: 'mixed' }), 'Scatter 21 Mixed Flowers');
 });
