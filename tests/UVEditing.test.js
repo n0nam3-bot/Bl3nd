@@ -98,6 +98,8 @@ test('UV islands can be selected, dragged, packed and committed as reversible co
   assert.ok(html.includes('id="uv-pack-islands"'));
   assert.match(html, /also tests 15° rotations around the full 360° circle/);
   assert.match(html, /up to 8 charts \/ 512 triangles/);
+  assert.match(html, /three deterministic chart orderings/);
+  assert.match(html, /180,000 exact triangle-distance checks, 350,000 broadphase checks, 10 scale-search iterations/);
   assert.ok(html.includes('id="uv-reset-island-edits"'));
   assert.ok(html.includes('id="uv-island-status"'));
   assert.ok(html.includes('id="uv-overlap-status"'));

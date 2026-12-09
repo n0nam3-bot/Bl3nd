@@ -362,6 +362,37 @@ function islandRotationDegrees(source, output, island) {
   return ((angle(output) - angle(source) + 540) % 360) - 180;
 }
 
+function makeExpandedAngularSilhouetteFixture(chartCount = 12) {
+  const base = makeAngularSilhouetteFixture();
+  const corners = Array.from(base.corners);
+  const islands = [...base.islands];
+  for (let id = islands.length; id < chartCount; id++) {
+    const width = 0.012 + (id % 4) * 0.003;
+    const height = 0.011 + ((id + 1) % 5) * 0.0025;
+    const x = 2.0 + id * 0.42, y = 1.0 + id * 0.17;
+    const skew = 0.12 + (id % 3) * 0.07;
+    const points = [
+      [x, y],
+      [x + width, y + height * skew],
+      [x + width * (0.78 + (id % 3) * 0.04), y + height],
+      [x + width * 0.08, y + height * 0.82]
+    ];
+    const firstCorner = corners.length / 2;
+    corners.push(...[points[0], points[1], points[2], points[0], points[2], points[3]].flat());
+    const triangleStart = corners.length / 6 - 2;
+    islands.push({
+      id,
+      triangleIndices: [triangleStart, triangleStart + 1],
+      cornerIndices: Array.from({ length: 6 }, (_, index) => firstCorner + index),
+      minU: Math.min(...points.map(point => point[0])),
+      maxU: Math.max(...points.map(point => point[0])),
+      minV: Math.min(...points.map(point => point[1])),
+      maxV: Math.max(...points.map(point => point[1]))
+    });
+  }
+  return { corners: new Float32Array(corners), islands };
+}
+
 test('bounded angular silhouette packing uses non-orthogonal chart rotations without flipping or shrinking the source shape', () => {
   const data = makeAngularSilhouetteFixture();
   const original = Array.from(data.corners);
@@ -377,6 +408,21 @@ test('bounded angular silhouette packing uses non-orthogonal chart rotations wit
   const rotations = data.islands.map(island => islandRotationDegrees(data.corners, packed, island));
   assert.ok(rotations.some(angle => Math.min(Math.abs(angle), Math.abs(Math.abs(angle) - 90), Math.abs(Math.abs(angle) - 180)) > 1,
     `expected at least one non-orthogonal placement; got ${rotations.map(value => value.toFixed(2)).join(', ')}`));
+  const firstIsland = data.islands[0];
+  const packingScale = values => {
+    const first = firstIsland.cornerIndices[0], second = firstIsland.cornerIndices[1];
+    const sourceLength = Math.hypot(
+      data.corners[second * 2] - data.corners[first * 2],
+      data.corners[second * 2 + 1] - data.corners[first * 2 + 1]
+    );
+    const packedLength = Math.hypot(
+      values[second * 2] - values[first * 2],
+      values[second * 2 + 1] - values[first * 2 + 1]
+    );
+    return packedLength / sourceLength;
+  };
+  assert.ok(packingScale(packed) >= packingScale(orthogonal) - 1e-5,
+    'compactness tie-breaks must never sacrifice the best established uniform scale');
   assert.ok(Math.abs(rotations[2] / 15 - Math.round(rotations[2] / 15)) < 0.002,
     `the non-orthogonal candidate must use the documented 15° angular search, got ${rotations[2]}`);
 
@@ -451,4 +497,26 @@ test('angular atlas search obeys chart, triangle and candidate budgets and retai
   assert.deepEqual(Array.from(candidateBudgetFallback), Array.from(expectedFallback), 'the minimum candidate cap must retain the orthogonal fallback without mutating source UVs');
   assert.deepEqual(Array.from(pairBudgetFallback), Array.from(expectedFallback), 'the aggregate exact triangle-distance budget must retain the orthogonal fallback');
   assert.deepEqual(Array.from(broadphaseBudgetFallback), Array.from(expectedFallback), 'the aggregate broadphase budget must retain the orthogonal fallback');
+});
+
+
+test('angular atlas search keeps the 8-chart cap and safely falls back on larger charts', () => {
+  const data = makeExpandedAngularSilhouetteFixture(9);
+  assert.equal(data.islands.length, 9);
+  assert.equal(data.corners.length / 6, 18);
+  const standard = packUVIslands(data.corners, data.islands, { padding: 0.008 });
+  const angularDisabled = packUVIslands(data.corners, data.islands, {
+    padding: 0.008, maxPolygonAngleIslands: 0
+  });
+  const chartLimited = packUVIslands(data.corners, data.islands, {
+    padding: 0.008, maxPolygonAngleIslands: 8
+  });
+  const triangleLimited = packUVIslands(data.corners, data.islands, {
+    padding: 0.008, maxPolygonAngleTriangles: 17
+  });
+  assert.ok(standard instanceof Float32Array);
+  assert.deepEqual(Array.from(standard), Array.from(angularDisabled));
+  assert.deepEqual(Array.from(chartLimited), Array.from(angularDisabled));
+  assert.deepEqual(Array.from(triangleLimited), Array.from(angularDisabled));
+  assert.ok(standard.every(value => Number.isFinite(value) && value >= 0 && value <= 1));
 });

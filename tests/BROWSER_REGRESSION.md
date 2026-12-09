@@ -1,3 +1,11 @@
+## v0.1.238 Multi-Order Arbitrary-Angle UV Packing
+
+- In Scene → Material → UV Editor, create or Smart-Unwrap an unpinned mesh with 2–8 UV islands and no more than 512 aggregate triangles. Pack UV Islands compares three deterministic chart orders and the 15° full-circle orientations. Equal-scale angular candidates should prefer the smaller occupied atlas bounding area without reducing the common uniform island scale.
+- Repeat Pack UV Islands and confirm deterministic output. Check every island's original shape, winding and uniform scale, plus 0–1 tile bounds and the requested exact triangle-to-triangle padding. Texture direction is allowed to rotate with the chart.
+- Exercise the cumulative 180,000 exact-distance / 350,000 broadphase budget, 10 scale iterations and 160 candidates per orientation. Any budget exhaustion must discard the entire angular candidate and preserve the shelf / MaxRects / orthogonal polygon result. Test 9+ charts, more than 512 triangles and pinned charts to verify the established fallback and exact pin preservation.
+- Confirm one Undo restores the exact original UV coordinates and Redo restores the packed result. Test Reset Island Edits, manual seams, overlap diagnostics, texture orientation and GLB export; mesh positions/topology and material-image bytes must remain unchanged.
+- Repeat on Android Chrome/WebGPU and desktop Chrome/Edge WebGL2. Record chart/triangle counts, packing time, whether a non-orthogonal orientation was used, final overlap diagnostics and backend. Live device performance/visual acceptance remains pending until owner-tested.
+
 ## v0.1.237 Bounded Arbitrary-Angle UV Atlas Packing
 
 - In Scene → Material → UV Editor, create or Smart-Unwrap a small unpinned mesh that produces 3–8 UV islands (at most 512 aggregate triangles). Use **Pack UV Islands** and inspect the resulting charts. The polygon-silhouette candidate should consider 15° rotations through the full 360° circle; a fixture with a narrow concave chart gap should demonstrate a non-orthogonal orientation when it improves the feasible layout.

@@ -1018,7 +1018,11 @@ function attemptPolygonPacking(ordered, shapes, scale, padding, pairCheckLimit, 
           if (budget.remaining < 0 || budget.broadphaseRemaining < 0) return null;
           continue;
         }
-        const score = [point.y, point.x, point.y + candidateShape.height, point.x + candidateShape.width, angleIndex];
+        const candidateWidth = Math.max(point.x + candidateShape.width, ...placed.map(other => other.x + other.width));
+        const candidateHeight = Math.max(point.y + candidateShape.height, ...placed.map(other => other.y + other.height));
+        const score = chooseBestFit
+          ? [candidateWidth * candidateHeight, Math.max(candidateWidth, candidateHeight), candidateWidth + candidateHeight, point.y, point.x, angleIndex]
+          : [point.y, point.x, point.y + candidateShape.height, point.x + candidateShape.width, angleIndex];
         const better = !chosenScore || score.some((value, index) => value < chosenScore[index] - 1e-9
           && score.slice(0, index).every((prior, priorIndex) => Math.abs(prior - chosenScore[priorIndex]) <= 1e-9));
         if (!better) continue;
@@ -1057,18 +1061,17 @@ function attemptPolygonPacking(ordered, shapes, scale, padding, pairCheckLimit, 
       offsetY: chosen.offsetY
     });
   }
-  return {
-    placements,
-    usedWidth: Math.max(...placed.map(item => item.x + item.width)),
-    usedHeight: Math.max(...placed.map(item => item.y + item.height))
-  };
+  const usedWidth = Math.max(...placed.map(item => item.x + item.width));
+  const usedHeight = Math.max(...placed.map(item => item.y + item.height));
+  return { placements, usedWidth, usedHeight, usedArea: usedWidth * usedHeight };
 }
 
 /**
  * Pack UV islands into the 0–1 tile using deterministic shelf orderings, a
  * bounded MaxRects short-side-fit candidate and actual-triangle silhouettes.
- * Small unpinned atlases also compare 15° in-plane rotations with strict work
- * budgets; larger, pinned or unsupported layouts keep the established fallbacks.
+ * Small unpinned atlases also compare three deterministic chart orders and 15°
+ * in-plane rotations under cumulative work budgets; larger, pinned or unsupported
+ * layouts keep the established fallbacks.
  */
 export function packUVIslands(cornerUVs, islands, {
   padding = 0.018,
@@ -1082,8 +1085,8 @@ export function packUVIslands(cornerUVs, islands, {
   maxPolygonBroadphaseChecks = 350000,
   maxPolygonAngleIslands = 8,
   maxPolygonAngleTriangles = 512,
-  maxPolygonAnglePairChecks = 45000,
-  maxPolygonAngleBroadphaseChecks = 90000,
+  maxPolygonAnglePairChecks = 180000,
+  maxPolygonAngleBroadphaseChecks = 350000,
   maxPolygonAngleCandidates = 160
 } = {}) {
   if ((!Array.isArray(cornerUVs) && !ArrayBuffer.isView(cornerUVs)) || cornerUVs.length < 6
@@ -1310,38 +1313,66 @@ export function packUVIslands(cornerUVs, islands, {
         }
       }
 
-      // A second, smaller search explores arbitrary in-plane chart rotations.
-      // It is intentionally limited to small triangle-backed atlases; larger
-      // meshes keep the already-tested orthogonal and rectangle fallbacks.
+      // A second, bounded search explores arbitrary in-plane chart rotations.
+      // It evaluates three deterministic chart orders and prefers a tighter
+      // occupied atlas footprint when feasible scales are equal. A shared
+      // cumulative budget keeps the expanded small-atlas envelope mobile-safe.
       const angleIslandLimit = clamp(Math.floor(finite(maxPolygonAngleIslands, 8)), 0, 8);
       const angleTriangleLimit = clamp(Math.floor(finite(maxPolygonAngleTriangles, 512)), 0, 512);
-      const anglePairLimit = clamp(Math.floor(finite(maxPolygonAnglePairChecks, 45000)), 1000, 45000);
-      const angleBroadphaseLimit = clamp(Math.floor(finite(maxPolygonAngleBroadphaseChecks, 90000)), 10000, 90000);
+      const anglePairLimit = clamp(Math.floor(finite(maxPolygonAnglePairChecks, 180000)), 1000, 180000);
+      const angleBroadphaseLimit = clamp(Math.floor(finite(maxPolygonAngleBroadphaseChecks, 350000)), 10000, 350000);
       const angleCandidateLimit = clamp(Math.floor(finite(maxPolygonAngleCandidates, 160)), 24, 160);
       if (items.length > 1 && items.length <= angleIslandLimit && triangleTotal <= angleTriangleLimit) {
         const rotationAngles = [0, 90, 180, 270];
         for (let angle = 15; angle < 360; angle += 15) rotationAngles.push(angle);
-        let angleLow = 0, angleHigh = 4, angleCandidate = null;
+        // Three deterministic chart orders share one cumulative budget. Scale
+        // remains primary; equal-scale layouts prefer the smallest occupied area.
+        const angleOrderIndexes = [0, 1, 2];
         const angleBudget = { remaining: anglePairLimit, broadphaseRemaining: angleBroadphaseLimit };
         let angleBudgetExceeded = false;
-        const angleIterations = Math.min(iterations, 12);
-        for (let iteration = 0; iteration < angleIterations; iteration++) {
-          const middle = (angleLow + angleHigh) * 0.5;
-          const result = attemptPolygonPacking(ordered, shapes, middle, safePadding, anglePairLimit, angleBroadphaseLimit, {
-            rotationAngles, candidateLimit: angleCandidateLimit, chooseBestFit: true, budget: angleBudget
-          });
-          if (angleBudget.remaining < 0 || angleBudget.broadphaseRemaining < 0) {
-            angleBudgetExceeded = true;
-            break;
+        let angleBest = null;
+        const angleIterations = Math.min(iterations, 10);
+        for (const orderIndex of angleOrderIndexes) {
+          const angleOrdered = [...items].sort(strategies[orderIndex]);
+          let angleLow = 0, angleHigh = 4, angleCandidate = null;
+          for (let iteration = 0; iteration < angleIterations; iteration++) {
+            const middle = (angleLow + angleHigh) * 0.5;
+            const result = attemptPolygonPacking(angleOrdered, shapes, middle, safePadding, anglePairLimit, angleBroadphaseLimit, {
+              rotationAngles, candidateLimit: angleCandidateLimit, chooseBestFit: true, budget: angleBudget
+            });
+            if (angleBudget.remaining < 0 || angleBudget.broadphaseRemaining < 0) {
+              angleBudgetExceeded = true;
+              break;
+            }
+            if (result) { angleLow = middle; angleCandidate = result; }
+            else angleHigh = middle;
           }
-          if (result) { angleLow = middle; angleCandidate = result; }
-          else angleHigh = middle;
+          if (angleBudgetExceeded) break;
+          if (angleCandidate && angleLow > 1e-8) {
+            const score = [angleLow, -angleCandidate.usedArea,
+              -(angleCandidate.usedWidth + angleCandidate.usedHeight), -orderIndex];
+            const better = !angleBest || score.some((value, index) => value > angleBest.score[index] + 1e-9
+              && score.slice(0, index).every((prior, priorIndex) => Math.abs(prior - angleBest.score[priorIndex]) <= 1e-9));
+            if (better) angleBest = { scale: angleLow, candidate: angleCandidate, score, orderIndex };
+          }
         }
-        if (!angleBudgetExceeded && angleCandidate && angleLow > 1e-8) {
-          const score = [angleLow, -angleCandidate.usedHeight, -angleCandidate.usedWidth, 3];
-          if (!best || score.some((value, index) => value > best.score[index] + 1e-9
-            && score.slice(0, index).every((prior, priorIndex) => Math.abs(prior - best.score[priorIndex]) <= 1e-9))) {
-            best = { scale: angleLow, placements: angleCandidate.placements, score, polygonal: true, angled: true };
+        // Exhaustion discards the entire angular candidate, including any
+        // partially explored order; the previously validated candidates remain.
+        if (!angleBudgetExceeded && angleBest && angleBest.scale > 1e-8) {
+          const score = [angleBest.scale, -angleBest.candidate.usedHeight,
+            -angleBest.candidate.usedWidth, 3];
+          const improvesBest = !best || score.some((value, index) => value > best.score[index] + 1e-9
+            && score.slice(0, index).every((prior, priorIndex) => Math.abs(prior - best.score[priorIndex]) <= 1e-9));
+          if (improvesBest) {
+            best = {
+              scale: angleBest.scale,
+              placements: angleBest.candidate.placements,
+              score,
+              polygonal: true,
+              angled: true,
+              compactnessArea: angleBest.candidate.usedArea,
+              orderIndex: angleBest.orderIndex
+            };
           }
         }
       }
