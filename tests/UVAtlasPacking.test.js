@@ -323,3 +323,132 @@ test('polygon silhouette broadphase expands the bounded triangle budget for dens
   assert.deepEqual(Array.from(fallbackAtTightBroadphaseBudget), Array.from(rectangleOnly),
     'broadphase budget exhaustion should abandon only polygon packing and keep the deterministic fallback');
 });
+
+function makeAngularSilhouetteFixture() {
+  const rectangles = [
+    [0.5422284381464124, 0.2643182840198278, 1],
+    [0.22542266294360158, 0.49134882543236014, 2],
+    [0.14949316587299108, 0.34523736745119094, 1],
+    [0.4866491758078337, 0.4726741613075137, 2]
+  ];
+  const corners = [];
+  const islands = [];
+  rectangles.forEach(([width, height, kind], id) => {
+    const x = 0.1 + id * 0.03, y = 0.1 + id * 0.02;
+    const points = kind === 1
+      ? [[x, y], [x + width, y + height * 0.2], [x + width * 0.7, y + height], [x + width * 0.2, y + height * 0.7]]
+      : [[x, y], [x + width, y + height * 0.1], [x + width * 0.85, y + height], [x + width * 0.1, y + height * 0.8]];
+    const firstCorner = corners.length / 2;
+    corners.push(...[points[0], points[1], points[2], points[0], points[2], points[3]].flat());
+    islands.push({
+      id,
+      triangleIndices: [id * 2, id * 2 + 1],
+      cornerIndices: Array.from({ length: 6 }, (_, index) => firstCorner + index),
+      minU: Math.min(...points.map(point => point[0])),
+      maxU: Math.max(...points.map(point => point[0])),
+      minV: Math.min(...points.map(point => point[1])),
+      maxV: Math.max(...points.map(point => point[1]))
+    });
+  });
+  return { corners: new Float32Array(corners), islands };
+}
+
+function islandRotationDegrees(source, output, island) {
+  const [first, second] = island.cornerIndices;
+  const angle = values => Math.atan2(
+    values[second * 2 + 1] - values[first * 2 + 1],
+    values[second * 2] - values[first * 2]
+  ) * 180 / Math.PI;
+  return ((angle(output) - angle(source) + 540) % 360) - 180;
+}
+
+test('bounded angular silhouette packing uses non-orthogonal chart rotations without flipping or shrinking the source shape', () => {
+  const data = makeAngularSilhouetteFixture();
+  const original = Array.from(data.corners);
+  const packed = packUVIslands(data.corners, data.islands, { padding: 0.01 });
+  const repeated = packUVIslands(data.corners, data.islands, { padding: 0.01 });
+  const orthogonal = packUVIslands(data.corners, data.islands, { padding: 0.01, maxPolygonAngleIslands: 0 });
+  assert.ok(packed instanceof Float32Array);
+  assert.ok(orthogonal instanceof Float32Array);
+  assert.deepEqual(Array.from(packed), Array.from(repeated), 'arbitrary-angle placement must be deterministic');
+  assert.deepEqual(Array.from(data.corners), original, 'candidate search must not mutate source UV coordinates');
+  assert.ok(packed.every(value => Number.isFinite(value) && value >= 0 && value <= 1));
+
+  const rotations = data.islands.map(island => islandRotationDegrees(data.corners, packed, island));
+  assert.ok(rotations.some(angle => Math.min(Math.abs(angle), Math.abs(Math.abs(angle) - 90), Math.abs(Math.abs(angle) - 180)) > 1,
+    `expected at least one non-orthogonal placement; got ${rotations.map(value => value.toFixed(2)).join(', ')}`));
+  assert.ok(Math.abs(rotations[2] / 15 - Math.round(rotations[2] / 15)) < 0.002,
+    `the non-orthogonal candidate must use the documented 15° angular search, got ${rotations[2]}`);
+
+  for (const island of data.islands) {
+    const anchor = island.cornerIndices[0];
+    const sourceAnchor = [data.corners[anchor * 2], data.corners[anchor * 2 + 1]];
+    const packedAnchor = [packed[anchor * 2], packed[anchor * 2 + 1]];
+    let uniformScale = null;
+    for (const corner of island.cornerIndices.slice(1)) {
+      const sourceDistance = Math.hypot(
+        data.corners[corner * 2] - sourceAnchor[0], data.corners[corner * 2 + 1] - sourceAnchor[1]
+      );
+      if (sourceDistance <= 1e-10) continue;
+      const packedDistance = Math.hypot(
+        packed[corner * 2] - packedAnchor[0], packed[corner * 2 + 1] - packedAnchor[1]
+      );
+      const ratio = packedDistance / sourceDistance;
+      if (uniformScale === null) uniformScale = ratio;
+      else assert.ok(Math.abs(ratio - uniformScale) < 1e-4,
+        `island ${island.id} must preserve every corner distance under rigid rotation and uniform scale`);
+    }
+    for (const triangle of island.triangleIndices) {
+      const offset = triangle * 6;
+      const signedArea = values => {
+        const ax = values[offset], ay = values[offset + 1];
+        const bx = values[offset + 2], by = values[offset + 3];
+        const cx = values[offset + 4], cy = values[offset + 5];
+        return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+      };
+      assert.equal(Math.sign(signedArea(packed)), Math.sign(signedArea(data.corners)),
+        `island ${island.id} triangle ${triangle} must preserve winding`);
+    }
+  }
+
+  const triangles = data.islands.map(island => island.triangleIndices.map(triangle => {
+    const offset = triangle * 6;
+    return [[packed[offset], packed[offset + 1]], [packed[offset + 2], packed[offset + 3]], [packed[offset + 4], packed[offset + 5]]];
+  }));
+  const requiredGap = 0.02 - 1e-4;
+  for (let firstIsland = 0; firstIsland < triangles.length; firstIsland++) {
+    for (let secondIsland = firstIsland + 1; secondIsland < triangles.length; secondIsland++) {
+      for (const first of triangles[firstIsland]) for (const second of triangles[secondIsland]) {
+        assert.ok(triangleDistanceSquared(first, second) >= requiredGap ** 2,
+          'all independently packed silhouettes must preserve the exact configured triangle padding');
+      }
+    }
+  }
+});
+
+test('angular atlas search obeys chart, triangle and candidate budgets and retains deterministic orthogonal fallbacks', () => {
+  const data = makeAngularSilhouetteFixture();
+  const expectedFallback = packUVIslands(data.corners, data.islands, { padding: 0.01, maxPolygonAngleIslands: 0 });
+  const islandLimited = packUVIslands(data.corners, data.islands, { padding: 0.01, maxPolygonAngleIslands: 3 });
+  const triangleLimited = packUVIslands(data.corners, data.islands, { padding: 0.01, maxPolygonAngleTriangles: 7 });
+  const candidateBudgetFallback = packUVIslands(data.corners, data.islands, {
+    padding: 0.01, maxPolygonAngleCandidates: 24
+  });
+  const pairBudgetFallback = packUVIslands(data.corners, data.islands, {
+    padding: 0.01, maxPolygonAnglePairChecks: 1000
+  });
+  const broadphaseBudgetFallback = packUVIslands(data.corners, data.islands, {
+    padding: 0.01, maxPolygonAngleBroadphaseChecks: 10000
+  });
+  assert.ok(expectedFallback instanceof Float32Array);
+  assert.ok(islandLimited instanceof Float32Array);
+  assert.ok(triangleLimited instanceof Float32Array);
+  assert.ok(candidateBudgetFallback instanceof Float32Array);
+  assert.ok(pairBudgetFallback instanceof Float32Array);
+  assert.ok(broadphaseBudgetFallback instanceof Float32Array);
+  assert.deepEqual(Array.from(islandLimited), Array.from(expectedFallback), 'more than the configured chart cap must use the orthogonal fallback');
+  assert.deepEqual(Array.from(triangleLimited), Array.from(expectedFallback), 'over-budget triangle sets must use the orthogonal fallback');
+  assert.deepEqual(Array.from(candidateBudgetFallback), Array.from(expectedFallback), 'the minimum candidate cap must retain the orthogonal fallback without mutating source UVs');
+  assert.deepEqual(Array.from(pairBudgetFallback), Array.from(expectedFallback), 'the aggregate exact triangle-distance budget must retain the orthogonal fallback');
+  assert.deepEqual(Array.from(broadphaseBudgetFallback), Array.from(expectedFallback), 'the aggregate broadphase budget must retain the orthogonal fallback');
+});

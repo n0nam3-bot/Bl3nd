@@ -879,26 +879,49 @@ function polygonTriangleDistanceSquared(first, second) {
   return minimum;
 }
 
-function transformPolygonShape(shape, item, scale, rotated) {
-  const transform = point => ({
-    x: (rotated ? point.y : point.x) * scale,
-    y: (rotated ? item.width - point.x : point.y) * scale
+function transformPolygonShape(shape, rotationDegrees, scale) {
+  const radians = rotationDegrees * Math.PI / 180;
+  const cosineValue = Math.cos(radians), sineValue = Math.sin(radians);
+  // Snap cardinal values so the legacy 0°/90° paths keep exact bounds and do
+  // not accumulate tiny trigonometric errors in the saved per-corner UVs.
+  const cosine = Math.abs(cosineValue) < 1e-12 ? 0 : Math.abs(cosineValue - 1) < 1e-12 ? 1 : Math.abs(cosineValue + 1) < 1e-12 ? -1 : cosineValue;
+  const sine = Math.abs(sineValue) < 1e-12 ? 0 : Math.abs(sineValue - 1) < 1e-12 ? 1 : Math.abs(sineValue + 1) < 1e-12 ? -1 : sineValue;
+  const rotate = point => ({
+    x: cosine * point.x - sine * point.y,
+    y: sine * point.x + cosine * point.y
   });
-  const triangles = shape.triangles.map(triangle => {
-    const points = triangle.map(transform);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const rotatedTriangles = shape.triangles.map(triangle => triangle.map(point => {
+    const result = rotate(point);
+    minX = Math.min(minX, result.x);
+    minY = Math.min(minY, result.y);
+    maxX = Math.max(maxX, result.x);
+    maxY = Math.max(maxY, result.y);
+    return result;
+  }));
+  if (![minX, minY, maxX, maxY].every(Number.isFinite)) return null;
+  const transform = point => {
+    const result = rotate(point);
+    return { x: (result.x - minX) * scale, y: (result.y - minY) * scale };
+  };
+  const triangles = rotatedTriangles.map(points => {
+    const scaled = points.map(point => ({ x: (point.x - minX) * scale, y: (point.y - minY) * scale }));
     return {
-      points,
-      minX: Math.min(...points.map(point => point.x)),
-      maxX: Math.max(...points.map(point => point.x)),
-      minY: Math.min(...points.map(point => point.y)),
-      maxY: Math.max(...points.map(point => point.y))
+      points: scaled,
+      minX: Math.min(...scaled.map(point => point.x)),
+      maxX: Math.max(...scaled.map(point => point.x)),
+      minY: Math.min(...scaled.map(point => point.y)),
+      maxY: Math.max(...scaled.map(point => point.y))
     };
   });
   return {
     triangles,
     points: shape.points.map(transform),
-    width: (rotated ? item.height : item.width) * scale,
-    height: (rotated ? item.width : item.height) * scale
+    width: (maxX - minX) * scale,
+    height: (maxY - minY) * scale,
+    offsetX: minX,
+    offsetY: minY,
+    rotationDegrees
   };
 }
 
@@ -969,17 +992,25 @@ function polygonPlacementCandidates(shape, placed, padding, limit = 900) {
   return [...candidates.values()].sort((a, b) => a.y - b.y || a.x - b.x).slice(0, limit);
 }
 
-function attemptPolygonPacking(ordered, shapes, scale, padding, pairCheckLimit, broadphaseCheckLimit) {
+function attemptPolygonPacking(ordered, shapes, scale, padding, pairCheckLimit, broadphaseCheckLimit, {
+  rotationAngles = [0, 90],
+  candidateLimit = 900,
+  chooseBestFit = false,
+  budget: sharedBudget = null
+} = {}) {
   const placed = [];
   const placements = new Map();
-  const budget = { remaining: pairCheckLimit, broadphaseRemaining: broadphaseCheckLimit };
+  const budget = sharedBudget || { remaining: pairCheckLimit, broadphaseRemaining: broadphaseCheckLimit };
   for (const item of ordered) {
     const sourceShape = shapes.get(item.island.id);
     if (!sourceShape) return null;
     let chosen = null;
-    for (const rotated of [false, true]) {
-      const candidateShape = transformPolygonShape(sourceShape, item, scale, rotated);
-      const candidates = polygonPlacementCandidates(candidateShape, placed, padding);
+    let chosenScore = null;
+    for (let angleIndex = 0; angleIndex < rotationAngles.length; angleIndex++) {
+      const rotationDegrees = rotationAngles[angleIndex];
+      const candidateShape = transformPolygonShape(sourceShape, rotationDegrees, scale);
+      if (!candidateShape) return null;
+      const candidates = polygonPlacementCandidates(candidateShape, placed, padding, candidateLimit);
       for (const point of candidates) {
         if (point.x + candidateShape.width > 1 - padding + 1e-9
           || point.y + candidateShape.height > 1 - padding + 1e-9) continue;
@@ -987,11 +1018,17 @@ function attemptPolygonPacking(ordered, shapes, scale, padding, pairCheckLimit, 
           if (budget.remaining < 0 || budget.broadphaseRemaining < 0) return null;
           continue;
         }
+        const score = [point.y, point.x, point.y + candidateShape.height, point.x + candidateShape.width, angleIndex];
+        const better = !chosenScore || score.some((value, index) => value < chosenScore[index] - 1e-9
+          && score.slice(0, index).every((prior, priorIndex) => Math.abs(prior - chosenScore[priorIndex]) <= 1e-9));
+        if (!better) continue;
         chosen = {
           islandId: item.island.id,
           x: point.x,
           y: point.y,
-          rotated,
+          rotationDegrees,
+          offsetX: candidateShape.offsetX,
+          offsetY: candidateShape.offsetY,
           width: candidateShape.width,
           height: candidateShape.height,
           triangles: candidateShape.triangles.map(triangle => ({
@@ -1003,15 +1040,22 @@ function attemptPolygonPacking(ordered, shapes, scale, padding, pairCheckLimit, 
           })),
           points: candidateShape.points.map(vertex => ({ x: vertex.x + point.x, y: vertex.y + point.y }))
         };
+        chosenScore = score;
         chosen.trianglesByMinX = [...chosen.triangles].sort((a, b) => a.minX - b.minX || a.minY - b.minY || a.maxX - b.maxX);
         chosen.maxTriangleWidth = chosen.triangles.reduce((maximum, triangle) => Math.max(maximum, triangle.maxX - triangle.minX), 0);
         break;
       }
-      if (chosen) break;
+      if (chosen && !chooseBestFit) break;
     }
     if (!chosen) return null;
     placed.push(chosen);
-    placements.set(item.island.id, { x: chosen.x, y: chosen.y, rotated: chosen.rotated });
+    placements.set(item.island.id, {
+      x: chosen.x,
+      y: chosen.y,
+      rotationDegrees: chosen.rotationDegrees,
+      offsetX: chosen.offsetX,
+      offsetY: chosen.offsetY
+    });
   }
   return {
     placements,
@@ -1021,10 +1065,10 @@ function attemptPolygonPacking(ordered, shapes, scale, padding, pairCheckLimit, 
 }
 
 /**
- * Pack UV islands into the 0–1 tile using deterministic shelf orderings and a
- * bounded MaxRects short-side-fit candidate, plus an actual-triangle silhouette
- * candidate for small unpinned atlases. The largest feasible uniform scale wins; larger or
- * unsupported atlases retain rectangle-based fallbacks to bound mobile work.
+ * Pack UV islands into the 0–1 tile using deterministic shelf orderings, a
+ * bounded MaxRects short-side-fit candidate and actual-triangle silhouettes.
+ * Small unpinned atlases also compare 15° in-plane rotations with strict work
+ * budgets; larger, pinned or unsupported layouts keep the established fallbacks.
  */
 export function packUVIslands(cornerUVs, islands, {
   padding = 0.018,
@@ -1035,7 +1079,12 @@ export function packUVIslands(cornerUVs, islands, {
   maxPolygonIslands = 16,
   maxPolygonTriangles = 2400,
   maxPolygonPairChecks = 180000,
-  maxPolygonBroadphaseChecks = 350000
+  maxPolygonBroadphaseChecks = 350000,
+  maxPolygonAngleIslands = 8,
+  maxPolygonAngleTriangles = 512,
+  maxPolygonAnglePairChecks = 45000,
+  maxPolygonAngleBroadphaseChecks = 90000,
+  maxPolygonAngleCandidates = 160
 } = {}) {
   if ((!Array.isArray(cornerUVs) && !ArrayBuffer.isView(cornerUVs)) || cornerUVs.length < 6
     || cornerUVs.length % 2 !== 0 || !Array.isArray(islands) || !islands.length || islands.length > maxIslands) return null;
@@ -1260,6 +1309,42 @@ export function packUVIslands(cornerUVs, islands, {
           best = { scale: polygonLow, placements: polygonCandidate.placements, score, polygonal: true };
         }
       }
+
+      // A second, smaller search explores arbitrary in-plane chart rotations.
+      // It is intentionally limited to small triangle-backed atlases; larger
+      // meshes keep the already-tested orthogonal and rectangle fallbacks.
+      const angleIslandLimit = clamp(Math.floor(finite(maxPolygonAngleIslands, 8)), 0, 8);
+      const angleTriangleLimit = clamp(Math.floor(finite(maxPolygonAngleTriangles, 512)), 0, 512);
+      const anglePairLimit = clamp(Math.floor(finite(maxPolygonAnglePairChecks, 45000)), 1000, 45000);
+      const angleBroadphaseLimit = clamp(Math.floor(finite(maxPolygonAngleBroadphaseChecks, 90000)), 10000, 90000);
+      const angleCandidateLimit = clamp(Math.floor(finite(maxPolygonAngleCandidates, 160)), 24, 160);
+      if (items.length > 1 && items.length <= angleIslandLimit && triangleTotal <= angleTriangleLimit) {
+        const rotationAngles = [0, 90, 180, 270];
+        for (let angle = 15; angle < 360; angle += 15) rotationAngles.push(angle);
+        let angleLow = 0, angleHigh = 4, angleCandidate = null;
+        const angleBudget = { remaining: anglePairLimit, broadphaseRemaining: angleBroadphaseLimit };
+        let angleBudgetExceeded = false;
+        const angleIterations = Math.min(iterations, 12);
+        for (let iteration = 0; iteration < angleIterations; iteration++) {
+          const middle = (angleLow + angleHigh) * 0.5;
+          const result = attemptPolygonPacking(ordered, shapes, middle, safePadding, anglePairLimit, angleBroadphaseLimit, {
+            rotationAngles, candidateLimit: angleCandidateLimit, chooseBestFit: true, budget: angleBudget
+          });
+          if (angleBudget.remaining < 0 || angleBudget.broadphaseRemaining < 0) {
+            angleBudgetExceeded = true;
+            break;
+          }
+          if (result) { angleLow = middle; angleCandidate = result; }
+          else angleHigh = middle;
+        }
+        if (!angleBudgetExceeded && angleCandidate && angleLow > 1e-8) {
+          const score = [angleLow, -angleCandidate.usedHeight, -angleCandidate.usedWidth, 3];
+          if (!best || score.some((value, index) => value > best.score[index] + 1e-9
+            && score.slice(0, index).every((prior, priorIndex) => Math.abs(prior - best.score[priorIndex]) <= 1e-9))) {
+            best = { scale: angleLow, placements: angleCandidate.placements, score, polygonal: true, angled: true };
+          }
+        }
+      }
     }
   }
 
@@ -1273,7 +1358,16 @@ export function packUVIslands(cornerUVs, islands, {
     for (const corner of island.cornerIndices) {
       const u = Number(cornerUVs[corner * 2]), v = Number(cornerUVs[corner * 2 + 1]);
       let localU = u - Number(island.minU), localV = v - Number(island.minV);
-      if (placement.rotated) [localU, localV] = [localV, item.width - localU];
+      if (Number.isFinite(placement.rotationDegrees)) {
+        const radians = placement.rotationDegrees * Math.PI / 180;
+        const cosineValue = Math.cos(radians), sineValue = Math.sin(radians);
+        const cosine = Math.abs(cosineValue) < 1e-12 ? 0 : Math.abs(cosineValue - 1) < 1e-12 ? 1 : Math.abs(cosineValue + 1) < 1e-12 ? -1 : cosineValue;
+        const sine = Math.abs(sineValue) < 1e-12 ? 0 : Math.abs(sineValue - 1) < 1e-12 ? 1 : Math.abs(sineValue + 1) < 1e-12 ? -1 : sineValue;
+        const rotatedU = cosine * localU - sine * localV;
+        const rotatedV = sine * localU + cosine * localV;
+        localU = rotatedU - placement.offsetX;
+        localV = rotatedV - placement.offsetY;
+      } else if (placement.rotated) [localU, localV] = [localV, item.width - localU];
       output[corner * 2] = placement.x + safePadding + localU * best.scale;
       output[corner * 2 + 1] = placement.y + safePadding + localV * best.scale;
     }

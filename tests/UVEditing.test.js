@@ -96,6 +96,8 @@ test('UV islands can be selected, dragged, packed and committed as reversible co
   assert.match(main, /maxTriangles: 6000, maxComparisons: 120000/);
   assert.match(main, /Overlap diagnostics update after the island drag is released/);
   assert.ok(html.includes('id="uv-pack-islands"'));
+  assert.match(html, /also tests 15° rotations around the full 360° circle/);
+  assert.match(html, /up to 8 charts \/ 512 triangles/);
   assert.ok(html.includes('id="uv-reset-island-edits"'));
   assert.ok(html.includes('id="uv-island-status"'));
   assert.ok(html.includes('id="uv-overlap-status"'));

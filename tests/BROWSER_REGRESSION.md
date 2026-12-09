@@ -1,3 +1,11 @@
+## v0.1.237 Bounded Arbitrary-Angle UV Atlas Packing
+
+- In Scene → Material → UV Editor, create or Smart-Unwrap a small unpinned mesh that produces 3–8 UV islands (at most 512 aggregate triangles). Use **Pack UV Islands** and inspect the resulting charts. The polygon-silhouette candidate should consider 15° rotations through the full 360° circle; a fixture with a narrow concave chart gap should demonstrate a non-orthogonal orientation when it improves the feasible layout.
+- Verify each island keeps its shape, winding and uniform scale. Confirm no UV triangle overlap and at least the requested edge-to-edge separation (default Pack UV Islands padding is 0.018 UV units). All coordinates must remain inside the 0–1 tile. Repeat Pack UV Islands to verify deterministic output.
+- Compare with the orthogonal fallback by using a fixture above the 8-chart / 512-triangle angle-search limits. Confirm large/unsupported searches retain the existing shelf, MaxRects and orthogonal polygon paths instead of changing pin behavior. Pin one island and verify its coordinates remain exact while the existing fixed-obstacle packer places only the remaining islands.
+- Confirm one Undo restores the original UV coordinates and Redo restores the packed result. Test Reset Island Edits, manual seams, texture image orientation, and GLB export; no Half-Edge positions, topology or material-image bytes may change.
+- Repeat on Android Chrome/WebGPU and desktop Chrome/Edge WebGL2. Record island/chart and triangle counts, time spent in Pack UV Islands, whether a non-orthogonal rotation was used, final overlap diagnostics, and the browser/backend. Live device performance and visual acceptance remain pending until owner-tested.
+
 ## v0.1.236 Water Wave Phase Offset
 
 - In Scene → Water Settings, set Wave Speed to a fixed value and compare Wave Phase Offset at 0°, 45°, 90°, 180°, 270° and 360°. The 0° and 360° surfaces/crest foam must match exactly; intermediate offsets should shift the animated swell, cross-ripples, choppy oscillations, turbulence and crest-foam pattern without changing playback rate.
