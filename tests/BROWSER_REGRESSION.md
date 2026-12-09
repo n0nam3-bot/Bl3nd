@@ -1,3 +1,12 @@
+## v0.1.234 Wave Amplitude
+
+- In Scene → Water Settings, confirm **Wave Amplitude** defaults to 1.00× for new and legacy Water objects and is disabled for non-Water selections. Test 0×, 0.5×, 1×, 1.5× and 2×; 1× must reproduce the v0.1.233 wave/crest-foam profile exactly, 0× must remove animated vertical displacement, and stronger values should increase crest/trough height only until the existing ±0.04-unit envelope clamps it.
+- Confirm crest foam samples the same amplitude-adjusted wave profile. Shoreline foam strength, shallow-depth band, boundary width and patch size must remain independent; any visual interaction at the boundary should come only from the changed visible Water surface height, not a modified shoreline algorithm.
+- Combine amplitude with Wave Speed, Wave Direction, Current Direction/Strength, Wave Length, Choppiness and Profile Sharpness. Hold every other setting constant while changing amplitude to prove the control does not change temporal rate, spatial spacing or directional phase. Rotate the Water object and confirm local wave/current axes continue to behave as before.
+- Set distinct amplitudes on two Water objects; switch selection, duplicate, undo/redo, refresh and recover. Confirm values remain per-object, the default for older scenes is 1×, and each adjustment creates one readable History entry. Check slider/readout synchronization and modal-command guards.
+- Confirm the existing three-surface / 8,192-vertex / 20-Hz CPU preview budget remains unchanged. Disable/re-enable Animate Waves, enter Edit Mode and export GLB; source Half-Edge positions/topology, material maps and exported mesh geometry must return to the exact baked source pose. Test Ground clearance at 0×/1×/2× and check no displacement exceeds ±0.04 units.
+- Repeat on Android Chrome/WebGPU and desktop Chrome/Edge WebGL2. Record browser/backend, Water dimensions/subdivisions, amplitude and other active wave settings, frame time and visible crest/trough response.
+
 ## v0.1.233 Wave Direction
 
 - In Scene → Water Settings, confirm Wave Direction defaults to 0° for new and legacy Water objects and is disabled for non-Water selections. Test 0°, 90°, 180°, 270° and 360°; 360° must match 0°. The whole swell/cross-ripple/choppy pattern and crest-foam breakup should rotate around local Z, while current advection direction remains independently controlled.

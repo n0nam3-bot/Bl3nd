@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17191e">
   <meta name="application-name" content="Bl3nd">
-  <meta name="app-release" content="0.1.233">
+  <meta name="app-release" content="0.1.234">
   <meta name="apple-mobile-web-app-title" content="Bl3nd">
   <meta name="description" content="Bl3nd is a mobile-first, browser-native 3D modeling workspace.">
   <title>Bl3nd — 3D Workspace</title>
@@ -26,7 +26,7 @@
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.233</small></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.234</small></div>
       <div class="top-actions">
         <button class="mode-pill active" id="object-mode-btn" title="Object Mode (Tab)">Object</button>
         <button class="mode-pill" id="edit-mode-btn" title="Edit Mode (Tab)">Edit</button>
@@ -339,6 +339,8 @@
             <label class="proportional-enable"><input id="water-animate" type="checkbox" checked disabled><span>Animate Waves</span></label>
             <label class="material-range-control" for="water-wave-speed">Wave Speed <b id="water-wave-speed-value">0.70×</b></label>
             <input id="water-wave-speed" class="material-range" type="range" min="0.25" max="2" step="0.05" value="0.7" disabled>
+            <label class="material-range-control" for="water-wave-amplitude">Wave Amplitude <b id="water-wave-amplitude-value">1.00×</b></label>
+            <input id="water-wave-amplitude" class="material-range" type="range" min="0" max="2" step="0.05" value="1" disabled>
             <label class="material-range-control" for="water-wave-choppiness">Wave Choppiness <b id="water-wave-choppiness-value">0.00×</b></label>
             <input id="water-wave-choppiness" class="material-range" type="range" min="0" max="2" step="0.05" value="0" disabled>
             <label class="material-range-control" for="water-wave-length">Wave Length <b id="water-wave-length-value">1.00×</b></label>
@@ -359,7 +361,7 @@
             <input id="water-shoreline-foam-width" class="material-range" type="range" min="0.25" max="2" step="0.05" value="1" disabled>
             <label class="material-range-control" for="water-shoreline-foam-patch-scale">Shoreline Foam Patch Size <b id="water-shoreline-foam-patch-scale-value">100%</b></label>
             <input id="water-shoreline-foam-patch-scale" class="material-range" type="range" min="0.5" max="2" step="0.05" value="1" disabled>
-            <p class="panel-note">Crest Foam Strength controls moving white foam on higher wave peaks. Shoreline Foam Strength independently controls ribbon intensity, while Shoreline Foam Width adjusts the shallow-depth and boundary band from 25% to 200%, while Patch Size adjusts the spatial size of the broken foam islands from 50% to 200%. Set either strength control to 0% to disable only that foam layer. Both effects use temporary viewport vertex colors and leave saved materials and exported geometry unchanged. Wave Speed controls temporal animation rate. Wave Choppiness adds direction-aligned finer crests and troughs from 0× to 2×; 0× retains the previous wave profile. Wave Length adjusts the spatial spacing of the swell, cross-ripples, choppy detail and crest-foam breakup from 0.5× (shorter) to 2× (longer), with 1× preserving the v0.1.230 pattern exactly. Wave Profile Sharpness from 0% to 100% concentrates both crests and troughs toward their peaks; 0% preserves the previous wave shape. Wave Direction rotates the underlying swell/cross-ripple and crest-foam pattern independently of Current Direction; directional choppiness remains aligned to Current Direction. Neither control changes the existing ±0.04-unit displacement envelope. Current Direction points along the Water object's local XY plane (0° is +X, 90° is +Y); Current Strength from 0× to 2× advects the render-only wave and foam patterns, with 0× preserving the previous look. Rotating Water rotates its local current direction. Animation is a bounded preview, not a fluid solver, physical current, refraction or physical water interaction. G/R/S and Transform fields remain available.</p>
+            <p class="panel-note">Crest Foam Strength controls moving white foam on higher wave peaks. Shoreline Foam Strength independently controls ribbon intensity, while Shoreline Foam Width adjusts the shallow-depth and boundary band from 25% to 200%, while Patch Size adjusts the spatial size of the broken foam islands from 50% to 200%. Set either strength control to 0% to disable only that foam layer. Both effects use temporary viewport vertex colors and leave saved materials and exported geometry unchanged. Wave Speed controls temporal animation rate. Wave Choppiness adds direction-aligned finer crests and troughs from 0× to 2×; 0× retains the previous wave profile. Wave Length adjusts the spatial spacing of the swell, cross-ripples, choppy detail and crest-foam breakup from 0.5× (shorter) to 2× (longer), with 1× preserving the v0.1.230 pattern exactly. Wave Profile Sharpness from 0% to 100% concentrates both crests and troughs toward their peaks; 0% preserves the previous wave shape. Wave Direction rotates the underlying swell/cross-ripple and crest-foam pattern independently of Current Direction; directional choppiness remains aligned to Current Direction. Wave Amplitude scales the complete animated height profile from 0× (flat animated displacement) to 2×; 1× preserves the previous appearance, and all values remain inside the existing ±0.04-unit displacement envelope. Current Direction points along the Water object's local XY plane (0° is +X, 90° is +Y); Current Strength from 0× to 2× advects the render-only wave and foam patterns, with 0× preserving the previous look. Rotating Water rotates its local current direction. Animation is a bounded preview, not a fluid solver, physical current, refraction or physical water interaction. G/R/S and Transform fields remain available.</p>
           </section>
           <section id="structure-settings" hidden>
             <div class="panel-heading section-gap">STRUCTURE SETTINGS</div>
@@ -808,7 +810,7 @@
       if ('serviceWorker' in navigator) {
         // Bump this once per app release. The query string changes the worker script URL,
         // while updateViaCache:'none' prevents HTTP cache reuse for the worker and imports.
-        const APP_RELEASE = '0.1.233';
+        const APP_RELEASE = '0.1.234';
         const hadController = Boolean(navigator.serviceWorker.controller);
         let controllerReloaded = false;
         if (hadController) {
