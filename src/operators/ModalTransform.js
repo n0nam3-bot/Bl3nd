@@ -5,6 +5,7 @@ import { applyScaleTransformPrecision, applyTransformPrecision, getTransformSnap
 import { buildProportionalInfluence, normalizeProportionalSettings } from '../core/ProportionalEditing.js';
 import { cameraUnitsPerPixel } from '../core/CameraProjection.js';
 import { resolveSceneTransformTarget } from '../core/SceneTransformTarget.js';
+import { snapTransformDeltaToGrid } from '../core/TransformTargetSnap.js';
 
 const AXES = {
   x: new THREE.Vector3(1, 0, 0),
@@ -58,6 +59,9 @@ export class ModalTransform {
     this.orientation = 'global';
     this.startWorldQuaternion = new THREE.Quaternion();
     this.transformSnapSettings = normalizeTransformSnapSettings(transformSnapSettings);
+    this.transformSnapCandidates = null;
+    this.activeTargetSnap = null;
+    this.moveDeltaCache = null;
     this.proportionalSettings = normalizeProportionalSettings(proportionalSettings);
   }
 
@@ -191,6 +195,7 @@ export class ModalTransform {
     this.viewFrame = this.captureViewFrame();
     this.arcballStart = this.mapArcball(this.startPointer);
     this.active = true;
+    this.refreshTransformSnapCandidates();
     const individualNote = this.document.mode === 'edit' && this.document.pivot === 'individual'
       ? ` · ${this.transformGroups.length} connected origin${this.transformGroups.length === 1 ? '' : 's'}`
       : this.document.mode === 'object' && this.document.pivot === 'individual' && this.objectTransforms.length > 1
@@ -203,7 +208,10 @@ export class ModalTransform {
       ? ` · PROP ${this.proportionalSettings.falloff.toUpperCase()} ${this.proportionalSettings.radius.toFixed(2)} · ${this.proportionalInfluencedCount} influenced`
       : '';
     const targetNote = this.targetKind === 'light' ? ` · LIGHT · ${this.object.name || 'Scene Light'}` : '';
-    this.status?.(`${type.toUpperCase()}${targetNote} · ${this.orientation.toUpperCase()} orientation${objectCountNote}${individualNote}${proportionalNote} · drag in the current view · X/Y/Z axis · Shift+axis plane · hold Shift while dragging for temporary Fine 10% · F toggles Fine 10% · numeric value · Enter apply · Esc cancel`);
+    const targetBudgetNote = this.transformSnapCandidates?.occlusionTruncated
+      ? ' · target snap paused (visible-object cap)'
+      : this.transformSnapCandidates?.truncated ? ' · target set capped' : '';
+    this.status?.(`${type.toUpperCase()}${targetNote} · ${this.orientation.toUpperCase()} orientation${objectCountNote}${individualNote}${proportionalNote}${targetBudgetNote} · drag in the current view · X/Y/Z axis · Shift+axis plane · hold Shift while dragging for temporary Fine 10% · F toggles Fine 10% · numeric value · Enter apply · Esc cancel`);
     this.onChange?.();
     return true;
   }
@@ -373,31 +381,107 @@ export class ModalTransform {
   }
 
   getMoveWorldDelta(numeric) {
-    const amount = Number(this.numeric);
-    if (numeric) {
-      if (this.axis) return this.axisVector(this.axis).multiplyScalar(amount);
-      if (this.planeNormal) return this.planeBasis(this.planeNormal).u.multiplyScalar(amount);
-      return this.viewFrame.right.clone().multiplyScalar(amount);
+    const cacheSignature = JSON.stringify([
+      numeric === true,
+      this.numeric,
+      this.startPointer?.x, this.startPointer?.y,
+      this.lastPointer?.x, this.lastPointer?.y,
+      this.axis, this.planeNormal, this.orientation,
+      this.finePrecisionEnabled,
+      this.transformSnapSettings,
+      this.worldPivot?.toArray?.()
+    ]);
+    if (this.moveDeltaCache?.signature === cacheSignature) {
+      this.activeTargetSnap = this.moveDeltaCache.target || null;
+      return new THREE.Vector3(...this.moveDeltaCache.delta);
     }
 
-    const delta = this.screenDelta;
-    if (this.axis) {
-      const rawAmount = this.axisMouseAmount(this.axis);
-      const amount = applyTransformPrecision(
-        resolveMoveSnapAmount(rawAmount, this.transformSnapSettings, this.orientation, false),
-        this.finePrecisionEnabled
-      );
-      return this.axisVector(this.axis).multiplyScalar(amount);
+    this.activeTargetSnap = null;
+    let result;
+    const amount = Number(this.numeric);
+    if (numeric) {
+      if (this.axis) result = this.axisVector(this.axis).multiplyScalar(amount);
+      else if (this.planeNormal) result = this.planeBasis(this.planeNormal).u.multiplyScalar(amount);
+      else result = this.viewFrame.right.clone().multiplyScalar(amount);
+    } else {
+      const delta = this.screenDelta;
+      let worldDelta;
+      if (this.axis) {
+        const rawAmount = this.axisMouseAmount(this.axis);
+        const targetMode = this.transformSnapSettings.targetMode;
+        const snappedAmount = targetMode === 'grid'
+          ? rawAmount
+          : resolveMoveSnapAmount(rawAmount, this.transformSnapSettings, this.orientation, false);
+        worldDelta = this.axisVector(this.axis).multiplyScalar(
+          applyTransformPrecision(snappedAmount, this.finePrecisionEnabled)
+        );
+      } else if (this.planeNormal) {
+        const { u, v } = this.planeBasis(this.planeNormal);
+        worldDelta = u.multiplyScalar(delta.x * this.viewFrame.unitsPerPixel)
+          .add(v.multiplyScalar(delta.y * this.viewFrame.unitsPerPixel))
+          .multiplyScalar(this.finePrecisionEnabled ? 0.1 : 1);
+      } else {
+        worldDelta = this.viewFrame.right.clone().multiplyScalar(delta.x * this.viewFrame.unitsPerPixel)
+          .add(this.viewFrame.up.clone().multiplyScalar(delta.y * this.viewFrame.unitsPerPixel))
+          .multiplyScalar(this.finePrecisionEnabled ? 0.1 : 1);
+      }
+      result = this.applyMoveTargetSnap(worldDelta, false);
     }
-    if (this.planeNormal) {
-      const { u, v } = this.planeBasis(this.planeNormal);
-      return u.multiplyScalar(delta.x * this.viewFrame.unitsPerPixel)
-        .add(v.multiplyScalar(delta.y * this.viewFrame.unitsPerPixel))
-        .multiplyScalar(this.finePrecisionEnabled ? 0.1 : 1);
+    if (!result || !result.isVector3 || !result.toArray().every(Number.isFinite)) result = new THREE.Vector3();
+    this.moveDeltaCache = {
+      signature: cacheSignature,
+      delta: result.toArray(),
+      target: this.activeTargetSnap || null
+    };
+    return result;
+  }
+
+  refreshTransformSnapCandidates() {
+    this.moveDeltaCache = null;
+    this.activeTargetSnap = null;
+    const mode = this.transformSnapSettings.targetMode;
+    if (!this.active || this.type !== 'move' || !['vertex', 'edge'].includes(mode)) {
+      this.transformSnapCandidates = null;
+      return null;
     }
-    return this.viewFrame.right.clone().multiplyScalar(delta.x * this.viewFrame.unitsPerPixel)
-      .add(this.viewFrame.up.clone().multiplyScalar(delta.y * this.viewFrame.unitsPerPixel))
-      .multiplyScalar(this.finePrecisionEnabled ? 0.1 : 1);
+    const excluded = this.document.mode === 'edit'
+      ? [this.object]
+      : this.objectTransforms.map(item => item.object);
+    this.transformSnapCandidates = this.viewport?.captureTransformSnapCandidates?.(excluded) || null;
+    return this.transformSnapCandidates;
+  }
+
+  applyMoveTargetSnap(delta, numeric = false) {
+    if (numeric || this.type !== 'move') return delta;
+    const mode = this.transformSnapSettings.targetMode;
+    if (mode === 'grid') {
+      const step = getTransformSnapStep(this.transformSnapSettings, 'move', this.orientation);
+      let basisU, basisV;
+      if (this.axis) {
+        basisU = this.axisVector(this.axis);
+        basisV = new THREE.Vector3();
+      } else if (this.planeNormal) {
+        const basis = this.planeBasis(this.planeNormal);
+        basisU = basis.u;
+        basisV = basis.v;
+      } else {
+        basisU = this.viewFrame.right;
+        basisV = this.viewFrame.up;
+      }
+      const snapped = snapTransformDeltaToGrid(delta.toArray(), basisU.toArray(), basisV.toArray(), step);
+      this.activeTargetSnap = { kind: 'grid', screenDistance: 0 };
+      return new THREE.Vector3(...snapped);
+    }
+    if (!['vertex', 'edge'].includes(mode) || this.axis || this.planeNormal || !this.transformSnapCandidates) return delta;
+    const desiredPivot = this.worldPivot.clone().add(delta);
+    const target = this.viewport?.resolveTransformTargetSnap?.({
+      mode,
+      point: desiredPivot,
+      candidates: this.transformSnapCandidates
+    });
+    if (!target?.worldPoint?.length || !target.worldPoint.every(Number.isFinite)) return delta;
+    this.activeTargetSnap = target;
+    return new THREE.Vector3(...target.worldPoint).sub(this.worldPivot);
   }
 
   mapArcball(point) {
@@ -655,8 +739,12 @@ export class ModalTransform {
   }
 
   setTransformSnapSettings(settings = {}) {
+    const previousTargetMode = this.transformSnapSettings.targetMode;
     this.transformSnapSettings = normalizeTransformSnapSettings(settings, this.transformSnapSettings);
-    if (this.active && this.axis && ['move', 'rotate', 'scale'].includes(this.type)) this.apply();
+    if (this.transformSnapSettings.targetMode !== previousTargetMode) this.refreshTransformSnapCandidates();
+    if (this.transformSnapCandidates?.occlusionTruncated) this.status?.('Target snapping is paused · too many visible meshes for a complete occlusion check.');
+    else if (this.transformSnapCandidates?.truncated) this.status?.('Target snap candidate scan is capped · some meshes/elements are outside this session's search budget.');
+    if (this.active && ['move', 'rotate', 'scale'].includes(this.type)) this.apply();
     this.onChange?.();
     return { ...this.transformSnapSettings };
   }
@@ -743,7 +831,9 @@ export class ModalTransform {
       pivotMode: this.document.pivot || 'median',
       proportional: this.document.mode === 'edit' && this.proportionalSettings.enabled,
       proportionalRadius: this.proportionalSettings.radius,
-      proportionalInfluencedCount: this.proportionalInfluencedCount
+      proportionalInfluencedCount: this.proportionalInfluencedCount,
+      targetMarker: this.activeTargetSnap?.worldPoint ? [...this.activeTargetSnap.worldPoint] : null,
+      targetMarkerKind: this.activeTargetSnap?.kind || null
     };
   }
 
@@ -831,5 +921,8 @@ export class ModalTransform {
     this.worldPivot.set(0, 0, 0);
     this.viewFrame = null;
     this.arcballStart = null;
+    this.transformSnapCandidates = null;
+    this.activeTargetSnap = null;
+    this.moveDeltaCache = null;
   }
 }

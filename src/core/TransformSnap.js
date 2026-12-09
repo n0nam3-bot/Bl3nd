@@ -1,5 +1,6 @@
 export const DEFAULT_TRANSFORM_SNAP_SETTINGS = Object.freeze({
   enabled: false,
+  targetMode: 'off',
   globalStep: 1,
   localStep: 1,
   globalRotationStep: 15,
@@ -10,6 +11,17 @@ export const DEFAULT_TRANSFORM_SNAP_SETTINGS = Object.freeze({
 
 // Backward-compatible name retained for existing Move-snap callers.
 export const DEFAULT_MOVE_SNAP_SETTINGS = DEFAULT_TRANSFORM_SNAP_SETTINGS;
+
+export const TRANSFORM_SNAP_TARGET_MODES = Object.freeze(['off', 'vertex', 'edge', 'grid']);
+
+export function normalizeTransformSnapTargetMode(value, fallback = 'off') {
+  return TRANSFORM_SNAP_TARGET_MODES.includes(value) ? value : TRANSFORM_SNAP_TARGET_MODES.includes(fallback) ? fallback : 'off';
+}
+
+export function cycleTransformSnapTargetMode(value) {
+  const mode = normalizeTransformSnapTargetMode(value);
+  return TRANSFORM_SNAP_TARGET_MODES[(TRANSFORM_SNAP_TARGET_MODES.indexOf(mode) + 1) % TRANSFORM_SNAP_TARGET_MODES.length];
+}
 
 const MIN_STEP = 0.000001;
 const MAX_STEP = 1000000;
@@ -27,6 +39,7 @@ export function normalizeTransformSnapSettings(settings = {}, fallback = DEFAULT
   const defaults = fallback && typeof fallback === 'object' ? fallback : DEFAULT_TRANSFORM_SNAP_SETTINGS;
   return {
     enabled: source.enabled === undefined ? Boolean(defaults.enabled) : source.enabled === true,
+    targetMode: normalizeTransformSnapTargetMode(source.targetMode, normalizeTransformSnapTargetMode(defaults.targetMode)),
     globalStep: positiveStep(source.globalStep, positiveStep(defaults.globalStep, 1)),
     localStep: positiveStep(source.localStep, positiveStep(defaults.localStep, 1)),
     globalRotationStep: positiveStep(source.globalRotationStep, positiveStep(defaults.globalRotationStep, 15)),

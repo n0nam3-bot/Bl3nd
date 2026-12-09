@@ -26,7 +26,7 @@ import { SceneDocument } from './core/SceneDocument.js';
 import { SceneAutosave } from './core/SceneAutosave.js';
 import { InactiveMeshStore } from './core/InactiveMeshStore.js';
 import { buildMoveReadout } from './core/TransformReadout.js';
-import { getTransformSnapSettingKeys, getTransformSnapStep, normalizeTransformSnapSettings } from './core/TransformSnap.js';
+import { cycleTransformSnapTargetMode, getTransformSnapSettingKeys, getTransformSnapStep, normalizeTransformSnapSettings } from './core/TransformSnap.js';
 import { normalizeProportionalSettings } from './core/ProportionalEditing.js';
 import { getTransformToolFromDataset, loadTransformToolSelection, saveTransformToolSelection } from './core/TransformToolSelection.js';
 import { bindProjectionToggleButton, syncProjectionToggleButton } from './core/ProjectionToggle.js';
@@ -4869,6 +4869,8 @@ ui = {
     const readout=$('#modal-readout'),pad=$('#numeric-pad'),padTitle=pad.querySelector('.pad-title');
     const mobilePrecisionButton=$('#pad-transform-precision-toggle');
     const desktopPrecisionButton=$('#desktop-transform-precision-toggle');
+    const mobileTargetSnapButton=$('#pad-transform-snap-target-toggle');
+    const desktopTargetSnapButton=$('#desktop-transform-snap-target-toggle');
     const precisionLabel=modalTransform.precisionMode?'FINE 10% ON · F':'FINE 10% OFF · F';
     for(const button of [mobilePrecisionButton,desktopPrecisionButton]){
       button.textContent=precisionLabel;
@@ -4911,8 +4913,15 @@ ui = {
       : snapType==='scale'
         ? 'Axis drags snap by factor steps around 1.0. Typed scale values stay exact.'
         : 'Axis drags snap in world units. Typed Move values stay exact.';
-    const canConfigureSnap=modalTransform.active && Boolean(modalTransform.axis) && ['move','rotate','scale'].includes(modalTransform.type);
-    snapControls.hidden=!canConfigureSnap;
+    const canMove=modalTransform.active && modalTransform.type==='move';
+    const targetMode=snapSettings.targetMode || 'off';
+    const gridTarget=canMove && targetMode==='grid';
+    const canConfigureSnap=modalTransform.active && ['move','rotate','scale'].includes(modalTransform.type) &&
+      (Boolean(modalTransform.axis) || gridTarget);
+    const canShowSnapControls=canMove || canConfigureSnap;
+    snapControls.hidden=!canShowSnapControls;
+    snapButton.hidden=!canConfigureSnap || gridTarget;
+    snapSettingsButton.hidden=!canConfigureSnap;
     snapSettingsPanel.hidden=!canConfigureSnap || !transformSnapSettingsOpen;
     const activeSnapStep=getTransformSnapStep(snapSettings,snapType,modalTransform.orientation);
     const activeSnapLabel=formatSnapStep(activeSnapStep,snapType);
@@ -4924,6 +4933,18 @@ ui = {
       : `Snapping is off. Tap to enable axis-constrained ${snapType}.`;
     snapSettingsButton.textContent=transformSnapSettingsOpen?'HIDE STEPS ▴':'STEP SIZE ▾';
     snapSettingsButton.setAttribute('aria-expanded',String(transformSnapSettingsOpen));
+    const targetLabels={off:'TARGET · OFF',vertex:'TARGET · VERTEX',edge:'TARGET · EDGE',grid:'TARGET · GRID'};
+    for(const button of [mobileTargetSnapButton,desktopTargetSnapButton]){
+      button.hidden=!canMove || (button===desktopTargetSnapButton && capabilities.tier.includes('Mobile'));
+      button.textContent=targetLabels[targetMode] || targetLabels.off;
+      button.classList.toggle('is-enabled',targetMode!=='off');
+      button.setAttribute('aria-pressed',String(targetMode!=='off'));
+      button.title=targetMode==='vertex' || targetMode==='edge'
+        ? `${targetMode==='vertex'?'Vertex':'Edge'} target snapping aligns the moving pivot to a nearby visible element during free Move drags. Tap to change target mode.`
+        : targetMode==='grid'
+          ? `Move snaps across the current movement plane in ${activeSnapLabel} increments. Tap to change target mode.`
+          : 'Cycle Move snapping targets: Off, Vertex, Edge, Grid.';
+    }
     const padDetail=$('#pad-detail');
     orientationButton.hidden=true;
     padDetail.hidden=true;
@@ -5057,11 +5078,18 @@ ui = {
       const positionKind=sceneDocument.mode==='edit'?'PIVOT':'WORLD';
       const primaryPosition=moveReadout.positionAxis ? `${moveReadout.positionAxis} ${moveReadout.positionValue}` : null;
       const primaryLabel=primaryPosition ? `${positionKind} ${primaryPosition}` : `DIST ${moveReadout.value}`;
-      const snapFeedback=modalTransform.axis
+      const snapFeedback=modalTransform.axis && snapSettings.targetMode!=='grid'
         ? numeric ? (snapSettings.enabled?' · EXACT INPUT (SNAP BYPASSED)':' · EXACT INPUT')
           : snapSettings.enabled ? ` · SNAP ${formatSnapStep(activeSnapStep)}` : ' · SNAP OFF'
         : '';
-      readout.textContent=`MOVE${axis} · ${numeric?`VALUE ${modalTransform.numeric}`:primaryLabel}${snapFeedback}${precisionReadout}${proportionalReadout} · ${moveReadout.targetText} · Enter apply / Esc cancel`;
+      const targetSnapFeedback=modalTransform.activeTargetSnap
+        ? modalTransform.activeTargetSnap.kind==='grid'
+          ? ` · GRID ${activeSnapLabel}`
+          : ` · ${modalTransform.activeTargetSnap.kind.toUpperCase()}${modalTransform.activeTargetSnap.object?.name ? ` · ${modalTransform.activeTargetSnap.object.name}` : ''} #${Number(modalTransform.activeTargetSnap.elementId)+1}`
+        : snapSettings.targetMode==='vertex' || snapSettings.targetMode==='edge'
+          ? ` · ${snapSettings.targetMode.toUpperCase()} TARGET${modalTransform.axis || modalTransform.planeNormal ? ' · FREE MOVE ONLY' : ''}`
+          : snapSettings.targetMode==='grid' ? ` · GRID ${activeSnapLabel}` : '';
+      readout.textContent=`MOVE${axis} · ${numeric?`VALUE ${modalTransform.numeric}`:primaryLabel}${snapFeedback}${targetSnapFeedback}${precisionReadout}${proportionalReadout} · ${moveReadout.targetText} · Enter apply / Esc cancel`;
       padTitle.textContent=!numeric && primaryPosition
         ? `${positionKind} ${moveReadout.positionAxis} POSITION`
         : numeric ? 'MOVE INPUT · WORLD UNITS' : 'MOVE DISTANCE · WORLD UNITS';
@@ -6253,7 +6281,9 @@ $('#pie-menu').addEventListener('click',async event=>{
 });
 $('#shading-btn').addEventListener('click',()=>ui.togglePie('shading'));
 $('#desktop-transform-precision-toggle').addEventListener('click',()=>run('transform.modal_precision_toggle'));
+$('#desktop-transform-snap-target-toggle').addEventListener('click',()=>run('transform.snap_settings',{settings:{targetMode:cycleTransformSnapTargetMode(modalTransform.transformSnapSettings.targetMode)}}));
 $('#numeric-pad').addEventListener('click',async event=>{
+  if(modalTransform.active && event.target.closest('#pad-transform-snap-target-toggle')){await run('transform.snap_settings',{settings:{targetMode:cycleTransformSnapTargetMode(modalTransform.transformSnapSettings.targetMode)}});return;}
   if(modalTransform.active && event.target.closest('#pad-transform-precision-toggle')){await run('transform.modal_precision_toggle');return;}
   if(modalTransform.active && event.target.closest('#pad-transform-snap-settings-toggle')){
     transformSnapSettingsOpen=!transformSnapSettingsOpen;

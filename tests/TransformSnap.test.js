@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_MOVE_SNAP_SETTINGS,
+  cycleTransformSnapTargetMode,
   applyScaleTransformPrecision,
   applyTransformPrecision,
   isTransformPrecisionEnabled,
@@ -9,6 +10,7 @@ import {
   getTransformSnapSettingKeys,
   getTransformSnapStep,
   normalizeMoveSnapSettings,
+  normalizeTransformSnapTargetMode,
   normalizeTransformSnapSettings,
   resolveMoveSnapAmount,
   resolveRotateSnapDegrees,
@@ -18,7 +20,7 @@ import {
 
 test('Move snapping is disabled by default and preserves raw mouse distance', () => {
   assert.deepEqual(normalizeMoveSnapSettings(), {
-    enabled: false, globalStep: 1, localStep: 1,
+    enabled: false, targetMode: 'off', globalStep: 1, localStep: 1,
     globalRotationStep: 15, localRotationStep: 15,
     globalScaleStep: 0.1, localScaleStep: 0.1
   });
@@ -48,7 +50,7 @@ test('numeric input bypasses snapping and keeps its full entered precision', () 
 
 test('invalid settings fall back safely and positive steps are clamped', () => {
   assert.deepEqual(normalizeMoveSnapSettings({ enabled: 1, globalStep: 0, localStep: NaN }), {
-    enabled: false, globalStep: 1, localStep: 1,
+    enabled: false, targetMode: 'off', globalStep: 1, localStep: 1,
     globalRotationStep: 15, localRotationStep: 15,
     globalScaleStep: 0.1, localScaleStep: 0.1
   });
@@ -169,4 +171,23 @@ test('Fine sensitivity is active for either the F toggle or held Shift, and clea
   assert.equal(isTransformPrecisionEnabled(true, true), true);
   assert.equal(isTransformPrecisionEnabled(1, true), true);
   assert.equal(isTransformPrecisionEnabled(true, 1), true);
+});
+
+
+test('transform target mode normalizes invalid values and cycles through Off, Vertex, Edge and Grid', () => {
+  assert.equal(normalizeTransformSnapTargetMode('vertex'), 'vertex');
+  assert.equal(normalizeTransformSnapTargetMode('unsupported'), 'off');
+  assert.equal(normalizeTransformSnapTargetMode('unsupported', 'edge'), 'edge');
+  assert.equal(cycleTransformSnapTargetMode('off'), 'vertex');
+  assert.equal(cycleTransformSnapTargetMode('vertex'), 'edge');
+  assert.equal(cycleTransformSnapTargetMode('edge'), 'grid');
+  assert.equal(cycleTransformSnapTargetMode('grid'), 'off');
+});
+
+test('target snap mode is added to legacy Move-only preferences without changing defaults', () => {
+  const settings = normalizeTransformSnapSettings({ enabled: true, globalStep: 0.25, localStep: 0.125 });
+  assert.equal(settings.enabled, true);
+  assert.equal(settings.targetMode, 'off');
+  assert.equal(settings.globalStep, 0.25);
+  assert.equal(settings.localStep, 0.125);
 });

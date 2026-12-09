@@ -15,6 +15,7 @@ import { isGroundObject } from '../core/GroundObject.js';
 import { buildGroundHeightField, buildWaterShorelineFoamSamples } from '../core/WaterShorelineFoam.js';
 import { DEFAULT_SCENE_LIGHTING, STUDIO_ENVIRONMENT_WIDTH, STUDIO_ENVIRONMENT_HEIGHT, createStudioEnvironmentPixels, normalizeSceneLighting, sameSceneLighting } from '../core/SceneLighting.js';
 import { resolveViewportScenePick } from '../core/ViewportScenePick.js';
+import { resolveTransformTargetSnap } from '../core/TransformTargetSnap.js';
 import { decodeEnvironmentMapData, inspectRadianceHDRHeader } from '../core/EnvironmentMapAsset.js';
 import { WATER_ANIMATION_BOUND_PADDING, WATER_ANIMATION_DEFAULT_SPEED, WATER_ANIMATION_FRAME_INTERVAL_MS, WATER_ANIMATION_MAX_SURFACES, WATER_ANIMATION_VERTEX_BUDGET, advanceWaterAnimationClockState, applyAnimatedWaterFoamColors, applyAnimatedWaterWaveDisplacement, captureWaterSurfaceBaseColors, captureWaterSurfaceBaseHeights, isWaterObject, readWaterAnimationSettings, restoreWaterSurfaceBaseColors, restoreWaterSurfaceBaseHeights, selectAnimatedWaterMeshes } from '../core/WaterObject.js';
 import { VEGETATION_WIND_LIMITS, advanceVegetationWindClockState, deriveVegetationWindSeed, applyVegetationWind, captureVegetationWindBaseline, isVegetationWindObject, readVegetationWindSettings, restoreVegetationWindBaseline, selectVegetationWindMeshes } from '../core/VegetationWind.js';
@@ -889,6 +890,148 @@ export class Viewport {
     return true;
   }
 
+  projectTransformSnapPoint(mesh, localPosition, rect) {
+    if (!mesh?.matrixWorld || !Array.isArray(localPosition) || localPosition.length < 3 ||
+        !localPosition.slice(0, 3).every(Number.isFinite)) return null;
+    const world = new THREE.Vector3(...localPosition).applyMatrix4(mesh.matrixWorld);
+    const view = world.clone().applyMatrix4(this.camera.matrixWorldInverse);
+    const clipW = this.camera.isPerspectiveCamera ? -view.z : 1;
+    const ndc = world.clone().project(this.camera);
+    if (!Number.isFinite(clipW) || clipW <= 1e-8 ||
+        !Number.isFinite(ndc.x) || !Number.isFinite(ndc.y) || !Number.isFinite(ndc.z) ||
+        ndc.z < -1 || ndc.z > 1) return null;
+    return {
+      worldPoint: world.toArray(),
+      screen: {
+        x: rect.left + (ndc.x + 1) * rect.width * 0.5,
+        y: rect.top + (1 - ndc.y) * rect.height * 0.5,
+        z: ndc.z,
+        w: clipW
+      }
+    };
+  }
+
+  /** Build a bounded, preprojected target cache once when a Move modal starts. */
+  captureTransformSnapCandidates(excludedObjects = []) {
+    if (!this.contentGroup || !this.camera || !this.renderer) return null;
+    const excluded = new Set(Array.isArray(excludedObjects) ? excludedObjects : []);
+    const isExcluded = object => {
+      for (let parent = object; parent; parent = parent.parent) if (excluded.has(parent)) return true;
+      return false;
+    };
+    const meshes = [];
+    const raycastObjects = [];
+    const MAX_TARGET_MESHES = 256;
+    const MAX_RAYCAST_MESHES = 512;
+    let truncated = false;
+    let occlusionTruncated = false;
+    this.contentGroup.traverse(object => {
+      if (!object?.isMesh || !this.isViewportObjectVisible(object)) return;
+      if (raycastObjects.length < MAX_RAYCAST_MESHES) raycastObjects.push(object);
+      else occlusionTruncated = true;
+      if (isExcluded(object)) return;
+      const modifiers = Array.isArray(object.userData?.modifiers) ? object.userData.modifiers : [];
+      if (!object.userData?.hem?.positions?.length || !Array.isArray(object.userData.hem.edges) ||
+          object.userData.evaluatedGeometry || modifiers.some(item => item?.enabled !== false) ||
+          isWaterObject(object) || isVegetationWindObject(object)) return;
+      if (meshes.length < MAX_TARGET_MESHES) meshes.push(object);
+      else truncated = true;
+    });
+    if (!meshes.length) return { vertices: [], edges: [], raycastObjects, truncated, occlusionTruncated };
+
+    const MAX_VERTICES = 4096;
+    const MAX_EDGES = 8192;
+    const vertices = [];
+    const edges = [];
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.camera.updateWorldMatrix(true, false);
+    for (const mesh of meshes) mesh.updateWorldMatrix(true, false);
+    const perMeshVertexBudget = Math.max(24, Math.floor(MAX_VERTICES / meshes.length));
+    const perMeshEdgeBudget = Math.max(48, Math.floor(MAX_EDGES / meshes.length));
+
+    for (const mesh of meshes) {
+      const hem = mesh.userData.hem;
+      const positions = hem.positions;
+      const vertexStride = Math.max(1, Math.ceil(positions.length / perMeshVertexBudget));
+      for (let id = 0; id < positions.length; id += vertexStride) {
+        if (vertices.length >= MAX_VERTICES) { truncated = true; break; }
+        const projected = this.projectTransformSnapPoint(mesh, positions[id], rect);
+        if (projected) vertices.push({ ...projected, object: mesh, elementId: id });
+      }
+      if (positions.length > perMeshVertexBudget) truncated = true;
+
+      const sourceEdges = hem.edges;
+      const edgeStride = Math.max(1, Math.ceil(sourceEdges.length / perMeshEdgeBudget));
+      for (let index = 0; index < sourceEdges.length; index += edgeStride) {
+        if (edges.length >= MAX_EDGES) { truncated = true; break; }
+        const edge = sourceEdges[index];
+        const ids = edge?.vertices;
+        if (!Array.isArray(ids) || ids.length !== 2 || !Number.isInteger(ids[0]) || !Number.isInteger(ids[1])) continue;
+        const a = this.projectTransformSnapPoint(mesh, positions[ids[0]], rect);
+        const b = this.projectTransformSnapPoint(mesh, positions[ids[1]], rect);
+        if (!a || !b) continue;
+        edges.push({ a, b, object: mesh, elementId: Number.isInteger(edge.id) ? edge.id : index });
+      }
+      if (sourceEdges.length > perMeshEdgeBudget) truncated = true;
+      if (vertices.length >= MAX_VERTICES && edges.length >= MAX_EDGES) break;
+    }
+
+    return {
+      vertices,
+      edges,
+      raycastObjects,
+      truncated,
+      occlusionTruncated,
+      vertexCount: vertices.length,
+      edgeCount: edges.length
+    };
+  }
+
+  resolveTransformTargetSnap({ mode = 'vertex', point = null, candidates = null, maxDistance = null } = {}) {
+    if (!point?.isVector3 || !candidates || !this.camera || !this.renderer || !candidates.raycastObjects?.length) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.camera.updateWorldMatrix(true, false);
+    const ndc = point.clone().project(this.camera);
+    if (!Number.isFinite(ndc.x) || !Number.isFinite(ndc.y) || !Number.isFinite(ndc.z) || ndc.z < -1 || ndc.z > 1) return null;
+    const pointer = {
+      x: rect.left + (ndc.x + 1) * rect.width * 0.5,
+      y: rect.top + (1 - ndc.y) * rect.height * 0.5
+    };
+    const coarse = window.matchMedia?.('(pointer: coarse)')?.matches === true || (navigator.maxTouchPoints || 0) > 0;
+    const radius = Number.isFinite(maxDistance) ? maxDistance : coarse ? 27 : 18;
+    const source = mode === 'edge' ? candidates.edges : candidates.vertices;
+    const candidate = resolveTransformTargetSnap({
+      mode,
+      pointer,
+      vertices: candidates.vertices,
+      edges: candidates.edges,
+      maxDistance: radius,
+      maxCandidateChecks: source?.length || 0,
+      isVisible: target => {
+        if (candidates.occlusionTruncated || !target?.object || !this.isViewportObjectVisible(target.object)) return false;
+        const targetNdc = this.pointerToNdc(target.screenPoint.x, target.screenPoint.y);
+        this.pointer.copy(targetNdc);
+        this.raycaster.setFromCamera(this.pointer, this.camera);
+        const hit = this.raycaster.intersectObjects(candidates.raycastObjects, false)
+          .find(item => item.object?.isMesh && item.point?.isVector3);
+        if (!hit || hit.object !== target.object) return false;
+        const targetWorld = new THREE.Vector3(...target.worldPoint);
+        const distance = this.camera.getWorldPosition(new THREE.Vector3()).distanceTo(targetWorld);
+        const unitsPerPixel = cameraUnitsPerPixel({
+          projection: this.camera.isOrthographicCamera ? 'orthographic' : 'perspective',
+          distance,
+          fovDegrees: this.camera.fov || this.perspectiveFov,
+          top: this.camera.top,
+          bottom: this.camera.bottom,
+          zoom: this.camera.zoom || 1,
+          pixelHeight: Math.max(1, rect.height)
+        }) || 0.01;
+        return hit.point.distanceTo(targetWorld) <= Math.max(0.002, unitsPerPixel * 2.5);
+      }
+    });
+    return candidate;
+  }
+
   setGroundPaintModeEnabled(enabled) {
     const next = Boolean(enabled);
     if (!next && this.groundPaintPointerId !== null) {
@@ -1087,6 +1230,13 @@ export class Viewport {
     }
 
     const activeColor = colors[guide.activeAxis] || '#ffd08a';
+    if (Array.isArray(state.targetMarker) && state.targetMarker.length === 3) {
+      const target = project(state.targetMarker);
+      if (target && target.x >= -width * 0.4 && target.x <= width * 1.4 && target.y >= -height * 0.4 && target.y <= height * 1.4) {
+        elements.push(`<circle cx="${target.x.toFixed(2)}" cy="${target.y.toFixed(2)}" r="9" fill="#ed9b5218" stroke="#ffd08a" stroke-width="1.8" stroke-dasharray="3 2"/>`);
+        elements.push(`<path d="M ${(target.x-5).toFixed(2)} ${target.y.toFixed(2)} H ${(target.x+5).toFixed(2)} M ${target.x.toFixed(2)} ${(target.y-5).toFixed(2)} V ${(target.y+5).toFixed(2)}" stroke="#fff0d6" stroke-width="1.2"/>`);
+      }
+    }
     for (const markerWorld of state.pivotMarkers || []) {
       const marker = project(markerWorld);
       if (!marker || marker.x < -width * 0.4 || marker.x > width * 1.4 || marker.y < -height * 0.4 || marker.y > height * 1.4) continue;

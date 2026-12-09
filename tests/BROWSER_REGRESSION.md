@@ -1,3 +1,24 @@
+## v0.1.245 — Geometric Transform Snap Targets
+
+### Android Chrome / WebGPU
+
+1. Create two ordinary editable meshes separated in the viewport. Select one, start Move, and cycle **Target** to Vertex. Drag the moving pivot near a visible vertex on the other mesh. Confirm the pivot aligns to that vertex while the other mesh stays unchanged. Move within the target radius without selecting the target object or orbiting the camera.
+2. Cycle to Edge and drag near the middle of a visible edge on the unselected mesh. Confirm the pivot aligns to the closest point along that edge, including a perspective view. Try edges viewed at steep angles and verify the target is still the actual 3D edge point.
+3. Place another mesh in front of a candidate so the nearest projected vertex/edge is occluded. Confirm the hidden target is rejected and a farther visible candidate can win. Hidden objects and objects outside Local View must not be targets. The moving selection must never snap to itself.
+4. Cycle to Grid. In free Move, axis-constrained X/Y/Z Move and a plane-constrained Move, confirm the preview steps in the configured Move increment across the active movement plane. Switch Global/Local orientation and edit each step size. Confirm changing the step updates the live preview. Grid snapping must work without enabling the legacy axis SNAP toggle.
+5. Switch target mode Off and confirm continuous free Move returns. Vertex/Edge target snapping is available only on free view-plane Move; axis/plane Move does not use geometric targets. Grid mode snaps any Move constraint to the configured movement-plane increment. The legacy increment toggle remains for axis-constrained Move, Rotate and Scale. Type numeric Move values during each target mode and confirm they remain exact and bypass all snapping.
+6. Test multi-object Move and Edit Mode proportional Move. The complete moving selection (or active edit mesh) is excluded from target candidates; the same target offset must be applied to the whole selected group. Confirm proportional influence, object visibility, mesh topology and target material data are unchanged.
+7. Confirm targets beyond the touch radius do not snap; the touch radius is 27 CSS px. Repeat on desktop with an 18 CSS px fine-pointer radius. Test candidate-heavy scenes and confirm the bounded preview remains responsive. Start a transform drag with one pointer, then introduce a second finger; it must not steal/re-anchor the transform. Cancel through Escape and interruption/pointercancel paths; source transforms must roll back exactly.
+8. Confirm one normal History/Undo record on Apply, Redo restoration, and no Undo record on Cancel. Refresh and verify local scene recovery. Verify Grid/Vertex/Edge preferences survive refresh on that browser but do not alter scene data or other devices.
+
+### Desktop Chrome / WebGL2
+
+Repeat Vertex/Edge target acquisition, perspective edge interpolation, occlusion, selected-object exclusion, Local View/visibility exclusion, Grid on free/axis/plane Move, Global/Local step sizes, exact numeric bypass, multi-object/Edit Mode Move, Undo/Redo, cancel and pointer interruption. Confirm the direct desktop Target control cycles all four modes without Command Search.
+
+### Scope boundary
+
+Target snapping is a bounded modal Move feature, not a continuous background snap system. A Move session captures at most 256 target meshes, 512 visible raycast/occluder meshes, 4,096 projected vertices and 8,192 projected edges, and inspects at most 12,288 candidates / eight nearest visibility probes. If the visible occluder list exceeds its cap, geometric snapping fails closed rather than accepting an unverified hidden target. The first pass excludes enabled-modifier/evaluated meshes and animated Water/vegetation targets. Vertex/Edge snapping aligns the pivot only during free view-plane Move; axis/plane constraints use the independent Grid/increment path. It is not surface projection, face/normal snapping, magnetic hysteresis, multi-target alignment or Blender's full snap-element/tool-settings parity. Live Android WebGPU and desktop WebGL2 acceptance remains pending.
+
 ## v0.1.244 — Cursor Snap to Visible Elements
 
 ### Android Chrome / WebGPU
