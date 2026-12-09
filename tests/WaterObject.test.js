@@ -628,8 +628,8 @@ test('Water is exposed through Add, selectable Scene size controls and offline a
   assert.match(viewportSource, /settings\.waveLength/);
   assert.match(viewportSource, /settings\.waveProfileSharpness/);
   assert.match(viewportSource, /currentStrength: settings\.currentStrength/);
-  assert.match(indexSource, /APP_RELEASE = '0\.1\.247'/);
-  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.247'/);
+  assert.match(indexSource, /APP_RELEASE = '0\.1\.248'/);
+  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.248'/);
 });
 
 test('Wave Length is a bounded per-Water setting with exact 1x legacy parity', () => {
@@ -673,8 +673,8 @@ test('Wave Length is a bounded per-Water setting with exact 1x legacy parity', (
   assert.match(sceneSource, /bl3ndWaterWaveLength/);
   assert.match(sceneSource, /waveLength: item\.waterWaveLength === undefined \? WATER_WAVE_LENGTH_DEFAULT/);
   assert.match(viewportSource, /settings\.waveLength/);
-  assert.match(indexSource, /APP_RELEASE = '0\.1\.247'/);
-  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.247'/);
+  assert.match(indexSource, /APP_RELEASE = '0\.1\.248'/);
+  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.248'/);
 });
 
 test('Wave Profile Sharpness is a bounded per-Water shape control with exact zero-strength parity', () => {
@@ -776,8 +776,8 @@ test('Wave Direction rotates the local wave field independently from Current Dir
   assert.match(sceneSource, /waterWaveAmplitude:/);
   assert.match(sceneSource, /waveAmplitude: item\.waterWaveAmplitude === undefined \? WATER_WAVE_AMPLITUDE_DEFAULT/);
   assert.match(viewportSource, /settings\.waveAmplitude/);
-  assert.match(indexSource, /APP_RELEASE = '0\.1\.247'/);
-  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.247'/);
+  assert.match(indexSource, /APP_RELEASE = '0\.1\.248'/);
+  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.248'/);
 });
 
 

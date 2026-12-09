@@ -743,7 +743,7 @@ export class ModalTransform {
     this.transformSnapSettings = normalizeTransformSnapSettings(settings, this.transformSnapSettings);
     if (this.transformSnapSettings.targetMode !== previousTargetMode) this.refreshTransformSnapCandidates();
     if (this.transformSnapCandidates?.occlusionTruncated) this.status?.('Target snapping is paused · too many visible meshes for a complete occlusion check.');
-    else if (this.transformSnapCandidates?.truncated) this.status?.('Target snap candidate scan is capped · some meshes/elements are outside this session's search budget.');
+    else if (this.transformSnapCandidates?.truncated) this.status?.("Target snap candidate scan is capped · some meshes/elements are outside this session's search budget.");
     if (this.active && ['move', 'rotate', 'scale'].includes(this.type)) this.apply();
     this.onChange?.();
     return { ...this.transformSnapSettings };
