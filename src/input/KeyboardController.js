@@ -105,6 +105,9 @@ export class KeyboardController {
     if (numpad?.action === 'frame-selection') {
       event.preventDefault(); await this.dispatch('view.frame_selection'); return;
     }
+    if (numpad?.action === 'local-view') {
+      event.preventDefault(); await this.dispatch('view.local_view.toggle'); return;
+    }
     if (numpad?.action === 'toggle-projection') {
       event.preventDefault(); await this.dispatch('view.toggle_projection'); return;
     }

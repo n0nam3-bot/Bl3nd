@@ -1,3 +1,13 @@
+## v0.1.241 Local View / Isolate Selection
+
+- In Object Mode, select one visible mesh and tap **Isolate** in the viewport toolbar. Confirm only that selected mesh remains rendered and pickable; the grid, scene cameras and scene/studio lights remain visible. Verify the View label shows `Local ·` and the button changes to **Exit**.
+- Add a second selected mesh through Scene Explorer while Local View is active. It should appear immediately. Deselect either isolated mesh; it should remain visible until Local View exits. Add a new object and confirm the new selected object is included automatically.
+- Verify Local View changes only Three.js layer masks: the ordinary Object Visibility eye, `Object3D.visible`, saved scene state, Undo/Redo and local recovery remain unchanged. Hide one isolated mesh with the normal visibility control, exit Local View, and confirm that object remains hidden while every other object's exact prior visibility/layer state is restored.
+- Enter and exit with **Numpad Divide (/)** on desktop. Modified keypad shortcuts must not toggle Local View. Verify the Command Search `Toggle Local View` command and the direct touch toolbar button both work.
+- Test Water and wind-enabled vegetation outside the isolated set: their viewport previews should stop updating while hidden and resume after exit without a pose jump. Ground and Water are ordinary mesh objects for Local View; cameras and lights remain outside the isolated mesh collection.
+- Enter Camera View and use Workspace → Reset while Local View is active; both actions must exit Local View cleanly. Refresh and local recovery must never restore a stale temporary layer mask. Check a saved object-visibility state through Undo/Redo and GLB export.
+- Repeat on Android Chrome/WebGPU and desktop Chrome/Edge WebGL2. Record object count, selected/included count, renderer/backend, whether Water/wind resumes correctly, and whether any hidden object remains pickable/rendered. iOS Safari acceptance remains pending.
+
 ## v0.1.240 OPFS-Backed Inactive Editable-Topology Cache
 
 - On Android Chrome/WebGPU and desktop Chrome/Edge WebGL2, create at least six regular mesh objects with 192+ vertices and 96+ faces (for example, subdivided/duplicated primitives or imported triangle meshes). Keep one object active, collapse the inactive objects' Scene Explorer rows, wait for idle work, then confirm viewport appearance, transforms, materials, shadows and object selection remain unchanged. Verify the Scene Explorer still shows correct `#V · #E · #F` counts while a mesh is cold.

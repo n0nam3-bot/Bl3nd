@@ -85,6 +85,24 @@ test('the regular Delete key still invokes delete and ordinary digit keys remain
 });
 
 
+test('Numpad Divide toggles Local View without creating a scene-history command', async () => {
+  const { controller, calls } = makeController('object');
+  const event = keyEvent({ key: '/', code: 'NumpadDivide' });
+  await controller.onKeyDown(event);
+  assert.equal(event.prevented, true);
+  assert.deepEqual(calls.map(call => call.name), ['view.local_view.toggle']);
+  controller.dispose();
+});
+
+test('modified Numpad Divide remains available to browser shortcuts', async () => {
+  const { controller, calls } = makeController('object');
+  const event = keyEvent({ key: '/', code: 'NumpadDivide', ctrlKey: true });
+  await controller.onKeyDown(event);
+  assert.equal(event.prevented, false);
+  assert.equal(calls.length, 0);
+  controller.dispose();
+});
+
 test('Numpad 5 toggles camera projection without creating a scene command', async () => {
   const { controller, calls } = makeController('edit');
   const event = keyEvent({ key: '5', code: 'Numpad5' });

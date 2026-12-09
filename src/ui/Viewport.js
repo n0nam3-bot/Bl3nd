@@ -7,6 +7,7 @@ import { chooseSelectionViewDirection } from '../core/SelectionView.js';
 import { buildTransformGuideGeometry } from '../core/TransformGuideGeometry.js';
 import { canStartTransformGesture, isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGestureInterruption, resolveTransformGizmoHandle, resolveTransformGizmoHitTargets, resolveTransformGuidePointerEvents } from '../core/TransformGizmoInput.js';
 import { orbitOffsetBySteps, rotateViewUpByHorizontalSteps } from '../core/ViewportNavigation.js';
+import { LocalViewState } from '../core/LocalViewState.js';
 import { cameraUnitsPerPixel, orthographicFrustum, orthographicViewHeight, perspectiveDistanceForViewHeight, perspectiveViewHeight } from '../core/CameraProjection.js';
 import { createRendererWithFallback } from '../core/RendererSelection.js';
 import { chooseGroundGridDetail, STUDIO_KEY_CASTS_SHADOWS, VIEWPORT_STUDIO_LIGHTING } from '../core/ViewportVisualPolicy.js';
@@ -173,6 +174,8 @@ export class Viewport {
     this.cameraView = null;
     this.cameraNavigationState = null;
     this.onCameraViewChange = null;
+    this.localViewState = new LocalViewState();
+    this.onLocalViewChange = null;
     if (!renderer) throw new Error('Viewport must be created through Viewport.create() so renderer initialization completes before startup.');
     this.renderer = renderer;
     this.transformGizmoHitTargets = resolveTransformGizmoHitTargets({
@@ -465,11 +468,7 @@ export class Viewport {
     let groundVertexBudget = 0;
     this.scene.traverse(object => {
       if (!object?.isMesh) return;
-      let visible = true;
-      for (let parent = object; parent; parent = parent.parent) {
-        if (parent.visible === false) { visible = false; break; }
-      }
-      if (!visible) return;
+      if (!this.isViewportObjectVisible(object)) return;
       if (isWaterObject(object)) {
         candidates.push(object);
         return;
@@ -626,10 +625,7 @@ export class Viewport {
     for (const mesh of this.waterAnimationMeshes) {
       if (!mesh.parent || !isWaterObject(mesh)) continue;
       const settings = readWaterAnimationSettings(mesh);
-      let visible = true;
-      for (let parent = mesh; parent; parent = parent.parent) {
-        if (parent.visible === false) { visible = false; break; }
-      }
+      const visible = this.isViewportObjectVisible(mesh);
       const phaseSeconds = this.advanceAnimatedWaterClock(mesh, now, visible && settings?.enabled === true, settings?.speed ?? WATER_ANIMATION_DEFAULT_SPEED);
       if (!visible || !settings?.enabled) continue;
       const geometry = mesh.geometry;
@@ -714,11 +710,7 @@ export class Viewport {
     const candidates = [];
     this.scene.traverse(object => {
       if (!object?.isMesh || !isVegetationWindObject(object)) return;
-      let visible = true;
-      for (let parent = object; parent; parent = parent.parent) {
-        if (parent.visible === false) { visible = false; break; }
-      }
-      if (visible) candidates.push(object);
+      if (this.isViewportObjectVisible(object)) candidates.push(object);
     });
     const previous = new Set(this.vegetationWindMeshes);
     this.vegetationWindMeshes = selectVegetationWindMeshes(candidates, {
@@ -757,10 +749,7 @@ export class Viewport {
     for (const mesh of this.vegetationWindMeshes) {
       if (!mesh.parent || !isVegetationWindObject(mesh)) continue;
       const settings = readVegetationWindSettings(mesh);
-      let visible = true;
-      for (let parent = mesh; parent; parent = parent.parent) {
-        if (parent.visible === false) { visible = false; break; }
-      }
+      const visible = this.isViewportObjectVisible(mesh);
       const phaseSeconds = this.advanceVegetationWindClock(mesh, now, visible && settings?.enabled === true, settings?.speed);
       if (!visible || !settings?.enabled) continue;
       const geometry = mesh.geometry;
@@ -833,6 +822,66 @@ export class Viewport {
     this.clearEditOverlay();
     if (this.contentGroup) this.scene.remove(this.contentGroup);
     this.contentGroup = group; this.scene.add(group);
+  }
+
+  get localViewActive() {
+    return this.localViewState.active;
+  }
+
+  enterLocalView(objects = [], selectedObjects = []) {
+    if (this.cameraView) {
+      this.onStatus?.('Exit Camera View before entering Local View.');
+      return false;
+    }
+    if (this.modalOperationActive || this.sculptModeEnabled || this.groundPaintModeEnabled) {
+      this.onStatus?.('Finish or exit the active tool before entering Local View.');
+      return false;
+    }
+    const sceneObjects = Array.isArray(objects) ? objects : [...(objects || [])];
+    const selected = Array.isArray(selectedObjects) ? selectedObjects : [...(selectedObjects || [])];
+    const localSelection = selected.filter(object => sceneObjects.includes(object) && object?.visible !== false);
+    if (!this.localViewState.enter(sceneObjects, localSelection)) {
+      this.onStatus?.('Select one or more visible mesh objects to enter Local View.');
+      return false;
+    }
+    this.selectionOutlinesDirty = true;
+    this.invalidateAnimatedWaterSurfaces();
+    this.invalidateVegetationWindRegistry();
+    this.frameObjects(localSelection);
+    this.onLocalViewChange?.(true);
+    this.onStatus?.(`Local View · ${this.localViewState.includedCount} object${this.localViewState.includedCount === 1 ? '' : 's'} · Numpad / to exit`);
+    return true;
+  }
+
+  syncLocalView(objects = [], selectedObjects = []) {
+    if (!this.localViewState.active) return false;
+    const changed = this.localViewState.sync(objects, selectedObjects);
+    if (changed) {
+      this.selectionOutlinesDirty = true;
+      this.invalidateAnimatedWaterSurfaces();
+      this.invalidateVegetationWindRegistry();
+      this.onLocalViewChange?.(true);
+    }
+    return changed;
+  }
+
+  exitLocalView({ notify = true } = {}) {
+    const includedCount = this.localViewState.includedCount;
+    if (!this.localViewState.exit()) return false;
+    this.selectionOutlinesDirty = true;
+    this.invalidateAnimatedWaterSurfaces();
+    this.invalidateVegetationWindRegistry();
+    this.onLocalViewChange?.(false);
+    if (notify) this.onStatus?.(`Local View closed · ${includedCount} object${includedCount === 1 ? '' : 's'} restored`);
+    return true;
+  }
+
+  isViewportObjectVisible(object) {
+    if (!object?.layers?.test?.(this.camera?.layers)) return false;
+    for (let parent = object; parent; parent = parent.parent) {
+      if (parent.visible === false) return false;
+    }
+    return true;
   }
 
   setGroundPaintModeEnabled(enabled) {
@@ -1337,6 +1386,7 @@ export class Viewport {
       return false;
     }
     if (this.cameraView === camera) return true;
+    if (this.localViewActive) this.exitLocalView({ notify: false });
     if (this.cameraView) this.exitCameraView();
     this.cameraNavigationState = {
       camera: this.camera,
@@ -1447,6 +1497,7 @@ export class Viewport {
 
   /** Restore the default perspective framing without changing any scene geometry. */
   resetDefaultView(subject = null) {
+    if (this.localViewActive) this.exitLocalView({ notify: false });
     if (this.cameraView) this.exitCameraView();
     if (this.modalOperationActive || this.controls?.enabled === false) return false;
     if (this.camera?.isOrthographicCamera) this.toggleProjection();
@@ -1629,6 +1680,7 @@ export class Viewport {
   };
 
   dispose() {
+    this.exitLocalView({ notify: false });
     this.running = false;
     this.clearEditOverlay();
     this.transformGuideSvg?.remove();

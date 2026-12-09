@@ -52,6 +52,16 @@ test('mode-switch actions are offered only when they change the current mode', (
   assert.equal(searchCommandItems('switch to object mode', 'object').length, 0);
 });
 
+test('Local View can be found by its Blender terminology and is directly available in the viewport', async () => {
+  const results = searchCommandItems('isolate selection', 'object');
+  assert.ok(results.some(item => item.id === 'local-view-toggle' && item.command === 'view.local_view.toggle'));
+  const main = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
+  const entry = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(main, /commandBus\.register\('view\.local_view\.toggle'/);
+  assert.match(entry, /id="local-view-btn"/);
+  assert.match(entry, /Local View \/ isolate selection/);
+});
+
 test('common modeling synonyms find their intended commands', () => {
   assert.ok(searchCommandItems('chamfer', 'edit').some(item => item.id === 'bevel'));
   assert.ok(searchCommandItems('soft selection', 'edit').some(item => item.id === 'proportional-toggle'));
@@ -65,7 +75,8 @@ test('search normalization is case- and accent-insensitive', () => {
 });
 
 test('slash shortcut requires no modifiers and a non-editable target', () => {
-  assert.equal(isCommandSearchShortcut({ key:'/', target:null }), true);
+  assert.equal(isCommandSearchShortcut({ key:'/', code:'Slash', target:null }), true);
+  assert.equal(isCommandSearchShortcut({ key:'/', code:'NumpadDivide', target:null }), false);
   for (const modifiers of [{ shiftKey:true }, { ctrlKey:true }, { metaKey:true }, { altKey:true }]) {
     assert.equal(isCommandSearchShortcut({ key:'/', target:null, ...modifiers }), false);
   }

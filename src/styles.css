@@ -490,3 +490,6 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
   assert.equal(applyTransformPrecision(Number.NaN, true), Number.NaN);
   assert.equal(applyScaleTransformPrecision(Number.POSITIVE_INFINITY, true), Number.POSITIVE_INFINITY);
 });
+
+/* Temporary Local View state is visible in the viewport toolbar. */
+#local-view-btn.active{background:#23392f;border-color:#4d966e;color:#a6e6bd}

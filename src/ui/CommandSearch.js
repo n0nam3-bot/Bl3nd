@@ -17,6 +17,7 @@ export const COMMAND_SEARCH_ITEMS = Object.freeze([
 
   { id:'frame-object', label:'Frame Active Object', category:'View', description:'Center the active object in the viewport.', keywords:'focus home zoom fit', scope:'any', command:'view.frame' },
   { id:'frame-selection', label:'Frame Selection', category:'View', description:'Center selected mesh elements or the active object.', keywords:'focus numpad decimal period zoom fit', scope:'any', command:'view.frame_selection' },
+  { id:'local-view-toggle', label:'Toggle Local View', category:'View', description:'Temporarily isolate selected mesh objects without changing saved visibility.', keywords:'isolate selection focus solo hide others local numpad divide slash', scope:'any', command:'view.local_view.toggle' },
   { id:'view-front', label:'Front View', category:'View', description:'Look at the scene from the front.', keywords:'camera axis cardinal', scope:'any', command:'view.set', payload:{ view:'front' } },
   { id:'view-back', label:'Back View', category:'View', description:'Look at the scene from the back.', keywords:'camera axis cardinal opposite', scope:'any', command:'view.set', payload:{ view:'back' } },
   { id:'view-right', label:'Right View', category:'View', description:'Look at the scene from the right.', keywords:'camera axis cardinal', scope:'any', command:'view.set', payload:{ view:'right' } },
@@ -84,7 +85,7 @@ export function isEditableCommandSearchTarget(target) {
 }
 
 export function isCommandSearchShortcut(event) {
-  return event?.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
+  return event?.key === '/' && event?.code !== 'NumpadDivide' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
     !isEditableCommandSearchTarget(event.target);
 }
 

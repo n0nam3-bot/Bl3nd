@@ -45,6 +45,7 @@ export function resolveNumpadShortcut(code, { ctrlKey = false, metaKey = false, 
   };
   if (orbit[code]) return { action: 'orbit', ...orbit[code] };
   if (code === 'NumpadDecimal') return { action: 'frame-selection' };
+  if (code === 'NumpadDivide' && !ctrlKey && !metaKey && !altKey) return { action: 'local-view' };
   if (code === 'Numpad5' && !ctrlKey && !metaKey && !altKey) return { action: 'toggle-projection' };
   return null;
 }

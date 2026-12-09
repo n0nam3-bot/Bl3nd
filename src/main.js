@@ -448,12 +448,20 @@ function syncProjectionUI(mode = viewport.projectionMode()) {
   const state = syncProjectionToggleButton($('#projection-toggle'), mode);
   syncProjectionToggleButton($('#mobile-projection-toggle'), mode);
   const cameraView = viewport.cameraView;
+  const localView = viewport.localViewActive;
   const label = $('#view-label');
   if (label) label.textContent = cameraView
     ? `Camera · ${cameraView.name || 'Camera'}`
-    : `User ${state?.mode === 'orthographic' ? 'Orthographic' : 'Perspective'}`;
-  for (const control of $$('[data-view], [data-projection-toggle], #frame-btn')) {
+    : `${localView ? 'Local · ' : ''}User ${state?.mode === 'orthographic' ? 'Orthographic' : 'Perspective'}`;
+  for (const control of $$('[data-view], [data-projection-toggle], #frame-btn, #local-view-btn')) {
     control.disabled = Boolean(cameraView);
+  }
+  const localViewButton = $('#local-view-btn');
+  if (localViewButton) {
+    localViewButton.textContent = localView ? 'Exit' : 'Isolate';
+    localViewButton.setAttribute('aria-pressed', String(localView));
+    localViewButton.title = localView ? 'Exit Local View (Numpad /)' : 'Isolate selected objects · Numpad /';
+    localViewButton.classList.toggle('active', localView);
   }
   const viewButton = $('#camera-view');
   const exitButton = $('#camera-exit-view');
@@ -461,6 +469,7 @@ function syncProjectionUI(mode = viewport.projectionMode()) {
   if (exitButton) exitButton.hidden = !cameraView;
 }
 viewport.onProjectionChange = syncProjectionUI;
+viewport.onLocalViewChange = () => syncProjectionUI();
 viewport.onCameraViewChange = () => { syncProjectionUI(); refresh(); };
 syncProjectionUI();
 loadingProgress(43, 'Viewport created · preparing the scene document…');
@@ -2562,6 +2571,13 @@ function registerCommands() {
   commandBus.register('view.orbit_step', ({ horizontalSteps = 0, verticalSteps = 0 } = {}) =>
     viewport.orbitStep({ horizontalSteps, verticalSteps }), { recordUndo: false });
   commandBus.register('view.frame', () => viewport.frame(sceneDocument.activeObject), { recordUndo: false });
+  commandBus.register('view.local_view.toggle', () => {
+    const changed = viewport.localViewActive
+      ? viewport.exitLocalView()
+      : viewport.enterLocalView(sceneDocument.objects, sceneDocument.selectedObjects);
+    if (changed) refresh();
+    return changed;
+  }, { recordUndo: false });
   commandBus.register('view.frame_selection', () => {
     const object = sceneDocument.activeObject;
     const hem = object?.userData?.hem;
@@ -3997,6 +4013,7 @@ function uvPreviewPoint(event) {
 }
 
 function refresh() {
+  viewport.syncLocalView(sceneDocument.objects, sceneDocument.selectedObjects);
   if (viewport.cameraView && !sceneDocument.cameras.includes(viewport.cameraView)) viewport.exitCameraView();
   const activeCamera = sceneDocument.activeCamera;
   const cameraSettings = sceneDocument.getCameraSettings(activeCamera);
@@ -5116,6 +5133,7 @@ $('#validate-topology-btn').addEventListener('click',()=>run('mesh.validate_topo
 $('#topology-diagnostics-close-btn').addEventListener('click',()=>{ $('#topology-diagnostics-panel').hidden = true; });
 $('#repair-topology-btn').addEventListener('click',()=>run('mesh.repair_topology')); $('#loop-cut-btn').addEventListener('click',()=>run('mesh.loop_cut'));
 $('#frame-btn').addEventListener('click',()=>run('view.frame'));
+$('#local-view-btn').addEventListener('click',()=>run('view.local_view.toggle'));
 $('#proportional-editing-enabled').addEventListener('change',event=>run('transform.proportional_settings',{settings:{enabled:event.target.checked}}));
 $('#proportional-editing-radius').addEventListener('input',event=>{
   const radius=Number(event.target.value);$('#proportional-editing-radius-value').textContent=radius.toFixed(2);
