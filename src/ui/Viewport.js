@@ -15,7 +15,7 @@ import { isGroundObject } from '../core/GroundObject.js';
 import { buildGroundHeightField, buildWaterShorelineFoamSamples } from '../core/WaterShorelineFoam.js';
 import { DEFAULT_SCENE_LIGHTING, STUDIO_ENVIRONMENT_WIDTH, STUDIO_ENVIRONMENT_HEIGHT, createStudioEnvironmentPixels, normalizeSceneLighting, sameSceneLighting } from '../core/SceneLighting.js';
 import { resolveViewportScenePick } from '../core/ViewportScenePick.js';
-import { resolveTransformTargetSnap } from '../core/TransformTargetSnap.js';
+import { computePlanarPolygonCentroid, resolveTransformTargetSnap } from '../core/TransformTargetSnap.js';
 import { decodeEnvironmentMapData, inspectRadianceHDRHeader } from '../core/EnvironmentMapAsset.js';
 import { WATER_ANIMATION_BOUND_PADDING, WATER_ANIMATION_DEFAULT_SPEED, WATER_ANIMATION_FRAME_INTERVAL_MS, WATER_ANIMATION_MAX_SURFACES, WATER_ANIMATION_VERTEX_BUDGET, advanceWaterAnimationClockState, applyAnimatedWaterFoamColors, applyAnimatedWaterWaveDisplacement, captureWaterSurfaceBaseColors, captureWaterSurfaceBaseHeights, isWaterObject, readWaterAnimationSettings, restoreWaterSurfaceBaseColors, restoreWaterSurfaceBaseHeights, selectAnimatedWaterMeshes } from '../core/WaterObject.js';
 import { VEGETATION_WIND_LIMITS, advanceVegetationWindClockState, deriveVegetationWindSeed, applyVegetationWind, captureVegetationWindBaseline, isVegetationWindObject, readVegetationWindSettings, restoreVegetationWindBaseline, selectVegetationWindMeshes } from '../core/VegetationWind.js';
@@ -944,17 +944,21 @@ export class Viewport {
       if (meshes.length < MAX_TARGET_MESHES) meshes.push(object);
       else truncated = true;
     });
-    if (!meshes.length) return { vertices: [], edges: [], raycastObjects, truncated, occlusionTruncated };
+    if (!meshes.length) return { vertices: [], edges: [], edgeMidpoints: [], faceCenters: [], raycastObjects, truncated, occlusionTruncated };
 
     const MAX_VERTICES = 4096;
     const MAX_EDGES = 8192;
+    const MAX_FACE_CENTERS = 4096;
     const vertices = [];
     const edges = [];
+    const edgeMidpoints = [];
+    const faceCenters = [];
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.camera.updateWorldMatrix(true, false);
     for (const mesh of meshes) mesh.updateWorldMatrix(true, false);
     const perMeshVertexBudget = Math.max(24, Math.floor(MAX_VERTICES / meshes.length));
     const perMeshEdgeBudget = Math.max(48, Math.floor(MAX_EDGES / meshes.length));
+    const perMeshFaceBudget = Math.max(12, Math.floor(MAX_FACE_CENTERS / meshes.length));
 
     for (const mesh of meshes) {
       const hem = mesh.userData.hem;
@@ -977,20 +981,48 @@ export class Viewport {
         const a = this.projectTransformSnapPoint(mesh, positions[ids[0]], rect);
         const b = this.projectTransformSnapPoint(mesh, positions[ids[1]], rect);
         if (!a || !b) continue;
-        edges.push({ a, b, object: mesh, elementId: Number.isInteger(edge.id) ? edge.id : index });
+        const elementId = Number.isInteger(edge.id) ? edge.id : index;
+        edges.push({ a, b, object: mesh, elementId });
+        if (edgeMidpoints.length < MAX_EDGES) {
+          const midpoint = positions[ids[0]].slice(0, 3).map((value, axis) =>
+            (value + positions[ids[1]][axis]) * 0.5
+          );
+          const projectedMidpoint = this.projectTransformSnapPoint(mesh, midpoint, rect);
+          if (projectedMidpoint) edgeMidpoints.push({ ...projectedMidpoint, object: mesh, elementId });
+        } else truncated = true;
       }
       if (sourceEdges.length > perMeshEdgeBudget) truncated = true;
-      if (vertices.length >= MAX_VERTICES && edges.length >= MAX_EDGES) break;
+
+      const sourceFaces = Array.isArray(hem.faces) ? hem.faces : [];
+      const faceStride = Math.max(1, Math.ceil(sourceFaces.length / perMeshFaceBudget));
+      for (let faceId = 0; faceId < sourceFaces.length; faceId += faceStride) {
+        if (faceCenters.length >= MAX_FACE_CENTERS) { truncated = true; break; }
+        const face = sourceFaces[faceId];
+        if (!Array.isArray(face) || face.length < 3 || face.length > 256) continue;
+        const facePositions = face.map(id => Number.isInteger(id) ? positions[id] : null);
+        if (facePositions.some(point => !point)) continue;
+        const localCenter = computePlanarPolygonCentroid(facePositions);
+        if (!localCenter) continue;
+        const projectedCenter = this.projectTransformSnapPoint(mesh, localCenter, rect);
+        if (projectedCenter) faceCenters.push({ ...projectedCenter, object: mesh, elementId: faceId });
+      }
+      if (sourceFaces.length > perMeshFaceBudget) truncated = true;
+      if (vertices.length >= MAX_VERTICES && edges.length >= MAX_EDGES &&
+          edgeMidpoints.length >= MAX_EDGES && faceCenters.length >= MAX_FACE_CENTERS) break;
     }
 
     return {
       vertices,
       edges,
+      edgeMidpoints,
+      faceCenters,
       raycastObjects,
       truncated,
       occlusionTruncated,
       vertexCount: vertices.length,
-      edgeCount: edges.length
+      edgeCount: edges.length,
+      edgeMidpointCount: edgeMidpoints.length,
+      faceCenterCount: faceCenters.length
     };
   }
 
@@ -1006,12 +1038,16 @@ export class Viewport {
     };
     const coarse = window.matchMedia?.('(pointer: coarse)')?.matches === true || (navigator.maxTouchPoints || 0) > 0;
     const radius = Number.isFinite(maxDistance) ? maxDistance : coarse ? 27 : 18;
-    const source = mode === 'edge' ? candidates.edges : candidates.vertices;
+    const source = mode === 'edge' ? candidates.edges
+      : mode === 'edge-midpoint' ? candidates.edgeMidpoints
+        : mode === 'face-center' ? candidates.faceCenters : candidates.vertices;
     const candidate = resolveTransformTargetSnap({
       mode,
       pointer,
       vertices: candidates.vertices,
       edges: candidates.edges,
+      edgeMidpoints: candidates.edgeMidpoints,
+      faceCenters: candidates.faceCenters,
       maxDistance: radius,
       maxCandidateChecks: source?.length || 0,
       isVisible: target => {

@@ -5041,17 +5041,17 @@ ui = {
       : `Snapping is off. Tap to enable axis-constrained ${snapType}.`;
     snapSettingsButton.textContent=transformSnapSettingsOpen?'HIDE STEPS ▴':'STEP SIZE ▾';
     snapSettingsButton.setAttribute('aria-expanded',String(transformSnapSettingsOpen));
-    const targetLabels={off:'TARGET · OFF',vertex:'TARGET · VERTEX',edge:'TARGET · EDGE',grid:'TARGET · GRID'};
+    const targetLabels={off:'TARGET · OFF',vertex:'TARGET · VERTEX',edge:'TARGET · EDGE', 'edge-midpoint':'TARGET · EDGE MID', 'face-center':'TARGET · FACE CENTER',grid:'TARGET · GRID'};
     for(const button of [mobileTargetSnapButton,desktopTargetSnapButton]){
       button.hidden=!canMove || (button===desktopTargetSnapButton && capabilities.tier.includes('Mobile'));
       button.textContent=targetLabels[targetMode] || targetLabels.off;
       button.classList.toggle('is-enabled',targetMode!=='off');
       button.setAttribute('aria-pressed',String(targetMode!=='off'));
-      button.title=targetMode==='vertex' || targetMode==='edge'
-        ? `${targetMode==='vertex'?'Vertex':'Edge'} target snapping aligns the moving pivot to a nearby visible element during free Move drags. Tap to change target mode.`
+      button.title=['vertex','edge','edge-midpoint','face-center'].includes(targetMode)
+        ? `${({vertex:'Vertex',edge:'Nearest point on edge','edge-midpoint':'Edge midpoint','face-center':'Face center'})[targetMode]} target snapping aligns the moving pivot to a nearby visible element during free Move drags. Tap to change target mode.`
         : targetMode==='grid'
           ? `Move snaps across the current movement plane in ${activeSnapLabel} increments. Tap to change target mode.`
-          : 'Cycle Move snapping targets: Off, Vertex, Edge, Grid.';
+          : 'Cycle Move snapping targets: Off, Vertex, Edge, Edge Midpoint, Face Center, Grid.';
     }
     const padDetail=$('#pad-detail');
     orientationButton.hidden=true;
@@ -5193,8 +5193,8 @@ ui = {
       const targetSnapFeedback=modalTransform.activeTargetSnap
         ? modalTransform.activeTargetSnap.kind==='grid'
           ? ` · GRID ${activeSnapLabel}`
-          : ` · ${modalTransform.activeTargetSnap.kind.toUpperCase()}${modalTransform.activeTargetSnap.object?.name ? ` · ${modalTransform.activeTargetSnap.object.name}` : ''} #${Number(modalTransform.activeTargetSnap.elementId)+1}`
-        : snapSettings.targetMode==='vertex' || snapSettings.targetMode==='edge'
+          : ` · ${{vertex:'VERTEX',edge:'EDGE','edge-midpoint':'EDGE MIDPOINT','face-center':'FACE CENTER'}[modalTransform.activeTargetSnap.kind] || modalTransform.activeTargetSnap.kind.toUpperCase()}${modalTransform.activeTargetSnap.object?.name ? ` · ${modalTransform.activeTargetSnap.object.name}` : ''} #${Number(modalTransform.activeTargetSnap.elementId)+1}`
+        : ['vertex','edge','edge-midpoint','face-center'].includes(snapSettings.targetMode)
           ? ` · ${snapSettings.targetMode.toUpperCase()} TARGET${modalTransform.axis || modalTransform.planeNormal ? ' · FREE MOVE ONLY' : ''}`
           : snapSettings.targetMode==='grid' ? ` · GRID ${activeSnapLabel}` : '';
       readout.textContent=`MOVE${axis} · ${numeric?`VALUE ${modalTransform.numeric}`:primaryLabel}${snapFeedback}${targetSnapFeedback}${precisionReadout}${proportionalReadout} · ${moveReadout.targetText} · Enter apply / Esc cancel`;

@@ -1,3 +1,25 @@
+## v0.1.249 — Edge Midpoint and Face Center Move Targets (retains v0.1.248 startup repair)
+
+### Android Chrome / WebGPU
+
+1. Open the deployed app and confirm it still starts normally with `APP v0.1.249`; refresh twice. Confirm the previous `ModalTransform.js` syntax error does not return and local saved work remains present.
+2. Create two separate editable meshes. Select one source mesh and begin Move. Cycle Target through Off → Vertex → Edge → Edge Midpoint → Face Center → Grid → Off. Confirm every label changes and no mode steals normal pointer ownership.
+3. In Edge Midpoint mode, drag the moving pivot near a visible edge on the unselected target mesh. Confirm it snaps to the exact halfway point of that edge, not the closest arbitrary point. Test a short edge and an edge on a rotated/scaled target object.
+4. In Face Center mode, snap to a planar quad and a planar concave n-gon. Confirm each target is the polygon's area centroid when that point lies within the source polygon; a concave face whose area centroid falls outside its boundary must be omitted. The target mesh must be front-most/visible, and the moving selection is excluded. Non-planar, degenerate or unsupported faces must not produce a target.
+5. Put a second mesh in front of a target candidate and confirm occluded midpoints/face centers are skipped. Hide the target, enable a modifier, or move it into Local View exclusion; confirm it cannot be acquired. Test empty space and misses without changing the scene.
+6. Check mouse/touch acquisition remains 18/27 CSS px. Test candidate caps, target-set truncation and the 512-mesh occlusion fail-closed rule. Axis/plane-constrained Move and numeric entry must bypass point-target modes; Grid behavior must remain unchanged.
+7. Apply, Undo, Redo, Cancel and reload. Confirm source topology, target mesh, selection and cursor remain unchanged; the committed transform remains one history step and local recovery restores it.
+
+### Desktop Chrome / Edge WebGL2
+
+Repeat the Android cases, including mode cycling, exact edge midpoint, planar concave face centroid that remains inside its polygon, outside-centroid rejection, occlusion, disabled/non-planar target filtering, numeric bypass and Undo/Redo. Confirm the compact desktop target button does not clip the longer Face Center label.
+
+### Safety / implementation limits
+
+- Edge midpoint candidates share the existing 8,192 edge budget. Face-center candidates are separately capped at 4,096; faces with more than 256 corners or non-planar/degenerate source polygons are omitted.
+- Target candidates are cached once per Move and all modes retain the existing nearest-eight visibility-probe and candidate-work limits. Incomplete occluder sets fail closed.
+- No target surface, geometry, topology, selection, cursor, materials or scene settings are modified. This release does not yet implement scale-to-target distance alignment.
+
 ## v0.1.248 — Startup Syntax Repair (retains v0.1.247 Startup Recovery & Diagnostics and v0.1.246 Surface-normal Rotation Alignment)
 
 ### Android Chrome / WebGPU and Desktop Chrome / Edge WebGL2

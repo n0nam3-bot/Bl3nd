@@ -440,7 +440,7 @@ export class ModalTransform {
     this.moveDeltaCache = null;
     this.activeTargetSnap = null;
     const mode = this.transformSnapSettings.targetMode;
-    if (!this.active || this.type !== 'move' || !['vertex', 'edge'].includes(mode)) {
+    if (!this.active || this.type !== 'move' || !['vertex', 'edge', 'edge-midpoint', 'face-center'].includes(mode)) {
       this.transformSnapCandidates = null;
       return null;
     }
@@ -472,7 +472,7 @@ export class ModalTransform {
       this.activeTargetSnap = { kind: 'grid', screenDistance: 0 };
       return new THREE.Vector3(...snapped);
     }
-    if (!['vertex', 'edge'].includes(mode) || this.axis || this.planeNormal || !this.transformSnapCandidates) return delta;
+    if (!['vertex', 'edge', 'edge-midpoint', 'face-center'].includes(mode) || this.axis || this.planeNormal || !this.transformSnapCandidates) return delta;
     const desiredPivot = this.worldPivot.clone().add(delta);
     const target = this.viewport?.resolveTransformTargetSnap?.({
       mode,

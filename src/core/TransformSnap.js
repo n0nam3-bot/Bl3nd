@@ -12,7 +12,7 @@ export const DEFAULT_TRANSFORM_SNAP_SETTINGS = Object.freeze({
 // Backward-compatible name retained for existing Move-snap callers.
 export const DEFAULT_MOVE_SNAP_SETTINGS = DEFAULT_TRANSFORM_SNAP_SETTINGS;
 
-export const TRANSFORM_SNAP_TARGET_MODES = Object.freeze(['off', 'vertex', 'edge', 'grid']);
+export const TRANSFORM_SNAP_TARGET_MODES = Object.freeze(['off', 'vertex', 'edge', 'edge-midpoint', 'face-center', 'grid']);
 
 export function normalizeTransformSnapTargetMode(value, fallback = 'off') {
   return TRANSFORM_SNAP_TARGET_MODES.includes(value) ? value : TRANSFORM_SNAP_TARGET_MODES.includes(fallback) ? fallback : 'off';

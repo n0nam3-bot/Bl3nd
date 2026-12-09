@@ -18,9 +18,9 @@ test('Move modal captures targets once and refreshes them only when the target m
   assert.match(modal, /this\.moveDeltaCache\?\.signature === cacheSignature/);
 });
 
-test('vertex and edge targets apply only to free pointer Move and never typed values', () => {
+test('vertex, edge, midpoint and face targets apply only to free pointer Move and never typed values', () => {
   assert.match(modal, /if \(numeric \|\| this\.type !== 'move'\) return delta/);
-  assert.match(modal, /!\['vertex', 'edge'\]\.includes\(mode\) \|\| this\.axis \|\| this\.planeNormal/);
+  assert.match(modal, /!\['vertex', 'edge', 'edge-midpoint', 'face-center'\]\.includes\(mode\) \|\| this\.axis \|\| this\.planeNormal/);
   assert.match(modal, /targetMode === 'grid'/);
   assert.match(modal, /resolveMoveSnapAmount\(rawAmount, this\.transformSnapSettings/);
 });
@@ -31,6 +31,10 @@ test('viewport target cache excludes hidden, selected, modified and animated mes
   assert.match(viewport, /modifiers\.some\(item => item\?\.enabled !== false\)/);
   assert.match(viewport, /MAX_VERTICES = 4096/);
   assert.match(viewport, /MAX_EDGES = 8192/);
+  assert.match(viewport, /MAX_FACE_CENTERS = 4096/);
+  assert.match(viewport, /face\.length > 256/);
+  assert.match(viewport, /edgeMidpoints/);
+  assert.match(viewport, /faceCenters/);
   assert.match(viewport, /MAX_TARGET_MESHES = 256/);
   assert.match(viewport, /MAX_RAYCAST_MESHES = 512/);
   assert.match(viewport, /isWaterObject\(object\) \|\| isVegetationWindObject\(object\)/);
@@ -48,14 +52,15 @@ test('desktop and touch UIs expose the target snap cycle in the existing transfo
   assert.match(html, /id="desktop-transform-snap-target-toggle"/);
   assert.match(html, /id="pad-transform-snap-target-toggle"/);
   assert.match(main, /cycleTransformSnapTargetMode\(modalTransform\.transformSnapSettings\.targetMode\)/);
-  assert.match(html, /<summary>Transform snapping<\/summary>[\s\S]*?Vertex, Edge and Grid/);
+  assert.match(html, /<summary>Transform snapping<\/summary>[\s\S]*?Vertex, Edge, Edge Midpoint, Face Center and Grid/);
+  assert.match(main, /'edge-midpoint':'TARGET · EDGE MID'/);
 });
 
 test('target snap helper is cached offline and app release markers agree', () => {
   assert.match(worker, /\.\/src\/core\/TransformTargetSnap\.js/);
-  assert.match(worker, /0\.1\.248/);
-  assert.match(html, /APP_RELEASE = '0\.1\.248'/);
-  assert.equal(JSON.parse(version).version, '0.1.248');
+  assert.match(worker, /0\.1\.249/);
+  assert.match(html, /APP_RELEASE = '0\.1\.249'/);
+  assert.equal(JSON.parse(version).version, '0.1.249');
 });
 
 test('browser regression plan covers real Android and desktop snapping behavior', () => {
@@ -70,6 +75,9 @@ test('grid snapping retains a strict per-modal candidate and pointer-work budget
   assert.match(targetSnap, /MAX_NEAR_TARGETS = 8/);
   assert.match(viewport, /MAX_VERTICES = 4096/);
   assert.match(viewport, /MAX_EDGES = 8192/);
+  assert.match(viewport, /MAX_FACE_CENTERS = 4096/);
+  assert.match(viewport, /edgeMidpoints/);
+  assert.match(viewport, /faceCenters/);
   assert.match(viewport, /MAX_TARGET_MESHES = 256/);
   assert.match(viewport, /MAX_RAYCAST_MESHES = 512/);
 });

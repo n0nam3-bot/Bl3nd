@@ -174,13 +174,17 @@ test('Fine sensitivity is active for either the F toggle or held Shift, and clea
 });
 
 
-test('transform target mode normalizes invalid values and cycles through Off, Vertex, Edge and Grid', () => {
+test('transform target mode normalizes invalid values and cycles through all snap element policies', () => {
   assert.equal(normalizeTransformSnapTargetMode('vertex'), 'vertex');
+  assert.equal(normalizeTransformSnapTargetMode('edge-midpoint'), 'edge-midpoint');
+  assert.equal(normalizeTransformSnapTargetMode('face-center'), 'face-center');
   assert.equal(normalizeTransformSnapTargetMode('unsupported'), 'off');
   assert.equal(normalizeTransformSnapTargetMode('unsupported', 'edge'), 'edge');
   assert.equal(cycleTransformSnapTargetMode('off'), 'vertex');
   assert.equal(cycleTransformSnapTargetMode('vertex'), 'edge');
-  assert.equal(cycleTransformSnapTargetMode('edge'), 'grid');
+  assert.equal(cycleTransformSnapTargetMode('edge'), 'edge-midpoint');
+  assert.equal(cycleTransformSnapTargetMode('edge-midpoint'), 'face-center');
+  assert.equal(cycleTransformSnapTargetMode('face-center'), 'grid');
   assert.equal(cycleTransformSnapTargetMode('grid'), 'off');
 });
 

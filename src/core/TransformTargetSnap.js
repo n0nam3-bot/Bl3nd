@@ -43,6 +43,94 @@ function retainNearest(targets, candidate) {
 }
 
 /**
+ * Return the area centroid of a simple planar polygon in local 3D space.
+ * Concave polygons are supported through signed projected area. Non-planar,
+ * degenerate and malformed faces fail closed instead of guessing a center.
+ */
+export function computePlanarPolygonCentroid(points = []) {
+  if (!Array.isArray(points) || points.length < 3 || points.length > 256 || points.some(point =>
+    !Array.isArray(point) || point.length < 3 || !point.slice(0, 3).every(Number.isFinite)
+  )) return null;
+
+  const origin = points[0].slice(0, 3);
+  const normal = [0, 0, 0];
+  for (let index = 0; index < points.length; index++) {
+    const a = points[index], b = points[(index + 1) % points.length];
+    normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
+    normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
+    normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
+  }
+  const normalLength = Math.hypot(...normal);
+  if (!Number.isFinite(normalLength) || normalLength <= 1e-10) return null;
+  for (let axis = 0; axis < 3; axis++) normal[axis] /= normalLength;
+
+  const extent = Math.max(1, ...points.map(point => Math.hypot(
+    point[0] - origin[0], point[1] - origin[1], point[2] - origin[2]
+  )));
+  const tolerance = Math.max(1e-7, extent * 1e-5);
+  if (points.some(point => Math.abs(normal.reduce((sum, value, axis) =>
+    sum + value * (point[axis] - origin[axis]), 0
+  )) > tolerance)) return null;
+
+  const dropAxis = normal.reduce((best, value, axis) =>
+    Math.abs(value) > Math.abs(normal[best]) ? axis : best, 0);
+  const projected = points.map(point => dropAxis === 0
+    ? [point[1], point[2]]
+    : dropAxis === 1 ? [point[0], point[2]] : [point[0], point[1]]
+  );
+  let twiceArea = 0, centroidX = 0, centroidY = 0;
+  for (let index = 0; index < projected.length; index++) {
+    const a = projected[index], b = projected[(index + 1) % projected.length];
+    const cross = a[0] * b[1] - b[0] * a[1];
+    twiceArea += cross;
+    centroidX += (a[0] + b[0]) * cross;
+    centroidY += (a[1] + b[1]) * cross;
+  }
+  if (!Number.isFinite(twiceArea) || Math.abs(twiceArea) <= 1e-10) return null;
+  centroidX /= 3 * twiceArea;
+  centroidY /= 3 * twiceArea;
+  const center = [0, 0, 0];
+  if (dropAxis === 0) {
+    center[1] = centroidX; center[2] = centroidY;
+    center[0] = origin[0] - (normal[1] * (center[1] - origin[1]) + normal[2] * (center[2] - origin[2])) / normal[0];
+  } else if (dropAxis === 1) {
+    center[0] = centroidX; center[2] = centroidY;
+    center[1] = origin[1] - (normal[0] * (center[0] - origin[0]) + normal[2] * (center[2] - origin[2])) / normal[1];
+  } else {
+    center[0] = centroidX; center[1] = centroidY;
+    center[2] = origin[2] - (normal[0] * (center[0] - origin[0]) + normal[1] * (center[1] - origin[1])) / normal[2];
+  }
+  if (!center.every(Number.isFinite)) return null;
+
+  // A concave polygon's area centroid can fall outside its actual surface.
+  // Such a point is not a valid snap target, even though the area formula is
+  // mathematically defined. Keep the projected point on/in the source face.
+  const polygon2D = projected;
+  const center2D = dropAxis === 0 ? [center[1], center[2]]
+    : dropAxis === 1 ? [center[0], center[2]] : [center[0], center[1]];
+  const tolerance2 = tolerance * tolerance;
+  let inside = false;
+  for (let index = 0, previous = polygon2D.length - 1; index < polygon2D.length; previous = index++) {
+    const a = polygon2D[previous], b = polygon2D[index];
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const lengthSq = dx * dx + dy * dy;
+    if (lengthSq > tolerance2) {
+      const t = Math.max(0, Math.min(1,
+        ((center2D[0] - a[0]) * dx + (center2D[1] - a[1]) * dy) / lengthSq
+      ));
+      const nearestX = a[0] + dx * t, nearestY = a[1] + dy * t;
+      if ((center2D[0] - nearestX) ** 2 + (center2D[1] - nearestY) ** 2 <= tolerance2) return center;
+    }
+    const crosses = (a[1] > center2D[1]) !== (b[1] > center2D[1]);
+    if (crosses) {
+      const intersectionX = a[0] + (center2D[1] - a[1]) * dx / dy;
+      if (center2D[0] < intersectionX) inside = !inside;
+    }
+  }
+  return inside ? center : null;
+}
+
+/**
  * Resolve a screen-space Move target from a bounded, preprojected viewport cache.
  * Occlusion is delegated to isVisible so the renderer can reject targets hidden
  * behind another visible mesh without changing selection or pointer ownership.
@@ -52,20 +140,24 @@ export function resolveTransformTargetSnap({
   pointer = null,
   vertices = [],
   edges = [],
+  edgeMidpoints = [],
+  faceCenters = [],
   maxDistance = 18,
   isVisible = null,
   maxCandidateChecks = MAX_CANDIDATE_CHECKS
 } = {}) {
-  if (!['vertex', 'edge'].includes(mode) || !pointer ||
+  if (!['vertex', 'edge', 'edge-midpoint', 'face-center'].includes(mode) || !pointer ||
       !Number.isFinite(pointer.x) || !Number.isFinite(pointer.y) ||
       !Number.isFinite(maxDistance) || maxDistance < 0) return null;
 
   const candidates = [];
-  const source = mode === 'edge' ? edges : vertices;
+  const source = mode === 'edge' ? edges
+    : mode === 'edge-midpoint' ? edgeMidpoints
+      : mode === 'face-center' ? faceCenters : vertices;
   const limit = Math.max(0, Math.min(MAX_CANDIDATE_CHECKS, Math.floor(Number(maxCandidateChecks) || 0)));
   const count = Math.min(source.length, limit);
 
-  if (mode === 'vertex') {
+  if (mode !== 'edge') {
     for (let index = 0; index < count; index++) {
       const item = source[index];
       const worldPoint = finitePoint(item?.worldPoint);
@@ -74,7 +166,7 @@ export function resolveTransformTargetSnap({
       const distance = Math.hypot(pointer.x - screen.x, pointer.y - screen.y);
       if (distance > maxDistance) continue;
       retainNearest(candidates, {
-        kind: 'vertex', elementId: item.elementId, object: item.object,
+        kind: mode, elementId: item.elementId, object: item.object,
         worldPoint, screenPoint: { x: screen.x, y: screen.y }, screenDistance: distance
       });
     }
