@@ -66,10 +66,10 @@ test('Scene button, local-axis selector, Help and Command Search expose the feat
 
 test('the rotation-alignment helper is in the offline app shell and release markers agree', () => {
   assert.match(worker, /\.\/src\/core\/SurfaceNormalAlignment\.js/);
-  assert.match(worker, /0\.1\.246/);
-  assert.match(html, /app-release" content="0\.1\.246/);
-  assert.match(html, /APP_RELEASE = '0\.1\.246'/);
-  assert.match(regression, /v0\.1\.246.*Surface-normal Rotation Alignment/i);
+  assert.match(worker, /0\.1\.247/);
+  assert.match(html, /app-release" content="0\.1\.247/);
+  assert.match(html, /APP_RELEASE = '0\.1\.247'/);
+  assert.match(regression, /v0\.1\.247.*Surface-normal Rotation Alignment/i);
 });
 
 test('selected hierarchy checks walk every ancestor, not only direct parents', () => {

@@ -14,7 +14,7 @@
 .loading-track span{display:block;width:0;height:100%;border-radius:99px;background:linear-gradient(90deg,#d9823e,#ffc18a);box-shadow:0 0 14px #ed9b5266;transition:width .32s ease}
 .loading-meta{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:10px;color:#9da7b4}
 .loading-meta b{flex:none;color:#ffd0a7;font:700 11px ui-monospace,monospace}
-.loading-error{padding:10px;background:#301f24;border:1px solid #8c444d;border-radius:7px;color:#ffd9dc;font:11px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;white-space:pre-wrap}
+.loading-error{max-height:min(34vh,240px);overflow:auto;overscroll-behavior:contain;padding:10px;background:#301f24;border:1px solid #8c444d;border-radius:7px;color:#ffd9dc;font:11px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;white-space:pre-wrap}
 .loading-retry{min-height:37px;padding:8px 12px;background:#8d562f;border-color:#bd7845;font-size:11px;font-weight:700}
 .loading-overlay.failed .loader{display:none}
 @media(max-width:650px){.loading-card{padding:20px;width:min(340px,calc(100% - 20px))}}

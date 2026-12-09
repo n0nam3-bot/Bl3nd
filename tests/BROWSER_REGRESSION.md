@@ -1,3 +1,20 @@
+## v0.1.247 — Startup Recovery & Diagnostics (retains v0.1.246 Surface-normal Rotation Alignment)
+
+### Android Chrome / WebGPU and Desktop Chrome / Edge WebGL2
+
+1. Open the deployed app online and confirm the workspace starts normally and the visible badge reads `APP v0.1.247`. Refresh twice to confirm startup does not loop through recovery.
+2. For a controlled recovery check only, use DevTools/Application (desktop) or the browser's site storage controls to clear the app's Cache Storage/service-worker registration, then reload. Confirm the app installs the v0.1.247 worker and starts normally. Do not clear site data or IndexedDB; this test must preserve local saved scenes and Undo history.
+3. Confirm the worker fetches external module/Wasm resources from the network while online and can still use its cached copy after a deliberate offline transition. Restore connectivity before evaluating startup success.
+4. If a SyntaxError recurs, allow the one-shot automatic app-cache reset to reload the page. If it recurs after that retry, confirm the overlay shows the complete failing module URL, line/column and stack, and capture that diagnostic. The retry button may be used once more for investigation, but it must not clear local scene/Undo storage.
+5. Confirm the startup-recovery URL marker is removed only after the workspace completes initialization. The app must not reload repeatedly, unregister service workers outside the `/Bl3nd/` scope or delete unrelated Cache Storage entries.
+
+### Recovery boundaries
+
+- Automatic recovery is limited to SyntaxError / the reported `missing ) after argument list` parser message and one retry per `0.1.247` release marker.
+- It unregisters same-origin service workers whose scope is beneath the app path and deletes only Cache Storage names beginning `bl3nd-` or `forge-`.
+- IndexedDB, OPFS, local scene recovery, model data, Undo/Redo files and browser preferences are not cleared.
+- This hotfix improves diagnosis and removes a possible stale CDN module source; do not record the startup problem as resolved until this live browser test passes.
+
 ## v0.1.246 — Surface-normal Rotation Alignment
 
 ### Android Chrome / WebGPU

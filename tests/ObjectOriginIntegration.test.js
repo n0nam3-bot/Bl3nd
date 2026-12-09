@@ -93,6 +93,6 @@ test('Geometry Center and 3D Cursor have direct Scene controls, Command Search e
 
 test('Object Origin implementation is included in the offline service-worker app shell', () => {
   assert.match(worker, /'\.\/src\/core\/ObjectOrigin\.js'/);
-  assert.match(html, /APP_RELEASE = '0\.1\.246'/);
-  assert.match(worker, /'0\.1\.246'/);
+  assert.match(html, /APP_RELEASE = '0\.1\.247'/);
+  assert.match(worker, /'0\.1\.247'/);
 });

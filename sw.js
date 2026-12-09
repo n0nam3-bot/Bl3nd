@@ -1,4 +1,4 @@
-const RELEASE_VERSION = new URL(self.location.href).searchParams.get('v') || '0.1.246';
+const RELEASE_VERSION = new URL(self.location.href).searchParams.get('v') || '0.1.247';
 const CACHE_VERSION = RELEASE_VERSION.replace(/[^a-zA-Z0-9._-]/g, '-');
 const SHELL_CACHE = `bl3nd-shell-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `bl3nd-runtime-${CACHE_VERSION}`;
@@ -45,16 +45,25 @@ self.addEventListener('fetch', event => {
     return;
   }
   if (url.origin !== self.location.origin) {
-    // Cache CDN ES modules and lazy-loaded Wasm only after a successful CORS response.
+    // Revalidate CDN ES modules and lazy-loaded Wasm on every online request.
+    // A previous cache-first response could keep a damaged/stale dependency alive
+    // across app releases. The cache remains an offline fallback only.
     if (request.destination === 'script' || url.pathname.endsWith('.wasm')) {
       event.respondWith((async () => {
         const cache = await caches.open(RUNTIME_CACHE);
         const cached = await cache.match(request);
-        const network = fetch(request).then(response => {
-          if (response.ok && response.type !== 'opaque') cache.put(request, response.clone());
-          return response;
-        }).catch(() => cached);
-        return cached || network;
+        try {
+          const response = await fetch(request);
+          if (response.ok && response.type !== 'opaque') {
+            try { await cache.put(request, response.clone()); }
+            catch (cacheError) { console.warn('[Bl3nd runtime cache write]', cacheError); }
+            return response;
+          }
+          return cached || response;
+        } catch (networkError) {
+          if (cached) return cached;
+          throw networkError;
+        }
       })());
     }
     return;

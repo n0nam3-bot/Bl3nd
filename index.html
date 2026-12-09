@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17191e">
   <meta name="application-name" content="Bl3nd">
-  <meta name="app-release" content="0.1.246">
+  <meta name="app-release" content="0.1.247">
   <meta name="apple-mobile-web-app-title" content="Bl3nd">
   <meta name="description" content="Bl3nd is a mobile-first, browser-native 3D modeling workspace.">
   <title>Bl3nd — 3D Workspace</title>
@@ -26,7 +26,7 @@
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
-              <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.246</small></div>
+              <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.247</small></div>
       <div class="top-actions">
         <button class="mode-pill active" id="object-mode-btn" title="Object Mode (Tab)">Object</button>
         <button class="mode-pill" id="edit-mode-btn" title="Edit Mode (Tab)">Edit</button>
@@ -788,6 +788,8 @@
   </div>
   <script>
     (() => {
+      const APP_RELEASE = '0.1.247';
+      let recoveryStarted = false;
       const overlay = () => document.getElementById('loading-overlay');
       const title = () => document.getElementById('loading-title');
       const detail = () => document.getElementById('loading-detail');
@@ -811,12 +813,53 @@
           const panel = overlay();
           if (!panel) return;
           panel.dataset.ready = 'true';
+          // Remove the one-shot recovery marker only after the workspace is ready.
+          try {
+            const cleanURL = new URL(window.location.href);
+            cleanURL.searchParams.delete('__bl3nd_cache_reset');
+            window.history.replaceState(null, '', cleanURL.href);
+          } catch { /* The clean URL is optional; startup has already succeeded. */ }
           window.setTimeout(() => {
             panel.classList.add('done');
             window.setTimeout(() => panel.remove(), 350);
           }, 250);
         },
-        fail(error) {
+        async recover(force = false) {
+          const retryURL = new URL(window.location.href);
+          const alreadyRetried = retryURL.searchParams.get('__bl3nd_cache_reset') === APP_RELEASE;
+          if ((alreadyRetried && !force) || recoveryStarted) return false;
+          recoveryStarted = true;
+
+          // The flag survives a reload even when sessionStorage is disabled.
+          retryURL.searchParams.set('__bl3nd_cache_reset', APP_RELEASE);
+          const appScope = new URL('./', window.location.href);
+          try {
+            if ('serviceWorker' in navigator) {
+              const registrations = await navigator.serviceWorker.getRegistrations();
+              await Promise.all(registrations.filter(registration => {
+                try {
+                  const scope = new URL(registration.scope);
+                  return scope.origin === window.location.origin && scope.pathname.startsWith(appScope.pathname);
+                } catch { return false; }
+              }).map(registration => registration.unregister().catch(() => false)));
+            }
+          } catch (serviceWorkerError) {
+            console.warn('[Bl3nd startup recovery · service workers]', serviceWorkerError);
+          }
+          try {
+            if ('caches' in window) {
+              const cacheNames = await window.caches.keys();
+              await Promise.all(cacheNames
+                .filter(name => name.startsWith('bl3nd-') || name.startsWith('forge-'))
+                .map(name => window.caches.delete(name).catch(() => false)));
+            }
+          } catch (cacheError) {
+            console.warn('[Bl3nd startup recovery · Cache Storage]', cacheError);
+          }
+          window.location.replace(retryURL.href);
+          return true;
+        },
+        fail(error, context = {}) {
           const panel = overlay();
           if (!panel || panel.classList.contains('done') || panel.dataset.ready === 'true') return;
           panel.classList.add('failed');
@@ -826,18 +869,31 @@
           if (progress()) progress().setAttribute('aria-valuenow', '100');
           if (percent()) percent().textContent = 'Error';
           const message = error?.message || String(error || 'Unknown startup error');
+          const location = context.filename
+            ? `${context.filename}${context.lineno ? `:${context.lineno}` : ''}${context.colno ? `:${context.colno}` : ''}`
+            : '';
+          const stack = typeof error?.stack === 'string' ? error.stack : '';
+          const diagnostic = [message, location, stack && stack !== message ? stack : '']
+            .filter(Boolean).join('\n\n');
           const errorBox = document.getElementById('loading-error');
-          if (errorBox) { errorBox.hidden = false; errorBox.textContent = message; }
+          if (errorBox) { errorBox.hidden = false; errorBox.textContent = diagnostic; }
           const retry = document.getElementById('loading-retry');
-          if (retry) { retry.hidden = false; retry.onclick = () => window.location.reload(); }
-          console.error('[Bl3nd startup]', error);
+          if (retry) {
+            retry.hidden = false;
+            retry.textContent = 'Retry with fresh app cache';
+            retry.onclick = () => { void window.Bl3ndLoading.recover(true); };
+          }
+          console.error('[Bl3nd startup]', error, context);
+
+          const isSyntaxError = error?.name === 'SyntaxError' || /missing \) after argument list/i.test(message);
+          const alreadyRetried = new URL(window.location.href).searchParams.get('__bl3nd_cache_reset') === APP_RELEASE;
+          if (isSyntaxError && !alreadyRetried) void window.Bl3ndLoading.recover(false);
         }
       };
 
       if ('serviceWorker' in navigator) {
         // Bump this once per app release. The query string changes the worker script URL,
         // while updateViaCache:'none' prevents HTTP cache reuse for the worker and imports.
-        const APP_RELEASE = '0.1.246';
         const hadController = Boolean(navigator.serviceWorker.controller);
         let controllerReloaded = false;
         if (hadController) {
@@ -892,7 +948,11 @@
 
       window.addEventListener('error', event => {
         if (event.message || event.target?.tagName === 'SCRIPT') {
-          window.Bl3ndLoading.fail(event.error || event.message || 'A JavaScript module failed to load.');
+          window.Bl3ndLoading.fail(event.error || event.message || 'A JavaScript module failed to load.', {
+            filename: event.filename || event.target?.src || '',
+            lineno: event.lineno || 0,
+            colno: event.colno || 0
+          });
         }
       });
       window.addEventListener('unhandledrejection', event => window.Bl3ndLoading.fail(event.reason));
