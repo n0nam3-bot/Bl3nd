@@ -1,4 +1,4 @@
-## Current candidate acceptance — v0.1.229 Directional Water Current
+## Previous acceptance — v0.1.229 Directional Water Current
 
 Test Current Direction at 0°, 90°, 180°, 270° and 360°, and Current Strength at 0×, 0.5×, 1× and 2×. Direction is measured in the selected Water object's local XY plane (0° +X, 90° +Y); rotating Water rotates the current axes. Zero strength must reproduce the v0.1.228 wave and foam patterns exactly. Non-zero current should advect animated wave height, crest-foam breakup and shoreline-foam breakup in the selected direction while leaving shallow-depth and boundary weighting, foam strengths, Water/Ground geometry, material maps and exported source pose unchanged. Verify multiple Water objects, duplicate independence, Undo/Redo, refresh/local recovery, legacy defaults and Animate Waves OFF/ON. The feature is a bounded visual preview, not a physical current or fluid solver.
 
@@ -11,6 +11,16 @@ Test Current Direction at 0°, 90°, 180°, 270° and 360°, and Current Strengt
 
 ### Scope boundary
 Current is deterministic, CPU-bounded, render-only texture advection in Water-local XY. It changes sample coordinates for existing wave/foam functions; it does not apply horizontal mesh displacement, change Ground height, move objects, apply forces, solve fluid dynamics or simulate physical flow.
+
+
+## Current candidate acceptance — v0.1.230 Wave Choppiness
+
+- In Scene → Water Settings, verify the new per-Water **Wave Choppiness** slider reads `0.00×` on new and legacy Water and is disabled when a non-Water object is active.
+- At `0×`, compare the wave surface and crest-foam pattern against v0.1.229: the prior profile should be visually unchanged. Test `0.5×`, `1×` and `2×`; increasing values should add sharper, finer directional ripples without changing the overall Water footprint or the existing ±0.04-unit displacement envelope.
+- Set Current Direction to `0°`, `90°`, `180°` and `270°`; confirm the choppier ripple alignment rotates in the Water object's local XY plane. Rotate the Water object and confirm its local pattern rotates with it. Current Strength may remain `0×`; the direction still controls choppiness orientation independently of advection strength.
+- Confirm crest foam follows the changed animated peaks, while Shoreline Foam Strength/Width/Patch Size remain independently adjustable. Check Ground clearance and all three animated Water surfaces / 8,192 total vertices / 20-Hz preview bounds.
+- Change Choppiness and verify History/Undo/Redo, duplicate independence, reload/local recovery and legacy default `0×`. Disable/re-enable Animate Waves, enter Edit Mode and export GLB; source Half-Edge geometry and exported geometry must remain at the exact baked source pose and resume without a jump.
+- Record device/browser/backend, Water size/subdivisions, choppiness/current direction, frame time and visible crest response. Android WebGPU and desktop Chrome/Edge WebGL2 acceptance remains pending until tested.
 
 ## Previous acceptance — v0.1.228 Shoreline Foam Patch Size
 

@@ -639,7 +639,7 @@ export class Viewport {
       // A geometry rebuild can replace the buffer between the 500ms registry scans.
       // Prepare its saved source profile and culling bounds before the first deformation.
       if (!this.prepareAnimatedWaterSurface(mesh)) continue;
-      const result = applyAnimatedWaterWaveDisplacement(positions, size, phaseSeconds, 1, settings.currentDirection, settings.currentStrength);
+      const result = applyAnimatedWaterWaveDisplacement(positions, size, phaseSeconds, 1, settings.currentDirection, settings.currentStrength, settings.waveChoppiness);
       if (!result) continue;
       const colors = geometry.getAttribute?.('color');
       const baselineColors = this.waterAnimationBaseColors.get(geometry);
@@ -657,7 +657,7 @@ export class Viewport {
         currentDirection: settings.currentDirection,
         currentStrength: settings.currentStrength
       }) : null;
-      if (colors && baselineColors) applyAnimatedWaterFoamColors(positions, colors, size, phaseSeconds, 1, baselineColors, materialColor, settings.foamStrength, shorelineFoam, settings.shorelineFoamStrength, settings.currentDirection, settings.currentStrength);
+      if (colors && baselineColors) applyAnimatedWaterFoamColors(positions, colors, size, phaseSeconds, 1, baselineColors, materialColor, settings.foamStrength, shorelineFoam, settings.shorelineFoamStrength, settings.currentDirection, settings.currentStrength, settings.waveChoppiness);
       this.waterAnimationDeformedGeometries.add(geometry);
       geometry.computeVertexNormals?.();
       updated += result.vertexCount;
