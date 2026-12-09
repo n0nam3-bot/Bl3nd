@@ -1,3 +1,25 @@
+## v0.1.243 — Cursor to Selected
+
+### Android Chrome / WebGPU
+
+1. Create or select several ordinary mesh objects with different world positions. In Object Mode, tap Scene → 3D Cursor → Cursor to Selected and confirm the cursor moves to the arithmetic mean of the selected object origins in world space. Confirm the current selected set and object transforms remain unchanged.
+2. Enter Edit Mode and test Vertex, Edge and Face Select separately. Select an asymmetric set: multiple vertices, two connected edges that share an endpoint, and multiple faces with different areas. Cursor placement should use the mean of selected vertices, edge midpoints, or area-weighted face centers respectively, transformed through the object's complete world transform.
+3. Test rotated, translated and non-uniformly scaled objects. Confirm the cursor coordinates match the world-space selection center rather than local coordinates. A concave selected face should use its triangulated area centroid.
+4. Undo and Redo the cursor move. Confirm the previous cursor coordinate, reticle and displayed X/Y/Z values restore together. Then refresh and verify local recovery retains the latest cursor position.
+5. Try empty selections, stale element IDs, degenerate faces, a selected camera/light context, and an active modal operation. The command must be disabled or reject without changing the cursor or creating a History entry.
+6. Open Command Search and run Cursor to Selected. Confirm the same command and Undo behavior as the direct Scene control. Use Cursor pivot and Object Origin → 3D Cursor to verify the moved point is available to the existing workflows.
+
+### Desktop Chrome / WebGL2
+
+Repeat Object Mode, Vertex/Edge/Face Edit Mode, world transforms, concave face center, Undo/Redo, History, reload recovery and Command Search. Confirm selection picking, modal G/R/S and ordinary Shift + right-click cursor placement continue working.
+
+### Safety / implementation limits
+
+- The command is one branch-sensitive CommandBus transaction; scene and Undo snapshots include the new cursor point.
+- Object Mode averages selected visible mesh object origins. Edit Mode averages the centers of selected elements: vertex coordinates, edge midpoints, or area-weighted triangulated face centroids.
+- The cursor is set in world space. No mesh positions, transforms, material data, UV coordinates, selection sets or visibility values are mutated.
+- Edit Mode cold topology hydrates before the Undo snapshot. Missing/invalid selection data and degenerate selected faces fail closed.
+
 ## v0.1.242 Object Origin Operations
 
 - In Object Mode, create or import ordinary editable meshes with off-center geometry. Set Origin → Geometry Center and verify each selected object's local bounds center becomes its origin while its world-space vertices, silhouette, shading, and world transform stay visually stationary. Repeat with rotated and non-uniformly scaled objects, a parented mesh where available, and a multi-selection whose members have different offsets.

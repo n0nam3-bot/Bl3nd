@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17191e">
   <meta name="application-name" content="Bl3nd">
-  <meta name="app-release" content="0.1.242">
+  <meta name="app-release" content="0.1.243">
   <meta name="apple-mobile-web-app-title" content="Bl3nd">
   <meta name="description" content="Bl3nd is a mobile-first, browser-native 3D modeling workspace.">
   <title>Bl3nd — 3D Workspace</title>
@@ -26,7 +26,7 @@
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
-              <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.242</small></div>
+              <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.243</small></div>
       <div class="top-actions">
         <button class="mode-pill active" id="object-mode-btn" title="Object Mode (Tab)">Object</button>
         <button class="mode-pill" id="edit-mode-btn" title="Edit Mode (Tab)">Edit</button>
@@ -198,6 +198,7 @@
             <summary>ⓘ Help &amp; controls</summary>
             <div class="help-topic-list">
               <details class="help-topic"><summary>Local View / isolate selection</summary><p class="panel-note">Select one or more visible mesh objects, then tap Isolate in the viewport toolbar or press Numpad Divide (/). Local View temporarily hides other mesh objects from viewport rendering and picking without changing their saved visibility, scene data, Undo history or local recovery. Select additional objects in the Scene Explorer to add them to the isolated view; newly created selected objects are included automatically. Tap Exit Local or press Numpad Divide again to restore every object’s prior viewport layers. Entering Camera View or resetting the workspace also exits Local View. Scene cameras, studio/scene lights and the grid remain available as viewport context.</p></details>
+              <details class="help-topic"><summary>Cursor to Selected</summary><p class="panel-note">Move the 3D Cursor to the center of the current selection. In Object Mode it averages the selected mesh object origins. In Edit Mode it uses selected vertex positions, selected edge midpoints or area-weighted face centers, transformed into world space. The cursor move is one Undo/Redo step and does not change mesh geometry. Use it with Pivot → 3D Cursor or Object Origin → 3D Cursor for precise placement.</p></details>
               <details class="help-topic"><summary>Object origins</summary><p class="panel-note">In Object Mode, select one or more ordinary editable mesh objects and choose Geometry Center or 3D Cursor under Object Origin. Each selected object is recentered independently; its visible world-space geometry remains exactly in place, while its Location readout changes to the new origin. The operation is one Undo/Redo step and survives local recovery, duplication, Separate Selection and GLB export. The first pass excludes generated Ground/Water/vegetation/environment objects, objects with modifier stacks, evaluated geometry and objects with children. UVs and existing material texture placement are preserved through later mesh rebuilds; choosing a new UV projection intentionally starts from the current local coordinates.</p></details>
               <details class="help-topic"><summary>Transform snapping</summary><p class="panel-note">Only pointer-driven X/Y/Z constraints snap. Move uses world units, Rotate uses degrees, and Scale snaps by factor steps around 1.0. Typed values stay exact; free and plane movement are unchanged.</p></details>
               <details class="help-topic"><summary>Fine G/R/S transforms</summary><p class="panel-note">During Move, Rotate or Scale, press F or tap Fine 10% to reduce pointer-driven sensitivity to one tenth. On desktop, you can also hold Shift while dragging for temporary Fine 10%; release the pointer to return to normal sensitivity without changing the F toggle. This works with free drags, axis handles, plane handles and rotation rings. Shift+X/Y/Z still selects a perpendicular plane when pressed as an axis shortcut. With snapping enabled, the configured increment is applied first and then reduced to ten percent. Typed numeric values remain exact and bypass fine sensitivity.</p></details>
@@ -642,6 +643,7 @@
 
           <div class="panel-heading section-gap">3D CURSOR</div>
           <div class="cursor-coords" id="cursor-coords">X 0.00 · Y 0.00 · Z 0.00</div>
+          <button id="cursor-to-selected" class="cursor-to-selected-button" type="button" disabled>Cursor to Selected</button>
           <div class="panel-heading section-gap">OBJECT ORIGIN</div>
           <div class="button-grid">
             <button id="origin-to-geometry" type="button" disabled>Geometry Center</button>
@@ -823,7 +825,7 @@
       if ('serviceWorker' in navigator) {
         // Bump this once per app release. The query string changes the worker script URL,
         // while updateViaCache:'none' prevents HTTP cache reuse for the worker and imports.
-        const APP_RELEASE = '0.1.242';
+        const APP_RELEASE = '0.1.243';
         const hadController = Boolean(navigator.serviceWorker.controller);
         let controllerReloaded = false;
         if (hadController) {

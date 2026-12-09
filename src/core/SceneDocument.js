@@ -29,6 +29,7 @@ import { applyGroundSurfacePaintStroke, getGroundSurfacePaintMask, normalizeGrou
 import { normalizeUVPinnedTriangles, updateUVPinnedTriangles } from './UVIslandPins.js';
 import { normalizeUVVertexPins, updateUVVertexPins } from './UVVertexPins.js';
 import { addOriginOffsets, addTextureSpaceOffset, getObjectOriginOffset, hasValidOriginPositions, normalizeTextureSpaceOffset } from './ObjectOrigin.js';
+import { averageSelectionPoints, getEditSelectionLocalCenters } from './SelectionCenter.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -1427,6 +1428,57 @@ export class SceneDocument {
 
   getSelectedObjects() {
     return this.objects.filter(item => this.selectedObjects.has(item));
+  }
+
+
+  hasCursorSelection() {
+    if (this.mode === 'object') {
+      if (this.activeSelectionKind && this.activeSelectionKind !== 'mesh') return false;
+      let targets = this.getSelectedObjects();
+      if (!targets.length && this.activeObject && this.objects.includes(this.activeObject)) targets = [this.activeObject];
+      return targets.length > 0 && targets.every(mesh => this.objects.includes(mesh) && mesh.visible !== false);
+    }
+    if (this.mode !== 'edit') return false;
+    const mesh = this.activeObject;
+    const hem = mesh?.userData?.hem;
+    if (!mesh || !this.objects.includes(mesh) || mesh.visible === false || mesh.userData?.bl3ndColdMeshRef || !hem) return false;
+    const selection = hem.selectionMode === 'vertex' ? hem.vertexSelection
+      : hem.selectionMode === 'edge' ? hem.edgeSelection
+        : hem.selectionMode === 'face' ? hem.faceSelection : null;
+    return selection instanceof Set && selection.size > 0;
+  }
+
+  getSelectionCenterWorld() {
+    if (!this.hasCursorSelection()) return null;
+    if (this.mode === 'object') {
+      if (this.activeSelectionKind && this.activeSelectionKind !== 'mesh') return null;
+      let targets = this.getSelectedObjects();
+      if (!targets.length && this.activeObject && this.objects.includes(this.activeObject)) targets = [this.activeObject];
+      if (!targets.length) return null;
+      const origins = [];
+      for (const mesh of targets) {
+        if (!this.objects.includes(mesh) || mesh.visible === false) return null;
+        mesh.updateWorldMatrix?.(true, false);
+        const point = mesh.getWorldPosition?.(new THREE.Vector3());
+        if (!point || ![point.x, point.y, point.z].every(Number.isFinite)) return null;
+        origins.push(point.toArray());
+      }
+      return averageSelectionPoints(origins);
+    }
+    if (this.mode !== 'edit') return null;
+    const mesh = this.activeObject;
+    const hem = mesh?.userData?.hem;
+    if (!mesh || !this.objects.includes(mesh) || mesh.visible === false || mesh.userData?.bl3ndColdMeshRef || !hem) return null;
+    const localCenters = getEditSelectionLocalCenters(hem);
+    if (!localCenters?.length) return null;
+    mesh.updateWorldMatrix?.(true, false);
+    const worldCenters = [];
+    for (const center of localCenters) {
+      const world = mesh.localToWorld(new THREE.Vector3(...center));
+      if (![world.x, world.y, world.z].every(Number.isFinite)) return null;
+      worldCenters.push(world.toArray());
+    }
+    return averageSelectionPoints(worldCenters);
   }
 
   setObjectOrigin(mode = 'geometry') {

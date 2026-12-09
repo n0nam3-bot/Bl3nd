@@ -599,6 +599,7 @@ const commandBus = new CommandBus({
       for (const mesh of sceneDocument.getSelectedObjects()) addColdTarget(mesh);
       if (!sceneDocument.selectedObjects.size) addColdTarget(sceneDocument.activeObject);
     }
+    if (name === 'cursor.to_selection' && sceneDocument.mode === 'edit') addColdTarget(sceneDocument.activeObject);
     if (name === 'object.delete') {
       const targets = sceneDocument.getSelectedObjects();
       if (!targets.length && sceneDocument.activeObject) targets.push(sceneDocument.activeObject);
@@ -3025,6 +3026,24 @@ function registerCommands() {
     return next.enabled;
   }, { recordUndo: false });
   commandBus.register('cursor.set', ({ point }) => { sceneDocument.cursor.fromArray(point); refreshCursor(); return true; }, { recordUndo: false });
+  commandBus.register('cursor.to_selection', () => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before moving the 3D Cursor.', 'error');
+      return false;
+    }
+    const point = sceneDocument.getSelectionCenterWorld();
+    if (!point) {
+      notify(sceneDocument.mode === 'edit'
+        ? 'Select vertices, edges or faces before moving the 3D Cursor.'
+        : 'Select one or more mesh objects before moving the 3D Cursor.', 'error');
+      return false;
+    }
+    sceneDocument.cursor.fromArray(point);
+    refreshCursor();
+    refresh();
+    notify('3D Cursor moved to the selection center.', 'success');
+    return { changed: true, point };
+  });
   commandBus.register('pivot.set', ({ pivot }) => {
     if (!['median', 'bounds', 'individual', 'cursor'].includes(pivot)) return false;
     sceneDocument.pivot = pivot; refresh(); return true;
@@ -4432,6 +4451,7 @@ function refresh() {
     [mesh.scale.x, mesh.scale.y, mesh.scale.z].every(value => Number.isFinite(value) && Math.abs(value) > 1e-9));
   $('#origin-to-geometry').disabled = !canSetOrigin;
   $('#origin-to-cursor').disabled = !canSetOrigin;
+  $('#cursor-to-selected').disabled = !sceneDocument.hasCursorSelection();
   const lightingSettings = sceneDocument.getLightingSettings();
   viewport.setLightingSettings(lightingSettings);
   const lightingControls = {
@@ -5177,6 +5197,7 @@ $$('[data-proportional-falloff]').forEach(select=>select.addEventListener('chang
   run('transform.proportional_settings',{settings:{falloff:event.target.value}});
 }));
 $('#pivot-select').addEventListener('change',event=>run('pivot.set',{pivot:event.target.value}));
+$('#cursor-to-selected').addEventListener('click',()=>run('cursor.to_selection'));
 $('#origin-to-geometry').addEventListener('click',()=>run('object.set_origin',{mode:'geometry'}));
 $('#origin-to-cursor').addEventListener('click',()=>run('object.set_origin',{mode:'cursor'}));
 $('#camera-view').addEventListener('click', () => run('view.camera'));
