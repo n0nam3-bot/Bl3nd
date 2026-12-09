@@ -71,7 +71,7 @@ test('Scale-to-Target has direct Scene-panel control and the existing Help hub e
 
 test('new scale target helper is part of the offline shell and release markers agree', () => {
   assert.match(worker, /\.\/src\/core\/ScaleTargetDistance\.js/);
-  assert.match(worker, /0\.1\.251/);
-  assert.match(html, /APP_RELEASE = '0\.1\.251'/);
-  assert.equal(JSON.parse(version).version, '0.1.251');
+  assert.match(worker, /0\.1\.252/);
+  assert.match(html, /APP_RELEASE = '0\.1\.252'/);
+  assert.equal(JSON.parse(version).version, '0.1.252');
 });

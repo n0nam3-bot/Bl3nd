@@ -16,6 +16,20 @@ export function resolveTransformGizmoHandle(target) {
   return null;
 }
 
+/** Stable visual group key shared by all of a handle's visible SVG parts. */
+export function resolveTransformGizmoVisualKey(handle) {
+  if (handle?.kind === 'free') return 'free';
+  if (handle?.kind === 'axis' && AXES.has(handle.axis)) return `axis-${handle.axis}`;
+  if (handle?.kind === 'plane' && ['xy', 'yz', 'xz'].includes(handle.plane)) return `plane-${handle.plane}`;
+  return null;
+}
+
+/** Hover is intentionally limited to unpressed mouse/pen input; touch uses press feedback. */
+export function isTransformGizmoHoverPointer(event) {
+  const pointerType = String(event?.pointerType || '');
+  return (pointerType === 'mouse' || pointerType === 'pen') && Number(event?.buttons ?? 0) === 0;
+}
+
 /**
  * Keep the full-size SVG overlay transparent to ordinary viewport gestures.
  * Only explicit gizmo handles may receive pointer input.

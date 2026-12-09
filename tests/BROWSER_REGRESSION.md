@@ -1,3 +1,24 @@
+## v0.1.252 — Transform Gizmo Hover and Press Feedback
+
+### Desktop Chrome / Edge WebGL2
+
+1. Start Move, Rotate and Scale separately. Move the mouse over each X/Y/Z arrow or rotation ring, each XY/YZ/XZ plane square, and the center/free handle. Only the corresponding handle family should brighten; moving into blank viewport space should clear the hover glow without changing the transform.
+2. Press and drag each handle. Confirm its visual group remains strongly highlighted for the full active drag, even while pointer capture retargets movement events to the SVG root. Pointer-up returns to the ordinary hover state if the pointer remains over the handle; pointercancel/lost capture/blur clears the active glow and keeps the existing transactional Cancel rollback.
+3. Rebuild the guide by changing camera orientation, orbiting, zooming, resizing, or updating modal preview. Confirm the current hover/active identity is restored on the regenerated SVG without shifting guide geometry or hit regions.
+4. Move the pointer over non-handle guide decorations, pivot labels, target markers and blank viewport space. Confirm none become interactive or acquire a highlight. Blank-area modal drags must continue to route through the canvas normally.
+
+### Android Chrome / WebGPU and touch-capable devices
+
+1. Start Move, Rotate and Scale. Tap/press an axis, plane, ring or center handle and confirm pressed feedback appears immediately and remains visible through the drag. Confirm no hover highlight is left behind after release or Cancel.
+2. Use a second touch during an active gizmo drag. Existing single-primary-pointer arbitration must remain intact; the second touch must not change the highlighted handle, re-anchor the transform or start a competing gesture.
+3. Confirm the expanded touch hit regions and visible gizmo geometry are unchanged. Try the blank area outside handles and verify ordinary viewport modal dragging still works.
+
+### Safety / implementation limits
+
+- Hover tracking is limited to unpressed mouse/pen pointer movement. Touch devices receive press feedback only; no synthetic hover is inferred.
+- Highlighting is a DOM/SVG presentation state only. It does not alter handle coordinates, axis constraints, transform math, command snapshots, selection, scene data or serialized preferences.
+- Only groups associated with explicit valid handles may highlight. Decorations and blank SVG space remain pointer-transparent.
+
 ## v0.1.251 — Scale-to-Target Element Policies
 
 ### Android Chrome / WebGPU and desktop Chrome / WebGL2

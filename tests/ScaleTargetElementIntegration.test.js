@@ -39,13 +39,13 @@ test('Scene exposes direct Scale source/target element choices and keeps them lo
   assert.match(main, /settings:\{scaleTargetElement:event\.target\.value\}/);
 });
 
-test('Help explains matching element semantics and the v0.1.251 release markers agree', () => {
+test('Help explains matching element semantics and the v0.1.252 release markers agree', () => {
   assert.match(html, /MATCH SOURCE \/ TARGET/);
   assert.match(html, /Face Center ↔ Face Center/);
   assert.match(html, /in Edit Mode, the corresponding source element must also be selected/);
   assert.match(handoff, /v0\.1\.251 — Scale-to-Target Element Policies/);
   assert.match(browser, /v0\.1\.251 — Scale-to-Target Element Policies/);
-  assert.equal(JSON.parse(version).version, '0.1.251');
-  assert.match(html, /APP_RELEASE = '0\.1\.251'/);
+  assert.equal(JSON.parse(version).version, '0.1.252');
+  assert.match(html, /APP_RELEASE = '0\.1\.252'/);
   assert.match(snap, /scaleTargetElement: 'vertex'/);
 });

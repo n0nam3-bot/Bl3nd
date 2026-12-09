@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canStartModalTransformPointer, canStartTransformGesture, isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGestureInterruption, resolveTransformGizmoHandle, resolveTransformGizmoHitTargets, resolveTransformGuidePointerEvents } from '../src/core/TransformGizmoInput.js';
+import { canStartModalTransformPointer, canStartTransformGesture, isTransformGizmoDrag, isTransformPointerOwner, isTransformGizmoHoverPointer, resolveTransformGestureInterruption, resolveTransformGizmoHandle, resolveTransformGizmoVisualKey, resolveTransformGizmoHitTargets, resolveTransformGuidePointerEvents } from '../src/core/TransformGizmoInput.js';
 import { readFile } from 'node:fs/promises';
 
 const viewportSource = await readFile(new URL('../src/ui/Viewport.js', import.meta.url), 'utf8');
@@ -247,4 +247,27 @@ test('viewport captures Shift at pointer start and clears temporary precision on
   assert.match(mainSource, /onTransformGizmoStart = \(\{ handle, point, event \}\) =>/);
   assert.match(mainSource, /onModalTransformPointerEnd = \(\) => modalTransform\.clearPointerPrecisionModifier\(\)/);
   assert.match(mainSource, /onTransformGizmoPointerEnd = \(\) => modalTransform\.clearPointerPrecisionModifier\(\)/);
+});
+
+
+test('gizmo visual keys map only valid axis, plane and center handles', () => {
+  assert.equal(resolveTransformGizmoVisualKey({ kind: 'axis', axis: 'x' }), 'axis-x');
+  assert.equal(resolveTransformGizmoVisualKey({ kind: 'axis', axis: 'y' }), 'axis-y');
+  assert.equal(resolveTransformGizmoVisualKey({ kind: 'axis', axis: 'z' }), 'axis-z');
+  assert.equal(resolveTransformGizmoVisualKey({ kind: 'plane', plane: 'xy' }), 'plane-xy');
+  assert.equal(resolveTransformGizmoVisualKey({ kind: 'plane', plane: 'yz' }), 'plane-yz');
+  assert.equal(resolveTransformGizmoVisualKey({ kind: 'plane', plane: 'xz' }), 'plane-xz');
+  assert.equal(resolveTransformGizmoVisualKey({ kind: 'free' }), 'free');
+  assert.equal(resolveTransformGizmoVisualKey({ kind: 'plane', plane: 'zy' }), null);
+  assert.equal(resolveTransformGizmoVisualKey({ kind: 'axis', axis: 'w' }), null);
+  assert.equal(resolveTransformGizmoVisualKey(null), null);
+});
+
+test('only unpressed mouse and pen pointers participate in hover highlighting', () => {
+  assert.equal(isTransformGizmoHoverPointer({ pointerType: 'mouse', buttons: 0 }), true);
+  assert.equal(isTransformGizmoHoverPointer({ pointerType: 'pen', buttons: 0 }), true);
+  assert.equal(isTransformGizmoHoverPointer({ pointerType: 'touch', buttons: 0 }), false);
+  assert.equal(isTransformGizmoHoverPointer({ pointerType: 'mouse', buttons: 1 }), false);
+  assert.equal(isTransformGizmoHoverPointer({ pointerType: 'pen', buttons: 1 }), false);
+  assert.equal(isTransformGizmoHoverPointer({ pointerType: '', buttons: 0 }), false);
 });

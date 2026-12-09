@@ -5,7 +5,7 @@ import { EditModeOverlay } from './EditModeOverlay.js';
 import { hasActiveEvaluatedModifiers } from '../core/EditOverlayStyle.js';
 import { chooseSelectionViewDirection } from '../core/SelectionView.js';
 import { buildTransformGuideGeometry } from '../core/TransformGuideGeometry.js';
-import { canStartTransformGesture, isTransformGizmoDrag, isTransformPointerOwner, resolveTransformGestureInterruption, resolveTransformGizmoHandle, resolveTransformGizmoHitTargets, resolveTransformGuidePointerEvents } from '../core/TransformGizmoInput.js';
+import { canStartTransformGesture, isTransformGizmoDrag, isTransformPointerOwner, isTransformGizmoHoverPointer, resolveTransformGestureInterruption, resolveTransformGizmoHandle, resolveTransformGizmoVisualKey, resolveTransformGizmoHitTargets, resolveTransformGuidePointerEvents } from '../core/TransformGizmoInput.js';
 import { orbitOffsetBySteps, rotateViewUpByHorizontalSteps } from '../core/ViewportNavigation.js';
 import { LocalViewState } from '../core/LocalViewState.js';
 import { cameraUnitsPerPixel, orthographicFrustum, orthographicViewHeight, perspectiveDistanceForViewHeight, perspectiveViewHeight } from '../core/CameraProjection.js';
@@ -204,6 +204,8 @@ export class Viewport {
     this.transformGuideSvg.setAttribute('hidden', '');
     this.transformGuideSvg.style.pointerEvents = 'none';
     this.transformGuideSvg.addEventListener('pointerdown', event => this.onTransformGuidePointerDown(event));
+    this.transformGuideSvg.addEventListener('pointerleave', event => this.onTransformGuidePointerLeave(event));
+    this.transformGizmoHoverKey = null;
     this.transformGuidePointerMove = event => this.onTransformGuidePointerMove(event);
     this.transformGuidePointerUp = event => this.onTransformGuidePointerUp(event);
     this.transformGuidePointerCancel = event => this.onTransformGuidePointerCancel(event);
@@ -1173,6 +1175,7 @@ export class Viewport {
     const svg = this.transformGuideSvg;
     if (!svg) return;
     if (!state || !this.camera || !this.renderer) {
+      this.transformGizmoHoverKey = null;
       svg.setAttribute('hidden', '');
       svg.style.pointerEvents = 'none';
       svg.replaceChildren();
@@ -1216,6 +1219,7 @@ export class Viewport {
     };
     const center = project(guide.pivot);
     if (!center || center.x < -width * 0.4 || center.x > width * 1.4 || center.y < -height * 0.4 || center.y > height * 1.4) {
+      this.transformGizmoHoverKey = null;
       svg.setAttribute('hidden', '');
       svg.style.pointerEvents = 'none';
       svg.replaceChildren();
@@ -1242,6 +1246,7 @@ export class Viewport {
       const dx = end.x - center.x, dy = end.y - center.y;
       const magnitude = Math.hypot(dx, dy);
       if (magnitude < 2) continue;
+      elements.push(`<g data-gizmo-visual="axis-${name}">`);
       const ux = dx / magnitude, uy = dy / magnitude;
       const tip = { x: end.x, y: end.y };
       const back = { x: end.x - ux * (active ? 11 : 8), y: end.y - uy * (active ? 11 : 8) };
@@ -1256,12 +1261,14 @@ export class Viewport {
       }
       elements.push(`<text x="${(tip.x + ux * 10).toFixed(2)}" y="${(tip.y + uy * 10 + 4).toFixed(2)}" fill="${color}" opacity="${opacity}" font-size="12" font-weight="800" text-anchor="middle" paint-order="stroke" stroke="#151920" stroke-width="3">${name.toUpperCase()}</text>`);
       elements.push(`<line x1="${(center.x + ux * 12).toFixed(2)}" y1="${(center.y + uy * 12).toFixed(2)}" x2="${tip.x.toFixed(2)}" y2="${tip.y.toFixed(2)}" stroke="transparent" stroke-width="${hitTargets.axisStroke}" stroke-linecap="round" data-gizmo-hit data-gizmo-handle="axis" data-axis="${name}"/>`);
+      elements.push('</g>');
     }
 
     const planeColors = { xy: colors.z, yz: colors.x, xz: colors.y };
     for (const handle of guide.planeHandles || []) {
       const corners = handle.corners.map(project);
       if (!corners.every(Boolean)) continue;
+      elements.push(`<g data-gizmo-visual="plane-${handle.plane}">`);
       const centerPoint = project(handle.center);
       const points = corners.map(pointString).join(' ');
       const color = planeColors[handle.plane] || '#ffd08a';
@@ -1271,16 +1278,19 @@ export class Viewport {
       // Expanded transparent outline gives the small plane square a forgiving
       // touch target without obscuring the visible axis/ring geometry.
       elements.push(`<polygon points="${points}" fill="transparent" stroke="transparent" stroke-width="${hitTargets.planeStroke}" stroke-linejoin="round" data-gizmo-hit data-gizmo-handle="plane" data-plane="${handle.plane}"/>`);
+      elements.push('</g>');
     }
 
     for (const ring of guide.axisRings || []) {
       const ringPoints = ring.points.map(project);
       if (!ringPoints.every(Boolean)) continue;
+      elements.push(`<g data-gizmo-visual="axis-${ring.axis}">`);
       const path = ringPoints.map((point, index) => `${index ? 'L' : 'M'} ${pointString(point)}`).join(' ');
       const color = colors[ring.axis];
       const active = guide.activeAxis === ring.axis;
       elements.push(`<path d="${path}" fill="none" stroke="${color}" stroke-width="${active ? 3 : 2}" stroke-opacity="${active ? 0.96 : 0.68}"/>`);
       elements.push(`<path d="${path}" fill="none" stroke="transparent" stroke-width="${hitTargets.ringStroke}" stroke-linecap="round" data-gizmo-hit data-gizmo-handle="axis" data-axis="${ring.axis}"/>`);
+      elements.push('</g>');
     }
 
     if (guide.ringPoints.length) {
@@ -1305,6 +1315,7 @@ export class Viewport {
       elements.push(`<circle cx="${marker.x.toFixed(2)}" cy="${marker.y.toFixed(2)}" r="5" fill="#1a1e25" fill-opacity="0.9" stroke="#ffd08a" stroke-width="2"/>`);
       elements.push(`<circle cx="${marker.x.toFixed(2)}" cy="${marker.y.toFixed(2)}" r="1.4" fill="#ffd08a"/>`);
     }
+    elements.push('<g data-gizmo-visual="free">');
     elements.push(`<circle cx="${center.x.toFixed(2)}" cy="${center.y.toFixed(2)}" r="7" fill="#1a1e25" fill-opacity="0.88" stroke="${activeColor}" stroke-width="2"/>`);
     elements.push(`<path d="M ${(center.x-11).toFixed(2)} ${center.y.toFixed(2)} H ${(center.x+11).toFixed(2)} M ${center.x.toFixed(2)} ${(center.y-11).toFixed(2)} V ${(center.y+11).toFixed(2)}" stroke="#f3f4f6" stroke-opacity="0.72" stroke-width="1"/>`);
     elements.push(`<circle cx="${center.x.toFixed(2)}" cy="${center.y.toFixed(2)}" r="${hitTargets.freeRadius}" fill="transparent" data-gizmo-hit data-gizmo-handle="free"/>`);
@@ -1312,6 +1323,7 @@ export class Viewport {
     const regionBadge = state.pivotMode === 'individual' && state.regionCount ? ` · ${state.regionCount} ${markerLabel}${state.regionCount === 1 ? '' : 'S'}` : '';
     const badge = `${(state.orientation || 'global').toUpperCase()} · ${(state.pivotMode || 'median').toUpperCase()}${regionBadge}`;
     elements.push(`<text x="${(center.x+12).toFixed(2)}" y="${(center.y+20).toFixed(2)}" fill="#f0d6b5" font-size="9" font-weight="700" paint-order="stroke" stroke="#151920" stroke-width="3">${badge}</text>`);
+    elements.push('</g>');
 
     svg.innerHTML = elements.join('');
     svg.querySelectorAll('*').forEach(element => {
@@ -1323,6 +1335,7 @@ export class Viewport {
     // only the explicit SVG handles above may override this pointer transparency.
     svg.style.pointerEvents = 'none';
     svg.removeAttribute('hidden');
+    this.applyTransformGizmoFeedback();
   }
 
   /**
@@ -1335,7 +1348,11 @@ export class Viewport {
     const clearModal = modalId !== null && (pointerId === null || pointerId === modalId);
     const clearGizmo = gizmoId !== null && (pointerId === null || pointerId === gizmoId);
     if (clearModal) this.modalTransformPointerId = null;
-    if (clearGizmo) this.gizmoPointer = null;
+    if (clearGizmo) {
+      this.gizmoPointer = null;
+      this.transformGizmoHoverKey = null;
+      this.applyTransformGizmoFeedback();
+    }
 
     const release = (element, id) => {
       if (id === null || id === undefined) return;
@@ -1346,6 +1363,33 @@ export class Viewport {
     if (clearModal) release(this.renderer?.domElement, modalId);
     if (clearGizmo) release(this.transformGuideSvg, gizmoId);
     return Number(clearModal) + Number(clearGizmo);
+  }
+
+  applyTransformGizmoFeedback() {
+    const svg = this.transformGuideSvg;
+    if (!svg) return;
+    const activeKey = this.gizmoPointer?.visualKey || null;
+    for (const element of svg.querySelectorAll('[data-gizmo-visual]')) {
+      const key = element.getAttribute('data-gizmo-visual');
+      element.classList.toggle('is-hovered', !activeKey && key === this.transformGizmoHoverKey);
+      element.classList.toggle('is-active', Boolean(activeKey && key === activeKey));
+    }
+  }
+
+  updateTransformGizmoHover(event) {
+    if (this.gizmoPointer || !isTransformGizmoHoverPointer(event)) return;
+    const target = event.target?.closest?.('[data-gizmo-hit]');
+    const handle = resolveTransformGizmoHandle(target);
+    const key = resolveTransformGizmoVisualKey(handle);
+    if (key === this.transformGizmoHoverKey) return;
+    this.transformGizmoHoverKey = key;
+    this.applyTransformGizmoFeedback();
+  }
+
+  onTransformGuidePointerLeave() {
+    if (this.gizmoPointer || !this.transformGizmoHoverKey) return;
+    this.transformGizmoHoverKey = null;
+    this.applyTransformGizmoFeedback();
   }
 
   onTransformGuidePointerDown(event) {
@@ -1368,13 +1412,20 @@ export class Viewport {
     const point = { x: event.clientX, y: event.clientY };
     const accepted = this.onTransformGizmoStart?.({ handle, point, event });
     if (accepted === false) return;
-    this.gizmoPointer = { pointerId: event.pointerId, start: point, moved: false };
+    const visualKey = resolveTransformGizmoVisualKey(handle);
+    this.transformGizmoHoverKey = null;
+    this.gizmoPointer = { pointerId: event.pointerId, start: point, moved: false, visualKey };
+    this.applyTransformGizmoFeedback();
     try { this.transformGuideSvg.setPointerCapture(event.pointerId); } catch { /* Pointer capture may be unavailable in embedded browsers. */ }
   }
 
   onTransformGuidePointerMove(event) {
     const gesture = this.gizmoPointer;
-    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    if (!gesture) {
+      this.updateTransformGizmoHover(event);
+      return;
+    }
+    if (gesture.pointerId !== event.pointerId) return;
     event.preventDefault();
     const point = { x: event.clientX, y: event.clientY };
     if (!gesture.moved && !isTransformGizmoDrag(gesture.start, point, 3)) return;
@@ -1387,6 +1438,11 @@ export class Viewport {
     if (!gesture || gesture.pointerId !== event.pointerId) return;
     event.preventDefault();
     this.gizmoPointer = null;
+    const releaseTarget = document.elementFromPoint?.(event.clientX, event.clientY)?.closest?.('[data-gizmo-hit]');
+    this.transformGizmoHoverKey = isTransformGizmoHoverPointer(event)
+      ? resolveTransformGizmoVisualKey(resolveTransformGizmoHandle(releaseTarget))
+      : null;
+    this.applyTransformGizmoFeedback();
     try { this.transformGuideSvg.releasePointerCapture(event.pointerId); } catch { /* The pointer may already have been released. */ }
     if (gesture.moved) this.onTransformGizmoEnd?.({ x: event.clientX, y: event.clientY }, event);
     this.onTransformGizmoPointerEnd?.({ x: event.clientX, y: event.clientY }, event);
@@ -1396,6 +1452,8 @@ export class Viewport {
     const gesture = this.gizmoPointer;
     if (!gesture || gesture.pointerId !== event.pointerId) return;
     this.gizmoPointer = null;
+    this.transformGizmoHoverKey = null;
+    this.applyTransformGizmoFeedback();
     try { this.transformGuideSvg.releasePointerCapture(event.pointerId); } catch { /* The pointer may already have been released. */ }
     if (gesture.moved) this.onTransformGizmoCancel?.(event);
   }
