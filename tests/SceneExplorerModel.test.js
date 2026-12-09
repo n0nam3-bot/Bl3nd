@@ -256,3 +256,16 @@ test('scene explorer light search matches the light name or type without changin
   assert.deepEqual(buildSceneExplorerRows({ lights: [point, area], query: 'area' }).map(row => row.name), ['Large Softbox']);
   assert.deepEqual(buildSceneExplorerRows({ lights: [point, area], query: 'point.001' }).map(row => row.name), ['Point.001']);
 });
+
+
+test('cold object rows preserve saved topology counts without materializing element rows', () => {
+  const cold = {
+    name: 'Offloaded Sphere', visible: true,
+    userData: { bl3ndColdMeshRef: { version: 1 }, bl3ndColdMeshStats: { vertices: 386, edges: 768, faces: 384 } }
+  };
+  const rows = buildSceneExplorerRows({ objects: [cold] });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].vertexCount, 386);
+  assert.equal(rows[0].edgeCount, 768);
+  assert.equal(rows[0].faceCount, 384);
+});

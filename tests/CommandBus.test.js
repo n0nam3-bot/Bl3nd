@@ -74,6 +74,18 @@ test('CommandBus runs the pre-command hook before serialization and handler exec
   assert.deepEqual(order, ['before:scene.change:x', 'serialize', 'handler', 'serialize', 'undo', 'after']);
 });
 
+test('CommandBus awaits asynchronous preflight before snapshotting and handling a command', async () => {
+  const order = [];
+  const document = { async serialize() { order.push('serialize'); return { revision: 0 }; } };
+  const bus = new CommandBus({
+    onBeforeCommand: async () => { await Promise.resolve(); order.push('hydrated'); },
+    undoManager: { async record() { order.push('undo'); } }
+  });
+  bus.register('mesh.cold_target', () => { order.push('handler'); return true; });
+  await bus.dispatch('mesh.cold_target', { document });
+  assert.deepEqual(order, ['hydrated', 'serialize', 'handler', 'serialize', 'undo']);
+});
+
 test('CommandBus does not execute a command when its pre-command hook rejects', async () => {
   let handled = false;
   const bus = new CommandBus({ onBeforeCommand() { throw new Error('restore failed'); } });

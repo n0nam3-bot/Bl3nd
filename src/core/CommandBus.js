@@ -23,7 +23,7 @@ export class CommandBus {
     this.running = true;
     try {
       try {
-        const accepted = this.onBeforeCommand?.({ name, payload, recordUndo: entry.recordUndo, branchSensitive: entry.branchSensitive });
+        const accepted = await this.onBeforeCommand?.({ name, payload, recordUndo: entry.recordUndo, branchSensitive: entry.branchSensitive });
         if (accepted === false) return false;
       } catch (error) { this.status?.(`Command preflight failed · ${error?.message || String(error)}`); throw error; }
       const before = entry.recordUndo ? await payload.document?.serialize?.() : null;

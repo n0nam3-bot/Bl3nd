@@ -70,10 +70,14 @@ export function buildSceneExplorerRows({
   objects.forEach((object, objectIndex) => {
     const name = String(object?.name || `Mesh ${objectIndex + 1}`);
     const hem = object?.userData?.hem;
+    const coldStats = object?.userData?.bl3ndColdMeshStats;
     const positions = Array.isArray(hem?.positions) ? hem.positions : [];
     const vertices = Array.isArray(hem?.vertices) ? hem.vertices : positions;
     const edges = Array.isArray(hem?.edges) ? hem.edges : [];
     const faces = Array.isArray(hem?.faces) ? hem.faces : [];
+    const vertexCount = hem ? vertices.length : Math.max(0, Number(coldStats?.vertices) || 0);
+    const edgeCount = hem ? edges.length : Math.max(0, Number(coldStats?.edges) || 0);
+    const faceCount = hem ? faces.length : Math.max(0, Number(coldStats?.faces) || 0);
     const objectMatches = !search || name.toLocaleLowerCase().includes(search);
     const isActiveEditObject = object === activeObject && mode === 'edit';
 
@@ -136,7 +140,7 @@ export function buildSceneExplorerRows({
     const elementSearch = Boolean(search && !objectMatches && hasElementMatches);
     rows.push({
       kind: 'object', object, objectIndex, name,
-      vertexCount: vertices.length, edgeCount: edges.length, faceCount: faces.length,
+      vertexCount, edgeCount, faceCount,
       active: object === activeObject, selected: selected.has(object), visible: object.visible !== false,
       locked: object.userData?.selectionLocked === true,
       expanded: object.visible !== false && (expandedObjects.has(object) || elementSearch)

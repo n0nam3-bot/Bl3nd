@@ -2,13 +2,17 @@ import { buildSceneExplorerRows, summarizeSceneExplorer } from '../core/SceneExp
 
 /** UI-only scene tree. Selection and mesh operations remain in CommandBus handlers. */
 export class SceneExplorer {
-  constructor(root, { getDocument, getViewingCamera = () => null, dispatch, isAdditive = () => false } = {}) {
+  constructor(root, { getDocument, getViewingCamera = () => null, dispatch, isAdditive = () => false, onExpansionChange = null } = {}) {
     this.root = root;
     this.getDocument = getDocument;
     this.getViewingCamera = getViewingCamera;
     this.dispatch = dispatch;
     this.isAdditive = isAdditive;
+    this.onExpansionChange = onExpansionChange;
+    this.warmingSearch = null;
     this.expandedObjects = new Set();
+    this.manuallyExpandedObjects = new Set();
+    this.autoExpandedObject = null;
     this.expandedVertices = new Set();
     this.expandedEdges = new Set();
     this.expandedFaces = new Set();
@@ -30,6 +34,8 @@ export class SceneExplorer {
       this.query = this.searchInput.value;
       this.lastRenderKey = '';
       this.refresh();
+      this.onExpansionChange?.(null, false);
+      void this.warmColdObjectsForElementSearch();
     });
     this.tree?.addEventListener('click', event => this.onTreeClick(event));
     this.revealButton?.addEventListener('click', () => this.dispatch?.('object.reveal_all', {}));
@@ -38,10 +44,39 @@ export class SceneExplorer {
     this.deselectObjectsButton?.addEventListener('click', () => this.dispatch?.('object.deselect_all', {}));
   }
 
+  isObjectExpanded(object) {
+    if (this.query.trim()) return true;
+    return this.expandedObjects.has(object) || this.expandedVertices.has(object) ||
+      this.expandedEdges.has(object) || this.expandedFaces.has(object);
+  }
+
+  async warmColdObjectsForElementSearch() {
+    const query = this.query.trim().toLocaleLowerCase();
+    if (!query || this.warmingSearch) return;
+    const scene = this.getDocument?.();
+    if (!scene?.objects?.length) return;
+    const hasObjectNameMatch = scene.objects.some(object => String(object?.name || '').toLocaleLowerCase().includes(query));
+    const typedElementQuery = /^(vertex|vertices|vert|verts|v|edge|edges|e|face|faces|f)\s*#?\s*0*\d+$|^#?0*\d+$/.test(query);
+    if (hasObjectNameMatch && !typedElementQuery) return;
+    const cold = scene.objects.filter(object => object?.userData?.bl3ndColdMeshRef);
+    if (!cold.length) return;
+    this.warmingSearch = (async () => {
+      for (const object of cold) await this.dispatch?.('object.ensure_mesh_hot', { object });
+    })().catch(() => null)
+      .finally(() => {
+        this.warmingSearch = null;
+        this.lastRenderKey = '';
+        this.refresh();
+      });
+    await this.warmingSearch;
+  }
+
   resetView() {
     this.query = '';
     if (this.searchInput) this.searchInput.value = '';
     this.expandedObjects.clear();
+    this.manuallyExpandedObjects.clear();
+    this.autoExpandedObject = null;
     this.expandedVertices.clear();
     this.expandedEdges.clear();
     this.expandedFaces.clear();
@@ -104,10 +139,26 @@ export class SceneExplorer {
         this.expandedVertices.delete(object);
         this.expandedEdges.delete(object);
         this.expandedFaces.delete(object);
+        this.manuallyExpandedObjects.delete(object);
+        this.onExpansionChange?.(object, false);
+      } else if (object.userData?.bl3ndColdMeshRef) {
+        const pending = this.dispatch?.('object.ensure_mesh_hot', { object });
+        Promise.resolve(pending).then(loaded => {
+          if (!loaded) return;
+          this.expandedObjects.add(object);
+          this.expandedFaces.add(object);
+          this.manuallyExpandedObjects.add(object);
+          this.onExpansionChange?.(object, true);
+          this.lastRenderKey = '';
+          this.refresh();
+        });
+        return;
       } else {
         this.expandedObjects.add(object);
         this.expandedFaces.add(object);
+        this.manuallyExpandedObjects.add(object);
       }
+      this.onExpansionChange?.(object, this.expandedObjects.has(object));
       this.lastRenderKey = '';
       this.refresh();
       return;
@@ -116,7 +167,8 @@ export class SceneExplorer {
     if (groupSets[action]) {
       const expanded = groupSets[action];
       if (expanded.has(object)) expanded.delete(object);
-      else expanded.add(object);
+      else { expanded.add(object); this.manuallyExpandedObjects.add(object); }
+      this.onExpansionChange?.(object, this.isObjectExpanded(object));
       this.lastRenderKey = '';
       this.refresh();
       return;
@@ -183,9 +235,20 @@ export class SceneExplorer {
 
     this.refreshObjectSelectionActions(scene);
     const active = scene.activeObject;
-    if (active && active !== this.lastActiveObject) {
-      this.expandedObjects.add(active);
-      this.expandedFaces.add(active);
+    if (active !== this.lastActiveObject) {
+      const previousAutoExpanded = this.autoExpandedObject;
+      if (previousAutoExpanded && previousAutoExpanded !== active && !this.manuallyExpandedObjects.has(previousAutoExpanded)) {
+        this.expandedObjects.delete(previousAutoExpanded);
+        this.expandedVertices.delete(previousAutoExpanded);
+        this.expandedEdges.delete(previousAutoExpanded);
+        this.expandedFaces.delete(previousAutoExpanded);
+        this.onExpansionChange?.(previousAutoExpanded, false);
+      }
+      if (active) {
+        this.expandedObjects.add(active);
+        this.expandedFaces.add(active);
+      }
+      this.autoExpandedObject = active || null;
     }
     this.lastActiveObject = active;
 

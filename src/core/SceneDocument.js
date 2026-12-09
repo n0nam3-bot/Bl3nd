@@ -313,6 +313,123 @@ export class SceneDocument {
     this.lights = []; this.activeLight = null; this.lightHelpers = new Map(); this.lightTargets = new Map(); this.lightCounter = 1;
     this.activeSelectionKind = 'mesh';
     this.serializeQueue = Promise.resolve();
+    this.inactiveMeshStore = null;
+  }
+
+  setInactiveMeshStore(store) {
+    this.inactiveMeshStore = store || null;
+    return this.inactiveMeshStore;
+  }
+
+  async waitForInactiveMeshOffloads() {
+    const pending = this.objects
+      .map(mesh => mesh.userData?.bl3ndColdOffloadPromise)
+      .filter(value => value && typeof value.then === 'function');
+    if (pending.length) await Promise.allSettled(pending);
+  }
+
+  async ensureObjectMeshHot(mesh, { yieldEvery = 2048, yieldControl = yieldToMainThread } = {}) {
+    if (!mesh || !this.objects.includes(mesh)) return false;
+    mesh.userData.bl3ndColdLoadRequests = (mesh.userData.bl3ndColdLoadRequests || 0) + 1;
+    try {
+      const pending = mesh.userData?.bl3ndColdOffloadPromise;
+      if (pending && typeof pending.then === 'function') await pending;
+      if (mesh.userData?.hem) return true;
+      const reference = mesh.userData?.bl3ndColdMeshRef;
+      if (!reference || !this.inactiveMeshStore) return false;
+
+      const payload = await this.inactiveMeshStore.read(reference);
+      const hem = await hydrateHalfEdgeMeshCooperatively(payload, payload.selectionMode || this.selectionMode, {
+        yieldEvery, yieldControl
+      });
+      if (!this.objects.includes(mesh)) return false;
+      if (mesh.userData?.bl3ndColdMeshRef !== reference) return Boolean(mesh.userData?.hem);
+
+      hem.setSelectionMode(payload.selectionMode || this.selectionMode);
+      mesh.userData.hem = hem;
+      delete mesh.userData.bl3ndColdMeshRef;
+      delete mesh.userData.bl3ndColdMeshStats;
+      // Keep the completed sidecar until the next serialized sweep. A scene
+      // snapshot may already have captured the cold reference and still be
+      // reading this same file while hydration commits the hot HalfEdgeMesh.
+      return true;
+    } finally {
+      mesh.userData.bl3ndColdLoadRequests = Math.max(0, (mesh.userData.bl3ndColdLoadRequests || 1) - 1);
+      if (!mesh.userData.bl3ndColdLoadRequests) delete mesh.userData.bl3ndColdLoadRequests;
+    }
+  }
+
+  async offloadInactiveMeshes({
+    maxObjects = 6,
+    isProtected = () => false,
+    minVertices = 192,
+    minFaces = 96
+  } = {}) {
+    if (!this.inactiveMeshStore || this.mode === 'edit') return 0;
+    return this.withSerializationQueue(async () => {
+      const maxCount = Math.max(1, Math.min(12, Math.trunc(Number(maxObjects) || 6)));
+      let offloaded = 0;
+      const existingReferences = this.objects.map(mesh => mesh.userData?.bl3ndColdMeshRef).filter(Boolean);
+      // Previous sessions and hydrated meshes can leave unreferenced sidecars.
+      // Reclaim them before attempting this batch so stale files cannot consume
+      // quota and cause every new write to fail before the trailing sweep.
+      await this.inactiveMeshStore.sweep(existingReferences);
+      let storedBytes = existingReferences.reduce((sum, reference) => sum + (reference.rawBytes || 0), 0);
+      const protectedCheck = mesh => {
+        try { return Boolean(isProtected?.(mesh)); } catch { return true; }
+      };
+
+      for (const mesh of this.objects) {
+        if (offloaded >= maxCount || storedBytes >= this.inactiveMeshStore.maxTotalBytes || this.mode === 'edit') break;
+        const hem = mesh?.userData?.hem;
+        if (this.mode === 'edit' || !hem || mesh.userData?.bl3ndColdLoadRequests || mesh === this.activeObject || this.selectedObjects.has(mesh) || protectedCheck(mesh) ||
+          mesh.userData?.evaluatedGeometry || mesh.userData?.modifiers?.length || isGroundObject(mesh) ||
+          isWaterObject(mesh) || hem.vertices.length < minVertices || hem.faceRecords.length < minFaces) continue;
+
+        const payload = {
+          version: 1,
+          positions: hem.positions,
+          faces: hem.faces,
+          selection: {
+            vertices: [...hem.vertexSelection],
+            edges: [...hem.edgeSelection],
+            faces: [...hem.faceSelection]
+          },
+          selectionMode: hem.selectionMode
+        };
+        const writePromise = this.inactiveMeshStore.write(payload);
+        mesh.userData.bl3ndColdOffloadPromise = writePromise;
+        let reference = null;
+        try { reference = await writePromise; }
+        finally { delete mesh.userData.bl3ndColdOffloadPromise; }
+
+        if (!reference) continue;
+        if (storedBytes + reference.rawBytes > this.inactiveMeshStore.maxTotalBytes) {
+          await this.inactiveMeshStore.remove(reference);
+          break;
+        }
+        const stillInactive = this.objects.includes(mesh) && mesh.userData?.hem === hem &&
+          mesh !== this.activeObject && !this.selectedObjects.has(mesh) && !mesh.userData?.bl3ndColdLoadRequests && this.mode !== 'edit' && !protectedCheck(mesh);
+        if (!stillInactive) {
+          await this.inactiveMeshStore.remove(reference);
+          continue;
+        }
+
+        mesh.userData.bl3ndColdMeshStats = {
+          vertices: hem.vertices.length,
+          edges: hem.edges.length,
+          faces: hem.faceRecords.length
+        };
+        mesh.userData.bl3ndColdMeshRef = reference;
+        delete mesh.userData.hem;
+        storedBytes += reference.rawBytes;
+        offloaded++;
+      }
+
+      const liveReferences = this.objects.map(mesh => mesh.userData?.bl3ndColdMeshRef).filter(Boolean);
+      await this.inactiveMeshStore.sweep(liveReferences);
+      return offloaded;
+    });
   }
 
   addPrimitive(type = 'cube', at = this.cursor) {
@@ -2281,22 +2398,37 @@ export class SceneDocument {
       return output;
     };
     const copySet = async values => {
-      const output = new Array(values.size);
+      const source = values instanceof Set ? values : Array.isArray(values) ? values : [];
+      const output = new Array(source.size ?? source.length);
       let index = 0;
-      for (const value of values) {
+      for (const value of source) {
         output[index++] = value;
         if (shouldYield()) await yieldControl();
       }
       return output;
     };
 
+    await this.waitForInactiveMeshOffloads();
     const objects = new Array(this.objects.length);
     for (let index = 0; index < this.objects.length; index++) {
       const mesh = this.objects[index];
-      const hem = mesh.userData.hem;
+      const hem = mesh.userData?.hem || null;
+      const cold = !hem && mesh.userData?.bl3ndColdMeshRef
+        ? await this.inactiveMeshStore?.read(mesh.userData.bl3ndColdMeshRef)
+        : null;
+      const positionsSource = hem?.positions || cold?.positions;
+      const facesSource = hem?.faces || cold?.faces;
+      const selectionSource = hem ? {
+        vertices: hem.vertexSelection,
+        edges: hem.edgeSelection,
+        faces: hem.faceSelection
+      } : cold?.selection;
+      if (!Array.isArray(positionsSource) || !Array.isArray(facesSource) || !selectionSource) {
+        throw new Error(`Could not serialize inactive mesh “${mesh.name || 'Mesh'}”.`);
+      }
       const [positions, faces, vertices, edges, faceSelection] = await Promise.all([
-        copyRows(hem.positions), copyRows(hem.faces), copySet(hem.vertexSelection),
-        copySet(hem.edgeSelection), copySet(hem.faceSelection)
+        copyRows(positionsSource), copyRows(facesSource), copySet(selectionSource.vertices),
+        copySet(selectionSource.edges), copySet(selectionSource.faces)
       ]);
       const materialSettings = this.getMaterialSettings(mesh);
       objects[index] = {

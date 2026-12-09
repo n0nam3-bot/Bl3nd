@@ -22,6 +22,7 @@ import { BIOME_SCATTER_PRESETS, normalizeBiomeScatterOptions } from './core/Biom
 import { CommandBus } from './core/CommandBus.js';
 import { SceneDocument } from './core/SceneDocument.js';
 import { SceneAutosave } from './core/SceneAutosave.js';
+import { InactiveMeshStore } from './core/InactiveMeshStore.js';
 import { buildMoveReadout } from './core/TransformReadout.js';
 import { getTransformSnapSettingKeys, getTransformSnapStep, normalizeTransformSnapSettings } from './core/TransformSnap.js';
 import { normalizeProportionalSettings } from './core/ProportionalEditing.js';
@@ -355,6 +356,11 @@ try {
   throw error;
 }
 const sceneDocument = new SceneDocument(viewport.scene, { deviceTier: capabilities.tier });
+const inactiveMeshStore = capabilities.storage ? new InactiveMeshStore({
+  maxObjectBytes: capabilities.tier === 'PC' ? 24 * 1024 * 1024 : 12 * 1024 * 1024,
+  maxTotalBytes: capabilities.tier === 'PC' ? 128 * 1024 * 1024 : 48 * 1024 * 1024
+}) : null;
+sceneDocument.setInactiveMeshStore(inactiveMeshStore);
 viewport.setContent(sceneDocument.content);
 let activeMaterialObject = null;
 let activeMaterialSlotIndex = 0;
@@ -394,6 +400,26 @@ function canPersistScene() {
 function scheduleSceneAutosave() {
   if (!sceneAutosave || !canPersistScene()) return false;
   return sceneAutosave.schedule(() => sceneDocument.serialize(), canPersistScene);
+}
+let inactiveOffloadScheduled = false;
+function scheduleInactiveMeshOffload() {
+  if (!inactiveMeshStore || !capabilities.storage || !canPersistScene() || inactiveOffloadScheduled) return false;
+  inactiveOffloadScheduled = true;
+  const enqueue = typeof globalThis.requestIdleCallback === 'function'
+    ? callback => globalThis.requestIdleCallback(callback, { timeout: 1800 })
+    : callback => setTimeout(callback, 500);
+  enqueue(async () => {
+    inactiveOffloadScheduled = false;
+    if (!canPersistScene() || modifierStack.busy || modifierStack.isPreviewing || sculptSession || groundPaintSession || activeSculptRemeshJob) return;
+    try {
+      const count = await sceneDocument.offloadInactiveMeshes({
+        maxObjects: capabilities.tier === 'PC' ? 8 : 3,
+        isProtected: mesh => sceneExplorer?.isObjectExpanded(mesh) === true
+      });
+      if (count > 0) scheduleInactiveMeshOffload();
+    } catch (error) { console.warn('[Bl3nd inactive mesh cache]', error); }
+  });
+  return true;
 }
 async function checkpointCommittedSceneBeforeModal() {
   if (!sceneAutosave || !sceneAutosaveEnabled || !canPersistScene()) return false;
@@ -517,7 +543,7 @@ const undoManager = new UndoManager({
   maxMemoryBytes: capabilities.undoHistoryMaxMemoryBytes,
   status,
   onChange: refreshUndoControls,
-  onRestore: async snapshot => { await sceneDocument.restore(snapshot); await reapplyModifiers(); refresh(); scheduleSceneAutosave(); }
+  onRestore: async snapshot => { await sceneDocument.restore(snapshot); await reapplyModifiers(); refresh(); scheduleSceneAutosave(); scheduleInactiveMeshOffload(); }
 });
 loadingProgress(78, 'Restoring compressed local Undo/Redo history…');
 await undoManager.initialize();
@@ -530,7 +556,7 @@ viewport.onModalPointerStart = event => faceOperationModal.setPointerAnchor({ x:
 const commandBus = new CommandBus({
   undoManager,
   status,
-  onBeforeCommand: ({ name, branchSensitive }) => {
+  onBeforeCommand: async ({ name, payload, branchSensitive }) => {
     if (undoManager.restoring) throw new Error('Wait for History to finish restoring the scene.');
     // A new undoable edit after time-traveling would delete the saved Redo path.
     // Confirm before touching any transient preview or session state. Selection,
@@ -546,6 +572,36 @@ const commandBus = new CommandBus({
         return false;
       }
     }
+    // Cold topology is hydrated before any selection, edit-mode transition or
+    // command handler that expects HalfEdgeMesh source data.
+    const coldTargets = new Set();
+    const addColdTarget = mesh => {
+      if (mesh && sceneDocument.objects.includes(mesh) && mesh.userData?.bl3ndColdMeshRef) coldTargets.add(mesh);
+    };
+    addColdTarget(payload?.mesh);
+    addColdTarget(payload?.object);
+    if (name.startsWith('mesh.') || name.startsWith('sculpt.') ||
+      name === 'mode.toggle_edit' && sceneDocument.mode === 'object' ||
+      name === 'mode.set' && payload?.mode === 'edit') addColdTarget(sceneDocument.activeObject);
+    if (name === 'object.duplicate') {
+      for (const mesh of sceneDocument.getSelectedObjects()) addColdTarget(mesh);
+    }
+    if (name === 'object.delete') {
+      const targets = sceneDocument.getSelectedObjects();
+      if (!targets.length && sceneDocument.activeObject) targets.push(sceneDocument.activeObject);
+      addColdTarget(sceneDocument.objects.filter(mesh => !targets.includes(mesh)).at(-1) || null);
+    }
+    if (['object.select_all', 'object.invert_selection'].includes(name)) {
+      const next = resolveObjectSelectionAction({
+        objects: sceneDocument.objects, selectedObjects: sceneDocument.selectedObjects,
+        activeObject: sceneDocument.activeObject, action: name === 'object.select_all' ? 'select_all' : 'invert_selection'
+      });
+      addColdTarget(next?.activeObject);
+    }
+    for (const mesh of coldTargets) {
+      const loaded = await sceneDocument.ensureObjectMeshHot(mesh);
+      if (!loaded) throw new Error(`Could not restore editable topology for ${mesh.name || 'object'}.`);
+    }
     // Restore temporary sculpt geometry before any unrelated command, including
     // keyboard/touch paths that dispatch directly instead of going through run().
     if (!name.startsWith('sculpt.') && sculptSession) cancelSculptStroke();
@@ -559,7 +615,7 @@ const commandBus = new CommandBus({
       refreshModifiers();
     }
   },
-  onCommand: () => scheduleSceneAutosave()
+  onCommand: () => { scheduleSceneAutosave(); scheduleInactiveMeshOffload(); }
 });
 viewport.onTransformGizmoStart = ({ handle, point, event }) => {
   if (!modalTransform.active) return false;
@@ -1250,7 +1306,8 @@ sceneExplorer = new SceneExplorer($('#panel-explorer'), {
   dispatch: (name, payload) => run(name, payload),
   isAdditive: kind => kind === 'object'
     ? Boolean(touchController?.objectSelectionAddMode?.enabled)
-    : Boolean(touchController?.selectionAddMode?.enabled)
+    : Boolean(touchController?.selectionAddMode?.enabled),
+  onExpansionChange: () => scheduleInactiveMeshOffload()
 });
 
 async function reapplyModifiers() {
@@ -2318,13 +2375,17 @@ function registerCommands() {
     }
     return changed;
   };
-  commandBus.register('object.set_selection_lock', ({ object = sceneDocument.activeObject, locked } = {}) => {
+  commandBus.register('object.set_selection_lock', async ({ object = sceneDocument.activeObject, locked } = {}) => {
     if (sceneDocument.mode !== 'object') return false;
-    return changeObjectSelectionLock(object, locked);
+    const changed = changeObjectSelectionLock(object, locked);
+    if (changed && sceneDocument.activeObject) await sceneDocument.ensureObjectMeshHot(sceneDocument.activeObject);
+    return changed;
   });
-  commandBus.register('object.lock_active', () => {
+  commandBus.register('object.lock_active', async () => {
     if (sceneDocument.mode !== 'object' || !sceneDocument.activeObject) return false;
-    return changeObjectSelectionLock(sceneDocument.activeObject, true);
+    const changed = changeObjectSelectionLock(sceneDocument.activeObject, true);
+    if (changed && sceneDocument.activeObject) await sceneDocument.ensureObjectMeshHot(sceneDocument.activeObject);
+    return changed;
   });
   commandBus.register('object.unlock_all', () => {
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
@@ -2338,7 +2399,19 @@ function registerCommands() {
     } else notify('No locked objects.', 'info');
     return unlocked > 0;
   });
-  commandBus.register('object.delete', () => { const ok = sceneDocument.deleteActiveObject(); refresh(); return ok; });
+  commandBus.register('object.ensure_mesh_hot', async ({ object } = {}) => {
+    if (!object || !sceneDocument.objects.includes(object)) return false;
+    const loaded = await sceneDocument.ensureObjectMeshHot(object);
+    if (loaded) refresh();
+    return loaded;
+  }, { recordUndo: false });
+  commandBus.register('object.delete', async () => {
+    const targets = sceneDocument.getSelectedObjects();
+    if (!targets.length && sceneDocument.activeObject) targets.push(sceneDocument.activeObject);
+    const nextActive = sceneDocument.objects.filter(mesh => !targets.includes(mesh)).at(-1) || null;
+    if (nextActive && !await sceneDocument.ensureObjectMeshHot(nextActive)) return false;
+    const ok = sceneDocument.deleteActiveObject(); refresh(); return ok;
+  });
   commandBus.register('object.select', ({ mesh = null, additive = false, toggle = false }) => {
     sceneDocument.setActive(mesh, { additive, toggle });
     touchController?.syncObjectSelectionButton();
@@ -2349,7 +2422,7 @@ function registerCommands() {
     }
     refresh();
   }, { recordUndo: false });
-  const runObjectSelectionAction = action => {
+  const runObjectSelectionAction = async action => {
     if (sceneDocument.mode !== 'object') return false;
     const next = resolveObjectSelectionAction({
       objects: sceneDocument.objects,
@@ -2364,6 +2437,7 @@ function registerCommands() {
       next.selectedObjects.some(object => !current.has(object)) ||
       sceneDocument.activeObject !== next.activeObject;
     if (!changed) return false;
+    if (next.activeObject && !await sceneDocument.ensureObjectMeshHot(next.activeObject)) return false;
 
     sceneDocument.selectedObjects = new Set(next.selectedObjects);
     sceneDocument.setActive(next.activeObject, { preserveSelection: true });
@@ -3023,7 +3097,7 @@ loadingProgress(61, 'Modeling commands registered · preparing workspace control
 function faceIdForTriangle(hem, triangleIndex) {
   return hem.triangleFaceMap()[triangleIndex] ?? -1;
 }
-function handleViewportSelection(hit, pointer, event) {
+async function handleViewportSelection(hit, pointer, event) {
   if (modalTransform.active || loopCutModal.active || bevelModal.active) return;
   if (!hit) {
     if (sceneDocument.mode === 'object') {
@@ -3037,8 +3111,13 @@ function handleViewportSelection(hit, pointer, event) {
     run('object.select',{mesh:hit.object,additive,toggle:additive});
     return;
   }
-  const faceId = faceIdForTriangle(hit.object.userData.hem, hit.faceIndex ?? 0);
-  run('mesh.select_from_hit', { mesh: hit.object, faceId, event: event ? { clientX: event.clientX, clientY: event.clientY, shiftKey: event.shiftKey } : null });
+  try {
+    if (!await sceneDocument.ensureObjectMeshHot(hit.object)) return;
+    const faceId = faceIdForTriangle(hit.object.userData?.hem, hit.faceIndex ?? 0);
+    run('mesh.select_from_hit', { mesh: hit.object, faceId, event: event ? { clientX: event.clientX, clientY: event.clientY, shiftKey: event.shiftKey } : null });
+  } catch (error) {
+    notify(`Could not load mesh topology: ${error?.message || String(error)}`, 'error');
+  }
 }
 
 function refreshCursor() {
@@ -6162,6 +6241,7 @@ try {
 }
 sceneAutosaveEnabled = true;
 scheduleSceneAutosave();
+scheduleInactiveMeshOffload();
 const flushSceneRecovery = () => {
   if (canPersistScene()) void sceneAutosave.flush(() => sceneDocument.serialize(), canPersistScene);
 };
