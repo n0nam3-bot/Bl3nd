@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17191e">
   <meta name="application-name" content="Bl3nd">
-  <meta name="app-release" content="0.1.245">
+  <meta name="app-release" content="0.1.246">
   <meta name="apple-mobile-web-app-title" content="Bl3nd">
   <meta name="description" content="Bl3nd is a mobile-first, browser-native 3D modeling workspace.">
   <title>Bl3nd — 3D Workspace</title>
@@ -26,7 +26,7 @@
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
-              <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.245</small></div>
+              <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.246</small></div>
       <div class="top-actions">
         <button class="mode-pill active" id="object-mode-btn" title="Object Mode (Tab)">Object</button>
         <button class="mode-pill" id="edit-mode-btn" title="Edit Mode (Tab)">Edit</button>
@@ -202,6 +202,7 @@
               <details class="help-topic"><summary>Local View / isolate selection</summary><p class="panel-note">Select one or more visible mesh objects, then tap Isolate in the viewport toolbar or press Numpad Divide (/). Local View temporarily hides other mesh objects from viewport rendering and picking without changing their saved visibility, scene data, Undo history or local recovery. Select additional objects in the Scene Explorer to add them to the isolated view; newly created selected objects are included automatically. Tap Exit Local or press Numpad Divide again to restore every object’s prior viewport layers. Entering Camera View or resetting the workspace also exits Local View. Scene cameras, studio/scene lights and the grid remain available as viewport context.</p></details>
               <details class="help-topic"><summary>Cursor to Selected</summary><p class="panel-note">Move the 3D Cursor to the center of the current selection. In Object Mode it averages the selected mesh object origins. In Edit Mode it uses selected vertex positions, selected edge midpoints or area-weighted face centers, transformed into world space. The cursor move is one Undo/Redo step and does not change mesh geometry. Use it with Pivot → 3D Cursor or Object Origin → 3D Cursor for precise placement.</p></details>
               <details class="help-topic"><summary>Snap Cursor to Element</summary><p class="panel-note">Tap Snap to Element, then tap a visible mesh. In Object Mode the 3D Cursor moves to the visible surface point. In Edit Mode, Face selection uses the actual surface hit; Vertex and Edge selection snap to the nearest vertex or edge belonging to the visible hit face, within a touch-friendly screen radius. When a modifier-evaluated surface is visible, it snaps to that surface instead of guessing at cage elements. The one-shot tool does not change mesh or element selection. The cursor move is undoable. Tap Cancel Snap or use the control again to leave the tool armed state.</p></details>
+              <details class="help-topic"><summary>Surface-normal rotation alignment</summary><p class="panel-note">In Object Mode, select one or more mesh objects, choose which local axis (X, Y or Z) should point out from the surface, then tap Align Rotation to Surface and tap a visible face on a different, unselected mesh. The active object determines the starting axis; the same shortest world-space rotation is applied to the complete selection, preserving its relative orientations and each object's position and scale. The picked face's transformed world normal is the target. Hidden/Local-View-excluded meshes, selected meshes, non-face hits and scenes with more than 512 visible mesh occluders are rejected. The pick is one-shot, owns one tap, and a second finger cancels only the pending tap. The rotation change is one Undo/Redo operation; no mesh geometry, selection or target object data changes.</p></details>
               <details class="help-topic"><summary>Object origins</summary><p class="panel-note">In Object Mode, select one or more ordinary editable mesh objects and choose Geometry Center or 3D Cursor under Object Origin. Each selected object is recentered independently; its visible world-space geometry remains exactly in place, while its Location readout changes to the new origin. The operation is one Undo/Redo step and survives local recovery, duplication, Separate Selection and GLB export. The first pass excludes generated Ground/Water/vegetation/environment objects, objects with modifier stacks, evaluated geometry and objects with children. UVs and existing material texture placement are preserved through later mesh rebuilds; choosing a new UV projection intentionally starts from the current local coordinates.</p></details>
               <details class="help-topic"><summary>Transform snapping</summary><p class="panel-note">The Move Target control cycles Off, Vertex, Edge and Grid. Vertex/Edge aligns the moving pivot to the nearest visible target on another unselected mesh during a free view-plane Move drag; it uses an 18 CSS-pixel mouse radius or 27 CSS-pixel touch radius, skips hidden/occluded targets, and excludes the moving selection. Target candidates are captured once per Move and bounded to 4,096 vertices and 8,192 edges. Vertex/Edge targets are not used while an axis or plane constraint is active. Grid snaps pointer-driven Move deltas across the current view/axis/plane to the active Global or Local Move step. The existing SNAP toggle remains independent for axis-constrained Move/Rotate/Scale increments; Rotate uses degrees and Scale uses factor steps around 1.0. Typed numeric values bypass all transform snapping. Transform snapping never changes source topology or target objects; successful transforms remain one normal modal Undo step.</p></details>
               <details class="help-topic"><summary>Fine G/R/S transforms</summary><p class="panel-note">During Move, Rotate or Scale, press F or tap Fine 10% to reduce pointer-driven sensitivity to one tenth. On desktop, you can also hold Shift while dragging for temporary Fine 10%; release the pointer to return to normal sensitivity without changing the F toggle. This works with free drags, axis handles, plane handles and rotation rings. Shift+X/Y/Z still selects a perpendicular plane when pressed as an axis shortcut. With snapping enabled, the configured increment is applied first and then reduced to ten percent. Typed numeric values remain exact and bypass fine sensitivity.</p></details>
@@ -649,6 +650,12 @@
           <button id="cursor-to-selected" class="cursor-to-selected-button" type="button" disabled>Cursor to Selected</button>
           <button id="cursor-snap-toggle" class="cursor-to-selected-button" type="button" aria-pressed="false">Snap to Element</button>
           <p class="panel-note">Arm this one-shot tool, then tap a visible mesh surface or the nearest visible vertex/edge in the active Edit Mode selection type.</p>
+          <div class="panel-heading section-gap">ROTATION ALIGNMENT</div>
+          <label class="material-range-control" for="surface-align-axis">Local axis to align
+            <select id="surface-align-axis"><option value="z">Z · up / surface normal</option><option value="y">Y · forward / surface normal</option><option value="x">X · right / surface normal</option></select>
+          </label>
+          <button id="surface-align-rotation-toggle" class="cursor-to-selected-button" type="button" aria-pressed="false" disabled>Align Rotation to Surface</button>
+          <p class="panel-note">Arm this one-shot tool, then tap a visible face on another unselected mesh. The active object's chosen local axis aligns to the picked face normal; the same rotation is applied to the selection without moving object origins or changing scale.</p>
           <div class="panel-heading section-gap">OBJECT ORIGIN</div>
           <div class="button-grid">
             <button id="origin-to-geometry" type="button" disabled>Geometry Center</button>
@@ -830,7 +837,7 @@
       if ('serviceWorker' in navigator) {
         // Bump this once per app release. The query string changes the worker script URL,
         // while updateViaCache:'none' prevents HTTP cache reuse for the worker and imports.
-        const APP_RELEASE = '0.1.245';
+        const APP_RELEASE = '0.1.246';
         const hadController = Boolean(navigator.serviceWorker.controller);
         let controllerReloaded = false;
         if (hadController) {

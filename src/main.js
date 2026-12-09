@@ -10,6 +10,7 @@ import { analyzeUVChartQuality, uvStretchHeatColor, uvCornerLayoutSignature } fr
 import { normalizeAndPackUVTexelDensity } from './core/UVTexelDensity.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLighting.js';
 import { resolveCursorSnapTarget } from './core/CursorSnap.js';
+import { hasSelectedAncestor, resolveSurfaceNormalAlignment } from './core/SurfaceNormalAlignment.js';
 import { hasActiveEvaluatedModifiers } from './core/EditOverlayStyle.js';
 import { prepareEnvironmentMapFile } from './core/EnvironmentMapAsset.js';
 import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
@@ -3041,6 +3042,79 @@ function registerCommands() {
     return { changed: true, point: point.slice(0, 3), kind };
   });
   commandBus.register('cursor.snap_mode.toggle', () => viewport.setCursorSnapMode(!viewport.cursorSnapMode), { recordUndo: false });
+  commandBus.register('object.surface_align_mode.toggle', () => {
+    if (viewport.surfaceAlignMode) return viewport.setSurfaceAlignModeEnabled(false);
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the active operation before enabling Surface Align.', 'error');
+      return false;
+    }
+    if (sceneDocument.mode !== 'object' || sceneDocument.activeSelectionKind && sceneDocument.activeSelectionKind !== 'mesh' || !sceneDocument.activeObject || !sceneDocument.objects.includes(sceneDocument.activeObject)) {
+      notify('Select one or more mesh objects in Object Mode before aligning rotation.', 'error');
+      return false;
+    }
+    return viewport.setSurfaceAlignModeEnabled(true);
+  }, { recordUndo: false });
+  commandBus.register('object.align_rotation_to_surface', ({ normal, axis = 'z' } = {}) => {
+    if (sceneDocument.mode !== 'object' || sceneDocument.activeSelectionKind && sceneDocument.activeSelectionKind !== 'mesh') {
+      notify('Surface rotation alignment requires Object Mode mesh selection.', 'error');
+      return false;
+    }
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before aligning rotation.', 'error');
+      return false;
+    }
+    const active = sceneDocument.activeObject;
+    if (!active || !sceneDocument.objects.includes(active)) {
+      notify('Select a mesh object before aligning rotation.', 'error');
+      return false;
+    }
+    const targets = sceneDocument.getSelectedObjects();
+    if (!targets.length) targets.push(active);
+    if (!targets.includes(active)) targets.push(active);
+    if (targets.length > 64 || targets.some(object => !object?.isMesh || !sceneDocument.objects.includes(object) ||
+        object.visible === false || !viewport.isViewportObjectVisible(object))) {
+      notify('Surface alignment requires at most 64 visible selected mesh objects.', 'error');
+      return false;
+    }
+    if (hasSelectedAncestor(targets)) {
+      notify('Select either a mesh parent or any of its descendants, not both, before aligning rotation.', 'error');
+      return false;
+    }
+    const activeWorld = active.getWorldQuaternion(new THREE.Quaternion());
+    const alignment = resolveSurfaceNormalAlignment({
+      worldQuaternion: activeWorld.toArray(),
+      normal,
+      localAxis: axis
+    });
+    if (!alignment) {
+      notify('The picked surface normal or alignment axis is invalid.', 'error');
+      return false;
+    }
+    const delta = new THREE.Quaternion(...alignment.deltaQuaternion).normalize();
+    const updates = [];
+    for (const object of targets) {
+      object.updateWorldMatrix(true, false);
+      const currentWorld = object.getWorldQuaternion(new THREE.Quaternion());
+      const nextWorld = delta.clone().multiply(currentWorld).normalize();
+      const parentWorld = object.parent
+        ? object.parent.getWorldQuaternion(new THREE.Quaternion()).normalize()
+        : new THREE.Quaternion();
+      const local = parentWorld.invert().multiply(nextWorld).normalize();
+      if (![...nextWorld.toArray(), ...local.toArray()].every(Number.isFinite)) {
+        notify('A selected object has an invalid transform; no rotations were changed.', 'error');
+        return false;
+      }
+      updates.push({ object, local });
+    }
+    for (const { object, local } of updates) {
+      object.quaternion.copy(local);
+      object.updateMatrixWorld(true);
+    }
+    viewport.invalidateSelectionOutlines();
+    refresh();
+    notify(`Aligned ${targets.length} object${targets.length === 1 ? '' : 's'} · local ${axis.toUpperCase()} to surface normal.`, 'success');
+    return { changed: true, count: targets.length, axis, normal: alignment.targetNormal };
+  });
   commandBus.register('cursor.to_selection', () => {
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish or cancel the active operation before moving the 3D Cursor.', 'error');
@@ -3230,6 +3304,35 @@ async function handleViewportCursorSnap(hit, pointer) {
   return Boolean(result?.changed);
 }
 viewport.onCursorSnap = handleViewportCursorSnap;
+viewport.onSurfaceAlign = async (hit, normal) => {
+  if (sceneDocument.mode !== 'object') {
+    notify('Switch to Object Mode before aligning rotation to a surface.', 'error');
+    return false;
+  }
+  if (!hit?.object?.isMesh || !sceneDocument.objects.includes(hit.object)) {
+    notify('Choose a visible scene mesh face as the alignment target.', 'error');
+    return false;
+  }
+  const selected = sceneDocument.getSelectedObjects();
+  if (!selected.includes(sceneDocument.activeObject) && sceneDocument.activeObject) selected.push(sceneDocument.activeObject);
+  if (selected.includes(hit.object)) {
+    notify('The alignment target must be an unselected mesh; select a different visible surface.', 'error');
+    return false;
+  }
+  const axis = $('#surface-align-axis')?.value || 'z';
+  const result = await run('object.align_rotation_to_surface', { normal: normal.toArray(), axis });
+  return Boolean(result?.changed);
+};
+viewport.onSurfaceAlignModeChange = active => {
+  const button = $('#surface-align-rotation-toggle');
+  if (!button) return;
+  button.setAttribute('aria-pressed', String(active));
+  button.classList.toggle('active', active);
+  button.textContent = active ? 'Cancel Align' : 'Align Rotation to Surface';
+  button.title = active
+    ? 'Cancel one-shot surface-normal rotation alignment'
+    : 'Tap an unselected visible mesh face to align the selected objects';
+};
 viewport.onCursorSnapModeChange = active => {
   const button = $('#cursor-snap-toggle');
   if (!button) return;
@@ -4537,6 +4640,11 @@ function refresh() {
   $('#cursor-to-selected').disabled = !sceneDocument.hasCursorSelection();
   const cursorSnapButton = $('#cursor-snap-toggle');
   if (cursorSnapButton) cursorSnapButton.disabled = Boolean(modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.cameraView || viewport.sculptModeEnabled || viewport.groundPaintModeEnabled);
+  const surfaceAlignButton = $('#surface-align-rotation-toggle');
+  if (surfaceAlignButton) surfaceAlignButton.disabled = Boolean(!viewport.surfaceAlignMode &&
+    (sceneDocument.mode !== 'object' || !sceneDocument.activeObject || sceneDocument.activeSelectionKind && sceneDocument.activeSelectionKind !== 'mesh' ||
+     modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active ||
+     viewport.cameraView || viewport.sculptModeEnabled || viewport.groundPaintModeEnabled || viewport.cursorSnapMode));
   const lightingSettings = sceneDocument.getLightingSettings();
   viewport.setLightingSettings(lightingSettings);
   const lightingControls = {
@@ -5312,6 +5420,7 @@ $$('[data-proportional-falloff]').forEach(select=>select.addEventListener('chang
 $('#pivot-select').addEventListener('change',event=>run('pivot.set',{pivot:event.target.value}));
 $('#cursor-to-selected').addEventListener('click',()=>run('cursor.to_selection'));
 $('#cursor-snap-toggle').addEventListener('click',()=>run('cursor.snap_mode.toggle'));
+$('#surface-align-rotation-toggle').addEventListener('click',()=>run('object.surface_align_mode.toggle'));
 $('#origin-to-geometry').addEventListener('click',()=>run('object.set_origin',{mode:'geometry'}));
 $('#origin-to-cursor').addEventListener('click',()=>run('object.set_origin',{mode:'cursor'}));
 $('#camera-view').addEventListener('click', () => run('view.camera'));

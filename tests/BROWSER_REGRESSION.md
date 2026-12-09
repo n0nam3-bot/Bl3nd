@@ -1,3 +1,25 @@
+## v0.1.246 — Surface-normal Rotation Alignment
+
+### Android Chrome / WebGPU
+
+1. In Object Mode, select one ordinary mesh and choose Scene → Rotation Alignment → Local axis Z. Tap Align Rotation to Surface, then tap a broad visible face on a different unselected mesh. Confirm the selected object's local +Z points along that face's world-space normal, its Location and Scale remain unchanged, and the one-shot tool disarms.
+2. Repeat with Local X and Local Y. Use a target face rotated around multiple world axes and a target mesh with non-uniform scale. Confirm the transformed face normal is used, not its untransformed local normal.
+3. Select several objects with different positions and rotations. Align the active object's chosen local axis to the target normal. Confirm the same shortest world-space swing is applied to the complete selection, relative orientation offsets remain consistent, and every object origin/position/scale remains unchanged.
+4. Select a mesh parent and a separately selectable deeper mesh descendant (including a grandchild with an unselected intermediate parent). Confirm the complete selection is rejected before any rotation changes; selecting only the parent or only the descendant remains valid.
+5. Verify the operation creates one readable History entry. Undo and Redo must restore/reapply every selected quaternion. Refresh/local recovery must keep the final orientations.
+6. Tap the selected object as the target and confirm the tool stays armed without changing any rotation. Repeat with empty space, an edge/line hit, a hidden object, an object outside Local View and a malformed/degenerate face normal; all must fail closed. If more than 512 visible mesh occluders exist, the tool must reject the scene rather than raycast an incomplete set.
+7. While armed, introduce a second finger before lifting the first. Confirm the pending target pick cancels but the tool remains armed. Also interrupt a pending tap with pointercancel and lostpointercapture; the next fresh tap must still be accepted without stale pointer ownership. Verify normal Click/Box/Circle/Lasso selection, OrbitControls, Shift + right-click cursor placement and Camera View behavior are unchanged when the tool is off. Camera View entry and viewport disposal must cancel an armed tool.
+
+### Desktop Chrome / Edge WebGL2
+
+Repeat X/Y/Z alignment, non-uniformly scaled target normals, group alignment, selected-target rejection, one-step Undo/Redo, reload recovery, multi-touch cancellation and normal viewport interaction. Check the axis selector, direct Scene button and Command Search entry.
+
+### Safety / implementation limits
+
+- Surface Align is a one-shot Object Mode viewport pick. It accepts only the front-most visible mesh face on a scene object that is not part of the selected transform group.
+- The active object's chosen local X/Y/Z axis determines one shortest world-space rotation delta. The same delta is applied to each selected mesh, preserving relative orientation and object origins; position, scale, mesh topology, materials, selection and target data do not change.
+- The visible mesh pick is capped at 512 occluders and fails closed above that count. The tool rejects any selected ancestor/descendant pair at any hierarchy depth to prevent a selected child's world rotation from being applied twice through a selected ancestor. Pointer-cancel/lostpointercapture release pending tap ownership. The tool does not infer an intended target through an occluding selected mesh or support camera/light targets.
+
 ## v0.1.245 — Geometric Transform Snap Targets
 
 ### Android Chrome / WebGPU

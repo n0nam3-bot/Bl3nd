@@ -109,6 +109,10 @@ export class Viewport {
     this.cursorSnapPointerId = null;
     this.onCursorSnap = null;
     this.onCursorSnapModeChange = null;
+    this.surfaceAlignMode = false;
+    this.surfaceAlignPointerId = null;
+    this.onSurfaceAlign = null;
+    this.onSurfaceAlignModeChange = null;
     this.perspectiveFov = 48;
     this.editOverlay = null;
     this.selectionTool = 'tap';
@@ -301,11 +305,14 @@ export class Viewport {
     window.addEventListener('pointermove', this.trackPointer, { passive: true });
     this.renderer.domElement.addEventListener('pointerdown', e => this.onPointerDown(e), { capture: true });
     this.renderer.domElement.addEventListener('pointerup', e => this.onPointerUp(e));
-    this.renderer.domElement.addEventListener('pointercancel', e => {
-      this.activeTouchPointers.delete(e.pointerId);
-      if (this.cursorSnapPointerId === e.pointerId) this.cursorSnapPointerId = null;
-      if (this.downPoint?.pointerId === e.pointerId) this.downPoint = null;
-    });
+    this.viewportPickPointerInterrupted = event => {
+      this.activeTouchPointers.delete(event.pointerId);
+      if (this.cursorSnapPointerId === event.pointerId) this.cursorSnapPointerId = null;
+      if (this.surfaceAlignPointerId === event.pointerId) this.surfaceAlignPointerId = null;
+      if (this.downPoint?.pointerId === event.pointerId) this.downPoint = null;
+    };
+    this.renderer.domElement.addEventListener('pointercancel', this.viewportPickPointerInterrupted);
+    this.renderer.domElement.addEventListener('lostpointercapture', this.viewportPickPointerInterrupted);
     this.renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
     this.animate();
   }
@@ -1410,6 +1417,26 @@ export class Viewport {
       try { this.renderer.domElement.setPointerCapture(event.pointerId); } catch { /* pointer capture may be unavailable */ }
       return;
     }
+    if (this.surfaceAlignMode && event.button === 0) {
+      // Surface alignment owns one tap; it must not also orbit or select the
+      // picked target. A second touch cancels only this pending tap.
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.pointerType === 'touch') {
+        this.activeTouchPointers.add(event.pointerId);
+        if (this.activeTouchPointers.size > 1) {
+          this.surfaceAlignPointerId = null;
+          this.downPoint = null;
+          return;
+        }
+      }
+      if (this.surfaceAlignPointerId !== null) return;
+      this.surfaceAlignPointerId = event.pointerId;
+      this.lastPointer = { x: event.clientX, y: event.clientY };
+      this.downPoint = { x: event.clientX, y: event.clientY, button: 0, pointerId: event.pointerId, pointerType: event.pointerType || 'mouse', time: Date.now() };
+      try { this.renderer.domElement.setPointerCapture(event.pointerId); } catch { /* capture is unavailable in some embedded browsers */ }
+      return;
+    }
     if (this.cursorSnapMode && event.button === 0) {
       // Cursor snapping owns one tap so it cannot also rotate the view or
       // change the current mesh/element selection.
@@ -1467,6 +1494,20 @@ export class Viewport {
     if (event.button === 0 && event.pointerType !== 'touch') this.controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
     if (event.button === 1) this.controls.mouseButtons.MIDDLE = THREE.MOUSE.ROTATE;
 
+    if (this.surfaceAlignPointerId === event.pointerId) {
+      this.surfaceAlignPointerId = null;
+      const down = this.downPoint;
+      this.downPoint = null;
+      if (down?.pointerId === event.pointerId && down.button === 0) {
+        const distance = Math.hypot(event.clientX - down.x, event.clientY - down.y);
+        const isTap = distance < 7 && Date.now() - down.time < 900;
+        if (isTap && (event.pointerType !== 'touch' || this.activeTouchPointers.size === 0)) {
+          void this.alignRotationFromPointer(event.clientX, event.clientY, event);
+        }
+      }
+      return;
+    }
+
     if (this.cursorSnapPointerId === event.pointerId) {
       this.cursorSnapPointerId = null;
       const down = this.downPoint;
@@ -1493,7 +1534,7 @@ export class Viewport {
 
   setCursorSnapMode(enabled) {
     const next = Boolean(enabled);
-    if (next && (this.modalOperationActive || this.cameraView || this.groundPaintModeEnabled || this.sculptModeEnabled)) {
+    if (next && (this.modalOperationActive || this.cameraView || this.groundPaintModeEnabled || this.sculptModeEnabled || this.surfaceAlignMode)) {
       this.onStatus?.('Finish the active viewport tool before enabling Cursor Snap.');
       return false;
     }
@@ -1504,6 +1545,75 @@ export class Viewport {
     this.onCursorSnapModeChange?.(next);
     this.onStatus?.(next ? 'Cursor Snap armed · tap a visible mesh element or tap Cancel Snap to stop.' : 'Cursor Snap off.');
     return next;
+  }
+
+  setSurfaceAlignModeEnabled(enabled) {
+    const next = Boolean(enabled);
+    if (next && (this.modalOperationActive || this.cameraView || this.groundPaintModeEnabled ||
+        this.sculptModeEnabled || this.cursorSnapMode)) {
+      this.onStatus?.('Finish or cancel the active viewport tool before enabling Surface Align.');
+      return false;
+    }
+    if (this.surfaceAlignMode === next) return this.surfaceAlignMode;
+    this.surfaceAlignMode = next;
+    this.surfaceAlignPointerId = null;
+    this.downPoint = null;
+    this.onSurfaceAlignModeChange?.(next);
+    this.onStatus?.(next
+      ? 'Surface Align armed · tap an unselected visible mesh face or tap Cancel Align to stop.'
+      : 'Surface Align off.');
+    return next;
+  }
+
+  async alignRotationFromPointer(x, y, event = null) {
+    if (!this.contentGroup || typeof this.onSurfaceAlign !== 'function') return false;
+    this.onBeforePick?.({ x, y, event });
+    this.pointer.copy(this.pointerToNdc(x, y));
+    this.camera.updateWorldMatrix(true, false);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const visibleMeshes = [];
+    let truncated = false;
+    const maxPickMeshes = 512;
+    this.contentGroup.traverse(object => {
+      if (!object?.isMesh || !this.isViewportObjectVisible(object)) return;
+      if (visibleMeshes.length >= maxPickMeshes) { truncated = true; return; }
+      visibleMeshes.push(object);
+    });
+    // Do not pick from a partial occluder set: the actual front-most surface
+    // could be missing when a very dense scene exceeds the defensive cap.
+    if (truncated) {
+      this.onStatus?.('Surface Align is unavailable in this scene · reduce visible mesh count below 513.');
+      return false;
+    }
+    const previousLayerMask = this.raycaster.layers.mask;
+    this.raycaster.layers.mask = this.camera.layers.mask;
+    let hit = null;
+    try {
+      hit = this.raycaster.intersectObjects(visibleMeshes, false)
+        .find(candidate => candidate.object?.isMesh && candidate.point?.isVector3 && candidate.face?.normal?.isVector3) || null;
+    } finally {
+      this.raycaster.layers.mask = previousLayerMask;
+    }
+    if (!hit) {
+      this.onStatus?.('No visible mesh face at that point · tap a visible face to align rotation.');
+      return false;
+    }
+    hit.object.updateWorldMatrix?.(true, false);
+    const normal = hit.face.normal.clone()
+      .applyMatrix3(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld))
+      .normalize();
+    if (!normal.toArray().every(Number.isFinite) || normal.lengthSq() < 1e-10) {
+      this.onStatus?.('That surface has no usable normal · choose another face.');
+      return false;
+    }
+    try {
+      const accepted = await this.onSurfaceAlign(hit, normal, { x, y }, event);
+      if (accepted) this.setSurfaceAlignModeEnabled(false);
+      return Boolean(accepted);
+    } catch (error) {
+      this.onStatus?.(`Surface alignment failed · ${error?.message || String(error)}`);
+      return false;
+    }
   }
 
   async snapCursorFromPointer(x, y, event = null) {
@@ -1615,6 +1725,7 @@ export class Viewport {
     }
     if (this.cameraView === camera) return true;
     if (this.cursorSnapMode) this.setCursorSnapMode(false);
+    if (this.surfaceAlignMode) this.setSurfaceAlignModeEnabled(false);
     if (this.localViewActive) this.exitLocalView({ notify: false });
     if (this.cameraView) this.exitCameraView();
     this.cameraNavigationState = {
@@ -1911,6 +2022,7 @@ export class Viewport {
   dispose() {
     this.exitLocalView({ notify: false });
     this.setCursorSnapMode(false);
+    this.setSurfaceAlignModeEnabled(false);
     this.running = false;
     this.clearEditOverlay();
     this.transformGuideSvg?.remove();
@@ -1928,6 +2040,8 @@ export class Viewport {
     window.removeEventListener('pointermove', this.sculptPointerMove, true);
     window.removeEventListener('pointerup', this.sculptPointerEnd, true);
     window.removeEventListener('pointercancel', this.sculptPointerCancel, true);
+    this.renderer.domElement.removeEventListener('pointercancel', this.viewportPickPointerInterrupted);
+    this.renderer.domElement.removeEventListener('lostpointercapture', this.viewportPickPointerInterrupted);
     this.resizeObserver?.disconnect();
     this.controls.dispose();
     if (this.scene?.environment === this.studioEnvironmentTexture || this.scene?.environment === this.customEnvironmentTexture) this.scene.environment = null;
