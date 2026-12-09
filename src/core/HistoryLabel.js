@@ -51,6 +51,7 @@ const LABELS = {
   'object.set_water_shoreline_foam_patch_scale': 'Adjust Water Shoreline Foam Patch Size',
   'object.set_water_current': 'Adjust Water Current',
   'object.set_water_wave_choppiness': 'Adjust Water Wave Choppiness',
+  'object.set_water_wave_length': 'Adjust Water Wave Length',
   'object.set_vegetation_wind': 'Adjust Vegetation Wind',
   'object.set_ground_surface_preset': 'Set Ground Surface Preset',
   'object.set_ground_surface_layers': 'Adjust Ground Terrain Layers',

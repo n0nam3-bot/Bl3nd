@@ -31,6 +31,9 @@ export const WATER_CURRENT_DRIFT_RATE = 0.45;
 export const WATER_WAVE_CHOPPINESS_DEFAULT = 0;
 export const WATER_WAVE_CHOPPINESS_MIN = 0;
 export const WATER_WAVE_CHOPPINESS_MAX = 2;
+export const WATER_WAVE_LENGTH_DEFAULT = 1;
+export const WATER_WAVE_LENGTH_MIN = 0.5;
+export const WATER_WAVE_LENGTH_MAX = 2;
 export const WATER_SHORELINE_FOAM_MAX = 0.46;
 
 const smoothStep = (minimum, maximum, value) => {
@@ -120,6 +123,16 @@ export function normalizeWaterCurrentStrength(value, fallback = WATER_CURRENT_DE
   return Math.min(WATER_CURRENT_MAX_STRENGTH, Math.max(WATER_CURRENT_MIN_STRENGTH, number));
 }
 
+export function normalizeWaterWaveLength(value, fallback = WATER_WAVE_LENGTH_DEFAULT) {
+  const fallbackNumber = Number(fallback);
+  const safeFallback = Number.isFinite(fallbackNumber)
+    ? Math.min(WATER_WAVE_LENGTH_MAX, Math.max(WATER_WAVE_LENGTH_MIN, fallbackNumber))
+    : WATER_WAVE_LENGTH_DEFAULT;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return safeFallback;
+  return Math.min(WATER_WAVE_LENGTH_MAX, Math.max(WATER_WAVE_LENGTH_MIN, number));
+}
+
 export function normalizeWaterWaveChoppiness(value, fallback = WATER_WAVE_CHOPPINESS_DEFAULT) {
   const fallbackNumber = Number(fallback);
   const safeFallback = Number.isFinite(fallbackNumber)
@@ -161,7 +174,8 @@ export function readWaterAnimationSettings(object) {
     shorelineFoamPatchScale: normalizeWaterShorelineFoamPatchScale(object.userData?.bl3ndWaterShorelineFoamPatchScale, WATER_SHORELINE_FOAM_DEFAULT_PATCH_SCALE),
     currentDirection: normalizeWaterCurrentDirection(object.userData?.bl3ndWaterCurrentDirection),
     currentStrength: normalizeWaterCurrentStrength(object.userData?.bl3ndWaterCurrentStrength),
-    waveChoppiness: normalizeWaterWaveChoppiness(object.userData?.bl3ndWaterWaveChoppiness)
+    waveChoppiness: normalizeWaterWaveChoppiness(object.userData?.bl3ndWaterWaveChoppiness),
+    waveLength: normalizeWaterWaveLength(object.userData?.bl3ndWaterWaveLength)
   };
 }
 
@@ -177,7 +191,8 @@ export function setWaterAnimationSettings(object, settings = {}) {
     shorelineFoamPatchScale: settings.shorelineFoamPatchScale === undefined ? current.shorelineFoamPatchScale : normalizeWaterShorelineFoamPatchScale(settings.shorelineFoamPatchScale),
     currentDirection: settings.currentDirection === undefined ? current.currentDirection : normalizeWaterCurrentDirection(settings.currentDirection),
     currentStrength: settings.currentStrength === undefined ? current.currentStrength : normalizeWaterCurrentStrength(settings.currentStrength),
-    waveChoppiness: settings.waveChoppiness === undefined ? current.waveChoppiness : normalizeWaterWaveChoppiness(settings.waveChoppiness)
+    waveChoppiness: settings.waveChoppiness === undefined ? current.waveChoppiness : normalizeWaterWaveChoppiness(settings.waveChoppiness),
+    waveLength: settings.waveLength === undefined ? current.waveLength : normalizeWaterWaveLength(settings.waveLength)
   };
   object.userData.bl3ndWaterAnimated = next.enabled;
   object.userData.bl3ndWaterWaveSpeed = next.speed;
@@ -188,13 +203,15 @@ export function setWaterAnimationSettings(object, settings = {}) {
   object.userData.bl3ndWaterCurrentDirection = next.currentDirection;
   object.userData.bl3ndWaterCurrentStrength = next.currentStrength;
   object.userData.bl3ndWaterWaveChoppiness = next.waveChoppiness;
+  object.userData.bl3ndWaterWaveLength = next.waveLength;
   return next;
 }
 
 /** Evaluate the layered profile with a precomputed current offset for frame-batched use. */
-function evaluateAnimatedWaterWaveHeightAtOffset(px, py, span, time, current, choppiness = null) {
-  const u = (px - current.x) / span + 0.5;
-  const v = (py - current.y) / span + 0.5;
+function evaluateAnimatedWaterWaveHeightAtOffset(px, py, span, time, current, choppiness = null, waveLength = WATER_WAVE_LENGTH_DEFAULT) {
+  const spatialSpan = span * normalizeWaterWaveLength(waveLength);
+  const u = (px - current.x) / spatialSpan + 0.5;
+  const v = (py - current.y) / spatialSpan + 0.5;
   const tau = Math.PI * 2;
   const swell = Math.sin(tau * (u * 2.35 + v * 0.92) - time * 0.42) * 0.074;
   const crossWave = Math.cos(tau * (v * 4.55 - u * 1.62) + 0.42 + time * 0.71) * 0.033;
@@ -216,21 +233,22 @@ function evaluateAnimatedWaterWaveHeightAtOffset(px, py, span, time, current, ch
 }
 
 /** Deterministic layered waves. At zero choppiness this retains the previous profile exactly. */
-export function evaluateAnimatedWaterWaveHeight(x, y, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1, currentDirection = WATER_CURRENT_DEFAULT_DIRECTION, currentStrength = WATER_CURRENT_DEFAULT_STRENGTH, waveChoppiness = WATER_WAVE_CHOPPINESS_DEFAULT) {
+export function evaluateAnimatedWaterWaveHeight(x, y, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1, currentDirection = WATER_CURRENT_DEFAULT_DIRECTION, currentStrength = WATER_CURRENT_DEFAULT_STRENGTH, waveChoppiness = WATER_WAVE_CHOPPINESS_DEFAULT, waveLength = WATER_WAVE_LENGTH_DEFAULT) {
   const px = Number(x), py = Number(y);
   if (!Number.isFinite(px) || !Number.isFinite(py)) return 0;
   const span = normalizeWaterSize(size);
   const time = Number.isFinite(Number(timeSeconds)) ? Number(timeSeconds) * normalizeWaterWaveSpeed(speed, 1) : 0;
   const current = getWaterCurrentOffset(time, currentDirection, currentStrength);
   const choppiness = createWaterWaveChoppinessSettings(currentDirection, waveChoppiness);
-  return evaluateAnimatedWaterWaveHeightAtOffset(px, py, span, time, current, choppiness);
+  return evaluateAnimatedWaterWaveHeightAtOffset(px, py, span, time, current, choppiness, waveLength);
 }
 
-function evaluateAnimatedWaterFoamAtOffset(px, py, span, time, current, choppiness = null) {
-  const center = evaluateAnimatedWaterWaveHeightAtOffset(px, py, span, time, current, choppiness);
+function evaluateAnimatedWaterFoamAtOffset(px, py, span, time, current, choppiness = null, waveLength = WATER_WAVE_LENGTH_DEFAULT) {
+  const center = evaluateAnimatedWaterWaveHeightAtOffset(px, py, span, time, current, choppiness, waveLength);
   const normalizedCrest = (center / WATER_WAVE_HEIGHT_LIMIT + 1) * 0.5;
   const crest = smoothStep(0.63, 0.94, normalizedCrest);
-  const u = (px - current.x) / span + 0.5, v = (py - current.y) / span + 0.5;
+  const spatialSpan = span * normalizeWaterWaveLength(waveLength);
+  const u = (px - current.x) / spatialSpan + 0.5, v = (py - current.y) / spatialSpan + 0.5;
   const grainA = Math.sin(Math.PI * 2 * (u * 8.3 + v * 3.7) - time * 0.94);
   const grainB = Math.cos(Math.PI * 2 * (v * 6.1 - u * 2.9) + time * 0.71);
   const breakup = smoothStep(0.12, 0.82, 0.5 + (grainA + grainB) * 0.25);
@@ -238,14 +256,14 @@ function evaluateAnimatedWaterFoamAtOffset(px, py, span, time, current, choppine
 }
 
 /** Subtle crest foam is a render-only color multiplier; source material colors stay untouched. */
-export function evaluateAnimatedWaterFoam(x, y, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1, currentDirection = WATER_CURRENT_DEFAULT_DIRECTION, currentStrength = WATER_CURRENT_DEFAULT_STRENGTH, waveChoppiness = WATER_WAVE_CHOPPINESS_DEFAULT) {
+export function evaluateAnimatedWaterFoam(x, y, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1, currentDirection = WATER_CURRENT_DEFAULT_DIRECTION, currentStrength = WATER_CURRENT_DEFAULT_STRENGTH, waveChoppiness = WATER_WAVE_CHOPPINESS_DEFAULT, waveLength = WATER_WAVE_LENGTH_DEFAULT) {
   const px = Number(x), py = Number(y);
   if (!Number.isFinite(px) || !Number.isFinite(py)) return 0;
   const span = normalizeWaterSize(size);
   const time = Number.isFinite(Number(timeSeconds)) ? Number(timeSeconds) * normalizeWaterWaveSpeed(speed, 1) : 0;
   const current = getWaterCurrentOffset(time, currentDirection, currentStrength);
   const choppiness = createWaterWaveChoppinessSettings(currentDirection, waveChoppiness);
-  return evaluateAnimatedWaterFoamAtOffset(px, py, span, time, current, choppiness);
+  return evaluateAnimatedWaterFoamAtOffset(px, py, span, time, current, choppiness, waveLength);
 }
 
 /** Capture an optional render-only color multiplier so Edit Mode/export can restore it exactly. */
@@ -275,7 +293,7 @@ export function restoreWaterSurfaceBaseColors(colorAttribute, baseColors) {
 }
 
 /** Blend each vertex's material multiplier toward white at moving wave crests. */
-export function applyAnimatedWaterFoamColors(positionAttribute, colorAttribute, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1, baseColors = null, materialColor = [1, 1, 1], foamStrength = WATER_FOAM_DEFAULT_STRENGTH, shorelineFoam = null, shorelineFoamStrength = WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, currentDirection = WATER_CURRENT_DEFAULT_DIRECTION, currentStrength = WATER_CURRENT_DEFAULT_STRENGTH, waveChoppiness = WATER_WAVE_CHOPPINESS_DEFAULT) {
+export function applyAnimatedWaterFoamColors(positionAttribute, colorAttribute, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1, baseColors = null, materialColor = [1, 1, 1], foamStrength = WATER_FOAM_DEFAULT_STRENGTH, shorelineFoam = null, shorelineFoamStrength = WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, currentDirection = WATER_CURRENT_DEFAULT_DIRECTION, currentStrength = WATER_CURRENT_DEFAULT_STRENGTH, waveChoppiness = WATER_WAVE_CHOPPINESS_DEFAULT, waveLength = WATER_WAVE_LENGTH_DEFAULT) {
   const positions = positionAttribute?.array || positionAttribute;
   const colors = colorAttribute?.array || colorAttribute;
   if (!positions || typeof positions.length !== 'number' || positions.length < 9 || positions.length % 3 !== 0
@@ -308,7 +326,7 @@ export function applyAnimatedWaterFoamColors(positionAttribute, colorAttribute, 
   const choppiness = createWaterWaveChoppinessSettings(safeCurrentDirection, waveChoppiness);
   let maximumFoam = 0;
   for (let index = 0; index < positions.length; index += 3) {
-    const crestFoam = evaluateAnimatedWaterFoamAtOffset(positions[index], positions[index + 1], span, animationTime, currentOffset, choppiness);
+    const crestFoam = evaluateAnimatedWaterFoamAtOffset(positions[index], positions[index + 1], span, animationTime, currentOffset, choppiness, waveLength);
     const shoreFoam = shorelineFoam ? Math.max(0, Math.min(WATER_SHORELINE_FOAM_MAX, Number(shorelineFoam[index / 3]))) : 0;
     const foam = Math.max(crestFoam * safeFoamStrength, shoreFoam * safeShorelineFoamStrength);
     maximumFoam = Math.max(maximumFoam, foam);
@@ -329,7 +347,7 @@ export function evaluateWaterWaveHeight(x, y, size = WATER_DEFAULT_SIZE) {
 }
 
 /** Update only local Z. The validated height envelope preserves Ground clearance. */
-export function applyAnimatedWaterWaveDisplacement(positionAttribute, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1, currentDirection = WATER_CURRENT_DEFAULT_DIRECTION, currentStrength = WATER_CURRENT_DEFAULT_STRENGTH, waveChoppiness = WATER_WAVE_CHOPPINESS_DEFAULT) {
+export function applyAnimatedWaterWaveDisplacement(positionAttribute, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1, currentDirection = WATER_CURRENT_DEFAULT_DIRECTION, currentStrength = WATER_CURRENT_DEFAULT_STRENGTH, waveChoppiness = WATER_WAVE_CHOPPINESS_DEFAULT, waveLength = WATER_WAVE_LENGTH_DEFAULT) {
   const values = positionAttribute?.array || positionAttribute;
   if (!values || typeof values.length !== 'number' || values.length < 9 || values.length % 3 !== 0) return false;
   for (let index = 0; index < values.length; index++) {
@@ -342,7 +360,7 @@ export function applyAnimatedWaterWaveDisplacement(positionAttribute, size = WAT
   const choppiness = createWaterWaveChoppinessSettings(currentDirection, waveChoppiness);
   let minimum = Infinity, maximum = -Infinity;
   for (let index = 0; index < values.length; index += 3) {
-    const displacement = evaluateAnimatedWaterWaveHeightAtOffset(values[index], values[index + 1], span, time, currentOffset, choppiness);
+    const displacement = evaluateAnimatedWaterWaveHeightAtOffset(values[index], values[index + 1], span, time, currentOffset, choppiness, waveLength);
     values[index + 2] = displacement;
     minimum = Math.min(minimum, displacement);
     maximum = Math.max(maximum, displacement);

@@ -13,7 +13,7 @@ Test Current Direction at 0°, 90°, 180°, 270° and 360°, and Current Strengt
 Current is deterministic, CPU-bounded, render-only texture advection in Water-local XY. It changes sample coordinates for existing wave/foam functions; it does not apply horizontal mesh displacement, change Ground height, move objects, apply forces, solve fluid dynamics or simulate physical flow.
 
 
-## Current candidate acceptance — v0.1.230 Wave Choppiness
+## Previous acceptance — v0.1.230 Wave Choppiness
 
 - In Scene → Water Settings, verify the new per-Water **Wave Choppiness** slider reads `0.00×` on new and legacy Water and is disabled when a non-Water object is active.
 - At `0×`, compare the wave surface and crest-foam pattern against v0.1.229: the prior profile should be visually unchanged. Test `0.5×`, `1×` and `2×`; increasing values should add sharper, finer directional ripples without changing the overall Water footprint or the existing ±0.04-unit displacement envelope.
@@ -2486,3 +2486,11 @@ On Android Chrome/WebGPU and desktop Chrome/Edge WebGL2, test 25%, 50%, 100%, 15
 ### v0.1.226 — independent Shoreline Foam Strength
 
 On Android Chrome/WebGPU and desktop Chrome/Edge WebGL2, select each of at least two Water objects and set Crest Foam Strength and Shoreline Foam Strength independently to 0%, 50% and 100%. Confirm Crest at 0% with Shoreline at 100% removes only moving peak foam, while Shoreline at 0% with Crest at 100% keeps only crest foam. Verify 50% scales only the selected layer. Check the controls update/read independently when switching active Water objects; changing one surface must not alter another. Exercise one-step Undo/Redo, duplication, local recovery/reload, wave animation/speed changes, Ground overlap, Water/Ground transforms, Edit Mode and GLB export. Legacy scenes missing the new field must default to 100% shoreline foam. The setting is transient-preview control only: material color/maps, vertex source colors, baked Z profile, Half-Edge topology and exported geometry must remain unchanged.
+
+
+## v0.1.231 Wave Length
+
+- On Android Chrome/WebGPU and desktop Chrome/Edge WebGL2, set Wave Length to 0.5×, 1× and 2×. Confirm shorter, baseline and longer swell/ripple spacing respectively; at 1× the v0.1.230 appearance is unchanged.
+- Vary Wave Choppiness and Current Direction independently; confirm all wave layers remain aligned to the local pattern axes and Wave Speed still changes only temporal motion.
+- Confirm all heights remain within ±0.04 units, Ground clearance remains, Edit Mode freezes the exact source pose, export restores the baked shape, and the 3-surface / 8,192-vertex / 20-Hz budget is unchanged.
+- Change the setting on two Water objects; verify independent settings, History, Undo/Redo, duplicate independence, refresh/local recovery, and legacy Water defaults to 1×.

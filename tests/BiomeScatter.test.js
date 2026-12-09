@@ -129,8 +129,8 @@ test('Scene UI exposes biome presets, density, radius and a direct button throug
 test('biome uses one readable History record and is included in the offline app shell/release', () => {
   assert.equal(describeHistoryAction('scene.biome.scatter', { biome: 'rocky-field', count: 41 }), 'Create Rocky Field Biome · 41 Objects');
   assert.match(workerSource, /\.\/src\/core\/BiomeScatter\.js/);
-  assert.match(workerSource, /0\.1\.230/);
-  assert.match(htmlSource, /APP_RELEASE = '0\.1\.230'/);
-  assert.equal(JSON.parse(releaseSource).version, '0.1.230');
+  assert.match(workerSource, /0\.1\.231/);
+  assert.match(htmlSource, /APP_RELEASE = '0\.1\.231'/);
+  assert.equal(JSON.parse(releaseSource).version, '0.1.231');
   assert.match(handoffSource, /v0\.1\.210.*biome scatter/i);
 });
