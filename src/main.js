@@ -1670,6 +1670,16 @@ function registerCommands() {
     return updated;
   });
 
+  commandBus.register('object.set_water_wave_direction', ({ object = sceneDocument.activeObject, direction } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
+    const updated = sceneDocument.setWaterAnimation(object, { waveDirection: direction });
+    if (!updated) return false;
+    viewport.invalidateAnimatedWaterSurfaces();
+    refresh();
+    status(`Water wave direction · ${Math.round(updated.waveDirection)}°`);
+    return updated;
+  });
+
   commandBus.register('object.set_vegetation_wind', ({ object = sceneDocument.activeObject, enabled, speed, strength } = {}) => {
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
     const previousSettings = readVegetationWindSettings(object);
@@ -4107,6 +4117,13 @@ function refresh() {
     waterWaveLength.disabled = !activeWater;
   }
   if (waterWaveLengthValue) waterWaveLengthValue.textContent = waterAnimation ? `${waterAnimation.waveLength.toFixed(2)}×` : '—';
+  const waterWaveDirection = $('#water-wave-direction');
+  const waterWaveDirectionValue = $('#water-wave-direction-value');
+  if (waterWaveDirection) {
+    if (document.activeElement !== waterWaveDirection && waterAnimation) waterWaveDirection.value = String(waterAnimation.waveDirection);
+    waterWaveDirection.disabled = !activeWater;
+  }
+  if (waterWaveDirectionValue) waterWaveDirectionValue.textContent = waterAnimation ? `${Math.round(waterAnimation.waveDirection)}°` : '—';
   const waterWaveProfileSharpness = $('#water-wave-profile-sharpness');
   const waterWaveProfileSharpnessValue = $('#water-wave-profile-sharpness-value');
   if (waterWaveProfileSharpness) {
@@ -5118,6 +5135,8 @@ $('#water-wave-length').addEventListener('input', event => { $('#water-wave-leng
 $('#water-wave-length').addEventListener('change', event => run('object.set_water_wave_length', { object: sceneDocument.activeObject, waveLength: Number(event.target.value) }));
 $('#water-wave-profile-sharpness').addEventListener('input', event => { $('#water-wave-profile-sharpness-value').textContent = `${Math.round(Number(event.target.value) * 100)}%`; });
 $('#water-wave-profile-sharpness').addEventListener('change', event => run('object.set_water_wave_profile_sharpness', { object: sceneDocument.activeObject, sharpness: Number(event.target.value) }));
+$('#water-wave-direction').addEventListener('input', event => { $('#water-wave-direction-value').textContent = `${Math.round(Number(event.target.value))}°`; });
+$('#water-wave-direction').addEventListener('change', event => run('object.set_water_wave_direction', { object: sceneDocument.activeObject, direction: Number(event.target.value) }));
 $('#water-foam-strength').addEventListener('input', event => { $('#water-foam-strength-value').textContent = `${Math.round(Number(event.target.value) * 100)}%`; });
 $('#water-foam-strength').addEventListener('change', event => run('object.set_water_foam_strength', { object: sceneDocument.activeObject, strength: Number(event.target.value) }));
 $('#water-shoreline-foam-strength').addEventListener('input', event => { $('#water-shoreline-foam-strength-value').textContent = `${Math.round(Number(event.target.value) * 100)}%`; });

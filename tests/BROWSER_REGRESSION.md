@@ -1,3 +1,10 @@
+## v0.1.233 Wave Direction
+
+- In Scene → Water Settings, confirm Wave Direction defaults to 0° for new and legacy Water objects and is disabled for non-Water selections. Test 0°, 90°, 180°, 270° and 360°; 360° must match 0°. The whole swell/cross-ripple/choppy pattern and crest-foam breakup should rotate around local Z, while current advection direction remains independently controlled.
+- Keep Current Strength at 0× and compare each angle to prove Wave Direction does not move the sampled pattern. Then enable Current Strength and verify current drift follows Current Direction without rotating the stored wave orientation. Rotate the Water object and confirm both local axes rotate with it.
+- Confirm Wave Direction changes only the transient viewport profile: displacement remains within ±0.04 units, shoreline depth/foam weighting is unchanged, editable Half-Edge positions/topology/material maps and GLB export remain stable. Check multiple Water objects, duplicate independence, one History action, Undo/Redo, refresh/local recovery, Animate Waves OFF/ON, Edit Mode freeze and export restoration.
+- Repeat on Android Chrome/WebGPU and desktop Chrome/Edge WebGL2. Record device/backend, Water size/subdivisions, wave/current directions, Choppiness, Wave Length, Sharpness and frame time.
+
 ## v0.1.232 Wave Profile Sharpness
 
 - In Scene → Water Settings, confirm **Wave Profile Sharpness** defaults to 0% for new and legacy Water and is disabled for non-Water selections. Test 0%, 25%, 50%, 75% and 100%; higher values should concentrate both crests and troughs toward their peaks while keeping the same spatial spacing and phase. 0% must exactly reproduce the v0.1.231 profile.
