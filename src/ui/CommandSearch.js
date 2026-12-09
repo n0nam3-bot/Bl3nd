@@ -29,6 +29,7 @@ export const COMMAND_SEARCH_ITEMS = Object.freeze([
   { id:'shading-wire', label:'Wireframe Shading', category:'View', description:'Show mesh edges through the surface.', keywords:'display wire edges', scope:'any', command:'shading.set', payload:{ mode:'wire' } },
 
   { id:'cursor-to-selection', label:'Cursor to Selected', category:'Cursor', description:'Move the 3D cursor to the center of the selected objects or mesh elements.', keywords:'3d cursor selection median vertices edges faces center', scope:'any', command:'cursor.to_selection' },
+  { id:'cursor-snap-mode', label:'Toggle Cursor Snap', category:'Cursor', description:'Arm or cancel one-shot viewport snapping to a visible surface, vertex or edge.', keywords:'3d cursor snap surface vertex edge face click tap target', scope:'any', command:'cursor.snap_mode.toggle' },
   { id:'pivot-median', label:'Set Pivot: Median Point', category:'Pivot', description:'Transform around the selection median.', keywords:'origin center transform', scope:'any', command:'pivot.set', payload:{ pivot:'median' } },
   { id:'pivot-bounds', label:'Set Pivot: Bounding Box Center', category:'Pivot', description:'Transform around selection or object bounds.', keywords:'origin bounds center transform', scope:'any', command:'pivot.set', payload:{ pivot:'bounds' } },
   { id:'pivot-individual', label:'Set Pivot: Individual Origins', category:'Pivot', description:'Use one pivot for each disconnected Edit Mode region.', keywords:'origin separate groups transform', scope:'any', command:'pivot.set', payload:{ pivot:'individual' } },

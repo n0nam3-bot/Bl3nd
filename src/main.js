@@ -9,6 +9,8 @@ import { getUVVertexPinTriangleIndices } from './core/UVVertexPins.js';
 import { analyzeUVChartQuality, uvStretchHeatColor, uvCornerLayoutSignature } from './core/UVChartDiagnostics.js';
 import { normalizeAndPackUVTexelDensity } from './core/UVTexelDensity.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLighting.js';
+import { resolveCursorSnapTarget } from './core/CursorSnap.js';
+import { hasActiveEvaluatedModifiers } from './core/EditOverlayStyle.js';
 import { prepareEnvironmentMapFile } from './core/EnvironmentMapAsset.js';
 import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
 import { getGroundTerrainDefaults, isGroundObject, normalizeGroundSurfaceLayerControls, normalizeGroundSurfaceLayerSettings, normalizeGroundSurfacePreset, normalizeGroundTerrainShape, normalizeGroundTerrainSettings, readGroundSize } from './core/GroundObject.js';
@@ -3026,6 +3028,19 @@ function registerCommands() {
     return next.enabled;
   }, { recordUndo: false });
   commandBus.register('cursor.set', ({ point }) => { sceneDocument.cursor.fromArray(point); refreshCursor(); return true; }, { recordUndo: false });
+  commandBus.register('cursor.snap', ({ point, kind = 'surface' }) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish the active operation before snapping the 3D Cursor.', 'error');
+      return false;
+    }
+    if (!Array.isArray(point) || point.length < 3 || !point.slice(0, 3).every(Number.isFinite) || !['surface', 'face', 'edge', 'vertex'].includes(kind)) return false;
+    sceneDocument.cursor.fromArray(point.slice(0, 3));
+    refreshCursor();
+    refresh();
+    notify(`3D Cursor snapped to ${kind === 'surface' ? 'the visible surface' : `the nearest ${kind}`}.`, 'success');
+    return { changed: true, point: point.slice(0, 3), kind };
+  });
+  commandBus.register('cursor.snap_mode.toggle', () => viewport.setCursorSnapMode(!viewport.cursorSnapMode), { recordUndo: false });
   commandBus.register('cursor.to_selection', () => {
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish or cancel the active operation before moving the 3D Cursor.', 'error');
@@ -3155,6 +3170,74 @@ loadingProgress(61, 'Modeling commands registered · preparing workspace control
 function faceIdForTriangle(hem, triangleIndex) {
   return hem.triangleFaceMap()[triangleIndex] ?? -1;
 }
+async function handleViewportCursorSnap(hit, pointer) {
+  if (!hit?.point?.isVector3) return false;
+  const mesh = hit.object;
+  if (!mesh?.isMesh || mesh.visible === false) return false;
+  let worldPoint = hit.point.clone();
+  let kind = 'surface';
+  if (sceneDocument.mode === 'edit') {
+    if (mesh !== sceneDocument.activeObject) {
+      notify('Cursor Snap in Edit Mode uses the active editable mesh.', 'error');
+      return false;
+    }
+    if (!await sceneDocument.ensureObjectMeshHot(mesh)) return false;
+    const hem = mesh.userData?.hem;
+    if (!hem) {
+      notify('Editable topology is unavailable for this mesh.', 'error');
+      return false;
+    }
+    if (!hasActiveEvaluatedModifiers(mesh)) {
+      const faceId = faceIdForTriangle(hem, hit.faceIndex ?? 0);
+      mesh.updateWorldMatrix(true, false);
+      viewport.camera.updateMatrixWorld(true);
+      const rect = viewport.renderer.domElement.getBoundingClientRect();
+      const project = localPoint => {
+        const world = new THREE.Vector3(...localPoint).applyMatrix4(mesh.matrixWorld);
+        const cameraPoint = world.clone().applyMatrix4(viewport.camera.matrixWorldInverse);
+        const projection = viewport.camera.projectionMatrix.elements;
+        const clipW = projection[3] * cameraPoint.x + projection[7] * cameraPoint.y +
+          projection[11] * cameraPoint.z + projection[15];
+        const projected = world.project(viewport.camera);
+        if (!Number.isFinite(projected.z) || !Number.isFinite(clipW) || clipW <= 1e-8) return null;
+        return {
+          x: rect.left + (projected.x + 1) * rect.width * 0.5,
+          y: rect.top + (1 - projected.y) * rect.height * 0.5,
+          z: projected.z,
+          w: clipW
+        };
+      };
+      const hitLocal = mesh.worldToLocal(hit.point.clone()).toArray();
+      const target = resolveCursorSnapTarget({
+        hem,
+        faceId,
+        selectionMode: sceneDocument.selectionMode,
+        hitPoint: hitLocal,
+        pointer,
+        project,
+        maxDistance: matchMedia('(pointer: coarse)').matches ? 27 : 18
+      });
+      if (!target) {
+        const label = sceneDocument.selectionMode === 'vertex' ? 'vertex' : 'edge';
+        notify(`Tap closer to a visible ${label} to snap the cursor.`, 'error');
+        return false;
+      }
+      worldPoint = mesh.localToWorld(new THREE.Vector3(...target.localPoint));
+      kind = target.kind;
+    }
+  }
+  const result = await run('cursor.snap', { point: worldPoint.toArray(), kind });
+  return Boolean(result?.changed);
+}
+viewport.onCursorSnap = handleViewportCursorSnap;
+viewport.onCursorSnapModeChange = active => {
+  const button = $('#cursor-snap-toggle');
+  if (!button) return;
+  button.setAttribute('aria-pressed', String(active));
+  button.classList.toggle('active', active);
+  button.textContent = active ? 'Cancel Snap' : 'Snap to Element';
+  button.title = active ? 'Cancel one-shot cursor snap' : 'Tap a visible mesh vertex, edge, face or surface to place the 3D Cursor';
+};
 async function handleViewportSelection(hit, pointer, event) {
   if (modalTransform.active || loopCutModal.active || bevelModal.active) return;
   if (!hit) {
@@ -4452,6 +4535,8 @@ function refresh() {
   $('#origin-to-geometry').disabled = !canSetOrigin;
   $('#origin-to-cursor').disabled = !canSetOrigin;
   $('#cursor-to-selected').disabled = !sceneDocument.hasCursorSelection();
+  const cursorSnapButton = $('#cursor-snap-toggle');
+  if (cursorSnapButton) cursorSnapButton.disabled = Boolean(modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.cameraView || viewport.sculptModeEnabled || viewport.groundPaintModeEnabled);
   const lightingSettings = sceneDocument.getLightingSettings();
   viewport.setLightingSettings(lightingSettings);
   const lightingControls = {
@@ -5198,6 +5283,7 @@ $$('[data-proportional-falloff]').forEach(select=>select.addEventListener('chang
 }));
 $('#pivot-select').addEventListener('change',event=>run('pivot.set',{pivot:event.target.value}));
 $('#cursor-to-selected').addEventListener('click',()=>run('cursor.to_selection'));
+$('#cursor-snap-toggle').addEventListener('click',()=>run('cursor.snap_mode.toggle'));
 $('#origin-to-geometry').addEventListener('click',()=>run('object.set_origin',{mode:'geometry'}));
 $('#origin-to-cursor').addEventListener('click',()=>run('object.set_origin',{mode:'cursor'}));
 $('#camera-view').addEventListener('click', () => run('view.camera'));

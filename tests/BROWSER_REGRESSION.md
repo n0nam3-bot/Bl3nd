@@ -1,3 +1,24 @@
+## v0.1.244 — Cursor Snap to Visible Elements
+
+### Android Chrome / WebGPU
+
+1. In Object Mode, arm Scene → 3D Cursor → Snap to Element. Tap the middle of a visible editable mesh face. Confirm the 3D Cursor moves to the actual ray/surface hit point, no object selection changes, and the one-shot tool disarms. Tap empty space and confirm it stays armed so another target can be chosen.
+2. Enter Edit Mode and choose Vertex Select. Arm Cursor Snap and tap near a visible corner of the front-most face. Confirm it snaps to the nearest vertex on that hit face only, with a touch-friendly radius. Tap far from every vertex and confirm the cursor does not move and the tool remains armed.
+3. Repeat in Edge Select. Tap near the middle of a visible boundary edge and confirm the cursor lands on the interpolated point along that edge, not at an endpoint or edge midpoint. Try a near-degenerate edge and an edge viewed at a steep angle; perspective projection should still place the cursor on the true 3D edge.
+4. In Face Select, confirm the click snaps to the visible surface point. Repeat with a concave polygon. With an evaluated modifier active, confirm snapping uses the displayed surface and does not guess at source-cage vertex/edge correspondence.
+5. Confirm hidden objects, objects outside Local View and back-side occluded elements cannot win over the nearest visible ray hit. Confirm taps do not invoke Click Select, Box/Circle/Lasso selection or orbit the camera while Cursor Snap is armed.
+6. Verify Undo/Redo and History for successful snaps, Command Search toggle, the Scene button active/cancel label, one-shot disarming, camera-view exclusion and pointercancel recovery. Confirm ordinary Shift + right-click and normal tap/orbit behavior are unchanged when Cursor Snap is off. While armed, introduce a second finger before lifting the first; the pending snap must cancel, the cursor must remain unchanged, and the tool must remain armed.
+
+### Desktop Chrome / WebGL2
+
+Repeat surface, vertex, edge and face snapping; screen-radius rejection; Undo/Redo; evaluated-modifier surface fallback; hidden/occluded objects; selection/orbit suppression; Command Search; and the normal Shift + right-click cursor placement path.
+
+### Safety / implementation limits
+
+- Cursor Snap is an explicit one-shot viewport tool. It uses the nearest ray-hit visible mesh surface as the owner face; vertex/edge candidates are restricted to that polygon and must be within 18 CSS pixels on a fine pointer or 27 CSS pixels on a coarse pointer.
+- Face and Object Mode snapping use the actual visible ray/surface hit. Modifier-evaluated geometry also uses that visible surface hit rather than guessing at editable-cage correspondence.
+- Vertex/edge snapping requires valid source topology and a source face mapping; unsupported/malformed targets reject without changing the cursor. It changes only the world-space 3D Cursor position, through one branch-sensitive CommandBus snapshot.
+
 ## v0.1.243 — Cursor to Selected
 
 ### Android Chrome / WebGPU

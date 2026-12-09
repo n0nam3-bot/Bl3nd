@@ -20,6 +20,7 @@ const LABELS = {
   'object.set_transform': 'Set Object Transform',
   'object.set_origin': 'Set Object Origin',
   'cursor.to_selection': 'Move Cursor to Selection',
+  'cursor.snap': 'Snap 3D Cursor',
   'object.set_material': 'Adjust Material',
   'object.set_material_slot': 'Adjust Material Slot',
   'object.set_material_image': 'Set Material Image',

@@ -494,4 +494,4 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 /* Temporary Local View state is visible in the viewport toolbar. */
 #local-view-btn.active{background:#23392f;border-color:#4d966e;color:#a6e6bd}
 
-.cursor-to-selected-button{width:100%;min-height:34px;margin-top:7px;padding:7px 9px;text-align:left;background:#292e37;border:1px solid #424956;border-radius:6px;color:var(--text);font-size:10px}.cursor-to-selected-button:disabled{opacity:.45}
+.cursor-to-selected-button{width:100%;min-height:34px;margin-top:7px;padding:7px 9px;text-align:left;background:#292e37;border:1px solid #424956;border-radius:6px;color:var(--text);font-size:10px}.cursor-to-selected-button:disabled{opacity:.45}.cursor-to-selected-button.active{border-color:#65c89a;background:#23392f;color:#b6f0ca}

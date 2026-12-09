@@ -104,6 +104,10 @@ export class Viewport {
 
   constructor(container, { pixelRatio = 1.5, onSelect, onSelectLight, onCursor, onStatus, onProjectionChange, renderer, backend = 'WebGL2', fallbackReason = null } = {}) {
     this.container = container; this.onSelect = onSelect; this.onSelectLight = onSelectLight; this.onCursor = onCursor; this.onStatus = onStatus; this.onProjectionChange = onProjectionChange;
+    this.cursorSnapMode = false;
+    this.cursorSnapPointerId = null;
+    this.onCursorSnap = null;
+    this.onCursorSnapModeChange = null;
     this.perspectiveFov = 48;
     this.editOverlay = null;
     this.selectionTool = 'tap';
@@ -298,6 +302,7 @@ export class Viewport {
     this.renderer.domElement.addEventListener('pointerup', e => this.onPointerUp(e));
     this.renderer.domElement.addEventListener('pointercancel', e => {
       this.activeTouchPointers.delete(e.pointerId);
+      if (this.cursorSnapPointerId === e.pointerId) this.cursorSnapPointerId = null;
       if (this.downPoint?.pointerId === e.pointerId) this.downPoint = null;
     });
     this.renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
@@ -1255,6 +1260,28 @@ export class Viewport {
       try { this.renderer.domElement.setPointerCapture(event.pointerId); } catch { /* pointer capture may be unavailable */ }
       return;
     }
+    if (this.cursorSnapMode && event.button === 0) {
+      // Cursor snapping owns one tap so it cannot also rotate the view or
+      // change the current mesh/element selection.
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.pointerType === 'touch') {
+        this.activeTouchPointers.add(event.pointerId);
+        // A second finger cancels the pending snap tap before it can be
+        // mistaken for a one-finger placement when either pointer is lifted.
+        if (this.activeTouchPointers.size > 1) {
+          this.cursorSnapPointerId = null;
+          this.downPoint = null;
+          return;
+        }
+      }
+      if (this.cursorSnapPointerId !== null) return;
+      this.cursorSnapPointerId = event.pointerId;
+      this.lastPointer = { x: event.clientX, y: event.clientY };
+      this.downPoint = { x: event.clientX, y: event.clientY, button: 0, pointerId: event.pointerId, pointerType: event.pointerType || 'mouse', time: Date.now() };
+      try { this.renderer.domElement.setPointerCapture(event.pointerId); } catch { /* capture is unavailable in some embedded browsers */ }
+      return;
+    }
     this.lastPointer = { x: event.clientX, y: event.clientY };
     if (event.button === 0 && this.selectionTool !== 'tap') {
       this.onBeforePick?.({ x: event.clientX, y: event.clientY, event });
@@ -1290,6 +1317,20 @@ export class Viewport {
     if (event.button === 0 && event.pointerType !== 'touch') this.controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
     if (event.button === 1) this.controls.mouseButtons.MIDDLE = THREE.MOUSE.ROTATE;
 
+    if (this.cursorSnapPointerId === event.pointerId) {
+      this.cursorSnapPointerId = null;
+      const down = this.downPoint;
+      this.downPoint = null;
+      if (down?.pointerId === event.pointerId && down.button === 0) {
+        const distance = Math.hypot(event.clientX - down.x, event.clientY - down.y);
+        const isTap = distance < 7 && Date.now() - down.time < 900;
+        if (isTap && (event.pointerType !== 'touch' || this.activeTouchPointers.size === 0)) {
+          void this.snapCursorFromPointer(event.clientX, event.clientY, event);
+        }
+      }
+      return;
+    }
+
     const down = this.downPoint;
     if (!down || down.pointerId !== event.pointerId || down.button !== 0) return;
     const distance = Math.hypot(event.clientX - down.x, event.clientY - down.y);
@@ -1297,6 +1338,43 @@ export class Viewport {
     this.downPoint = null;
     if (isTap && (event.pointerType !== 'touch' || this.activeTouchPointers.size === 0)) {
       this.pick(event.clientX, event.clientY, event);
+    }
+  }
+
+  setCursorSnapMode(enabled) {
+    const next = Boolean(enabled);
+    if (next && (this.modalOperationActive || this.cameraView || this.groundPaintModeEnabled || this.sculptModeEnabled)) {
+      this.onStatus?.('Finish the active viewport tool before enabling Cursor Snap.');
+      return false;
+    }
+    if (this.cursorSnapMode === next) return this.cursorSnapMode;
+    this.cursorSnapMode = next;
+    this.cursorSnapPointerId = null;
+    this.downPoint = null;
+    this.onCursorSnapModeChange?.(next);
+    this.onStatus?.(next ? 'Cursor Snap armed · tap a visible mesh element or tap Cancel Snap to stop.' : 'Cursor Snap off.');
+    return next;
+  }
+
+  async snapCursorFromPointer(x, y, event = null) {
+    if (!this.contentGroup || typeof this.onCursorSnap !== 'function') return false;
+    this.onBeforePick?.({ x, y, event });
+    this.pointer.copy(this.pointerToNdc(x, y));
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const pickableObjects = this.contentGroup.children.filter(object => object.visible !== false);
+    const hit = this.raycaster.intersectObjects(pickableObjects, true)
+      .find(candidate => candidate.object?.isMesh && candidate.point?.isVector3) || null;
+    if (!hit) {
+      this.onStatus?.('No visible mesh surface at that point. Tap a mesh to snap the cursor.');
+      return false;
+    }
+    try {
+      const accepted = await this.onCursorSnap(hit, { x, y }, event);
+      if (accepted) this.setCursorSnapMode(false);
+      return Boolean(accepted);
+    } catch (error) {
+      this.onStatus?.(`Cursor snap failed · ${error?.message || String(error)}`);
+      return false;
     }
   }
 
@@ -1386,6 +1464,7 @@ export class Viewport {
       return false;
     }
     if (this.cameraView === camera) return true;
+    if (this.cursorSnapMode) this.setCursorSnapMode(false);
     if (this.localViewActive) this.exitLocalView({ notify: false });
     if (this.cameraView) this.exitCameraView();
     this.cameraNavigationState = {
@@ -1681,6 +1760,7 @@ export class Viewport {
 
   dispose() {
     this.exitLocalView({ notify: false });
+    this.setCursorSnapMode(false);
     this.running = false;
     this.clearEditOverlay();
     this.transformGuideSvg?.remove();
