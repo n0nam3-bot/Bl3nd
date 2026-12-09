@@ -1,3 +1,12 @@
+## v0.1.253 — Optimize Existing UV Stretch
+
+1. Open a scene with an editable indexed mesh, choose Scene → Material → UV Editor, and ensure a UV layout already exists. Run **Analyze UV Quality** and confirm the analysis is complete (not sampled/partial) before using **Optimize Existing UV Stretch**.
+2. On a small curved chart, run the new action. Confirm the current seams/chart boundaries remain unchanged, UV triangles remain non-degenerate and consistently oriented, the layout remains inside the 0–1 tile, and the reported complete-atlas stretch score decreases. This action must not invoke Smart UV Unwrap or regenerate the UV projection.
+3. Pin one whole island and one UV vertex on another chart, analyze again, then optimize. Confirm their complete charts retain exact corner coordinates while eligible neighboring charts may refine/repack. Repeat with a chart that has mixed triangle winding, ambiguous per-vertex UV seams, and an already-optimal chart; each must stay fixed while supported charts may improve.
+4. Confirm one successful action is exactly one Undo step and one Redo step. Undo, redo, reload the saved scene, and verify the accepted UV corner overrides remain intact. Mesh positions, indices, Half-Edge topology, material slots, image maps, seam records and pin records must not change.
+5. Confirm safe rejection (no scene mutation) for more than 8 charts, more than 512 triangles, more than 4,096 used vertices, partial/invalid analysis, stale analysis after any UV edit, malformed/non-finite UV data, impossible packing around fixed charts, and a candidate whose final atlas-wide score does not measurably improve. Check that the UI disables the action until a complete current-layout analysis is available and that evaluated modifier previews remain excluded.
+6. Test on Android Chrome/WebGPU and desktop Chrome/Edge WebGL2. Record chart/triangle/vertex counts, pinned and fixed chart counts, before/after score, execution responsiveness, and Undo/Redo/reload results. Larger atlas jobs remain outside this bounded first pass.
+
 ## v0.1.252 — Transform Gizmo Hover and Press Feedback
 
 ### Desktop Chrome / Edge WebGL2
