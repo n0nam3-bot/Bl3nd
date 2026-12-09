@@ -1,6 +1,7 @@
 export const DEFAULT_TRANSFORM_SNAP_SETTINGS = Object.freeze({
   enabled: false,
   targetMode: 'off',
+  scaleTargetMode: 'off',
   globalStep: 1,
   localStep: 1,
   globalRotationStep: 15,
@@ -40,6 +41,9 @@ export function normalizeTransformSnapSettings(settings = {}, fallback = DEFAULT
   return {
     enabled: source.enabled === undefined ? Boolean(defaults.enabled) : source.enabled === true,
     targetMode: normalizeTransformSnapTargetMode(source.targetMode, normalizeTransformSnapTargetMode(defaults.targetMode)),
+    scaleTargetMode: ['off', 'uniform', 'local-x', 'local-y', 'local-z'].includes(source.scaleTargetMode)
+      ? source.scaleTargetMode
+      : ['off', 'uniform', 'local-x', 'local-y', 'local-z'].includes(defaults.scaleTargetMode) ? defaults.scaleTargetMode : 'off',
     globalStep: positiveStep(source.globalStep, positiveStep(defaults.globalStep, 1)),
     localStep: positiveStep(source.localStep, positiveStep(defaults.localStep, 1)),
     globalRotationStep: positiveStep(source.globalRotationStep, positiveStep(defaults.globalRotationStep, 15)),

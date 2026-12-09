@@ -58,9 +58,9 @@ test('desktop and touch UIs expose the target snap cycle in the existing transfo
 
 test('target snap helper is cached offline and app release markers agree', () => {
   assert.match(worker, /\.\/src\/core\/TransformTargetSnap\.js/);
-  assert.match(worker, /0\.1\.249/);
-  assert.match(html, /APP_RELEASE = '0\.1\.249'/);
-  assert.equal(JSON.parse(version).version, '0.1.249');
+  assert.match(worker, /0\.1\.250/);
+  assert.match(html, /APP_RELEASE = '0\.1\.250'/);
+  assert.equal(JSON.parse(version).version, '0.1.250');
 });
 
 test('browser regression plan covers real Android and desktop snapping behavior', () => {

@@ -6,6 +6,7 @@ import { buildProportionalInfluence, normalizeProportionalSettings } from '../co
 import { cameraUnitsPerPixel } from '../core/CameraProjection.js';
 import { resolveSceneTransformTarget } from '../core/SceneTransformTarget.js';
 import { snapTransformDeltaToGrid } from '../core/TransformTargetSnap.js';
+import { resolveScaleTargetFactor } from '../core/ScaleTargetDistance.js';
 
 const AXES = {
   x: new THREE.Vector3(1, 0, 0),
@@ -59,9 +60,15 @@ export class ModalTransform {
     this.orientation = 'global';
     this.startWorldQuaternion = new THREE.Quaternion();
     this.transformSnapSettings = normalizeTransformSnapSettings(transformSnapSettings);
+    this.activeScaleTargetMode = 'off';
+    this.scaleTargetSource = null;
+    this.scaleTargetCandidates = null;
+    this.scaleTargetExcludedObjects = [];
+    this.scaleTargetOriginalOrientation = null;
     this.transformSnapCandidates = null;
     this.activeTargetSnap = null;
     this.moveDeltaCache = null;
+    this.scaleTargetResolutionCache = null;
     this.proportionalSettings = normalizeProportionalSettings(proportionalSettings);
   }
 
@@ -82,6 +89,12 @@ export class ModalTransform {
     this.type = type;
     this.axis = null;
     this.planeNormal = null;
+    this.activeScaleTargetMode = type === 'scale' ? this.transformSnapSettings.scaleTargetMode : 'off';
+    this.scaleTargetSource = null;
+    this.scaleTargetCandidates = null;
+    this.scaleTargetExcludedObjects = [];
+    this.scaleTargetOriginalOrientation = null;
+    this.scaleTargetResolutionCache = null;
     this.numeric = '';
     this.precisionMode = false;
     this.pointerPrecisionModifier = false;
@@ -196,6 +209,7 @@ export class ModalTransform {
     this.arcballStart = this.mapArcball(this.startPointer);
     this.active = true;
     this.refreshTransformSnapCandidates();
+    if (this.activeScaleTargetMode !== 'off') this.prepareScaleTargetSession();
     const individualNote = this.document.mode === 'edit' && this.document.pivot === 'individual'
       ? ` · ${this.transformGroups.length} connected origin${this.transformGroups.length === 1 ? '' : 's'}`
       : this.document.mode === 'object' && this.document.pivot === 'individual' && this.objectTransforms.length > 1
@@ -208,10 +222,13 @@ export class ModalTransform {
       ? ` · PROP ${this.proportionalSettings.falloff.toUpperCase()} ${this.proportionalSettings.radius.toFixed(2)} · ${this.proportionalInfluencedCount} influenced`
       : '';
     const targetNote = this.targetKind === 'light' ? ` · LIGHT · ${this.object.name || 'Scene Light'}` : '';
+    const scaleTargetNote = this.activeScaleTargetMode !== 'off'
+      ? ` · SCALE TARGET ${this.activeScaleTargetMode.toUpperCase()}${this.scaleTargetSource ? ' READY' : ' UNAVAILABLE'}`
+      : '';
     const targetBudgetNote = this.transformSnapCandidates?.occlusionTruncated
       ? ' · target snap paused (visible-object cap)'
       : this.transformSnapCandidates?.truncated ? ' · target set capped' : '';
-    this.status?.(`${type.toUpperCase()}${targetNote} · ${this.orientation.toUpperCase()} orientation${objectCountNote}${individualNote}${proportionalNote}${targetBudgetNote} · drag in the current view · X/Y/Z axis · Shift+axis plane · hold Shift while dragging for temporary Fine 10% · F toggles Fine 10% · numeric value · Enter apply · Esc cancel`);
+    this.status?.(`${type.toUpperCase()}${targetNote}${scaleTargetNote} · ${this.orientation.toUpperCase()} orientation${objectCountNote}${individualNote}${proportionalNote}${targetBudgetNote} · drag in the current view · X/Y/Z axis · Shift+axis plane · hold Shift while dragging for temporary Fine 10% · F toggles Fine 10% · numeric value · Enter apply · Esc cancel`);
     this.onChange?.();
     return true;
   }
@@ -484,6 +501,162 @@ export class ModalTransform {
     return new THREE.Vector3(...target.worldPoint).sub(this.worldPivot);
   }
 
+  pointerProbeAtScreen(point = this.lastPointer) {
+    const camera = this.viewFrame?.camera;
+    const rect = this.viewFrame?.rect;
+    if (!camera || !rect || !point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+    const depth = this.worldPivot.clone().project(camera).z;
+    if (!Number.isFinite(depth) || depth < -1 || depth > 1) return null;
+    const ndc = new THREE.Vector3(
+      ((point.x - rect.left) / rect.width) * 2 - 1,
+      1 - ((point.y - rect.top) / rect.height) * 2,
+      depth
+    );
+    const world = ndc.unproject(camera);
+    return world.toArray().every(Number.isFinite) ? world : null;
+  }
+
+  disableScaleTargetForModal(reason) {
+    this.activeScaleTargetMode = 'off';
+    this.scaleTargetSource = null;
+    this.scaleTargetCandidates = null;
+    this.scaleTargetExcludedObjects = [];
+    this.scaleTargetResolutionCache = null;
+    this.activeTargetSnap = null;
+    this.axis = null;
+    this.planeNormal = null;
+    if (this.scaleTargetOriginalOrientation) {
+      this.orientation = this.scaleTargetOriginalOrientation;
+      this.scaleTargetOriginalOrientation = null;
+    }
+    this.status?.(`Scale-to-target unavailable · ${reason} Standard Scale remains active.`);
+    return false;
+  }
+
+  prepareScaleTargetSession() {
+    const mode = this.activeScaleTargetMode;
+    if (mode === 'off') return false;
+    if (this.type !== 'scale' || this.targetKind !== 'mesh' || !this.viewport?.captureTransformSnapCandidates) {
+      return this.disableScaleTargetForModal('select an editable mesh, not a light.');
+    }
+    if (this.document.pivot === 'individual') {
+      return this.disableScaleTargetForModal('use Median, Bounds or 3D Cursor pivot instead of Individual Origins.');
+    }
+    if (this.document.mode === 'edit' && this.proportionalSettings.enabled) {
+      return this.disableScaleTargetForModal('turn Proportional Editing off first.');
+    }
+
+    const content = this.viewport.contentGroup || this.document.content;
+    const objects = this.document.mode === 'edit'
+      ? [this.object]
+      : this.objectTransforms.map(item => item.object);
+    if (!content || !objects.length || objects.some(object =>
+      !object?.isMesh || object.parent !== content || object.children?.length ||
+      !object.userData?.hem?.positions?.length ||
+      object.userData?.evaluatedGeometry ||
+      (Array.isArray(object.userData?.modifiers) && object.userData.modifiers.some(item => item?.enabled !== false)) ||
+      !this.viewport.isViewportObjectVisible?.(object)
+    )) {
+      return this.disableScaleTargetForModal('selected objects must be visible, editable, unmodified top-level meshes.');
+    }
+
+    if (this.document.mode === 'edit' && (!this.vertexIds.length || !this.object?.userData?.hem)) {
+      return this.disableScaleTargetForModal('select editable vertices before starting Scale.');
+    }
+    if (!['object', 'edit'].includes(this.document.mode)) {
+      return this.disableScaleTargetForModal('use Object Mode or Edit Mode.');
+    }
+
+    const axisMatch = /^local-([xyz])$/.exec(mode);
+    if (axisMatch) {
+      this.scaleTargetOriginalOrientation = this.orientation;
+      this.orientation = 'local';
+      this.axis = axisMatch[1];
+      this.planeNormal = null;
+      if (this.document.mode === 'object') {
+        const reference = this.objectTransforms.find(item => item.object === this.object)?.worldQuaternion;
+        if (!reference || this.objectTransforms.some(item =>
+          Math.abs(item.worldQuaternion.dot(reference)) < 0.999999
+        )) {
+          return this.disableScaleTargetForModal('Local X/Y/Z distance alignment requires selected objects with matching world orientations. Use Uniform or select matching objects.');
+        }
+      }
+    } else {
+      this.axis = null;
+      this.planeNormal = null;
+    }
+
+    this.scaleTargetCandidates = this.viewport.captureTransformSnapCandidates([]);
+    if (!this.scaleTargetCandidates || this.scaleTargetCandidates.occlusionTruncated) {
+      return this.disableScaleTargetForModal('the visible-mesh occlusion budget is incomplete.');
+    }
+    this.scaleTargetExcludedObjects = [...objects];
+    const sourceElements = this.document.mode === 'edit'
+      ? new Set(this.vertexIds)
+      : null;
+    const sourceProbe = this.pointerProbeAtScreen(this.startPointer);
+    if (!sourceProbe) return this.disableScaleTargetForModal('the starting pointer is outside the viewport.');
+    const source = this.viewport.resolveTransformTargetSnap({
+      mode: 'vertex',
+      point: sourceProbe,
+      candidates: this.scaleTargetCandidates,
+      allowedObjects: objects,
+      allowedElementIds: sourceElements
+    });
+    if (!source?.worldPoint?.every(Number.isFinite)) {
+      return this.disableScaleTargetForModal('start Scale with the pointer within 18 px (mouse) or 27 px (touch) of a visible selected vertex.');
+    }
+    const sourceOffset = new THREE.Vector3(...source.worldPoint).sub(this.worldPivot);
+    const sourceDistance = axisMatch
+      ? Math.abs(sourceOffset.dot(this.axisVector(this.axis)))
+      : sourceOffset.length();
+    if (!Number.isFinite(sourceDistance) || sourceDistance <= 1e-8) {
+      return this.disableScaleTargetForModal('the source vertex must be a non-zero distance from the active pivot.');
+    }
+    this.scaleTargetSource = source;
+    this.activeTargetSnap = null;
+    return true;
+  }
+
+  resolveActiveScaleTarget(numeric = false) {
+    this.activeTargetSnap = null;
+    if (numeric || this.activeScaleTargetMode === 'off' || !this.scaleTargetSource || !this.scaleTargetCandidates) return null;
+    const signature = `${this.activeScaleTargetMode}:${this.lastPointer.x}:${this.lastPointer.y}`;
+    if (this.scaleTargetResolutionCache?.signature === signature) {
+      this.activeTargetSnap = this.scaleTargetResolutionCache.target || null;
+      return this.scaleTargetResolutionCache.factor;
+    }
+    const probe = this.pointerProbeAtScreen(this.lastPointer);
+    if (!probe) {
+      this.scaleTargetResolutionCache = { signature, factor: null, target: null };
+      return null;
+    }
+    const target = this.viewport?.resolveTransformTargetSnap?.({
+      mode: 'vertex',
+      point: probe,
+      candidates: this.scaleTargetCandidates,
+      excludedObjects: this.scaleTargetExcludedObjects
+    });
+    if (!target?.worldPoint?.every(Number.isFinite)) {
+      this.scaleTargetResolutionCache = { signature, factor: null, target: null };
+      return null;
+    }
+    const factor = resolveScaleTargetFactor({
+      mode: this.activeScaleTargetMode,
+      sourceWorldPoint: this.scaleTargetSource.worldPoint,
+      targetWorldPoint: target.worldPoint,
+      pivotWorldPoint: this.worldPivot.toArray(),
+      axisVector: this.axis ? this.axisVector(this.axis).toArray() : null
+    });
+    if (!Number.isFinite(factor)) {
+      this.scaleTargetResolutionCache = { signature, factor: null, target: null };
+      return null;
+    }
+    this.activeTargetSnap = { ...target, kind: 'scale-distance' };
+    this.scaleTargetResolutionCache = { signature, factor, target: this.activeTargetSnap };
+    return factor;
+  }
+
   mapArcball(point) {
     const { rect } = this.viewFrame;
     const radius = Math.max(1, Math.min(rect.width, rect.height) * 0.48);
@@ -530,7 +703,8 @@ export class ModalTransform {
   }
 
   scaleFactor(numeric) {
-    if (numeric) return Math.max(0.001, Number(this.numeric));
+    if (numeric) { this.activeTargetSnap = null; return Math.max(0.001, Number(this.numeric)); }
+    if (this.activeScaleTargetMode !== 'off') return this.resolveActiveScaleTarget(false) ?? 1;
     let exponent;
     if (this.axis) {
       const projected = this.projectedAxis(this.axis);
@@ -687,6 +861,10 @@ export class ModalTransform {
 
   setAxis(axis, plane = false, pointer = null, { shiftKey = false } = {}) {
     if (!this.active || !AXES[axis]) return;
+    if (this.type === 'scale' && this.activeScaleTargetMode !== 'off') {
+      this.status?.(`Scale-to-target is locked to ${this.activeScaleTargetMode.replace('local-', 'Local ').toUpperCase()} · choose Off to use ordinary axis/plane Scale.`);
+      return;
+    }
     this.pointerPrecisionModifier = shiftKey === true;
     if (this.targetKind === 'light' && this.type === 'scale' && axis === 'z') {
       this.status?.('Area Light scale uses X/Y for Width/Height; Z has no area dimension.');
@@ -724,6 +902,10 @@ export class ModalTransform {
   /** Select the unconstrained center handle (view-plane / trackball / uniform scale). */
   setFreeConstraint(point = null, { shiftKey = false } = {}) {
     if (!this.active) return false;
+    if (this.type === 'scale' && this.activeScaleTargetMode !== 'off' && this.activeScaleTargetMode !== 'uniform') {
+      this.status?.('Scale-to-target uses its selected Local axis. Choose Off to use free Scale.');
+      return false;
+    }
     this.pointerPrecisionModifier = shiftKey === true;
     this.axis = null;
     this.planeNormal = null;
@@ -839,6 +1021,10 @@ export class ModalTransform {
 
   toggleOrientation() {
     if (!this.active) return false;
+    if (this.type === 'scale' && this.activeScaleTargetMode.startsWith('local-')) {
+      this.status?.('Scale-to-target Local axis is fixed for this modal.');
+      return this.orientation;
+    }
     this.orientation = this.orientation === 'global' ? 'local' : 'global';
     this.apply();
     const constraint = this.axis ? `${this.axis.toUpperCase()} axis` : this.planeNormal ? `${this.planeNormal.toUpperCase()} plane` : 'free view-plane';
@@ -895,6 +1081,13 @@ export class ModalTransform {
   }
 
   clear() {
+    if (this.scaleTargetOriginalOrientation) this.orientation = this.scaleTargetOriginalOrientation;
+    this.scaleTargetOriginalOrientation = null;
+    this.activeScaleTargetMode = 'off';
+    this.scaleTargetSource = null;
+    this.scaleTargetCandidates = null;
+    this.scaleTargetExcludedObjects = [];
+    this.scaleTargetResolutionCache = null;
     this.active = false;
     this.type = null;
     this.axis = null;

@@ -1026,7 +1026,7 @@ export class Viewport {
     };
   }
 
-  resolveTransformTargetSnap({ mode = 'vertex', point = null, candidates = null, maxDistance = null } = {}) {
+  resolveTransformTargetSnap({ mode = 'vertex', point = null, candidates = null, maxDistance = null, allowedObjects = null, excludedObjects = null, allowedElementIds = null } = {}) {
     if (!point?.isVector3 || !candidates || !this.camera || !this.renderer || !candidates.raycastObjects?.length) return null;
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.camera.updateWorldMatrix(true, false);
@@ -1041,15 +1041,34 @@ export class Viewport {
     const source = mode === 'edge' ? candidates.edges
       : mode === 'edge-midpoint' ? candidates.edgeMidpoints
         : mode === 'face-center' ? candidates.faceCenters : candidates.vertices;
+    const allowed = Array.isArray(allowedObjects) ? new Set(allowedObjects) : null;
+    const excluded = new Set(Array.isArray(excludedObjects) ? excludedObjects : []);
+    const elementIds = allowedElementIds instanceof Set ? allowedElementIds : null;
+    const eligible = (item) => {
+      if (!item?.object) return false;
+      for (let parent = item.object; parent; parent = parent.parent) if (excluded.has(parent)) return false;
+      if (allowed && !allowed.has(item.object)) return false;
+      if (elementIds && !elementIds.has(item.elementId)) return false;
+      return true;
+    };
+    const filtered = (Array.isArray(source) ? source : []).filter(eligible);
+    const filteredCandidates = {
+      vertices: mode === 'vertex' ? filtered : candidates.vertices,
+      edges: mode === 'edge' ? filtered : candidates.edges,
+      edgeMidpoints: mode === 'edge-midpoint' ? filtered : candidates.edgeMidpoints,
+      faceCenters: mode === 'face-center' ? filtered : candidates.faceCenters,
+      raycastObjects: candidates.raycastObjects,
+      occlusionTruncated: candidates.occlusionTruncated
+    };
     const candidate = resolveTransformTargetSnap({
       mode,
       pointer,
-      vertices: candidates.vertices,
-      edges: candidates.edges,
-      edgeMidpoints: candidates.edgeMidpoints,
-      faceCenters: candidates.faceCenters,
+      vertices: filteredCandidates.vertices,
+      edges: filteredCandidates.edges,
+      edgeMidpoints: filteredCandidates.edgeMidpoints,
+      faceCenters: filteredCandidates.faceCenters,
       maxDistance: radius,
-      maxCandidateChecks: source?.length || 0,
+      maxCandidateChecks: filtered.length,
       isVisible: target => {
         if (candidates.occlusionTruncated || !target?.object || !this.isViewportObjectVisible(target.object)) return false;
         const targetNdc = this.pointerToNdc(target.screenPoint.x, target.screenPoint.y);

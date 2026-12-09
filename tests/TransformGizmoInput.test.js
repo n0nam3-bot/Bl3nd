@@ -224,7 +224,7 @@ test('interrupted G/R/S recovery dispatches the normal transactional Cancel comm
 test('Fine 10% is wired through Move, Rotate and Scale pointer paths but not typed input', () => {
   assert.match(modalTransformSource, /applyTransformPrecision\([\s\S]*?this\.finePrecisionEnabled\s*\)/);
   assert.match(modalTransformSource, /applyScaleTransformPrecision\(snappedFactor, this\.finePrecisionEnabled\)/);
-  assert.match(modalTransformSource, /if \(numeric\) return Math\.max\(0\.001, Number\(this\.numeric\)\)/);
+  assert.match(modalTransformSource, /if \(numeric\) \{ this\.activeTargetSnap = null; return Math\.max\(0\.001, Number\(this\.numeric\)\); \}/);
   assert.match(modalTransformSource, /if \(numeric\) \{[\s\S]*?setFromAxisAngle\(axis, THREE\.MathUtils\.degToRad\(Number\(this\.numeric\)\)\)/);
   assert.match(modalTransformSource, /cameraDelta\.slerp\(new THREE\.Quaternion\(\), 0\.9\)/);
 });

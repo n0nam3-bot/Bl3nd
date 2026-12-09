@@ -20,7 +20,7 @@ import {
 
 test('Move snapping is disabled by default and preserves raw mouse distance', () => {
   assert.deepEqual(normalizeMoveSnapSettings(), {
-    enabled: false, targetMode: 'off', globalStep: 1, localStep: 1,
+    enabled: false, targetMode: 'off', scaleTargetMode: 'off', globalStep: 1, localStep: 1,
     globalRotationStep: 15, localRotationStep: 15,
     globalScaleStep: 0.1, localScaleStep: 0.1
   });
@@ -50,7 +50,7 @@ test('numeric input bypasses snapping and keeps its full entered precision', () 
 
 test('invalid settings fall back safely and positive steps are clamped', () => {
   assert.deepEqual(normalizeMoveSnapSettings({ enabled: 1, globalStep: 0, localStep: NaN }), {
-    enabled: false, targetMode: 'off', globalStep: 1, localStep: 1,
+    enabled: false, targetMode: 'off', scaleTargetMode: 'off', globalStep: 1, localStep: 1,
     globalRotationStep: 15, localRotationStep: 15,
     globalScaleStep: 0.1, localScaleStep: 0.1
   });

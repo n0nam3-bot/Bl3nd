@@ -5003,6 +5003,9 @@ ui = {
     const snapSettingsButton=$('#pad-transform-snap-settings-toggle');
     const snapSettingsPanel=$('#pad-transform-snap-settings');
     const snapSettings=modalTransform.transformSnapSettings;
+    const scaleTargetModeInput=$('#transform-scale-target-mode');
+    if(document.activeElement!==scaleTargetModeInput) scaleTargetModeInput.value=snapSettings.scaleTargetMode || 'off';
+    scaleTargetModeInput.disabled=modalTransform.active;
     const snapEnabledInput=$('#transform-snap-enabled');
     const snapType=modalTransform.active ? modalTransform.type : 'move';
     const snapKeys=getTransformSnapSettingKeys(snapType);
@@ -5228,8 +5231,14 @@ ui = {
       }else{
         const factor=modalTransform.scaleFactor(numeric);
         transformPadValue=modalTransform.numeric || `${factor.toFixed(3)}×`;
-        readout.textContent=`SCALE${axis} · ${numeric?`VALUE ${modalTransform.numeric}`:`FACTOR ${factor.toFixed(3)}×`}${snapFeedback}${precisionReadout}${proportionalReadout} · F fine · , Global/Local · Enter apply / Esc cancel`;
-        padTitle.textContent='SCALE FACTOR';
+        const scaleTargetFeedback=modalTransform.activeScaleTargetMode!=='off'
+          ? numeric ? ' · EXACT INPUT (TARGET BYPASSED)'
+            : modalTransform.activeTargetSnap
+              ? ` · TARGET VERTEX #${Number(modalTransform.activeTargetSnap.elementId)+1} · DISTANCE MATCH`
+              : ' · MOVE TO VISIBLE TARGET VERTEX'
+          : '';
+        readout.textContent=`SCALE${axis} · ${numeric?`VALUE ${modalTransform.numeric}`:`FACTOR ${factor.toFixed(3)}×`}${snapFeedback}${scaleTargetFeedback}${precisionReadout}${proportionalReadout} · F fine · , Global/Local · Enter apply / Esc cancel`;
+        padTitle.textContent=modalTransform.activeScaleTargetMode!=='off'?'SCALE TO TARGET DISTANCE':'SCALE FACTOR';
       }
     }
     pad.hidden=!capabilities.tier.includes('Mobile');
@@ -6311,6 +6320,7 @@ $$('[data-material-setting]').forEach(input=>{
   });
 });
 $('#transform-snap-enabled').addEventListener('change',event=>run('transform.snap_settings',{settings:{enabled:event.target.checked}}));
+$('#transform-scale-target-mode').addEventListener('change',event=>run('transform.snap_settings',{settings:{scaleTargetMode:event.target.value}}));
 const mobileSnapInputRoles=[
   [$('#pad-transform-snap-global-step'),'global'],
   [$('#pad-transform-snap-local-step'),'local']

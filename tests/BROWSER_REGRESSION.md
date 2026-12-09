@@ -1,3 +1,26 @@
+## v0.1.250 — Scale-to-Target Distance Alignment
+
+### Android Chrome / WebGPU
+
+1. Confirm the visible app badge reads `APP v0.1.250`, and open Scene → Transform Snapping → Scale to Target Distance. Confirm Off is the default and Uniform / Local X / Local Y / Local Z can be selected without starting a modal operation.
+2. Create two separate ordinary editable meshes. Select the source mesh and place the pointer on one of its visible vertices. Start Scale (`S`). Confirm the selected source vertex is acquired at 18 CSS px for mouse-like input or 27 CSS px for touch. Drag to a visible vertex on the other, unselected mesh. Uniform mode must scale so the source vertex's distance from the active pivot matches the target vertex's distance from that same pivot; the two points need not become coincident.
+3. Repeat in Local X, Local Y and Local Z. Confirm only the chosen local scale component changes and the active pivot stays fixed. In Object Mode multi-selection, use objects with the same world orientation; mismatched orientations must reject the target constraint and leave ordinary Scale available. Switching axis/plane or orientation mid-modal must not silently change the selected target constraint.
+4. Move the pointer over empty space, an occluded vertex, a hidden object, an excluded object or an unsupported target. Confirm the preview returns to neutral factor 1 (or no target) and never falls back to unrelated free Scale movement. The selected source and target meshes, topology, materials and selection must remain unchanged except for the selected transform preview.
+5. Type an exact numeric Scale factor. Confirm target alignment is bypassed and the typed factor is applied exactly. Remove the numeric value and confirm pointer target acquisition resumes. Toggle Fine/Shift precision and confirm target distance remains exact rather than being sensitivity-scaled.
+6. Test Edit Mode using selected vertices with Proportional Editing off. Confirm the source candidate is one of the selected vertices. Turn Proportional Editing on and confirm only the target constraint is rejected; standard Scale remains usable. Individual Origins, nested/child selected meshes, enabled modifiers/evaluated geometry and unsupported light contexts must also fail closed.
+7. Apply once, Undo once, Redo once, then repeat and Cancel. Confirm one normal transform history entry, exact source restoration on Cancel, unchanged target geometry and local recovery after reload. Change the Scene preference and reload to verify the selected Scale-to-Target mode persists locally.
+
+### Desktop Chrome / Edge WebGL2
+
+Repeat the Android cases with mouse input. Check Local-axis scaling on rotated objects, mixed-orientation selection rejection, 3D Cursor pivot and Bounds pivot, and ensure the Scene select is disabled while a modal transform is active. Verify exact numeric input, neutral target misses, visibility/occlusion and Apply/Cancel/Undo/Redo.
+
+### Safety / implementation limits
+
+- This is a distance constraint from the active pivot, not arbitrary 3D point-to-point coincidence. Uniform uses Euclidean pivot distance; Local X/Y/Z uses signed projection along the active object's selected local axis.
+- The source vertex is captured once at the initiating pointer. Target vertices come from a one-time bounded cache and must pass the existing nearest-candidate and front-most visible-ray checks. Moving selection is excluded.
+- The setting defaults Off. Numeric input is exact and bypasses target acquisition. Misses remain at neutral factor 1. Invalid ratios and unsupported contexts fail closed to ordinary Scale.
+- Individual Origins, proportional Edit Mode, nested/child selected objects, enabled modifiers/evaluated geometry, incomplete occlusion sets and mismatched Object Mode local-axis selection are not supported in this increment.
+
 ## v0.1.249 — Edge Midpoint and Face Center Move Targets (retains v0.1.248 startup repair)
 
 ### Android Chrome / WebGPU
