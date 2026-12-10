@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17191e">
   <meta name="application-name" content="Bl3nd">
-  <meta name="app-release" content="0.1.270">
+  <meta name="app-release" content="0.1.271">
   <meta name="apple-mobile-web-app-title" content="Bl3nd">
   <meta name="description" content="Bl3nd is a mobile-first, browser-native 3D modeling workspace.">
   <title>Bl3nd — 3D Workspace</title>
@@ -26,7 +26,7 @@
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
-              <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.270</small></div>
+              <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.271</small></div>
       <div class="top-actions">
         <button class="mode-pill active" id="object-mode-btn" title="Object Mode (Tab)">Object</button>
         <button class="mode-pill" id="edit-mode-btn" title="Edit Mode (Tab)">Edit</button>
@@ -184,21 +184,22 @@
       <aside class="properties-panel">
         <div class="panel-tabs"><button class="panel-tab active" data-panel="explorer">List</button><button class="panel-tab" data-panel="scene">Scene</button><button class="panel-tab" data-panel="sculpt">Sculpt</button><button class="panel-tab" data-panel="modifiers">Mods</button><button class="panel-tab" data-panel="system">System</button><button class="panel-tab" data-panel="history">History</button></div>
         <section class="panel-content scene-explorer-panel" id="panel-explorer">
-          <div class="scene-explorer-heading"><span>SCENE EXPLORER</span><button id="scene-explorer-reveal-all" class="scene-explorer-reveal" type="button" hidden>Show Hidden</button><b id="scene-explorer-count">0/0 SELECTED</b></div>
-          <label class="scene-explorer-search-label" for="scene-explorer-search">SEARCH OBJECTS / VERTICES / EDGES / FACES</label>
+          <div class="scene-explorer-heading"><span>SCENE EXPLORER</span><button id="scene-explorer-add-collection" class="scene-explorer-add-collection" type="button" title="Create a new mesh collection">+ Collection</button><button id="scene-explorer-reveal-all" class="scene-explorer-reveal" type="button" hidden>Show Hidden</button><b id="scene-explorer-count">0/0 SELECTED</b></div>
+          <label class="scene-explorer-search-label" for="scene-explorer-search">SEARCH COLLECTIONS / OBJECTS / VERTICES / EDGES / FACES</label>
           <input id="scene-explorer-search" class="scene-explorer-search" type="search" placeholder="Name, Vertex 003, Edge 004…" autocomplete="off" spellcheck="false">
           <div id="scene-explorer-object-actions" class="scene-explorer-object-actions" aria-label="Object selection actions">
             <button id="scene-explorer-select-all-objects" type="button" title="Select all visible objects">All</button>
             <button id="scene-explorer-invert-object-selection" type="button" title="Invert the visible object selection">Invert</button>
             <button id="scene-explorer-deselect-objects" type="button" title="Deselect all objects">None</button>
           </div>
-          <div id="scene-explorer-tree" class="scene-explorer-tree" role="tree" aria-label="Scene objects, vertices, edges and faces"></div>
+          <div id="scene-explorer-tree" class="scene-explorer-tree" role="tree" aria-label="Mesh collections, scene objects, vertices, edges and faces"></div>
           <p id="scene-explorer-hint" class="scene-explorer-hint">Tap an object to select · expand it to pick a vertex, edge or face</p>
         </section>
         <section class="panel-content" id="panel-scene" hidden>
           <details id="scene-help-hub" class="panel-help panel-help-hub">
             <summary>ⓘ Help &amp; controls</summary>
             <div class="help-topic-list">
+              <details class="help-topic"><summary>Mesh Collections in Scene Explorer</summary><p class="panel-note">The List tab groups editable mesh objects into Collections. Tap + Collection to add one, use the pencil to rename it, and use the collapse arrow to fold its object rows. Select one or more mesh objects, then tap Move on a collection row to move the complete Object Mode selection there. Deleting a non-empty collection moves its objects into the adjacent collection; a scene always retains at least one collection. New meshes are created in the active collection, while duplicates and Separate Selection keep their source collection. Collection membership and names are part of scene snapshots, Undo/Redo, local recovery and imported scene restoration. This first pass organizes mesh objects only; independent cameras and lights remain in their existing Scene Explorer sections. Collections do not change object visibility, transforms, geometry or topology.</p></details>
               <details class="help-topic"><summary>Local View / isolate selection</summary><p class="panel-note">Select one or more visible mesh objects, then tap Isolate in the viewport toolbar or press Numpad Divide (/). Local View temporarily hides other mesh objects from viewport rendering and picking without changing their saved visibility, scene data, Undo history or local recovery. Select additional objects in the Scene Explorer to add them to the isolated view; newly created selected objects are included automatically. Tap Exit Local or press Numpad Divide again to restore every object’s prior viewport layers. Entering Camera View or resetting the workspace also exits Local View. Scene cameras, studio/scene lights and the grid remain available as viewport context.</p></details>
               <details class="help-topic"><summary>Cursor to Selected</summary><p class="panel-note">Move the 3D Cursor to the center of the current selection. In Object Mode it averages the selected mesh object origins. In Edit Mode it uses selected vertex positions, selected edge midpoints or area-weighted face centers, transformed into world space. The cursor move is one Undo/Redo step and does not change mesh geometry. Use it with Pivot → 3D Cursor or Object Origin → 3D Cursor for precise placement.</p></details>
               <details class="help-topic"><summary>Snap Cursor to Element</summary><p class="panel-note">Tap Snap to Element, then tap a visible mesh. In Object Mode the 3D Cursor moves to the visible surface point. In Edit Mode, Face selection uses the actual surface hit; Vertex and Edge selection snap to the nearest vertex or edge belonging to the visible hit face, within a touch-friendly screen radius. When a modifier-evaluated surface is visible, it snaps to that surface instead of guessing at cage elements. The one-shot tool does not change mesh or element selection. The cursor move is undoable. Tap Cancel Snap or use the control again to leave the tool armed state.</p></details>
@@ -820,7 +821,7 @@
   </div>
   <script>
     (() => {
-      const APP_RELEASE = '0.1.270';
+      const APP_RELEASE = '0.1.271';
       let recoveryStarted = false;
       const overlay = () => document.getElementById('loading-overlay');
       const title = () => document.getElementById('loading-title');

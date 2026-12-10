@@ -2429,6 +2429,84 @@ function registerCommands() {
     notify(`Set ${result.count} object origin${result.count === 1 ? '' : 's'} to ${label}. Visible geometry stayed in place.`, 'success');
     return result;
   });
+  const collectionOperationBlocked = () => {
+    const blocked = modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive;
+    if (blocked) notify('Finish or cancel the active operation before changing collections.', 'error');
+    return blocked;
+  };
+  commandBus.register('scene.collection.create', ({ name = null } = {}) => {
+    if (sceneDocument.mode !== 'object') {
+      notify('Switch to Object Mode to create a collection.', 'error');
+      return false;
+    }
+    if (collectionOperationBlocked()) return false;
+    const collection = sceneDocument.createCollection(name);
+    if (!collection) {
+      notify('Could not create a collection. The collection limit may have been reached.', 'error');
+      return false;
+    }
+    refresh();
+    notify(`Created collection “${collection.name}”.`, 'success');
+    return collection;
+  });
+  commandBus.register('scene.collection.set_active', ({ collectionId } = {}) => {
+    const changed = sceneDocument.setActiveCollection(collectionId);
+    if (changed) refresh();
+    return changed;
+  }, { recordUndo: false });
+  commandBus.register('scene.collection.rename', ({ collection, name } = {}) => {
+    if (sceneDocument.mode !== 'object') return false;
+    if (collectionOperationBlocked()) return false;
+    const target = sceneDocument.collections.includes(collection) ? collection : null;
+    if (!target) return false;
+    let requestedName = name;
+    if (requestedName === undefined) {
+      if (typeof globalThis.prompt !== 'function') return false;
+      try { requestedName = globalThis.prompt('Rename Collection', target.name); }
+      catch { return false; }
+    }
+    if (requestedName === null || requestedName === undefined) return false;
+    if (!sceneDocument.renameCollection(target.id, requestedName)) return false;
+    refresh();
+    notify(`Renamed collection to “${target.name}”.`, 'success');
+    return true;
+  });
+  commandBus.register('scene.collection.move_selection', ({ collectionId } = {}) => {
+    if (collectionOperationBlocked()) return false;
+    const result = sceneDocument.moveSelectedObjectsToCollection(collectionId);
+    if (!result.changed) {
+      notify(result.reason || 'The selected objects were not moved.', 'info');
+      return false;
+    }
+    refresh();
+    notify(`Moved ${result.count} object${result.count === 1 ? '' : 's'} to “${result.collection.name}”.`, 'success');
+    return true;
+  });
+  commandBus.register('scene.collection.delete', ({ collectionId } = {}) => {
+    if (sceneDocument.mode !== 'object') return false;
+    if (collectionOperationBlocked()) return false;
+    const collection = sceneDocument.getSceneCollection(collectionId);
+    if (!collection) return false;
+    if (sceneDocument.collections.length <= 1) {
+      notify('A scene must keep at least one collection.', 'error');
+      return false;
+    }
+    const memberCount = sceneDocument.objects.filter(object => object.userData?.bl3ndCollectionId === collection.id).length;
+    if (memberCount) {
+      let accepted = true;
+      try { accepted = typeof globalThis.confirm !== 'function' || globalThis.confirm(`Delete “${collection.name}”? Its ${memberCount} object${memberCount === 1 ? '' : 's'} will move into the adjacent collection.`); }
+      catch { accepted = false; }
+      if (!accepted) return false;
+    }
+    const result = sceneDocument.deleteCollection(collection.id);
+    if (!result.changed) {
+      notify(result.reason || 'The collection could not be deleted.', 'error');
+      return false;
+    }
+    refresh();
+    notify(`Deleted “${result.collection.name}”. ${result.movedCount ? `${result.movedCount} object${result.movedCount === 1 ? '' : 's'} moved to “${result.target.name}”.` : ''}`, 'success');
+    return true;
+  });
   commandBus.register('object.rename', ({ object = sceneDocument.activeObject, name } = {}) => {
     if (sceneDocument.mode !== 'object') return false;
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {

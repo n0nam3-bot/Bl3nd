@@ -5,6 +5,7 @@ import { getDuplicableObjects, makeDuplicateObjectName } from './ObjectDuplicate
 import { separateSelectedFaceGroup } from './MeshSeparation.js';
 import { commitSeparatedFaceGroup } from './MultiObjectSeparation.js';
 import { makeUniqueObjectName } from './ObjectRename.js';
+import { DEFAULT_SCENE_COLLECTION_ID, DEFAULT_SCENE_COLLECTION_NAME, MAX_SCENE_COLLECTIONS, normalizeSceneCollections, makeUniqueSceneCollectionName, resolveSceneCollectionId } from './SceneCollections.js';
 import { yieldToMainThread } from './SnapshotStream.js';
 import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperatively } from './CooperativeRestore.js';
 import { applyMaterialSettings, applyMaterialSlotSettings, inspectMaterialCapabilities, materialTargets, normalizeMaterialSettings, readMaterialSlotSettings, readMaterialSlotSettingsList } from './MaterialSettings.js';
@@ -313,12 +314,88 @@ export class SceneDocument {
     this.shadowDeviceTier = String(deviceTier).toLowerCase() === 'pc' ? 'PC' : 'Mobile';
     this.content = new THREE.Group(); this.content.name = 'Scene Objects'; this.scene.add(this.content);
     this.objects = []; this.activeObject = null; this.selectedObjects = new Set(); this.selectionHelpers = new Map(); this.cursor = new THREE.Vector3(0, 0, 0); this.mode = 'object';
+    this.collections = [{ id: DEFAULT_SCENE_COLLECTION_ID, name: DEFAULT_SCENE_COLLECTION_NAME }];
+    this.collectionCounter = 2;
+    this.activeCollectionId = DEFAULT_SCENE_COLLECTION_ID;
     this.pivot = 'median'; this.selectionMode = 'face'; this.nameCounter = 1; this.lightingSettings = normalizeSceneLighting(DEFAULT_SCENE_LIGHTING);
     this.cameras = []; this.activeCamera = null; this.cameraHelpers = new Map(); this.cameraCounter = 1;
     this.lights = []; this.activeLight = null; this.lightHelpers = new Map(); this.lightTargets = new Map(); this.lightCounter = 1;
     this.activeSelectionKind = 'mesh';
     this.serializeQueue = Promise.resolve();
     this.inactiveMeshStore = null;
+  }
+
+  getSceneCollection(id = this.activeCollectionId) {
+    return this.collections.find(collection => collection.id === id) || null;
+  }
+
+  setActiveCollection(id) {
+    const resolved = resolveSceneCollectionId(this.collections, id, this.activeCollectionId);
+    if (resolved === this.activeCollectionId) return false;
+    this.activeCollectionId = resolved;
+    return true;
+  }
+
+  createCollection(name = null) {
+    if (!Array.isArray(this.collections) || this.collections.length >= MAX_SCENE_COLLECTIONS) return null;
+    let counter = Math.max(1, Number.isSafeInteger(this.collectionCounter) ? this.collectionCounter : 1);
+    const ids = new Set(this.collections.map(collection => collection.id));
+    // Imported scene IDs may contain a very large numeric suffix. Wrap to a
+    // bounded free-ID search rather than permanently disabling collection creation.
+    if (counter >= Number.MAX_SAFE_INTEGER) counter = 1;
+    let id = '';
+    while (counter < Number.MAX_SAFE_INTEGER) {
+      id = `collection-${counter++}`;
+      if (!ids.has(id)) break;
+      id = '';
+    }
+    if (!id) return null;
+    const requested = name == null ? `Collection ${this.collections.length + 1}` : name;
+    const uniqueName = makeUniqueSceneCollectionName(requested, this.collections);
+    if (!uniqueName) return null;
+    const collection = { id, name: uniqueName };
+    this.collections.push(collection);
+    this.collectionCounter = counter;
+    this.activeCollectionId = id;
+    return collection;
+  }
+
+  renameCollection(id, name) {
+    const collection = this.getSceneCollection(id);
+    if (!collection) return false;
+    const uniqueName = makeUniqueSceneCollectionName(name, this.collections, collection);
+    if (!uniqueName || uniqueName === collection.name) return false;
+    collection.name = uniqueName;
+    return true;
+  }
+
+  moveSelectedObjectsToCollection(id) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode to move objects between collections.' };
+    const target = this.getSceneCollection(id);
+    if (!target) return { changed: false, reason: 'Choose a valid collection.' };
+    const selected = [...this.selectedObjects].filter(object => this.objects.includes(object));
+    if (!selected.length) return { changed: false, reason: 'Select one or more objects first.' };
+    const changed = selected.filter(object => object.userData?.bl3ndCollectionId !== target.id);
+    if (!changed.length) return { changed: false, reason: 'The selected objects are already in this collection.' };
+    for (const object of changed) object.userData.bl3ndCollectionId = target.id;
+    this.activeCollectionId = target.id;
+    return { changed: true, count: changed.length, collection: target };
+  }
+
+  deleteCollection(id) {
+    if (this.collections.length <= 1) return { changed: false, reason: 'A scene must keep at least one collection.' };
+    const index = this.collections.findIndex(collection => collection.id === id);
+    if (index < 0) return { changed: false, reason: 'The collection no longer exists.' };
+    const [removed] = this.collections.splice(index, 1);
+    const target = this.collections[Math.min(index, this.collections.length - 1)] || this.collections[0];
+    let movedCount = 0;
+    for (const object of this.objects) {
+      if (object.userData?.bl3ndCollectionId !== removed.id) continue;
+      object.userData.bl3ndCollectionId = target.id;
+      movedCount++;
+    }
+    if (this.activeCollectionId === removed.id) this.activeCollectionId = target.id;
+    return { changed: true, collection: removed, target, movedCount };
   }
 
   setInactiveMeshStore(store) {
@@ -1260,6 +1337,7 @@ export class SceneDocument {
     const mesh = new THREE.Mesh(renderGeometry, renderMaterial);
     mesh.name = name; mesh.position.copy(at); mesh.castShadow = true; mesh.receiveShadow = true;
     mesh.userData.hem = hem; mesh.userData.modifiers = [];
+    mesh.userData.bl3ndCollectionId = resolveSceneCollectionId(this.collections, this.activeCollectionId);
     const baseMaterial = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
     mesh.userData.baseMaterialColor = baseMaterial?.color?.getHex?.('srgb') ?? 0xc8cbd0;
     this.content.add(mesh); this.objects.push(mesh); this.setActive(mesh);
@@ -2409,6 +2487,7 @@ export class SceneDocument {
       const modifiers = source.userData.modifiers || [];
       duplicate.userData.hem = hem;
       duplicate.userData.modifiers = JSON.parse(JSON.stringify(modifiers));
+      duplicate.userData.bl3ndCollectionId = resolveSceneCollectionId(this.collections, source.userData?.bl3ndCollectionId, this.activeCollectionId);
       duplicate.userData.baseMaterialColor = source.userData.baseMaterialColor ?? material?.color?.getHex?.() ?? 0xc8cbd0;
       if (sourceEvaluated) duplicate.userData.evaluatedGeometry = geometry;
       this.content.add(duplicate);
@@ -2472,6 +2551,7 @@ export class SceneDocument {
         separated.userData.baseMaterialColor = source.userData.baseMaterialColor ??
           (Array.isArray(material) ? material[0]?.color?.getHex?.() : material?.color?.getHex?.()) ?? 0xc8cbd0;
         separated.userData.selectionLocked = false;
+        separated.userData.bl3ndCollectionId = resolveSceneCollectionId(this.collections, source.userData?.bl3ndCollectionId, this.activeCollectionId);
         separated.userData.bl3ndTextureScale = normalizeEnvironmentTextureScale(source.userData.bl3ndTextureScale, 1);
         if (source.userData.bl3ndTextureSpaceOffset) {
           separated.userData.bl3ndTextureSpaceOffset = normalizeTextureSpaceOffset(source.userData.bl3ndTextureSpaceOffset);
@@ -2696,7 +2776,8 @@ export class SceneDocument {
         flowerSeed: isFlowerObject(mesh) ? Number(mesh.userData.bl3ndFlowerSeed) >>> 0 : null,
         vegetationWind: isTreeObject(mesh) || isGrassObject(mesh) || isFlowerObject(mesh) ? readVegetationWindSettings(mesh) : null,
         vegetationWindSeed: isTreeObject(mesh) || isGrassObject(mesh) || isFlowerObject(mesh) ? deriveVegetationWindSeed(mesh) : null,
-        selectionLocked: mesh.userData.selectionLocked === true
+        selectionLocked: mesh.userData.selectionLocked === true,
+        collectionId: resolveSceneCollectionId(this.collections, mesh.userData.bl3ndCollectionId)
       };
       if (shouldYield()) await yieldControl();
     }
@@ -2712,6 +2793,9 @@ export class SceneDocument {
       activeIndex: this.objects.indexOf(this.activeObject),
       selectedIndices,
       activeSelectionKind: this.activeSelectionKind,
+      collections: this.collections.map(collection => ({ id: collection.id, name: collection.name })),
+      collectionCounter: this.collectionCounter,
+      activeCollectionId: resolveSceneCollectionId(this.collections, this.activeCollectionId),
       lightingSettings: this.getLightingSettings(),
       cameras: this.cameras.map(camera => serializeCameraObject(camera)),
       activeCameraIndex: this.cameras.indexOf(this.activeCamera),
@@ -2758,6 +2842,9 @@ export class SceneDocument {
     try {
       checkAbort();
       const nextSelectionMode = ['vertex', 'edge', 'face'].includes(data.selectionMode) ? data.selectionMode : 'face';
+      const nextCollectionState = normalizeSceneCollections(data.collections);
+      const nextActiveCollectionId = resolveSceneCollectionId(nextCollectionState.collections, data.activeCollectionId);
+      const nextCollectionCounter = Math.max(nextCollectionState.collectionCounter, Number.isSafeInteger(data.collectionCounter) ? data.collectionCounter : 1);
       for (const item of data.objects || []) {
         checkAbort();
         const restoreOptions = { yieldEvery, yieldControl, signal };
@@ -2893,6 +2980,7 @@ export class SceneDocument {
         mesh.castShadow = item.castShadow !== false;
         mesh.receiveShadow = item.receiveShadow !== false;
         mesh.userData.hem = hem;
+        mesh.userData.bl3ndCollectionId = resolveSceneCollectionId(nextCollectionState.collections, item.collectionId, nextActiveCollectionId);
         if (restoredTextureSpaceOffset.some(value => Math.abs(value) > 1e-12)) mesh.userData.bl3ndTextureSpaceOffset = restoredTextureSpaceOffset;
         if (item.environmentType === 'ground') {
           mesh.userData.bl3ndEnvironmentType = 'ground';
@@ -3063,6 +3151,9 @@ export class SceneDocument {
         pivot: this.pivot,
         selectionMode: this.selectionMode,
         nameCounter: this.nameCounter,
+        collections: this.collections,
+        collectionCounter: this.collectionCounter,
+        activeCollectionId: this.activeCollectionId,
         lightingSettings: this.getLightingSettings(),
         cameras: this.cameras,
         activeCamera: this.activeCamera,
@@ -3099,6 +3190,9 @@ export class SceneDocument {
         if (pair.target) this.scene.add(pair.target);
       }
       this.objects = stagedObjects;
+      this.collections = nextCollectionState.collections;
+      this.collectionCounter = nextCollectionCounter;
+      this.activeCollectionId = nextActiveCollectionId;
       this.cameras = stagedCameras.map(pair => pair.camera);
       this.cameraHelpers = new Map(stagedCameras.map(pair => [pair.camera, pair.helper]));
       const activeCameraIndex = Number.isInteger(data.activeCameraIndex) ? data.activeCameraIndex : -1;
@@ -3160,6 +3254,9 @@ export class SceneDocument {
           if (target) this.scene.add(target);
         }
         this.objects = previousState.objects;
+        this.collections = previousState.collections;
+        this.collectionCounter = previousState.collectionCounter;
+        this.activeCollectionId = previousState.activeCollectionId;
         this.cameras = previousState.cameras;
         this.activeCamera = previousState.activeCamera;
         this.cameraHelpers = previousState.cameraHelpers;

@@ -18,10 +18,11 @@ function makeExplorer({ isAdditive = () => false } = {}) {
     '#scene-explorer-deselect-objects'
   ].map(selector => [selector, { addEventListener(type, handler) { if (type === 'click') this.clickHandler = handler; } }]));
   const selectionActions = { hidden: false };
-  const root = { querySelector: selector => selector === '#scene-explorer-tree' ? tree :
+  const addCollectionButton = { hidden: false, addEventListener(type, handler) { if (type === 'click') this.clickHandler = handler; } };
+  const root = { querySelector: selector => selector === '#scene-explorer-add-collection' ? addCollectionButton : selector === '#scene-explorer-tree' ? tree :
     selector === '#scene-explorer-reveal-all' ? revealButton :
     selector === '#scene-explorer-object-actions' ? selectionActions : selectionButtons[selector] || null };
-  const scene = { mode: 'object', objects: [{ name: 'Cube', visible: true }], cameras: [{ name: 'Camera', fov: 48, userData: {} }], activeCamera: null, lights: [], activeLight: null };
+  const scene = { mode: 'object', collections: [{ id: 'collection-1', name: 'Collection' }], activeCollectionId: 'collection-1', objects: [{ name: 'Cube', visible: true, userData: {} }], selectedObjects: new Set(), cameras: [{ name: 'Camera', fov: 48, userData: {} }], activeCamera: null, lights: [], activeLight: null };
   const calls = [];
   let viewingCamera = null;
   const explorer = new SceneExplorer(root, {
@@ -30,7 +31,7 @@ function makeExplorer({ isAdditive = () => false } = {}) {
     dispatch: (name, payload) => calls.push({ name, payload }),
     isAdditive
   });
-  return { explorer, scene, calls, tree, revealButton, setViewingCamera: camera => { viewingCamera = camera; } };
+  return { explorer, scene, calls, tree, revealButton, addCollectionButton, setViewingCamera: camera => { viewingCamera = camera; } };
 }
 
 function clickAction(explorer, action, data = {}, shiftKey = false) {
@@ -399,4 +400,55 @@ test('Scene Explorer light row exposes a large selectable name, direct rename, h
   assert.equal(visibility.textContent, '○');
   assert.equal(visibility.attributes['aria-pressed'], 'true');
   assert.equal(remove.attributes['aria-label'], 'Delete Softbox');
+});
+
+
+test('Scene Explorer Add Collection button dispatches one undoable collection-create action', () => {
+  const { addCollectionButton, calls } = makeExplorer();
+  assert.equal(typeof addCollectionButton.clickHandler, 'function');
+  addCollectionButton.clickHandler();
+  assert.deepEqual(calls, [{ name: 'scene.collection.create', payload: {} }]);
+});
+
+test('Scene Explorer collection actions route the exact collection record or ID', () => {
+  const { explorer, scene, calls } = makeExplorer();
+  const collection = scene.collections[0];
+  clickAction(explorer, 'select-collection', { collectionId: collection.id });
+  clickAction(explorer, 'rename-collection', { collectionId: collection.id });
+  clickAction(explorer, 'move-selection-to-collection', { collectionId: collection.id });
+  clickAction(explorer, 'delete-collection', { collectionId: collection.id });
+  assert.deepEqual(calls.map(call => call.name), [
+    'scene.collection.set_active', 'scene.collection.rename',
+    'scene.collection.move_selection', 'scene.collection.delete'
+  ]);
+  assert.equal(calls[0].payload.collectionId, collection.id);
+  assert.equal(calls[1].payload.collection, collection);
+  assert.equal(calls[2].payload.collectionId, collection.id);
+  assert.equal(calls[3].payload.collectionId, collection.id);
+});
+
+test('Scene Explorer renders collection counts and disables Move without a selection', () => {
+  const { explorer } = makeExplorer();
+  const row = withFakeDocument(() => explorer.makeCollectionRow({
+    kind: 'collection', collectionId: 'collection-1', name: 'Architecture',
+    objectCount: 3, selectedCount: 0, active: true, expanded: true, canDelete: true
+  }));
+  assert.equal(row.className.includes('is-active'), true);
+  const select = row.children.find(child => child.dataset.explorerAction === 'select-collection');
+  assert.equal(select.dataset.collectionId, 'collection-1');
+  const toggle = row.children.find(child => child.dataset.explorerAction === 'toggle-collection');
+  assert.equal(toggle.attributes['aria-expanded'], 'true');
+  assert.deepEqual(select.children[1].children.map(child => child.textContent), ['Architecture', '3 OBJECTS']);
+  const move = row.children.find(child => child.dataset.explorerAction === 'move-selection-to-collection');
+  assert.equal(move.disabled, true);
+});
+
+test('Scene Explorer hides collection mutation actions in Edit Mode and protects the last collection', () => {
+  const { explorer, scene } = makeExplorer();
+  scene.mode = 'edit';
+  const row = withFakeDocument(() => explorer.makeCollectionRow({
+    kind: 'collection', collectionId: 'collection-1', name: 'Collection',
+    objectCount: 1, selectedCount: 1, active: true, expanded: true, canDelete: false
+  }));
+  assert.equal(row.children.some(child => ['rename-collection', 'move-selection-to-collection', 'delete-collection'].includes(child.dataset.explorerAction)), false);
 });

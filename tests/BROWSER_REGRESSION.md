@@ -1,3 +1,13 @@
+## v0.1.271 — Mesh Collections and Outliner Grouping
+
+1. Start a clean scene and verify the List tab shows one expanded **Collection** containing the starter mesh. Create an empty collection with **+ Collection**; verify its row appears, has a zero-object count and can be collapsed/expanded without selecting or moving scene objects.
+2. Add two meshes, select both in Object Mode, and use **Move** on the new collection. Verify both move together, object transforms/materials/visibility/selection locks remain unchanged, and the old collection count updates. Use the collection pencil to rename it; duplicate names should receive a unique numeric suffix.
+3. Create a third collection, move one object into it, then delete the non-empty collection and confirm the prompt. Verify its objects move into the adjacent collection rather than being deleted. Cancel the prompt once and verify no state changes. Verify the final remaining collection cannot be deleted.
+4. Select a collection row to make it the active creation destination. Add a new primitive and verify it appears in that collection. Duplicate an object and use Separate Selection on a face; verify both outputs remain in the source object's collection.
+5. Test collection search, object-name search, Vertex/Edge/Face typed search, empty collections, hidden objects, selection-locked objects, 100+ scene objects, and mobile narrow-width scrolling. Cameras and lights should remain in their existing separate Explorer sections.
+6. Undo/Redo create, rename, move and delete. Refresh and restore local saved work; verify collection order/names/active destination and mesh membership survive. Import/export GLB and confirm collection data remains a Bl3nd scene organization feature, not mesh geometry or a claim of GLB collection round-trip support.
+7. Repeat on desktop Chrome/Edge and Android Chrome. Record browser, renderer backend, device tier and results. Automated tests do not substitute for browser acceptance.
+
 ## v0.1.270 — Multi-object Separate Faces
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

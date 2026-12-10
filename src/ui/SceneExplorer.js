@@ -11,6 +11,7 @@ export class SceneExplorer {
     this.onExpansionChange = onExpansionChange;
     this.warmingSearch = null;
     this.expandedObjects = new Set();
+    this.collapsedCollections = new Set();
     this.manuallyExpandedObjects = new Set();
     this.autoExpandedObject = null;
     this.expandedVertices = new Set();
@@ -29,6 +30,7 @@ export class SceneExplorer {
     this.selectAllObjectsButton = root?.querySelector('#scene-explorer-select-all-objects');
     this.invertObjectSelectionButton = root?.querySelector('#scene-explorer-invert-object-selection');
     this.deselectObjectsButton = root?.querySelector('#scene-explorer-deselect-objects');
+    this.addCollectionButton = root?.querySelector('#scene-explorer-add-collection');
 
     this.searchInput?.addEventListener('input', () => {
       this.query = this.searchInput.value;
@@ -42,6 +44,7 @@ export class SceneExplorer {
     this.selectAllObjectsButton?.addEventListener('click', () => this.dispatch?.('object.select_all', {}));
     this.invertObjectSelectionButton?.addEventListener('click', () => this.dispatch?.('object.invert_selection', {}));
     this.deselectObjectsButton?.addEventListener('click', () => this.dispatch?.('object.deselect_all', {}));
+    this.addCollectionButton?.addEventListener('click', () => this.dispatch?.('scene.collection.create', {}));
   }
 
   isObjectExpanded(object) {
@@ -75,6 +78,7 @@ export class SceneExplorer {
     this.query = '';
     if (this.searchInput) this.searchInput.value = '';
     this.expandedObjects.clear();
+    this.collapsedCollections.clear();
     this.manuallyExpandedObjects.clear();
     this.autoExpandedObject = null;
     this.expandedVertices.clear();
@@ -93,6 +97,26 @@ export class SceneExplorer {
     const cameraIndex = Number(button.dataset.cameraIndex);
     const scene = this.getDocument?.();
     if (!scene) return;
+    if (['toggle-collection', 'select-collection', 'rename-collection', 'move-selection-to-collection', 'delete-collection'].includes(action)) {
+      const collectionId = String(button.dataset.collectionId || '');
+      const collection = scene.collections?.find(item => item?.id === collectionId);
+      if (!collection) return;
+      if (action === 'toggle-collection') {
+        if (this.collapsedCollections.has(collectionId)) this.collapsedCollections.delete(collectionId);
+        else this.collapsedCollections.add(collectionId);
+        this.lastRenderKey = '';
+        this.refresh();
+      } else if (action === 'select-collection') {
+        this.dispatch?.('scene.collection.set_active', { collectionId });
+      } else if (action === 'rename-collection') {
+        this.dispatch?.('scene.collection.rename', { collection });
+      } else if (action === 'move-selection-to-collection') {
+        this.dispatch?.('scene.collection.move_selection', { collectionId });
+      } else {
+        this.dispatch?.('scene.collection.delete', { collectionId });
+      }
+      return;
+    }
     if (['select-camera', 'toggle-camera-view', 'toggle-camera-visibility', 'rename-camera', 'delete-camera'].includes(action)) {
       const camera = Number.isInteger(cameraIndex) ? scene.cameras?.[cameraIndex] : null;
       if (!camera) return;
@@ -222,6 +246,7 @@ export class SceneExplorer {
     if (this.objectSelectionActions) {
       this.objectSelectionActions.hidden = scene.mode !== 'object' || visibleCount === 0;
     }
+    if (this.addCollectionButton) this.addCollectionButton.hidden = scene.mode !== 'object';
     if (this.selectAllObjectsButton) {
       this.selectAllObjectsButton.disabled = visibleCount === 0 || selectedVisibleCount === visibleCount;
     }
@@ -262,10 +287,13 @@ export class SceneExplorer {
     }
     this.hint.textContent = scene.mode === 'edit'
       ? `Tap a Vertex, Edge or Face row to select it · ${scene.selectionMode} mode · Shift/Add toggles more`
-      : 'Tap a mesh, Ground or Water, camera or light to select · eye/circle controls manage visibility or Camera View · pencil renames';
+      : 'Select meshes · group them into Collections · move the current selection with Move · eye/circle controls manage visibility or Camera View';
 
     const rows = buildSceneExplorerRows({
       objects: scene.objects,
+      collections: scene.collections,
+      collapsedCollections: this.collapsedCollections,
+      activeCollectionId: scene.activeCollectionId,
       cameras: scene.cameras,
       activeCamera: scene.activeCamera,
       lights: scene.lights,
@@ -284,8 +312,9 @@ export class SceneExplorer {
       mode: scene.mode,
       selectionMode: scene.selectionMode,
       query: this.query,
-      rows: rows.map(row => [row.kind, row.objectIndex, row.cameraIndex ?? -1, row.lightIndex ?? -1, row.vertexId ?? row.edgeId ?? row.faceId ?? -1,
-        row.name || '', row.vertexCount ?? row.edgeCount ?? row.faceCount ?? row.count ?? row.fov ?? -1,
+      activeCollectionId: scene.activeCollectionId,
+      rows: rows.map(row => [row.kind, row.objectIndex, row.cameraIndex ?? -1, row.lightIndex ?? -1, row.collectionId || '', row.vertexId ?? row.edgeId ?? row.faceId ?? -1,
+        row.name || '', row.vertexCount ?? row.edgeCount ?? row.faceCount ?? row.count ?? row.objectCount ?? row.fov ?? -1,
         row.detail || '', row.type || '', row.intensity ?? -1, row.active, row.viewing, row.selected, row.visible, row.locked, row.expanded, row.selectedCount ?? -1])
     });
     if (renderKey === this.lastRenderKey) return;
@@ -296,12 +325,13 @@ export class SceneExplorer {
     if (!rows.length) {
       const empty = document.createElement('div');
       empty.className = 'scene-explorer-empty';
-      empty.textContent = this.query ? 'No matching objects or mesh elements.' : 'No scene items yet. Use Add to create a mesh, Ground, Water, camera or light.';
+      empty.textContent = this.query ? 'No matching collections, objects or mesh elements.' : 'No scene items yet. Use Add to create a mesh, Ground, Water, camera or light.';
       fragment.append(empty);
     }
 
     for (const row of rows) {
-      if (row.kind === 'object') fragment.append(this.makeObjectRow(row));
+      if (row.kind === 'collection') fragment.append(this.makeCollectionRow(row));
+      else if (row.kind === 'object') fragment.append(this.makeObjectRow(row));
       else if (['vertices', 'edges', 'faces'].includes(row.kind)) fragment.append(this.makeGroupRow(row));
       else if (['vertex', 'edge', 'face'].includes(row.kind)) fragment.append(this.makeElementRow(row));
       else if (row.kind === 'limit') fragment.append(this.makeLimitRow(row));
@@ -310,6 +340,74 @@ export class SceneExplorer {
     }
     this.tree.replaceChildren(fragment);
     this.tree.scrollTop = scrollTop;
+  }
+
+  makeCollectionRow(row) {
+    const wrap = document.createElement('div');
+    wrap.className = `scene-explorer-row scene-explorer-collection-row${row.active ? ' is-active' : ''}`;
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'scene-explorer-expand';
+    toggle.dataset.explorerAction = 'toggle-collection';
+    toggle.dataset.collectionId = row.collectionId;
+    toggle.textContent = row.expanded ? '⌄' : '›';
+    toggle.title = `${row.expanded ? 'Collapse' : 'Expand'} ${row.name}`;
+    toggle.setAttribute('aria-expanded', String(row.expanded));
+    toggle.setAttribute('aria-label', toggle.title);
+
+    const select = document.createElement('button');
+    select.type = 'button';
+    select.className = `scene-explorer-collection-select${row.active ? ' is-active' : ''}`;
+    select.dataset.explorerAction = 'select-collection';
+    select.dataset.collectionId = row.collectionId;
+    select.setAttribute('role', 'treeitem');
+    select.setAttribute('aria-selected', String(row.active));
+    const icon = document.createElement('span');
+    icon.className = 'scene-explorer-collection-icon';
+    icon.textContent = '▰';
+    const details = document.createElement('span');
+    details.className = 'scene-explorer-object-details';
+    const name = document.createElement('span');
+    name.className = 'scene-explorer-name';
+    name.textContent = row.name;
+    const meta = document.createElement('span');
+    meta.className = 'scene-explorer-meta';
+    meta.textContent = `${row.objectCount} OBJECT${row.objectCount === 1 ? '' : 'S'}${row.selectedCount ? ` · ${row.selectedCount} SELECTED` : ''}`;
+    details.append(name, meta);
+    select.append(icon, details);
+    select.title = `${row.name} · ${row.objectCount} object(s)`;
+
+    wrap.append(toggle, select);
+    if (this.getDocument?.()?.mode === 'object') {
+      const move = document.createElement('button');
+      move.type = 'button';
+      move.className = 'scene-explorer-collection-move';
+      move.dataset.explorerAction = 'move-selection-to-collection';
+      move.dataset.collectionId = row.collectionId;
+      move.textContent = 'Move';
+      move.title = `Move selected objects to ${row.name}`;
+      move.setAttribute('aria-label', move.title);
+      move.disabled = row.selectedCount === 0;
+      const rename = document.createElement('button');
+      rename.type = 'button';
+      rename.className = 'scene-explorer-rename';
+      rename.dataset.explorerAction = 'rename-collection';
+      rename.dataset.collectionId = row.collectionId;
+      rename.textContent = '✎';
+      rename.title = `Rename ${row.name}`;
+      rename.setAttribute('aria-label', rename.title);
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'scene-explorer-collection-delete';
+      remove.dataset.explorerAction = 'delete-collection';
+      remove.dataset.collectionId = row.collectionId;
+      remove.textContent = '×';
+      remove.title = `Delete ${row.name}`;
+      remove.setAttribute('aria-label', remove.title);
+      remove.disabled = !row.canDelete;
+      wrap.append(move, rename, remove);
+    }
+    return wrap;
   }
 
   makeObjectRow(row) {

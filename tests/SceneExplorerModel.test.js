@@ -269,3 +269,58 @@ test('cold object rows preserve saved topology counts without materializing elem
   assert.equal(rows[0].edgeCount, 768);
   assert.equal(rows[0].faceCount, 384);
 });
+
+test('Scene Explorer groups meshes into ordered collections and keeps empty collections visible', () => {
+  const first = makeCube();
+  const second = makeCube();
+  const third = mesh('Tree', [[0, 1, 2]]);
+  first.userData.bl3ndCollectionId = 'set-a';
+  second.userData.bl3ndCollectionId = 'set-b';
+  third.userData.bl3ndCollectionId = 'set-a';
+  const collections = [
+    { id: 'set-a', name: 'Architecture' },
+    { id: 'set-b', name: 'Nature' },
+    { id: 'set-c', name: 'Empty' }
+  ];
+  const rows = buildSceneExplorerRows({
+    objects: [first, second, third], collections, activeCollectionId: 'set-b',
+    selectedObjects: new Set([first, second])
+  });
+  assert.deepEqual(rows.filter(row => row.kind === 'collection').map(row => [row.name, row.objectCount, row.selectedCount]), [
+    ['Architecture', 2, 1], ['Nature', 1, 1], ['Empty', 0, 0]
+  ]);
+  assert.deepEqual(rows.filter(row => row.kind === 'object').map(row => row.name), ['Cube', 'Tree', 'Cube']);
+  assert.equal(rows.find(row => row.kind === 'collection' && row.collectionId === 'set-b').active, true);
+});
+
+test('collapsed collections hide only their child rows while retaining collection headers', () => {
+  const first = makeCube();
+  first.userData.bl3ndCollectionId = 'a';
+  const rows = buildSceneExplorerRows({
+    objects: [first], collections: [{ id: 'a', name: 'Models' }],
+    collapsedCollections: new Set(['a'])
+  });
+  assert.deepEqual(rows.map(row => row.kind), ['collection']);
+  assert.equal(rows[0].expanded, false);
+});
+
+test('collection search reveals matching members and collection-name search reveals that group', () => {
+  const first = makeCube(); first.userData.bl3ndCollectionId = 'a';
+  const second = mesh('Tree', [[0, 1, 2]]); second.userData.bl3ndCollectionId = 'b';
+  const collections = [{ id: 'a', name: 'Architecture' }, { id: 'b', name: 'Nature' }];
+  const objectRows = buildSceneExplorerRows({ objects: [first, second], collections, query: 'tree' });
+  assert.deepEqual(objectRows.filter(row => row.kind === 'collection').map(row => row.name), ['Nature']);
+  assert.deepEqual(objectRows.filter(row => row.kind === 'object').map(row => row.name), ['Tree']);
+  const groupRows = buildSceneExplorerRows({ objects: [first, second], collections, query: 'architecture' });
+  assert.deepEqual(groupRows.filter(row => row.kind === 'collection').map(row => row.name), ['Architecture']);
+  assert.deepEqual(groupRows.filter(row => row.kind === 'object').map(row => row.name), ['Cube']);
+});
+
+test('legacy unassigned objects appear in the first collection without changing flat-list behavior', () => {
+  const first = makeCube();
+  const collections = [{ id: 'default', name: 'Collection' }, { id: 'other', name: 'Other' }];
+  const grouped = buildSceneExplorerRows({ objects: [first], collections });
+  assert.deepEqual(grouped.map(row => row.kind), ['collection', 'object', 'collection']);
+  const legacy = buildSceneExplorerRows({ objects: [first] });
+  assert.deepEqual(legacy.map(row => row.kind), ['object']);
+});

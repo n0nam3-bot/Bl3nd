@@ -48,6 +48,9 @@ function collectMatches(items, { type, search, objectMatches, typedQuery, should
 /** Build a renderer-independent, searchable scene/object/vertex/edge/face tree. */
 export function buildSceneExplorerRows({
   objects = [],
+  collections = [],
+  collapsedCollections = new Set(),
+  activeCollectionId = null,
   cameras = [],
   activeCamera = null,
   lights = [],
@@ -67,7 +70,7 @@ export function buildSceneExplorerRows({
   const typedQuery = parseElementQuery(search);
   const rows = [];
 
-  objects.forEach((object, objectIndex) => {
+  const appendObject = (object, objectIndex, targetRows = rows, forceShow = false) => {
     const name = String(object?.name || `Mesh ${objectIndex + 1}`);
     const hem = object?.userData?.hem;
     const coldStats = object?.userData?.bl3ndColdMeshStats;
@@ -135,10 +138,10 @@ export function buildSceneExplorerRows({
       };
     });
     const hasElementMatches = results.some(group => group.result.total > 0);
-    if (search && !objectMatches && !hasElementMatches) return;
+    if (search && !objectMatches && !hasElementMatches && !forceShow) return;
 
     const elementSearch = Boolean(search && !objectMatches && hasElementMatches);
-    rows.push({
+    targetRows.push({
       kind: 'object', object, objectIndex, name,
       vertexCount, edgeCount, faceCount,
       active: object === activeObject, selected: selected.has(object), visible: object.visible !== false,
@@ -150,7 +153,7 @@ export function buildSceneExplorerRows({
 
     for (const group of results) {
       const expanded = group.set.has(object) || (elementSearch && group.result.total > 0);
-      rows.push({
+      targetRows.push({
         kind: group.kind, object, objectIndex, count: group.count,
         selectedCount: isActiveEditObject ? (group.selection?.size || 0) : 0,
         expanded, icon: group.kind === 'vertices' ? '•' : group.kind === 'edges' ? '━' : '◫'
@@ -158,7 +161,7 @@ export function buildSceneExplorerRows({
       if (!expanded) continue;
 
       for (const item of group.result.items) {
-        rows.push({
+        targetRows.push({
           ...item,
           object, objectIndex,
           selected: isActiveEditObject && Boolean(group.selection?.has(item.vertexId ?? item.edgeId ?? item.faceId)),
@@ -167,13 +170,44 @@ export function buildSceneExplorerRows({
         });
       }
       if (group.result.total > group.result.items.length) {
-        rows.push({
+        targetRows.push({
           kind: 'limit', object, objectIndex, elementType: group.singular,
           shown: group.result.items.length, total: group.result.total
         });
       }
     }
-  });
+  };
+
+  if (Array.isArray(collections) && collections.length) {
+    const firstCollectionId = collections[0]?.id;
+    for (const collection of collections) {
+      if (!collection || typeof collection.id !== 'string') continue;
+      const members = [];
+      objects.forEach((object, objectIndex) => {
+        const assigned = typeof object?.userData?.bl3ndCollectionId === 'string'
+          ? object.userData.bl3ndCollectionId : firstCollectionId;
+        if (assigned === collection.id || (!collections.some(item => item?.id === assigned) && collection.id === firstCollectionId)) {
+          members.push({ object, objectIndex });
+        }
+      });
+      const collectionMatches = Boolean(search && String(collection.name || '').toLocaleLowerCase().includes(search));
+      const memberRows = [];
+      for (const member of members) appendObject(member.object, member.objectIndex, memberRows, collectionMatches);
+      if (search && !collectionMatches && !memberRows.length) continue;
+      const expanded = !collapsedCollections.has(collection.id) || Boolean(search);
+      rows.push({
+        kind: 'collection', collection, collectionId: collection.id,
+        name: String(collection.name || 'Collection'), objectCount: members.length,
+        selectedCount: members.filter(member => selected.has(member.object)).length,
+        canDelete: collections.length > 1,
+        active: activeCollectionId === collection.id, expanded
+      });
+      if (expanded) rows.push(...memberRows);
+    }
+  } else {
+    objects.forEach((object, objectIndex) => appendObject(object, objectIndex));
+  }
+
 
   cameras.forEach((camera, cameraIndex) => {
     const name = String(camera?.name || `Camera ${cameraIndex + 1}`);
