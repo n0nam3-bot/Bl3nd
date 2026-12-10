@@ -1,3 +1,24 @@
+## v0.1.265 — Multi-object Extrude and Inset
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. In Object Mode, select at least two ordinary editable meshes with different transforms and enter Edit Mode. Switch to Face Select, select one or more faces on each of two or more meshes, and start Extrude. Confirm the preview updates every mesh that has selected faces while preserving each mesh's own active selection, topology and object identity.
+2. Drag, nudge and type positive/negative Extrude values. Confirm each mesh's selected regions follow their own face-region normals and the same numeric value is applied in each mesh's local topology coordinates. Use meshes with different translations, rotations and non-uniform scales; record any visible world-distance differences caused by object scale rather than assuming a world-unit extrusion.
+3. Select disconnected planar regions on multiple meshes, including concave planar patches. Confirm each mesh processes its own simple-boundary regions independently, totals are reported across the group, and every selected output face remains selected. A group member with no selected faces must remain completely unchanged.
+4. Repeat with Inset at 0.005, typical and 0.9 amounts. Confirm the normalized amount remains relative to each region's shortest boundary edge and each mesh retains its own independent topology/selection. Test rotated planar regions, multiple islands and concave boundaries.
+5. Test an unsupported region on one participating mesh (holes, connected non-planar patch, shared-vertex islands, invalid topology or unsafe boundary). The complete group preview must reject; no other mesh may keep a successful-looking partial preview. Change to a valid selection and confirm a complete preview then appears.
+6. Preview several values in succession and confirm every rebuild uses immutable original topology, not the last preview. Enter a value that rejects, then restore a valid value. Verify no faces/vertices accumulate across repeated previews.
+7. Confirm each operation once. History must contain exactly one group entry with all participating mesh names/count, Undo restores each original topology/selection, and Redo restores all results. Esc must restore all source meshes and create no Undo entry. Test repeated undo/redo after object switching and with active modifiers on multiple participating meshes; all affected modifier stacks must be re-evaluated after Confirm.
+8. Refresh/local recovery and export GLB. Confirm topology, independent selections, transforms, materials and object separation persist; no temporary candidate, helper geometry or cross-object welded vertices are introduced. Record participating mesh count, face/region count per mesh, values, backend/device and frame time.
+
+### Safety / implementation limits
+
+- Only visible meshes in the existing Edit Mode group with non-empty Face selections participate. Group members with no selected faces remain unchanged. The operation does not pull unselected Object Mode meshes into the group.
+- Each mesh is rebuilt from immutable positions/faces using the existing validated single-mesh Extrude/Inset algorithms. All candidate sources, selected regions, resulting topology and triangulation must pass before the group preview is applied. A failed candidate rejects the entire group.
+- Extrude uses each region's local face normal and the common numeric amount in that object's local topology coordinates; Inset uses the common normalized amount against each region's own shortest boundary edge. This is not a shared/welded topology operation.
+- Confirm records one complete scene Undo entry. Cancel restores the complete pre-modal snapshot. Modifiers are re-evaluated for participating meshes after Confirm and for the restored scene after Cancel.
+- Loop Cut, Bevel, Dissolve, Subdivide, topology repair and Separate Faces remain active-mesh-only. Automated tests prove source-level candidate/rollback behavior; live Android WebGPU and desktop WebGL2 acceptance remains manual owner verification.
+
 ## v0.1.264 — Multi-object Edit Mode Foundation
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
@@ -8,7 +29,7 @@
 4. Exercise G/R/S with Median, Bounds, Cursor and Individual Origins. Use differently translated, rotated and non-uniformly scaled meshes. Test Global and Local axes, view-plane movement, axis/plane constraints, numeric entry, grid/target snapping, Fine 10% and Proportional Editing. Confirm the active mesh supplies the shared Local orientation reference, world-space motion is consistent and each mesh's local vertices are transformed correctly.
 5. Confirm the viewport preview updates all selected mesh cages/render geometries while dragging. Apply once and check History has one group transform entry; Undo restores all original vertex coordinates, Redo reapplies all. Escape must restore every mesh exactly and create no history entry. Repeat after changing active mesh during a fresh modal.
 6. Select components on at least two meshes and Delete. Confirm every affected mesh changes, unaffected meshes remain identical, and one Undo restores all independent source topology and selections. Test an invalid/unsupported selected element on one mesh; no other mesh may be partially deleted. Test empty selection and ensure no history entry is created.
-7. Add active modifiers to multiple meshes. Confirm edit cages remain distinct, G/R/S modifies the underlying source cages, and accepting a transform re-evaluates every affected modifier stack. Confirm no concurrent modifier jobs or stale evaluated surfaces remain. Other topology commands (Extrude, Inset, Loop Cut, Bevel, Dissolve, Subdivide, repair and Separate Faces) are intentionally still active-mesh-only in v0.1.264; verify they do not silently mutate other selected meshes.
+7. Add active modifiers to multiple meshes. Confirm edit cages remain distinct, G/R/S modifies the underlying source cages, and accepting a transform re-evaluates every affected modifier stack. Confirm no concurrent modifier jobs or stale evaluated surfaces remain. Extrude and Inset gain multi-mesh support in v0.1.265. Loop Cut, Bevel, Dissolve, Subdivide, repair and Separate Faces remain active-mesh-only; verify they do not silently mutate other selected meshes.
 8. Use Scene Explorer element rows to select a vertex/edge/face on a second selected mesh. Confirm the active mesh changes while the first mesh selection remains intact, and changing Vertex/Edge/Face mode converts the existing selections on every selected mesh. Attempt to choose an element from an unselected outsider; the request must be rejected without changing mode, active mesh, group selection or any component set. Return to Object Mode, change object selection, then re-enter Edit Mode and confirm the new group is respected.
 9. Duplicate/rename/hide/show/Local View, refresh and use local saved-work recovery. Confirm the selected mesh set and each object's independent vertex/edge/face selection state restore correctly. Export GLB and confirm meshes remain separate objects with unchanged cross-object topology and correct transformed geometry.
 
@@ -17,7 +38,7 @@
 - Every object retains its own HalfEdgeMesh, object transform, material slots and independent topology indices. No automatic joining, vertex welding or shared scene-level topology is performed.
 - Multi-mesh G/R/S uses one immutable source-position snapshot per mesh and one modal Undo transaction. World-space deltas are converted through each mesh's own transform; non-uniform world-axis shear limitations of the scene's TRS object transforms remain unchanged.
 - Multi-mesh Delete validates every selected private candidate before the first source mesh is replaced. A failed candidate must leave all source meshes and selection data unchanged.
-- The first release supports multi-mesh selection, overlays, region selection, G/R/S and Delete. Other topology-changing operators intentionally remain active-mesh-only until their per-mesh candidate policies and atomic rollback are implemented.
+- v0.1.264 supports multi-mesh selection, overlays, region selection, G/R/S and Delete. v0.1.265 adds multi-mesh Extrude and Inset with one private candidate per participating mesh and all-or-nothing preview/commit. Loop Cut, Bevel, Dissolve, Subdivide, repair and Separate Faces remain active-mesh-only until their own per-mesh candidate policies and atomic rollback are implemented.
 
 ## v0.1.263 — Shallow-Water Shoreline Color Gradient
 

@@ -136,10 +136,13 @@ test('SceneDocument, UI and viewport preserve multi-object Edit Mode without mer
   assert.match(handoffSource, /element row on another selected mesh switches only the active mesh/);
 });
 
-test('multi-object Edit Mode keeps advanced topology operators explicitly active-mesh scoped for this first increment', () => {
+test('multi-object Extrude and Inset are group transactions while remaining topology tools stay active-mesh scoped', () => {
   assert.match(mainSource, /startFaceOperation\('extrude'\)/);
+  assert.match(mainSource, /faceOperationModal\.meshes/);
+  assert.match(mainSource, /reapplyModifiersForMeshes\(result\.meshes/);
   assert.match(mainSource, /MeshOperators\.dissolveSelected\(sceneDocument\)/);
   assert.match(mainSource, /loopCutModal\.begin|loopCutModal\.start/);
   assert.match(meshOperatorSource, /deleteSelected\(document\)/);
-  assert.match(handoffSource, /Extrude, Inset, Loop Cut, Bevel, Dissolve, Subdivide, topology repair, Separate Faces and the other topology operators remain active-mesh-only/);
+  assert.match(handoffSource, /Multi-object Extrude and Inset/);
+  assert.match(handoffSource, /Loop Cut, Bevel, Dissolve, Subdivide, topology repair, Separate Faces and the other topology operators remain active-mesh-only/);
 });

@@ -1368,7 +1368,10 @@ async function startFaceOperation(operation) {
     notify('Confirm or cancel the current operation before starting Extrude or Inset.');
     return false;
   }
-  const selectedObject = sceneDocument.activeObject;
+  const editMeshes = sceneDocument.getEditModeMeshes();
+  const selectedFaceMeshes = editMeshes.filter(mesh => mesh?.userData?.hem?.faceSelection?.size);
+  const selectedObject = selectedFaceMeshes.includes(sceneDocument.activeObject)
+    ? sceneDocument.activeObject : selectedFaceMeshes[0] || sceneDocument.activeObject;
   const sourceTopology = selectedObject?.userData?.hem;
   const selectedFaceIds = [...(sourceTopology?.faceSelection || [])];
   await checkpointCommittedSceneBeforeModal();
@@ -1378,7 +1381,11 @@ async function startFaceOperation(operation) {
     return false;
   }
   minimizeMobilePropertiesPanel();
-  viewport.frameSelection(selectedObject, sourceTopology, { faceIds: selectedFaceIds });
+  // Avoid repeated camera jumps when several independent objects participate;
+  // each selected mesh already remains visible with its own edit cage.
+  if (faceOperationModal.meshes.length === 1) {
+    viewport.frameSelection(selectedObject, sourceTopology, { faceIds: selectedFaceIds });
+  }
   viewport.controls.enabled = false;
   viewport.selectionTool = 'tap';
   viewport.modalOperationActive = true;
@@ -2720,10 +2727,11 @@ function registerCommands() {
     ui.refreshSelectionTool();
     document.body.classList.remove('face-operation-modal-active');
     if (result) {
-      await reapplyActiveModifiers();
+      await reapplyModifiersForMeshes(result.meshes || [sceneDocument.activeObject]);
       const insetDistance = result.operation === 'inset' && Number.isFinite(result.distance)
         ? ` · offset ${result.distance.toFixed(3)}` : '';
-      notify(`${result.operation === 'extrude' ? 'Extrude' : 'Inset'} applied · ${result.selectedFaces} face(s) · ${result.insertedVertices} vertices · ${result.createdFaces} added faces · value ${result.value.toFixed(3)}${insetDistance}.`, 'success');
+      const meshDetail = result.meshCount > 1 ? ` · ${result.meshCount} meshes` : '';
+      notify(`${result.operation === 'extrude' ? 'Extrude' : 'Inset'} applied · ${result.selectedFaces} face(s)${meshDetail} · ${result.insertedVertices} vertices · ${result.createdFaces} added faces · value ${result.value.toFixed(3)}${insetDistance}.`, 'success');
     }
     refresh(); ui.refreshModal();
     return Boolean(result);
