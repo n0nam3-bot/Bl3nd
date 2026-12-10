@@ -13,6 +13,7 @@ import { createRendererWithFallback } from '../core/RendererSelection.js';
 import { chooseGroundGridDetail, STUDIO_KEY_CASTS_SHADOWS, VIEWPORT_STUDIO_LIGHTING } from '../core/ViewportVisualPolicy.js';
 import { isGroundObject } from '../core/GroundObject.js';
 import { buildGroundHeightField, buildWaterShorelineFoamSamples } from '../core/WaterShorelineFoam.js';
+import { GROUND_COVER_LIMITS, createGroundCoverGeometry, generateGroundCoverLayout, normalizeGroundCoverSettings } from '../core/GroundCoverInstances.js';
 import { DEFAULT_SCENE_LIGHTING, STUDIO_ENVIRONMENT_WIDTH, STUDIO_ENVIRONMENT_HEIGHT, createStudioEnvironmentPixels, normalizeSceneLighting, sameSceneLighting } from '../core/SceneLighting.js';
 import { resolveViewportScenePick } from '../core/ViewportScenePick.js';
 import { computePlanarPolygonCentroid, resolveTransformTargetSnap } from '../core/TransformTargetSnap.js';
@@ -289,6 +290,9 @@ export class Viewport {
     this.waterAnimationOriginalVertexColors = new WeakMap();
     this.waterAnimationDeformedGeometries = new WeakSet();
     this.waterAnimationClocks = new WeakMap();
+    this.groundCoverLastScan = -Infinity;
+    this.groundCoverInstances = new Map();
+    this.groundCoverResources = new Map();
     this.vegetationWindMeshes = [];
     this.vegetationWindLastScan = -Infinity;
     this.vegetationWindLastUpdate = -Infinity;
@@ -472,6 +476,156 @@ export class Viewport {
       this.waterAnimationExpandedGeometries.add(geometry);
     }
     return true;
+  }
+
+  getGroundCoverResources(style) {
+    const key = String(style || 'meadow');
+    let resources = this.groundCoverResources.get(key);
+    if (resources) return resources;
+    const geometry = createGroundCoverGeometry(THREE, key);
+    const material = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.94,
+      metalness: 0,
+      side: THREE.DoubleSide,
+      vertexColors: false
+    });
+    resources = { geometry, material };
+    this.groundCoverResources.set(key, resources);
+    return resources;
+  }
+
+  removeGroundCoverVisual(ground) {
+    const record = this.groundCoverInstances.get(ground);
+    if (!record) return false;
+    this.scene.remove(record.mesh);
+    record.mesh.count = 0;
+    record.mesh.dispose?.();
+    this.groundCoverInstances.delete(ground);
+    return true;
+  }
+
+  buildGroundCoverVisual(ground, field, settings, signature, maxInstances = GROUND_COVER_LIMITS.maxInstancesPerGround) {
+    const layout = generateGroundCoverLayout(field, settings, { maxInstances });
+    if (!layout.length) return null;
+    const resources = this.getGroundCoverResources(settings.style);
+    const instances = new THREE.InstancedMesh(resources.geometry, resources.material, layout.length);
+    instances.name = `Ground Cover · ${ground.name || 'Ground'}`;
+    instances.castShadow = false;
+    instances.receiveShadow = false;
+    instances.frustumCulled = true;
+    instances.userData.bl3ndRenderOnlyGroundCover = true;
+    // These preview blades are visual-only: they never compete with the Ground
+    // for viewport selection, cursor snapping or transform-target raycasts.
+    instances.raycast = () => {};
+    const determinant = ground.matrixWorld.determinant();
+    if (!Number.isFinite(determinant) || Math.abs(determinant) < 1e-10) {
+      instances.dispose?.();
+      return null;
+    }
+    const normalMatrix = new THREE.Matrix3().getNormalMatrix(ground.matrixWorld);
+    const worldScale = ground.getWorldScale?.(new THREE.Vector3()) || new THREE.Vector3(1, 1, 1);
+    if (![worldScale.x, worldScale.y, worldScale.z].every(value => Number.isFinite(value) && Math.abs(value) >= 1e-5)) {
+      instances.dispose?.();
+      return null;
+    }
+    const scaleX = Math.max(0.08, Math.min(6, Math.abs(worldScale.x)));
+    const scaleY = Math.max(0.08, Math.min(6, Math.abs(worldScale.y)));
+    const scaleZ = Math.max(0.08, Math.min(6, Math.abs(worldScale.z)));
+    const up = new THREE.Vector3(0, 0, 1);
+    const yawRotation = new THREE.Quaternion();
+    const orientation = new THREE.Quaternion();
+    const worldNormal = new THREE.Vector3();
+    const worldPosition = new THREE.Vector3();
+    const dummy = new THREE.Object3D();
+    const instanceColor = new THREE.Color();
+    let placedCount = 0;
+    for (let index = 0; index < layout.length; index++) {
+      const item = layout[index];
+      worldPosition.set(item.x, item.y, item.z).applyMatrix4(ground.matrixWorld);
+      worldNormal.set(item.nx, item.ny, item.nz).applyMatrix3(normalMatrix).normalize();
+      if (!Number.isFinite(worldNormal.lengthSq()) || worldNormal.lengthSq() < 1e-8
+          || ![worldPosition.x, worldPosition.y, worldPosition.z].every(Number.isFinite)) continue;
+      worldPosition.addScaledVector(worldNormal, GROUND_COVER_LIMITS.surfaceOffset);
+      orientation.setFromUnitVectors(up, worldNormal);
+      yawRotation.setFromAxisAngle(up, item.yaw);
+      orientation.multiply(yawRotation);
+      dummy.position.copy(worldPosition);
+      dummy.quaternion.copy(orientation);
+      const width = item.widthScale;
+      dummy.scale.set(scaleX * width, scaleY * width, scaleZ * item.heightScale);
+      dummy.updateMatrix();
+      instances.setMatrixAt(placedCount, dummy.matrix);
+      instanceColor.setHex(item.color, THREE.SRGBColorSpace);
+      instances.setColorAt(placedCount, instanceColor);
+      placedCount++;
+    }
+    instances.count = placedCount;
+    if (!placedCount) {
+      instances.dispose?.();
+      return null;
+    }
+    instances.instanceMatrix.needsUpdate = true;
+    if (instances.instanceColor) instances.instanceColor.needsUpdate = true;
+    instances.computeBoundingSphere?.();
+    this.scene.add(instances);
+    return { mesh: instances, signature, count: layout.length };
+  }
+
+  invalidateGroundCoverRegistry() {
+    this.groundCoverLastScan = -Infinity;
+  }
+
+  refreshGroundCoverRegistry(timestamp = performance.now()) {
+    const now = Number.isFinite(Number(timestamp)) ? Number(timestamp) : performance.now();
+    if (now - this.groundCoverLastScan < 400) return this.groundCoverInstances;
+    this.groundCoverLastScan = now;
+    const visibleGrounds = new Set();
+    let eligibleGroundCount = 0;
+    let totalInstances = 0;
+    this.scene.traverse(ground => {
+      if (!ground?.isMesh || !isGroundObject(ground) || !this.isViewportObjectVisible(ground)) return;
+      const settings = normalizeGroundCoverSettings(ground.userData?.bl3ndGroundCoverSettings);
+      if (!settings.enabled || eligibleGroundCount >= GROUND_COVER_LIMITS.maxGrounds) return;
+      const positions = ground.userData?.hem?.positions;
+      if (!Array.isArray(positions) || positions.length < 9 || positions.length > 2500) return;
+      const field = buildGroundHeightField(positions, { maxVertices: 2500, maxAxis: 65 });
+      if (!field) return;
+      ground.updateWorldMatrix?.(true, false);
+      const elements = ground.matrixWorld?.elements;
+      if (!elements || elements.length !== 16 || !elements.every(Number.isFinite)) return;
+      eligibleGroundCount++;
+      const transformKey = elements.map(value => Number(value).toFixed(5)).join(',');
+      // Ground terrain profiles edit the existing Half-Edge position array in
+      // place, so geometry UUID/vertex count alone cannot invalidate the cover.
+      let terrainHash = 2166136261;
+      for (const point of positions) {
+        for (let axis = 0; axis < 3; axis++) {
+          terrainHash ^= Math.round(Number(point?.[axis]) * 10000) | 0;
+          terrainHash = Math.imul(terrainHash, 16777619);
+        }
+      }
+      const signature = `${ground.geometry?.uuid || ''}|${settings.style}|${settings.density}|${settings.seed}|${transformKey}|${positions.length}|${terrainHash >>> 0}`;
+      const current = this.groundCoverInstances.get(ground);
+      if (current?.signature === signature) {
+        visibleGrounds.add(ground);
+        totalInstances += current.count;
+        return;
+      }
+      this.removeGroundCoverVisual(ground);
+      const remaining = Math.max(0, GROUND_COVER_LIMITS.maxTotalInstances - totalInstances);
+      if (!remaining) return;
+      const next = this.buildGroundCoverVisual(ground, field, settings, signature, remaining);
+      if (next) {
+        this.groundCoverInstances.set(ground, next);
+        visibleGrounds.add(ground);
+        totalInstances += next.count;
+      }
+    });
+    for (const ground of [...this.groundCoverInstances.keys()]) {
+      if (!visibleGrounds.has(ground)) this.removeGroundCoverVisual(ground);
+    }
+    return this.groundCoverInstances;
   }
 
   refreshAnimatedWaterSurfaceRegistry(timestamp = performance.now()) {
@@ -886,6 +1040,7 @@ export class Viewport {
     this.selectionOutlinesDirty = true;
     this.invalidateAnimatedWaterSurfaces();
     this.invalidateVegetationWindRegistry();
+    this.invalidateGroundCoverRegistry();
     this.onLocalViewChange?.(false);
     if (notify) this.onStatus?.(`Local View closed · ${includedCount} object${includedCount === 1 ? '' : 's'} restored`);
     return true;
@@ -2126,6 +2281,7 @@ export class Viewport {
     requestAnimationFrame(this.animate);
     this.controls.update();
     this.updateGroundGridDetail();
+    this.refreshGroundCoverRegistry(performance.now());
     this.updateAnimatedWaterSurfaces(performance.now());
     this.updateAnimatedVegetationWind(performance.now());
     if (this.selectionOutlinesDirty) this.updateSelectionOutlines();
@@ -2160,6 +2316,12 @@ export class Viewport {
     if (this.scene?.environment === this.studioEnvironmentTexture || this.scene?.environment === this.customEnvironmentTexture) this.scene.environment = null;
     this.customEnvironmentTexture?.dispose();
     this.studioEnvironmentTexture?.dispose();
+    for (const ground of [...this.groundCoverInstances.keys()]) this.removeGroundCoverVisual(ground);
+    for (const resources of this.groundCoverResources.values()) {
+      resources.geometry?.dispose?.();
+      resources.material?.dispose?.();
+    }
+    this.groundCoverResources.clear();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

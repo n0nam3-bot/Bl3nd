@@ -17,6 +17,7 @@ import { hasActiveEvaluatedModifiers } from './core/EditOverlayStyle.js';
 import { prepareEnvironmentMapFile } from './core/EnvironmentMapAsset.js';
 import { resolveSceneLightShadowSettings } from './core/SceneLightObject.js';
 import { getGroundTerrainDefaults, isGroundObject, normalizeGroundSurfaceLayerControls, normalizeGroundSurfaceLayerSettings, normalizeGroundSurfacePreset, normalizeGroundTerrainShape, normalizeGroundTerrainSettings, readGroundSize } from './core/GroundObject.js';
+import { normalizeGroundCoverSettings } from './core/GroundCoverInstances.js';
 import { isWaterObject, readWaterAnimationSettings, readWaterSize, normalizeWaterWaveSpeed, normalizeWaterWaveChoppiness, normalizeWaterWaveLength, normalizeWaterWaveProfileSharpness, normalizeWaterWaveAmplitude, normalizeWaterWaveTurbulence, normalizeWaterWavePhaseOffset } from './core/WaterObject.js';
 import { isStructureObject, readStructureDimensions } from './core/StructureObject.js';
 import { isTreeObject, readTreeMaterialColors } from './core/TreeObject.js';
@@ -1590,6 +1591,15 @@ function registerCommands() {
     if (!updated) return false;
     refresh();
     status(`Ground size · ${updated.size.toFixed(0)} × ${updated.size.toFixed(0)} units`);
+    return updated;
+  });
+  commandBus.register('object.set_ground_cover', ({ object = sceneDocument.activeObject, settings = {} } = {}) => {
+    if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) return false;
+    const updated = sceneDocument.setGroundCoverSettings(settings, object);
+    if (!updated) return false;
+    viewport.invalidateGroundCoverRegistry();
+    refresh();
+    status(`Ground cover · ${updated.enabled ? `${updated.style} · ${updated.density.toFixed(2)}× density` : 'Off'}`);
     return updated;
   });
   commandBus.register('object.set_ground_terrain', ({ object = sceneDocument.activeObject, shape = 'flat', height } = {}) => {
@@ -4421,6 +4431,25 @@ function refresh() {
     if (document.activeElement !== groundPreset) groundPreset.value = presetId;
     groundPreset.disabled = !activeGround;
   }
+  const groundCoverSettings = activeGround ? normalizeGroundCoverSettings(activeGround.userData.bl3ndGroundCoverSettings) : null;
+  const groundCoverEnabled = $('#ground-cover-enabled');
+  const groundCoverStyle = $('#ground-cover-style');
+  const groundCoverDensity = $('#ground-cover-density');
+  const groundCoverDensityValue = $('#ground-cover-density-value');
+  if (groundCoverEnabled) {
+    if (document.activeElement !== groundCoverEnabled && groundCoverSettings) groundCoverEnabled.checked = groundCoverSettings.enabled;
+    groundCoverEnabled.disabled = !activeGround;
+  }
+  if (groundCoverStyle) {
+    if (document.activeElement !== groundCoverStyle && groundCoverSettings) groundCoverStyle.value = groundCoverSettings.style;
+    groundCoverStyle.disabled = !activeGround;
+  }
+  if (groundCoverDensity) {
+    if (document.activeElement !== groundCoverDensity && groundCoverSettings) groundCoverDensity.value = String(groundCoverSettings.density);
+    groundCoverDensity.disabled = !activeGround || !groundCoverSettings?.enabled;
+  }
+  if (groundCoverDensityValue) groundCoverDensityValue.textContent = groundCoverSettings
+    ? `${groundCoverSettings.density.toFixed(2)}×` : '—';
   const groundLayerProfile = $('#ground-surface-layer-profile');
   const groundLayerStrength = $('#ground-surface-layer-strength');
   const groundLayerStrengthValue = $('#ground-surface-layer-strength-value');
@@ -5525,6 +5554,19 @@ $('#light-shadow-normal-bias').addEventListener('change', event => run('scene.li
 $('#light-shadow-radius').addEventListener('change', event => run('scene.light.set', { light: sceneDocument.activeLight, settings: { shadowRadius: Number(event.target.value) } }));
 $('#ground-size').addEventListener('change', event => run('object.set_ground_size', { object: sceneDocument.activeObject, size: Number(event.target.value) }));
 $('#ground-surface-preset').addEventListener('change', event => run('object.set_ground_surface_preset', { object: sceneDocument.activeObject, preset: event.target.value }));
+$('#ground-cover-enabled').addEventListener('change', event => run('object.set_ground_cover', {
+  object: sceneDocument.activeObject, settings: { enabled: event.target.checked }
+}));
+$('#ground-cover-style').addEventListener('change', event => run('object.set_ground_cover', {
+  object: sceneDocument.activeObject, settings: { style: event.target.value }
+}));
+$('#ground-cover-density').addEventListener('input', event => {
+  const settings = normalizeGroundCoverSettings({ density: event.target.value });
+  $('#ground-cover-density-value').textContent = `${settings.density.toFixed(2)}×`;
+});
+$('#ground-cover-density').addEventListener('change', event => run('object.set_ground_cover', {
+  object: sceneDocument.activeObject, settings: { density: Number(event.target.value) }
+}));
 function readGroundSurfaceLayerControls() {
   return {
     rockExposure: Number($('#ground-rock-exposure').value),

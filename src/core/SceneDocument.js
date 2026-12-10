@@ -9,6 +9,7 @@ import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperativel
 import { applyMaterialSettings, applyMaterialSlotSettings, inspectMaterialCapabilities, materialTargets, normalizeMaterialSettings, readMaterialSlotSettings, readMaterialSlotSettingsList } from './MaterialSettings.js';
 import { applyMaterialImageTexture, getMaterialImageTextureRecords, materialImageRecordBytes, normalizeMaterialImageRecord, normalizeMaterialImageChannel, MATERIAL_IMAGE_CHANNELS, MATERIAL_IMAGE_LIMITS } from './MaterialImageTexture.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } from './SceneLighting.js';
+import { GROUND_COVER_DEFAULTS, normalizeGroundCoverSettings } from './GroundCoverInstances.js';
 import { normalizeCameraObjectSettings, sameCameraObjectSettings, serializeCameraObject } from './CameraObject.js';
 import { normalizeSceneLightSettings, resolveSceneLightShadowSettings, sameSceneLightSettings, serializeSceneLight } from './SceneLightObject.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
@@ -478,6 +479,7 @@ export class SceneDocument {
     ground.userData.bl3ndGroundSurfaceLayerControls = normalizeGroundSurfaceLayerControls();
     ground.userData.bl3ndGroundSurfaceLayerPaintMasks = {};
     ground.userData.bl3ndGroundSurfaceLayerPaintMask = null;
+    ground.userData.bl3ndGroundCoverSettings = { ...GROUND_COVER_DEFAULTS };
     ground.userData.bl3ndGroundSurfaceLayerSourceMap = material.map;
     ground.userData.bl3ndGroundSurfaceLayerSourceRoughnessMap = material.roughnessMap || null;
     ground.userData.bl3ndGroundSurfaceLayerSourceNormalMap = material.normalMap || null;
@@ -513,6 +515,16 @@ export class SceneDocument {
     this.updateMesh(ground);
     this.syncObjectSelectionAppearance();
     return { ...settings, label: getGroundTerrainDefaults(settings.shape).label, vertexCount: result.vertexCount, minimumDisplacement: result.minimumDisplacement, maximumDisplacement: result.maximumDisplacement };
+  }
+
+  setGroundCoverSettings(settings = {}, ground = this.activeObject) {
+    if (!this.objects.includes(ground) || !isGroundObject(ground)) return false;
+    const current = normalizeGroundCoverSettings(ground.userData.bl3ndGroundCoverSettings);
+    const next = normalizeGroundCoverSettings({ ...current, ...(settings && typeof settings === 'object' ? settings : {}) });
+    if (Object.keys(next).every(key => next[key] === current[key])) return false;
+    ground.userData.bl3ndGroundCoverSettings = next;
+    this.syncObjectSelectionAppearance();
+    return { ...next };
   }
 
   regroundEnvironmentOnGround(ground = this.activeObject, { alignToSurface = false } = {}) {
@@ -2311,6 +2323,7 @@ export class SceneDocument {
         duplicate.userData.bl3ndGroundSurfaceLayerPaintMask = getGroundSurfacePaintMask(
           duplicate.userData.bl3ndGroundSurfaceLayerPaintMasks, groundLayers.profile
         );
+        duplicate.userData.bl3ndGroundCoverSettings = normalizeGroundCoverSettings(source.userData.bl3ndGroundCoverSettings);
         const sourceBaseMap = source.userData.bl3ndGroundSurfaceLayerSourceMap || source.material?.map;
         const sourceRoughnessMap = source.userData.bl3ndGroundSurfaceLayerSourceRoughnessMap || groundMaterialList(source)[0]?.roughnessMap;
         const sourceNormalMap = source.userData.bl3ndGroundSurfaceLayerSourceNormalMap || groundMaterialList(source)[0]?.normalMap;
@@ -2616,6 +2629,7 @@ export class SceneDocument {
         receiveShadow: mesh.receiveShadow !== false,
         environmentType: mesh.userData.bl3ndEnvironmentType || null,
         groundBaseSize: mesh.userData.bl3ndEnvironmentType === 'ground' ? (Number(mesh.userData.bl3ndGroundBaseSize) || GROUND_DEFAULT_SIZE) : null,
+        groundCoverSettings: mesh.userData.bl3ndEnvironmentType === 'ground' ? normalizeGroundCoverSettings(mesh.userData.bl3ndGroundCoverSettings) : null,
         groundTerrainShape: mesh.userData.bl3ndEnvironmentType === 'ground' ? normalizeGroundTerrainShape(mesh.userData.bl3ndGroundTerrainShape) : null,
         groundTerrainHeight: mesh.userData.bl3ndEnvironmentType === 'ground' ? (Number.isFinite(Number(mesh.userData.bl3ndGroundTerrainHeight)) ? Number(mesh.userData.bl3ndGroundTerrainHeight) : getGroundTerrainDefaults('flat').height) : null,
         groundSurfacePreset: mesh.userData.bl3ndEnvironmentType === 'ground' ? inferGroundSurfacePreset(mesh.userData.bl3ndGroundSurfacePreset, materialSettings) : null,
@@ -2865,6 +2879,7 @@ export class SceneDocument {
           mesh.userData.bl3ndGroundSurfaceLayerControls = normalizeGroundSurfaceLayerControls(groundSurfaceLayers);
           mesh.userData.bl3ndGroundSurfaceLayerPaintMasks = restoredGroundPaintMasks;
           mesh.userData.bl3ndGroundSurfaceLayerPaintMask = getGroundSurfacePaintMask(restoredGroundPaintMasks, groundSurfaceLayers.profile);
+          mesh.userData.bl3ndGroundCoverSettings = normalizeGroundCoverSettings(item.groundCoverSettings);
           mesh.userData.bl3ndSurfacePattern = restoredSurfacePattern;
           mesh.castShadow = false;
           mesh.receiveShadow = true;

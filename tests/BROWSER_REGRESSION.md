@@ -1,3 +1,21 @@
+## v0.1.257 — GPU-Instanced Ground Cover
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Add a Ground, select it and open Scene → Ground Settings. Confirm **Show Dense Ground Cover** is off by default. Enable it and verify a low-poly tuft field appears over the terrain without adding rows to Scene Explorer or changing the Ground mesh's editable vertex/edge/face counts.
+2. Cycle Meadow, Alpine and Dry Grass. Confirm the palette changes, placements remain deterministic for the same Ground/settings, and steep terrain samples are rejected rather than floating. Change density from 0.25× to 1.50× and verify the field responds. A single Ground must never exceed 512 instances; the viewport must never exceed 2,048 total instances across at most four enabled visible Grounds.
+3. Set Rolling Hills, Hills and Mountains terrain profiles; confirm tufts follow the rebuilt height field instead of remaining at the old Z. Move, rotate and non-uniformly scale the Ground; verify positions and surface alignment follow its world transform. Confirm terrain edits that retain the same geometry UUID still trigger a cover rebuild.
+4. Hide the Ground, enter/exit Local View with other objects, and delete the Ground. Its separate render-only cover must disappear promptly and must not remain visible over unrelated objects. Restore visibility/local view and confirm the enabled setting recreates the preview.
+5. Duplicate the Ground and confirm both copies retain the same normalized style/density/enabled settings but own separate instance layouts. Toggle/style/density changes must each record through the normal CommandBus path; test Undo/Redo, reload and local recovery. Existing Ground snapshots without cover settings must restore with cover Off.
+6. Enter Edit Mode and select/tap vertices, edges and faces under the cover. Confirm the instanced tufts do not intercept selection, cursor snap, transform-target raycasts or mesh visibility. Export GLB and verify neither the cover preview nor helper geometry is present; source Ground and manually added editable Grass clumps remain unchanged.
+7. Compare Android/desktop frame time with cover Off/On at 0.25×/0.80×/1.50× density and on 4/20/200-unit Grounds. Record device/browser/backend, per-Ground instance count, frame time and visual quality. Renderer-only instances cast/receive no shadows and do not participate in vegetation wind.
+
+### Safety / compatibility limits
+
+- The render pass is one non-pickable `THREE.InstancedMesh` per eligible Ground, with shared per-style geometry/material and a hard limit of 512 instances per Ground. Unsupported/malformed Ground grids and steep cells opt out safely.
+- The preview is viewport-only: it is not serialized as scene geometry, is absent from Scene Explorer and GLB exports, and never mutates Ground Half-Edge/render source buffers. Settings alone persist and are undoable/duplicated.
+- No automatic dense tree forest, GPU grass shadowing, wind/collision, physical growth or editable per-tuft objects are implied. Actual WebGPU/WebGL2 visual quality and device performance must be owner-verified.
+
 ## v0.1.256 — Procedural Tree Foliage Detail
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

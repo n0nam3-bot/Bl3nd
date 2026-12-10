@@ -1,0 +1,130 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import {
+  GROUND_COVER_DEFAULTS,
+  GROUND_COVER_LIMITS,
+  GROUND_COVER_STYLES,
+  normalizeGroundCoverSettings,
+  generateGroundCoverLayout,
+  createGroundCoverGeometry
+} from '../src/core/GroundCoverInstances.js';
+import { buildGroundHeightField } from '../src/core/WaterShorelineFoam.js';
+
+const read = path => readFile(new URL(path, import.meta.url), 'utf8');
+const [sceneSource, viewportSource, mainSource, htmlSource, workerSource, modelIOSource, handoffSource, regressionSource] = await Promise.all([
+  read('../src/core/SceneDocument.js'),
+  read('../src/ui/Viewport.js'),
+  read('../src/main.js'),
+  read('../index.html'),
+  read('../sw.js'),
+  read('../src/io/ModelIO.js'),
+  read('../HANDOFF.md'),
+  read('./BROWSER_REGRESSION.md')
+]);
+
+function makeGrid({ size = 4, segments = 4, height = (x, y) => 0 } = {}) {
+  const positions = [];
+  for (let row = 0; row <= segments; row++) {
+    for (let column = 0; column <= segments; column++) {
+      const x = -size / 2 + size * column / segments;
+      const y = -size / 2 + size * row / segments;
+      positions.push([x, y, height(x, y)]);
+    }
+  }
+  return { positions, field: buildGroundHeightField(positions) };
+}
+
+test('Ground cover settings default safely and clamp invalid styles, density and seeds', () => {
+  assert.deepEqual(normalizeGroundCoverSettings(), { ...GROUND_COVER_DEFAULTS });
+  assert.equal(normalizeGroundCoverSettings({ enabled: true, density: -20 }).density, GROUND_COVER_LIMITS.minDensity);
+  assert.equal(normalizeGroundCoverSettings({ enabled: true, density: 20 }).density, GROUND_COVER_LIMITS.maxDensity);
+  assert.equal(normalizeGroundCoverSettings({ style: 'unknown' }).style, 'meadow');
+  assert.equal(normalizeGroundCoverSettings({ style: ' ALPINE ' }).style, 'alpine');
+  assert.equal(normalizeGroundCoverSettings({ seed: -1 }).seed, 0xffffffff);
+  assert.equal(GROUND_COVER_LIMITS.maxGrounds, 4);
+  assert.equal(GROUND_COVER_LIMITS.maxTotalInstances, 2048);
+  assert.equal(normalizeGroundCoverSettings({ density: NaN, seed: Infinity }).density, GROUND_COVER_DEFAULTS.density);
+});
+
+test('Ground cover layout is deterministic, unique by grid cell and constrained to the terrain bounds', () => {
+  const { field } = makeGrid();
+  const settings = { enabled: true, density: 0.8, style: 'meadow', seed: 0x1234abcd };
+  const first = generateGroundCoverLayout(field, settings);
+  assert.deepEqual(first, generateGroundCoverLayout(field, settings));
+  assert.equal(first.length, 10);
+  assert.ok(first.every(item => item.x >= field.minX && item.x <= field.maxX));
+  assert.ok(first.every(item => item.y >= field.minY && item.y <= field.maxY));
+  assert.ok(first.every(item => Number.isFinite(item.z) && item.nz > 0.58));
+  const occupied = new Set(first.map(item => `${Math.floor((item.x - field.minX) / ((field.maxX - field.minX) / 4))}:${Math.floor((item.y - field.minY) / ((field.maxY - field.minY) / 3))}`));
+  assert.equal(occupied.size, first.length);
+  assert.notDeepEqual(first, generateGroundCoverLayout(field, { ...settings, seed: settings.seed + 1 }));
+});
+
+test('Ground cover respects steep-slope rejection, disabled state, malformed fields and the 512-instance hard cap', () => {
+  const flat = makeGrid({ size: 100, segments: 2 });
+  assert.deepEqual(generateGroundCoverLayout(flat.field, { enabled: false }), []);
+  assert.deepEqual(generateGroundCoverLayout(null, { enabled: true }), []);
+  const steep = makeGrid({ size: 4, segments: 4, height: x => x * 10 });
+  assert.deepEqual(generateGroundCoverLayout(steep.field, { enabled: true, style: 'meadow', density: 1.5 }), []);
+  const dense = generateGroundCoverLayout(flat.field, { enabled: true, density: 1.5, seed: 99 });
+  assert.equal(dense.length, GROUND_COVER_LIMITS.maxInstancesPerGround);
+  assert.ok(dense.every(item => item.nz >= GROUND_COVER_STYLES.meadow.minNormalZ));
+  assert.deepEqual(generateGroundCoverLayout(flat.field, { enabled: true, density: 1.5 }, { maxInstances: 0 }), []);
+});
+
+test('Alpine and Dry styles use distinct terrain acceptance and deterministic foliage palettes', () => {
+  assert.notDeepEqual(GROUND_COVER_STYLES.alpine.colors, GROUND_COVER_STYLES.meadow.colors);
+  assert.notDeepEqual(GROUND_COVER_STYLES.dry.colors, GROUND_COVER_STYLES.meadow.colors);
+  const gentle = makeGrid({ size: 4, segments: 4, height: (x, y) => x * 0.8 + y * 0.5 });
+  const meadow = generateGroundCoverLayout(gentle.field, { enabled: true, style: 'meadow', density: 1, seed: 7 });
+  const dry = generateGroundCoverLayout(gentle.field, { enabled: true, style: 'dry', density: 1, seed: 7 });
+  assert.ok(meadow.length <= dry.length);
+});
+
+test('Ground cover geometry is bounded crossed ribbon foliage with finite indexed triangles', () => {
+  class Float32BufferAttribute {
+    constructor(array, itemSize) { this.array = Float32Array.from(array); this.itemSize = itemSize; this.count = this.array.length / itemSize; }
+  }
+  class BufferGeometry {
+    constructor() { this.attributes = {}; this.userData = {}; }
+    setAttribute(name, attribute) { this.attributes[name] = attribute; }
+    setIndex(index) { this.index = Array.isArray(index) ? Uint32Array.from(index) : index; }
+    computeVertexNormals() { this.normalsComputed = true; }
+    computeBoundingSphere() { this.boundsComputed = true; }
+  }
+  const geometry = createGroundCoverGeometry({ BufferGeometry, Float32BufferAttribute }, 'alpine');
+  const positions = geometry.attributes.position.array;
+  assert.equal(geometry.attributes.position.count, 40);
+  assert.equal(geometry.index.length, 90);
+  assert.ok([...positions].every(Number.isFinite));
+  assert.ok([...geometry.index].every(index => index >= 0 && index < geometry.attributes.position.count));
+  assert.equal(geometry.userData.bl3ndRenderOnlyGroundCover, true);
+  assert.equal(geometry.normalsComputed, true);
+  assert.equal(geometry.boundsComputed, true);
+});
+
+test('Ground cover is per-Ground persisted, duplicated, undoable, viewport-only and directly configurable', () => {
+  assert.match(sceneSource, /setGroundCoverSettings\(settings = \{\}, ground = this\.activeObject\)/);
+  assert.match(sceneSource, /groundCoverSettings: mesh\.userData\.bl3ndEnvironmentType === 'ground' \? normalizeGroundCoverSettings/);
+  assert.match(sceneSource, /mesh\.userData\.bl3ndGroundCoverSettings = normalizeGroundCoverSettings\(item\.groundCoverSettings\)/);
+  assert.match(sceneSource, /duplicate\.userData\.bl3ndGroundCoverSettings = normalizeGroundCoverSettings\(source\.userData\.bl3ndGroundCoverSettings\)/);
+  assert.match(mainSource, /commandBus\.register\('object\.set_ground_cover'/);
+  assert.match(mainSource, /viewport\.invalidateGroundCoverRegistry\(\)/);
+  assert.match(mainSource, /run\('object\.set_ground_cover'/);
+  assert.match(htmlSource, /id="ground-cover-enabled"/);
+  assert.match(htmlSource, /id="ground-cover-style"/);
+  assert.match(htmlSource, /id="ground-cover-density"/);
+  assert.match(htmlSource, /<summary>Instanced Ground Cover<\/summary>/);
+  assert.match(viewportSource, /new THREE\.InstancedMesh/);
+  assert.match(viewportSource, /instances\.raycast = \(\) => \{\}/);
+  assert.match(viewportSource, /refreshGroundCoverRegistry\(performance\.now\(\)\)/);
+  assert.match(viewportSource, /terrainHash/);
+  assert.match(viewportSource, /maxTotalInstances - totalInstances/);
+  assert.match(viewportSource, /record\.mesh\.dispose\?\.\(\)/);
+  assert.match(viewportSource, /this\.scene\.add\(instances\)/);
+  assert.match(modelIOSource, /const group=this\.document\.content/);
+  assert.match(workerSource, /GroundCoverInstances\.js/);
+  assert.match(handoffSource, /v0\.1\.257 — GPU-Instanced Ground Cover/);
+  assert.match(regressionSource, /v0\.1\.257 — GPU-Instanced Ground Cover/);
+});
