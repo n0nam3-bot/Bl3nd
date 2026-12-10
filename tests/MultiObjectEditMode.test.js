@@ -154,5 +154,5 @@ test('multi-object Extrude, Inset and Loop Cut use group candidates while unsupp
   assert.match(handoffSource, /v0\.1\.267 extends `BevelModal` across the selected Edit Mode group/);
   assert.match(meshOperatorSource, /deleteSelected\(document\)/);
   assert.match(handoffSource, /Multi-object Loop Cut/);
-  assert.match(handoffSource, /Dissolve, Subdivide, topology repair and Separate Faces remain active-mesh-only/);
+  assert.match(handoffSource, /v0\.1\.268 extends `MeshOperators` with atomic multi-object Dissolve and Subdivide/);
 });

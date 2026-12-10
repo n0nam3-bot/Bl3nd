@@ -2774,15 +2774,16 @@ function registerCommands() {
     if (sceneDocument.mode !== 'edit') return false;
     const targets = sceneDocument.getEditModeMeshes();
     const result = MeshOperators.deleteSelected(sceneDocument);
-    if (!result) notify(`Select ${sceneDocument.selectionMode} elements before deleting.`);
-    else await reapplyModifiersForMeshes(targets);
+    if (!result) notify(sceneDocument.lastMeshOperationError || `Select ${sceneDocument.selectionMode} elements before deleting.`, sceneDocument.lastMeshOperationError ? 'error' : 'info');
+    else await reapplyModifiersForMeshes(sceneDocument.lastMeshOperationMeshes || targets);
     refresh(); return result;
   });
   commandBus.register('mesh.dissolve', async () => {
     if (sceneDocument.mode !== 'edit') return false;
+    const targets = sceneDocument.getEditModeMeshes();
     const result = MeshOperators.dissolveSelected(sceneDocument);
-    if (!result) notify('This selection cannot be safely dissolved as one simple planar surface. Nothing was changed.');
-    else await reapplyActiveModifiers();
+    if (!result) notify(sceneDocument.lastMeshOperationError || 'This selection cannot be safely dissolved. Nothing was changed.', 'error');
+    else await reapplyModifiersForMeshes(sceneDocument.lastMeshOperationMeshes || targets);
     refresh(); return result;
   });
   commandBus.register('mesh.select_region', ({ tool, points, radius, additive }) => {
@@ -2857,7 +2858,14 @@ function registerCommands() {
     else status(`Edge ring selected · ${hem.edgeSelection.size} edge(s)${traversal.extraordinaryVertices ? ` · ${traversal.extraordinaryVertices} pole continuation(s)` : ''}`);
     refresh(); return count > 0;
   }, { recordUndo: false });
-  commandBus.register('mesh.subdivide', async () => { if (sceneDocument.mode !== 'edit') return false; MeshOperators.subdivide(sceneDocument); await reapplyActiveModifiers(); refresh(); return true; });
+  commandBus.register('mesh.subdivide', async () => {
+    if (sceneDocument.mode !== 'edit') return false;
+    const targets = sceneDocument.getEditModeMeshes();
+    const result = MeshOperators.subdivide(sceneDocument);
+    if (!result) notify(sceneDocument.lastMeshOperationError || 'Subdivide was rejected. No mesh was changed.', 'error');
+    else await reapplyModifiersForMeshes(sceneDocument.lastMeshOperationMeshes || targets);
+    refresh(); return result;
+  });
   commandBus.register('mesh.bevel', async () => {
     if (modalTransform.active || loopCutModal.active || faceOperationModal.active) { notify('Confirm or cancel the current operation before starting Bevel.'); return false; }
     await checkpointCommittedSceneBeforeModal();

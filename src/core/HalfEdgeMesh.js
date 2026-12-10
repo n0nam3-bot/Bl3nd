@@ -1738,7 +1738,7 @@ export class HalfEdgeMesh {
     return [...analysis.boundaryLoops[0].vertexIds];
   }
 
-  dissolveSelected() {
+  dissolveSelected({ requireAll = false } = {}) {
     const mode = this.selectionMode;
     const selectedFaces = new Set();
     const parent = this.faces.map((_, id) => id);
@@ -1750,6 +1750,7 @@ export class HalfEdgeMesh {
 
     if (mode === 'face') {
       for (const id of this.faceSelection) if (this.faces[id]) selectedFaces.add(id);
+      if (requireAll && selectedFaces.size !== this.faceSelection.size) return false;
       if (selectedFaces.size < 2) return false;
       for (const edge of this.edges) {
         const adjacent = edge.halfEdges.map(halfEdge => halfEdge.face?.id).filter(id => selectedFaces.has(id));
@@ -1759,16 +1760,21 @@ export class HalfEdgeMesh {
       if (!this.edgeSelection.size) return false;
       for (const edgeId of this.edgeSelection) {
         const adjacent = (this.edges[edgeId]?.halfEdges || []).map(halfEdge => halfEdge.face?.id);
-        if (adjacent.length !== 2 || adjacent.some(id => !Number.isInteger(id))) continue;
+        if (adjacent.length !== 2 || adjacent.some(id => !Number.isInteger(id) || !this.faces[id])) {
+          if (requireAll) return false;
+          continue;
+        }
         selectedFaces.add(adjacent[0]);
         selectedFaces.add(adjacent[1]);
         join(adjacent[0], adjacent[1]);
       }
     } else if (mode === 'vertex') {
       if (!this.vertexSelection.size) return false;
+      if (requireAll && [...this.vertexSelection].some(id => !this.vertices[id])) return false;
       for (const vertexId of this.vertexSelection) {
         const adjacent = [];
         this.faces.forEach((face, id) => { if (face.includes(vertexId)) adjacent.push(id); });
+        if (requireAll && adjacent.length < 2) return false;
         adjacent.forEach(id => selectedFaces.add(id));
         for (let i = 1; i < adjacent.length; i++) join(adjacent[0], adjacent[i]);
       }
@@ -1780,9 +1786,9 @@ export class HalfEdgeMesh {
       if (!components.has(root)) components.set(root, []);
       components.get(root).push(faceId);
     }
+    const actionableComponents = [...components.values()].filter(ids => ids.length >= 2);
     const groups = [];
-    for (const ids of components.values()) {
-      if (ids.length < 2) continue;
+    for (const ids of actionableComponents) {
       const polygon = this.boundaryForRegion(ids);
       if (!polygon) continue;
       // A boundary vertex cannot be dissolved by replacing the incident patch.
@@ -1790,6 +1796,30 @@ export class HalfEdgeMesh {
       groups.push({ ids: ids.sort((a, b) => a - b), polygon });
     }
     if (!groups.length) return false;
+    if (requireAll) {
+      // Multi-object callers use strict mode so one unsupported selected island
+      // cannot be silently omitted while another participant succeeds.
+      if (groups.length !== actionableComponents.length) return false;
+      if (mode === 'face') {
+        const covered = new Set(groups.flatMap(group => group.ids));
+        if ([...this.faceSelection].some(id => !covered.has(id))) return false;
+      }
+      if (mode === 'vertex') {
+        const covered = new Set(groups.flatMap(group => group.ids.flatMap(faceId => this.faces[faceId] || [])));
+        if ([...this.vertexSelection].some(id => !covered.has(id) || groups.some(group => group.polygon.includes(id)))) return false;
+      }
+      if (mode === 'edge') {
+        const supported = new Set();
+        for (const group of groups) {
+          const faceIds = new Set(group.ids);
+          for (const edgeId of this.edgeSelection) {
+            const adjacent = (this.edges[edgeId]?.halfEdges || []).map(halfEdge => halfEdge.face?.id);
+            if (adjacent.length === 2 && adjacent.every(id => faceIds.has(id))) supported.add(edgeId);
+          }
+        }
+        if ([...this.edgeSelection].some(id => !supported.has(id))) return false;
+      }
+    }
 
     const replacements = new Map(), removed = new Set();
     for (const group of groups) {
