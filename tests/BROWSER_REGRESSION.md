@@ -1,3 +1,23 @@
+## v0.1.260 — Distinct Ground Cover Tuft Silhouettes
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. On a medium and large Ground, compare Meadow, Alpine and Dry Grass at the same density and seed. Meadow should read as a fuller six-blade tuft, Alpine as a compact eight-blade upright tuft, and Dry as a four-blade sparse/swept tuft. Switch styles repeatedly; the preview should rebuild without adding Scene Explorer rows.
+2. Inspect close-up silhouettes at low and high camera angles. Confirm no blade gaps expose a flat single plane, tips remain tapered, roots stay within the tuft footprint, and no style creates visible spikes, inverted faces or floating roots. Compare minimum/maximum Ground Cover Density.
+3. Repeat on Flat, Rolling Hills, Hills and Mountains Grounds at minimum, middle and maximum terrain relief. Confirm positions/normals still follow terrain, steep-slope rejection remains style-specific, and Ground translation/rotation/non-uniform scale moves the full preview consistently.
+4. Repeat each style with Natural, Alpine, Arid and Rocky Ground surface layers, Off/On layer blending, and an active Ground Paint mask. Confirm Ground Base Color, Roughness, Normal maps, UV0/UV1, layer masks and source material records are unchanged; the separate cover material must not tint or replace the Ground surface.
+5. Verify the shared instance counts remain unchanged: <=512 combined grass/flower/stone instances per Ground and <=2,048 across four Grounds. The new shared style geometries must stay <=64 vertices / <=48 triangles each; the 400 ms registry scan and 20 Hz breeze update remain unchanged.
+6. Set Breeze Strength to 0, then to its maximum, and enter Edit Mode. Confirm exact baseline matrix restoration at zero and in Edit Mode; all styles sway only through the existing bounded instance-matrix path. Exit Edit Mode and confirm the animation resumes without a jump.
+7. Verify Local View, hide/show, Ground terrain edits, duplication, Undo/Redo, refresh/local recovery, selection/cursor/transform snapping safety and GLB export exclusion. Export must contain only the editable Ground and existing scene objects, never render-only cover instances.
+
+### Acceptance limits
+
+- This release changes shared source geometry only; it does not change instance placement, density, count, per-Ground/global caps, accents, wind settings, saved Ground data, materials, or export behavior.
+- Meadow/Alpine/Dry geometry budgets are 48/64/32 vertices and 36/48/24 triangles respectively. All are shared once per style, not duplicated per instance.
+- The appearance and frame-time checks remain manual owner acceptance; automated geometry and release-marker tests do not establish WebGPU/WebGL2 visual parity.
+
+---
+
 ## v0.1.258 — Animated GPU-Instanced Ground Cover
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

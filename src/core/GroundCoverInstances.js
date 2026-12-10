@@ -13,9 +13,27 @@ export const GROUND_COVER_LIMITS = Object.freeze({
 });
 
 export const GROUND_COVER_STYLES = Object.freeze({
-  meadow: Object.freeze({ label: 'Meadow', height: 0.88, width: 0.92, minNormalZ: 0.58, colors: Object.freeze([0x668d3b, 0x789d48, 0x4f7934, 0x87a951]) }),
-  alpine: Object.freeze({ label: 'Alpine', height: 0.66, width: 0.78, minNormalZ: 0.46, colors: Object.freeze([0x9ba66c, 0x7f965c, 0xb2ad75, 0x718b59]) }),
-  dry: Object.freeze({ label: 'Dry Grass', height: 0.82, width: 0.9, minNormalZ: 0.4, colors: Object.freeze([0xb29a5c, 0x96834d, 0xc3ad6d, 0x85784b]) })
+  meadow: Object.freeze({
+    label: 'Meadow', height: 0.88, width: 0.92, minNormalZ: 0.58,
+    bladeCount: 6, bladeWidth: 0.07, bladeLean: 0.19, bendExponent: 1.35, rootSpread: 0.052, sideCurl: 0.012,
+    sectionHeights: Object.freeze([0, 0.28, 0.66, 1]),
+    sectionWidths: Object.freeze([1, 0.84, 0.42, 0.012]),
+    colors: Object.freeze([0x668d3b, 0x789d48, 0x4f7934, 0x87a951])
+  }),
+  alpine: Object.freeze({
+    label: 'Alpine', height: 0.66, width: 0.78, minNormalZ: 0.46,
+    bladeCount: 8, bladeWidth: 0.044, bladeLean: 0.10, bendExponent: 1.72, rootSpread: 0.03, sideCurl: 0.006,
+    sectionHeights: Object.freeze([0, 0.34, 0.72, 1]),
+    sectionWidths: Object.freeze([0.92, 0.74, 0.32, 0.006]),
+    colors: Object.freeze([0x9ba66c, 0x7f965c, 0xb2ad75, 0x718b59])
+  }),
+  dry: Object.freeze({
+    label: 'Dry Grass', height: 0.82, width: 0.9, minNormalZ: 0.4,
+    bladeCount: 4, bladeWidth: 0.052, bladeLean: 0.30, bendExponent: 1.06, rootSpread: 0.068, sideCurl: 0.036,
+    sectionHeights: Object.freeze([0, 0.20, 0.58, 1]),
+    sectionWidths: Object.freeze([1, 0.62, 0.23, 0.003]),
+    colors: Object.freeze([0xb29a5c, 0x96834d, 0xc3ad6d, 0x85784b])
+  })
 });
 
 export const GROUND_COVER_DEFAULTS = Object.freeze({
@@ -146,26 +164,27 @@ export function createGroundCoverGeometry(THREE, styleValue = 'meadow') {
   const style = GROUND_COVER_STYLES[normalizeGroundCoverSettings({ style: styleValue }).style];
   const positions = [];
   const indices = [];
-  const bladeCount = 5;
-  const sections = [0, 0.34, 0.72, 1];
-  const widthFactors = [1, 0.82, 0.38, 0.015];
+  const sections = style.sectionHeights;
+  const widthFactors = style.sectionWidths;
+  const bladeCount = style.bladeCount;
   for (let blade = 0; blade < bladeCount; blade++) {
     const angle = (blade / bladeCount) * Math.PI * 2;
     const directionX = Math.cos(angle), directionY = Math.sin(angle);
     const sideX = -directionY, sideY = directionX;
-    const lean = 0.14 + 0.035 * (blade % 3);
-    const height = 0.9 + 0.05 * (blade % 4);
-    const width = 0.072 * style.width * (0.86 + 0.08 * (blade % 3));
-    const rootRadius = 0.035 + 0.02 * (blade % 2);
+    const lean = style.bladeLean * (0.84 + 0.12 * (blade % 3));
+    const height = 0.91 + 0.045 * (blade % 3);
+    const width = style.bladeWidth * style.width * (0.88 + 0.07 * (blade % 3));
+    const rootRadius = style.rootSpread * (0.78 + 0.16 * (blade % 3));
     const rootAngle = angle * 1.7 + 0.35;
     const rootX = Math.cos(rootAngle) * rootRadius;
     const rootY = Math.sin(rootAngle) * rootRadius;
     const first = positions.length / 3;
     for (let section = 0; section < sections.length; section++) {
       const t = sections[section];
-      const bend = t ** 1.42;
-      const centerX = rootX + directionX * lean * bend;
-      const centerY = rootY + directionY * lean * bend;
+      const bend = t ** style.bendExponent;
+      const curl = Math.sin(t * Math.PI) * style.sideCurl * (0.82 + 0.08 * (blade % 3));
+      const centerX = rootX + directionX * lean * bend + sideX * curl;
+      const centerY = rootY + directionY * lean * bend + sideY * curl;
       const halfWidth = width * widthFactors[section] * 0.5;
       positions.push(
         centerX + sideX * halfWidth, centerY + sideY * halfWidth, height * t,
@@ -187,5 +206,13 @@ export function createGroundCoverGeometry(THREE, styleValue = 'meadow') {
   geometry.computeBoundingSphere?.();
   geometry.userData ||= {};
   geometry.userData.bl3ndRenderOnlyGroundCover = true;
+  geometry.userData.bl3ndGroundCoverStyle = normalizeGroundCoverSettings({ style: styleValue }).style;
+  geometry.userData.bl3ndGroundCoverBladeCount = style.bladeCount;
+  geometry.userData.bl3ndGroundCoverBudget = Object.freeze({
+    vertices: positions.length / 3,
+    triangles: indices.length / 3,
+    maxVertices: 64,
+    maxTriangles: 48
+  });
   return geometry;
 }

@@ -99,13 +99,53 @@ test('Ground cover geometry is bounded crossed ribbon foliage with finite indexe
   }
   const geometry = createGroundCoverGeometry({ BufferGeometry, Float32BufferAttribute }, 'alpine');
   const positions = geometry.attributes.position.array;
-  assert.equal(geometry.attributes.position.count, 40);
-  assert.equal(geometry.index.length, 90);
+  assert.equal(geometry.attributes.position.count, 64);
+  assert.equal(geometry.index.length, 144);
   assert.ok([...positions].every(Number.isFinite));
   assert.ok([...geometry.index].every(index => index >= 0 && index < geometry.attributes.position.count));
   assert.equal(geometry.userData.bl3ndRenderOnlyGroundCover, true);
+  assert.equal(geometry.userData.bl3ndGroundCoverStyle, 'alpine');
+  assert.equal(geometry.userData.bl3ndGroundCoverBladeCount, 8);
+  assert.deepEqual(geometry.userData.bl3ndGroundCoverBudget, { vertices: 64, triangles: 48, maxVertices: 64, maxTriangles: 48 });
   assert.equal(geometry.normalsComputed, true);
   assert.equal(geometry.boundsComputed, true);
+});
+
+
+test('Meadow, Alpine and Dry Ground Cover use distinct bounded tuft silhouettes', () => {
+  class Float32BufferAttribute {
+    constructor(array, itemSize) { this.array = Float32Array.from(array); this.itemSize = itemSize; this.count = this.array.length / itemSize; }
+  }
+  class BufferGeometry {
+    constructor() { this.attributes = {}; this.userData = {}; }
+    setAttribute(name, attribute) { this.attributes[name] = attribute; }
+    setIndex(index) { this.index = Array.isArray(index) ? Uint32Array.from(index) : index; }
+    computeVertexNormals() { this.normalsComputed = true; }
+    computeBoundingSphere() { this.boundsComputed = true; }
+  }
+  const THREE = { BufferGeometry, Float32BufferAttribute };
+  const geometries = Object.fromEntries(['meadow', 'alpine', 'dry'].map(style => [style, createGroundCoverGeometry(THREE, style)]));
+  assert.deepEqual(Object.fromEntries(Object.entries(geometries).map(([style, geometry]) => [style, geometry.userData.bl3ndGroundCoverBladeCount])), {
+    meadow: 6, alpine: 8, dry: 4
+  });
+  assert.deepEqual(Object.fromEntries(Object.entries(geometries).map(([style, geometry]) => [style, geometry.attributes.position.count])), {
+    meadow: 48, alpine: 64, dry: 32
+  });
+  assert.deepEqual(Object.fromEntries(Object.entries(geometries).map(([style, geometry]) => [style, geometry.index.length])), {
+    meadow: 108, alpine: 144, dry: 72
+  });
+  for (const [style, geometry] of Object.entries(geometries)) {
+    assert.equal(geometry.userData.bl3ndGroundCoverStyle, style);
+    assert.ok(geometry.attributes.position.count <= 64);
+    assert.ok(geometry.index.length / 3 <= 48);
+    assert.ok([...geometry.attributes.position.array].every(Number.isFinite));
+    assert.ok([...geometry.index].every(index => index >= 0 && index < geometry.attributes.position.count));
+    assert.equal(geometry.normalsComputed, true);
+    assert.equal(geometry.boundsComputed, true);
+  }
+  assert.notDeepEqual([...geometries.meadow.attributes.position.array], [...geometries.alpine.attributes.position.array]);
+  assert.notDeepEqual([...geometries.alpine.attributes.position.array], [...geometries.dry.attributes.position.array]);
+  assert.notDeepEqual([...geometries.meadow.attributes.position.array], [...geometries.dry.attributes.position.array]);
 });
 
 test('Ground cover is per-Ground persisted, duplicated, undoable, viewport-only and directly configurable', () => {
@@ -139,4 +179,8 @@ test('Ground cover is per-Ground persisted, duplicated, undoable, viewport-only 
   assert.match(workerSource, /GroundCoverInstances\.js/);
   assert.match(handoffSource, /v0\.1\.258 — Animated GPU-Instanced Ground Cover/);
   assert.match(regressionSource, /v0\.1\.257 — GPU-Instanced Ground Cover/);
+  assert.match(handoffSource, /v0\.1\.260 — Distinct Ground Cover Tuft Silhouettes/);
+  assert.match(regressionSource, /v0\.1\.260 — Distinct Ground Cover Tuft Silhouettes/);
+  assert.match(htmlSource, /APP_RELEASE = '0\.1\.260'/);
+  assert.match(workerSource, /0\.1\.260/);
 });
