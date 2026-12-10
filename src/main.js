@@ -2975,14 +2975,17 @@ function registerCommands() {
   }, { recordUndo: false });
   commandBus.register('mesh.loop_cut', async () => {
     if (modalTransform.active || bevelModal.active || faceOperationModal.active) { notify('Confirm or cancel the current operation before starting Loop Cut.'); return false; }
-    const selectedObject = sceneDocument.activeObject;
+    const editMeshes = sceneDocument.getEditModeMeshes();
+    const selectedObject = editMeshes.find(mesh => mesh?.userData?.hem?.edgeSelection?.size) || sceneDocument.activeObject;
     const sourceTopology = selectedObject?.userData?.hem;
     const selection = { edgeIds: [...(sourceTopology?.edgeSelection || [])] };
     await checkpointCommittedSceneBeforeModal();
     const started = await loopCutModal.begin();
     if (!started) { notify(`Loop Cut skipped · ${loopCutModal.lastError || 'Unable to start the cut.'}`, 'error'); return false; }
     minimizeMobilePropertiesPanel();
-    if (viewport.frameSelection(selectedObject, sourceTopology, selection)) loopCutModal.startPointer = null;
+    // Do not repeatedly reframe a multi-object edit group; a single participant
+    // can retain the established seed-edge framing behavior.
+    if (loopCutModal.meshes.length === 1 && viewport.frameSelection(loopCutModal.mesh, sourceTopology, selection)) loopCutModal.startPointer = null;
     viewport.controls.enabled = false;
     viewport.selectionTool = 'tap';
     viewport.modalOperationActive = true;
@@ -3022,9 +3025,10 @@ function registerCommands() {
     ui.refreshSelectionTool();
     document.body.classList.remove('loop-cut-modal-active');
     if (result) {
-      await reapplyActiveModifiers();
+      await reapplyModifiersForMeshes(result.meshes || [sceneDocument.activeObject]);
+      const meshSummary = Number(result.meshCount) > 1 ? ` · ${result.meshCount} meshes` : '';
       const loopSummary = Number(result.loopCount) > 1 ? ` · ${result.loopCount} loops` : '';
-      notify(`Loop Cut applied${loopSummary} · ${result.cuts} cut(s) per loop · ${result.insertedVertices} vertices · ${result.splitFaces} quads · slide ${result.offset.toFixed(2)}.`, 'success');
+      notify(`Loop Cut applied${meshSummary}${loopSummary} · ${result.cuts} cut(s) per loop · ${result.insertedVertices} vertices · ${result.splitFaces} quads · slide ${result.offset.toFixed(2)}.`, 'success');
     }
     refresh(); ui.refreshModal();
     return Boolean(result);

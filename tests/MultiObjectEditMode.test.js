@@ -12,11 +12,11 @@ import {
 } from '../src/core/MultiObjectEditMode.js';
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
-const [sceneSource, mainSource, viewportSource, transformSource, workerSource, handoffSource, meshOperatorSource, htmlSource, explorerSource] = await Promise.all([
+const [sceneSource, mainSource, viewportSource, transformSource, workerSource, handoffSource, meshOperatorSource, htmlSource, explorerSource, loopCutModalSource] = await Promise.all([
   read('../src/core/SceneDocument.js'), read('../src/main.js'), read('../src/ui/Viewport.js'),
   read('../src/operators/ModalTransform.js'),
   read('../sw.js'), read('../HANDOFF.md'), read('../src/operators/MeshOperators.js'),
-  read('../index.html'), read('../src/core/SceneExplorerSelection.js')
+  read('../index.html'), read('../src/core/SceneExplorerSelection.js'), read('../src/operators/LoopCutModal.js')
 ]);
 
 function makeMesh(name, { visible = true, vertices = 4, edges = 4, faces = 1, selected = [] } = {}) {
@@ -136,13 +136,18 @@ test('SceneDocument, UI and viewport preserve multi-object Edit Mode without mer
   assert.match(handoffSource, /element row on another selected mesh switches only the active mesh/);
 });
 
-test('multi-object Extrude and Inset are group transactions while remaining topology tools stay active-mesh scoped', () => {
+test('multi-object Extrude, Inset and Loop Cut use group candidates while unsupported topology tools remain scoped', () => {
   assert.match(mainSource, /startFaceOperation\('extrude'\)/);
   assert.match(mainSource, /faceOperationModal\.meshes/);
   assert.match(mainSource, /reapplyModifiersForMeshes\(result\.meshes/);
   assert.match(mainSource, /MeshOperators\.dissolveSelected\(sceneDocument\)/);
-  assert.match(mainSource, /loopCutModal\.begin|loopCutModal\.start/);
+  assert.match(mainSource, /loopCutModal\.begin\(\)/);
+  assert.match(mainSource, /reapplyModifiersForMeshes\(result\.meshes \|\| \[sceneDocument\.activeObject\]\)/);
+  assert.match(loopCutModalSource, /for \(const record of this\.meshRecords\)/);
+  assert.match(loopCutModalSource, /this\.applyPreview\(preview\.candidates\)/);
+  assert.match(loopCutModalSource, /up to eight seed edges across the complete Edit Mode group/);
+  assert.match(loopCutModalSource, /record\(targetLabel \? `Loop Cut/);
   assert.match(meshOperatorSource, /deleteSelected\(document\)/);
-  assert.match(handoffSource, /Multi-object Extrude and Inset/);
-  assert.match(handoffSource, /Loop Cut, Bevel, Dissolve, Subdivide, topology repair, Separate Faces and the other topology operators remain active-mesh-only/);
+  assert.match(handoffSource, /Multi-object Loop Cut/);
+  assert.match(handoffSource, /Bevel, Dissolve, Subdivide, topology repair, Separate Faces and the other topology operators remain active-mesh-only/);
 });
