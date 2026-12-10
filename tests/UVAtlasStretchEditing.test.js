@@ -260,7 +260,7 @@ test('Scene UI, Help, CommandBus commit and offline release expose existing-layo
   assert.match(html, /id="uv-optimize-stretch"[^>]*>Optimize Existing UV Stretch<\/button>/);
   assert.match(html, /The separate Optimize Existing UV Stretch action refines the currently authored chart shapes/);
   assert.match(worker, /'\.\/src\/core\/UVAtlasStretchEditing\.js'/);
-  assert.equal(release, '0.1.260');
-  assert.match(html, /APP_RELEASE = '0\.1\.260'/);
-  assert.match(worker, /\|\| '0\.1\.260'/);
+  assert.equal(release, '0.1.261');
+  assert.match(html, /APP_RELEASE = '0\.1\.261'/);
+  assert.match(worker, /\|\| '0\.1\.261'/);
 });

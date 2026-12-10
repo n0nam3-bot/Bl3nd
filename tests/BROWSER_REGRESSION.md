@@ -1,3 +1,22 @@
+## v0.1.261 — Ground Cover Blade Color Variation
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create/enable Dense Ground Cover and compare Meadow, Alpine and Dry Grass in Material Preview at identical seed and density. Confirm blade roots have a restrained darker value and tapered tips a subtle brighter value; adjacent blades should show mild variation rather than identical flat ribbons.
+2. Orbit close to the Ground and inspect from top, low and grazing angles. Confirm there are no bright/white tips, dark bands, visible color seams between the two ribbon sides, sudden per-section steps or flickering. The tint must remain subtle in both bright and dim studio lighting.
+3. Change the Ground Cover style and seed. Confirm the existing Meadow/Alpine/Dry instance palette and deterministic layout variation remain visible beneath the vertex ramp; Breeze Strength must still affect only matrices and not recolor the blades over time.
+4. Compare with Wildflower & Stone Accents enabled/disabled, Ground terrain profiles, Ground layer profiles and Ground Paint. Confirm the ramp applies only to the render-only grass geometry; flower/stone colors and all Ground Base Color/Roughness/Normal sources, UV0/UV1, masks and saved material records remain unchanged.
+5. Verify color attribute count exactly matches position count for each shared geometry, all values remain finite and within the bounded shade range, and geometry stays <=64 vertices / <=48 triangles per style. The new color data must not add per-instance geometry, extra InstancedMeshes, animation updates, or change the 512-per-Ground / 2,048-global caps.
+6. Repeat Ground transform, hide/show, Local View, terrain edits, duplication, Undo/Redo, reload/local recovery and GLB export. Confirm the color ramp is regenerated only with its shared renderer geometry, no source Ground/grass mesh or scene material data changes, and no cover instances appear in GLB.
+
+### Acceptance limits
+
+- The ramp is renderer-only vertex color on the existing shared tuft geometry. Existing per-instance palette color remains active and multiplies the vertex ramp.
+- No new vertices/triangles, scene records, editable objects, material slots, saved settings, external textures, dependencies or export data are introduced.
+- Automated regressions prove attribute structure and bounded values only; actual Android WebGPU/desktop WebGL2 shader appearance and frame-time parity remain manual owner acceptance.
+
+---
+
 ## v0.1.260 — Distinct Ground Cover Tuft Silhouettes
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

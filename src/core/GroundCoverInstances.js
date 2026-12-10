@@ -163,6 +163,7 @@ export function createGroundCoverGeometry(THREE, styleValue = 'meadow') {
   }
   const style = GROUND_COVER_STYLES[normalizeGroundCoverSettings({ style: styleValue }).style];
   const positions = [];
+  const colors = [];
   const indices = [];
   const sections = style.sectionHeights;
   const widthFactors = style.sectionWidths;
@@ -190,6 +191,16 @@ export function createGroundCoverGeometry(THREE, styleValue = 'meadow') {
         centerX + sideX * halfWidth, centerY + sideY * halfWidth, height * t,
         centerX - sideX * halfWidth, centerY - sideY * halfWidth, height * t
       );
+      // A subtle vertex-color ramp darkens the blade base and brightens the
+      // tapered tip. Per-blade luminance variation keeps the shared tuft from
+      // reading as a stack of identical flat ribbons without adding geometry.
+      const bladeTone = 0.96 + (blade % 4) * 0.025;
+      const heightTone = 0.66 + 0.34 * Math.pow(t, 0.78);
+      const shade = heightTone * bladeTone;
+      colors.push(
+        shade * 1.015, shade * 1.015, shade * 1.015,
+        shade * 0.975, shade * 0.975, shade * 0.975
+      );
     }
     for (let band = 0; band < sections.length - 1; band++) {
       const lowerLeft = first + band * 2;
@@ -201,12 +212,14 @@ export function createGroundCoverGeometry(THREE, styleValue = 'meadow') {
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.setIndex(indices);
   geometry.computeVertexNormals?.();
   geometry.computeBoundingSphere?.();
   geometry.userData ||= {};
   geometry.userData.bl3ndRenderOnlyGroundCover = true;
   geometry.userData.bl3ndGroundCoverStyle = normalizeGroundCoverSettings({ style: styleValue }).style;
+  geometry.userData.bl3ndGroundCoverColorRamp = 'root-to-tip';
   geometry.userData.bl3ndGroundCoverBladeCount = style.bladeCount;
   geometry.userData.bl3ndGroundCoverBudget = Object.freeze({
     vertices: positions.length / 3,

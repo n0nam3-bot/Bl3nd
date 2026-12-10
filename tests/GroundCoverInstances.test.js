@@ -102,10 +102,13 @@ test('Ground cover geometry is bounded crossed ribbon foliage with finite indexe
   assert.equal(geometry.attributes.position.count, 64);
   assert.equal(geometry.index.length, 144);
   assert.ok([...positions].every(Number.isFinite));
+  assert.equal(geometry.attributes.color.count, geometry.attributes.position.count);
+  assert.ok([...geometry.attributes.color.array].every(value => Number.isFinite(value) && value >= 0.6 && value <= 1.06));
   assert.ok([...geometry.index].every(index => index >= 0 && index < geometry.attributes.position.count));
   assert.equal(geometry.userData.bl3ndRenderOnlyGroundCover, true);
   assert.equal(geometry.userData.bl3ndGroundCoverStyle, 'alpine');
   assert.equal(geometry.userData.bl3ndGroundCoverBladeCount, 8);
+  assert.equal(geometry.userData.bl3ndGroundCoverColorRamp, 'root-to-tip');
   assert.deepEqual(geometry.userData.bl3ndGroundCoverBudget, { vertices: 64, triangles: 48, maxVertices: 64, maxTriangles: 48 });
   assert.equal(geometry.normalsComputed, true);
   assert.equal(geometry.boundsComputed, true);
@@ -139,6 +142,10 @@ test('Meadow, Alpine and Dry Ground Cover use distinct bounded tuft silhouettes'
     assert.ok(geometry.attributes.position.count <= 64);
     assert.ok(geometry.index.length / 3 <= 48);
     assert.ok([...geometry.attributes.position.array].every(Number.isFinite));
+    assert.equal(geometry.attributes.color.count, geometry.attributes.position.count);
+    assert.ok([...geometry.attributes.color.array].every(value => Number.isFinite(value) && value >= 0.6 && value <= 1.06));
+    assert.equal(geometry.userData.bl3ndGroundCoverColorRamp, 'root-to-tip');
+    assert.ok(geometry.attributes.color.array[0] < geometry.attributes.color.array[18], 'blade tip should be brighter than its root');
     assert.ok([...geometry.index].every(index => index >= 0 && index < geometry.attributes.position.count));
     assert.equal(geometry.normalsComputed, true);
     assert.equal(geometry.boundsComputed, true);
@@ -161,6 +168,11 @@ test('Ground cover is per-Ground persisted, duplicated, undoable, viewport-only 
   assert.match(htmlSource, /id="ground-cover-density"/);
   assert.match(htmlSource, /<summary>Instanced Ground Cover<\/summary>/);
   assert.match(viewportSource, /new THREE\.InstancedMesh/);
+  const groundCoverResourcesSource = viewportSource.slice(
+    viewportSource.indexOf('getGroundCoverResources(style)'),
+    viewportSource.indexOf('getGroundCoverAccentResources(style, kind)')
+  );
+  assert.match(groundCoverResourcesSource, /vertexColors: true/);
   assert.match(viewportSource, /instances\.raycast = \(\) => \{\}/);
   assert.match(viewportSource, /refreshGroundCoverRegistry\(performance\.now\(\)\)/);
   assert.match(viewportSource, /terrainHash/);
@@ -181,6 +193,8 @@ test('Ground cover is per-Ground persisted, duplicated, undoable, viewport-only 
   assert.match(regressionSource, /v0\.1\.257 — GPU-Instanced Ground Cover/);
   assert.match(handoffSource, /v0\.1\.260 — Distinct Ground Cover Tuft Silhouettes/);
   assert.match(regressionSource, /v0\.1\.260 — Distinct Ground Cover Tuft Silhouettes/);
-  assert.match(htmlSource, /APP_RELEASE = '0\.1\.260'/);
-  assert.match(workerSource, /0\.1\.260/);
+  assert.match(handoffSource, /v0\.1\.261 — Ground Cover Blade Color Variation/);
+  assert.match(regressionSource, /v0\.1\.261 — Ground Cover Blade Color Variation/);
+  assert.match(htmlSource, /APP_RELEASE = '0\.1\.261'/);
+  assert.match(workerSource, /0\.1\.261/);
 });

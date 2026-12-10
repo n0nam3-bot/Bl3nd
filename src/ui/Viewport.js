@@ -493,7 +493,7 @@ export class Viewport {
       roughness: 0.94,
       metalness: 0,
       side: THREE.DoubleSide,
-      vertexColors: false
+      vertexColors: true
     });
     resources = { geometry, material };
     this.groundCoverResources.set(key, resources);
