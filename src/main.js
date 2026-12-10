@@ -9,7 +9,7 @@ import { getUVVertexPinTriangleIndices } from './core/UVVertexPins.js';
 import { analyzeUVChartQuality, uvStretchHeatColor, uvCornerLayoutSignature } from './core/UVChartDiagnostics.js';
 import { normalizeAndPackUVTexelDensity } from './core/UVTexelDensity.js';
 import { optimizeExistingUVLayout } from './core/UVAtlasStretchEditing.js';
-import { UV_ATLAS_STRETCH_EDIT_LIMITS, UV_ATLAS_STRETCH_LARGE_LIMITS } from './core/UVAtlasStretchEditing.js';
+import { UV_ATLAS_STRETCH_EDIT_LIMITS, UV_ATLAS_STRETCH_LARGE_LIMITS, UV_ATLAS_STRETCH_JOINT_LIMITS } from './core/UVAtlasStretchEditing.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting } from './core/SceneLighting.js';
 import { resolveCursorSnapTarget } from './core/CursorSnap.js';
 import { hasSelectedAncestor, resolveSurfaceNormalAlignment } from './core/SurfaceNormalAlignment.js';
@@ -4125,6 +4125,23 @@ function refreshUVPreview(cornerOverrides = null) {
       ? 'Scale movable charts toward one shared texel density, then pack them around pinned charts.'
       : 'Run a complete UV quality analysis first; partial or invalid analyses cannot be normalized.';
   }
+  const optimizeJointButton = $('#uv-optimize-joint');
+  if (optimizeJointButton) {
+    const atlasTriangles = uvPreviewIslandCache?.triangleCount || 0;
+    const indexAttribute = geometry?.getIndex?.() || geometry?.index;
+    const indexArray = indexAttribute?.array || indexAttribute;
+    const usedVertexCount = atlasTriangles <= UV_ATLAS_STRETCH_JOINT_LIMITS.maxTriangles && indexArray?.length
+      ? new Set(Array.from(indexArray, Number)).size : Infinity;
+    const withinJointLimits = islands.length <= UV_ATLAS_STRETCH_JOINT_LIMITS.maxCharts
+      && atlasTriangles <= UV_ATLAS_STRETCH_JOINT_LIMITS.maxTriangles
+      && usedVertexCount <= UV_ATLAS_STRETCH_JOINT_LIMITS.maxVertices;
+    optimizeJointButton.disabled = !completeQuality || !withinJointLimits || islandEditBlocked;
+    optimizeJointButton.title = !completeQuality
+      ? 'Run a complete UV quality analysis of the current layout first.'
+      : withinJointLimits
+        ? 'Jointly refine every eligible chart in one atlas-wide gradient solve. Pinned and unsupported charts remain exact fixed contributors.'
+        : 'Joint atlas refinement supports at most 16 charts, 1,200 triangles and 6,000 used vertices.';
+  }
   const optimizeStretchButton = $('#uv-optimize-stretch');
   if (optimizeStretchButton) {
     const atlasTriangles = uvPreviewIslandCache?.triangleCount || 0;
@@ -6271,6 +6288,39 @@ $('#uv-optimize-stretch').addEventListener('click', async () => {
   }
   const accepted = await run('object.set_uv_corner_overrides', { cornerUVs: Array.from(result.cornerUVs), object });
   if (accepted) notify(`UV stretch optimized · ${result.improvedCharts} chart(s) improved · ${result.reductionPercent.toFixed(1)}% atlas stretch reduction · ${result.fixedCharts} fixed · ${result.deferredCandidateCharts || 0} eligible chart(s) deferred.`);
+});
+
+$('#uv-optimize-joint').addEventListener('click', async () => {
+  const object = sceneDocument.activeObject;
+  const geometry = object?.geometry;
+  const state = uvPreviewIslandCache;
+  if (!object || !geometry || !state?.islands?.length || state.truncated
+    || object.userData?.evaluatedGeometry || modifierStack?.isPreviewing) return;
+  const indexAttribute = geometry.getIndex?.() || geometry.index;
+  const indexArray = indexAttribute?.array || indexAttribute;
+  const usedVertexCount = indexArray?.length ? new Set(Array.from(indexArray, Number)).size : Infinity;
+  const limits = UV_ATLAS_STRETCH_JOINT_LIMITS;
+  if (state.islands.length > limits.maxCharts || (state.triangleCount || 0) > limits.maxTriangles
+    || usedVertexCount > limits.maxVertices) return;
+  const corners = readUVCornerCoordinates(geometry);
+  const signature = uvCornerLayoutSignature(corners);
+  if (!uvPreviewQualityAnalysis?.ok || uvPreviewQualityAnalysis.partial || uvPreviewQualityAnalysis.invalidTriangles !== 0
+    || uvPreviewQualityOwner !== object || uvPreviewQualityGeometry !== geometry
+    || signature !== uvPreviewQualityCornerSignature) {
+    notify('Analyze the complete current UV layout before using joint atlas optimization.', 'error');
+    return;
+  }
+  const fixedTriangles = [
+    ...(object.userData?.bl3ndUVPinnedTriangles || []),
+    ...getUVVertexPinTriangleIndices(object.userData?.bl3ndUVVertexPins || [])
+  ];
+  const result = optimizeExistingUVLayout(geometry, state.islands, corners, fixedTriangles, limits);
+  if (!result.ok) {
+    notify(result.reason || 'Joint atlas stretch optimization could not improve the layout safely.', 'error');
+    return;
+  }
+  const accepted = await run('object.set_uv_corner_overrides', { cornerUVs: Array.from(result.cornerUVs), object });
+  if (accepted) notify(`Joint atlas stretch improved ${result.improvedCharts} chart(s) together · ${result.reductionPercent.toFixed(1)}% complete-atlas reduction · ${result.fixedCharts} fixed chart(s).`);
 });
 
 $('#uv-mark-seams').addEventListener('click', async () => {

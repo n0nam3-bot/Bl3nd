@@ -274,6 +274,294 @@ export function optimizeUVAtlasStretch(charts, positions, {
   };
 }
 
+
+/**
+ * Jointly optimize every supported chart against one shared atlas-density
+ * objective. Unlike coordinate descent, each gradient step updates all free
+ * UV vertices together; every movable chart receives its own two gauge anchors.
+ * Fixed charts remain in the shared objective but contribute no free variables.
+ */
+export function optimizeUVAtlasJointStretch(charts, positions, {
+  maxCharts = 16,
+  maxTriangles = 1200,
+  maxVertices = 6000,
+  maxTriangleEvaluations = 96000,
+  iterations = 4,
+  lineSearchSteps = 10
+} = {}) {
+  if (!Array.isArray(charts) || !charts.length || charts.length > maxCharts) {
+    return { ok: false, reason: `Joint atlas refinement is limited to 1–${maxCharts} charts.`, improvedCharts: 0 };
+  }
+  const sourcePositions = positions?.array || positions;
+  if (!sourcePositions || sourcePositions.length < 9 || sourcePositions.length % 3 !== 0) {
+    return { ok: false, reason: 'The source mesh positions are incomplete for joint atlas refinement.', improvedCharts: 0 };
+  }
+
+  let triangleCount = 0;
+  const vertexCount = charts.reduce((sum, chart) => {
+    const keys = new Set();
+    for (const triangle of chart?.triangles || []) for (let corner = 0; corner < 3; corner++) {
+      const vertex = triangle?.ids?.[corner];
+      if (Number.isInteger(vertex)) keys.add(chart.eligible === false ? `${triangle.index}:${corner}` : vertex);
+    }
+    return sum + keys.size;
+  }, 0);
+  for (const chart of charts) {
+    if (!Array.isArray(chart?.triangles) || !chart.triangles.length || !(chart.uvByVertex instanceof Map)) {
+      return { ok: false, reason: 'The chart data is incomplete for joint atlas refinement.', improvedCharts: 0 };
+    }
+    triangleCount += chart.triangles.length;
+  }
+  if (triangleCount > maxTriangles || vertexCount > maxVertices) {
+    return { ok: false, reason: `Joint atlas refinement is limited to ${maxTriangles} triangles and ${maxVertices.toLocaleString()} used vertices.`, improvedCharts: 0, triangleCount, vertexCount };
+  }
+
+  const beforeMetric = measureUVAtlasStretch(charts, sourcePositions);
+  if (!beforeMetric) return { ok: false, reason: 'The atlas contains degenerate or invalid UV triangles.', improvedCharts: 0, triangleCount, vertexCount };
+  const mixedOrientation = new Set(beforeMetric.mixedOrientationCharts || []);
+  const syntheticPositions = [];
+  const initialUV = [];
+  const chartVertexMaps = [];
+  const jointCharts = [];
+  const fixedIds = new Set();
+  const candidateChartIndexes = [];
+  const triangleInfo = [];
+  const expectedSigns = [];
+  const makeSyntheticVertex = (chartIndex, sourceKey, sourceVertex, uv) => {
+    if (!Number.isInteger(sourceVertex) || sourceVertex < 0 || sourceVertex * 3 + 2 >= sourcePositions.length
+      || !uv || uv.length < 2 || !Number.isFinite(Number(uv[0])) || !Number.isFinite(Number(uv[1]))) return null;
+    const id = syntheticPositions.length / 3;
+    syntheticPositions.push(Number(sourcePositions[sourceVertex * 3]), Number(sourcePositions[sourceVertex * 3 + 1]), Number(sourcePositions[sourceVertex * 3 + 2]));
+    initialUV.push(Number(uv[0]), Number(uv[1]));
+    chartVertexMaps[chartIndex].set(sourceKey, id);
+    return id;
+  };
+
+  for (let chartIndex = 0; chartIndex < charts.length; chartIndex++) {
+    const chart = charts[chartIndex];
+    const keyMap = new Map();
+    chartVertexMaps.push(keyMap);
+    const syntheticTriangles = [];
+    for (const triangle of chart.triangles) {
+      if (!Array.isArray(triangle?.ids) || triangle.ids.length !== 3) {
+        return { ok: false, reason: 'A chart contains an invalid triangle reference.', improvedCharts: 0, triangleCount, vertexCount };
+      }
+      const ids = [];
+      for (let corner = 0; corner < 3; corner++) {
+        const sourceVertex = triangle.ids[corner];
+        const sourceKey = chart.eligible === false ? `${triangle.index}:${corner}` : sourceVertex;
+        const uv = uvPointForTriangle(chart.uvByVertex, triangle, corner);
+        let synthetic = keyMap.get(sourceKey);
+        if (!Number.isInteger(synthetic)) {
+          synthetic = makeSyntheticVertex(chartIndex, sourceKey, sourceVertex, uv);
+          if (synthetic === null) return { ok: false, reason: 'The atlas contains a missing or malformed UV vertex.', improvedCharts: 0, triangleCount, vertexCount };
+        } else if (!uv || !sameUVPoint(uv, [initialUV[synthetic * 2], initialUV[synthetic * 2 + 1]])) {
+          return { ok: false, reason: 'A joint chart contains inconsistent UV vertex references.', improvedCharts: 0, triangleCount, vertexCount };
+        }
+        ids.push(synthetic);
+      }
+      syntheticTriangles.push({ index: triangle.index, ids });
+    }
+    const movable = !chart.pinned && chart.eligible !== false && !mixedOrientation.has(chartIndex) && chart.triangles.length >= 2;
+    if (!movable) for (const id of keyMap.values()) fixedIds.add(id);
+    else {
+      const anchors = farthestPair([...keyMap.values()], syntheticPositions);
+      if (!anchors) for (const id of keyMap.values()) fixedIds.add(id);
+      else {
+        fixedIds.add(anchors[0]);
+        fixedIds.add(anchors[1]);
+        candidateChartIndexes.push(chartIndex);
+      }
+    }
+    jointCharts.push({ ...chart, triangles: syntheticTriangles, uvByVertex: new Map() });
+    for (const id of keyMap.values()) jointCharts[chartIndex].uvByVertex.set(id, [initialUV[id * 2], initialUV[id * 2 + 1]]);
+  }
+
+  if (syntheticPositions.length / 3 !== vertexCount) {
+    return { ok: false, reason: 'The joint atlas vertex map failed its complete-coverage check.', improvedCharts: 0, triangleCount, vertexCount };
+  }
+  const preparedPositions = new Float64Array(syntheticPositions);
+  const preparedCharts = jointCharts;
+  let totalMeshArea = 0;
+  for (const chart of preparedCharts) for (const triangle of chart.triangles) {
+    const [p0, p1, p2] = triangle.ids.map(id => pointAt(preparedPositions, id));
+    if (!p0 || !p1 || !p2) return { ok: false, reason: 'The source mesh contains a non-finite position.', improvedCharts: 0 };
+    const e1 = subtract(p1, p0), e2 = subtract(p2, p0);
+    const x1 = length(e1), y2 = length(cross(e1, e2)) / Math.max(x1, 1e-20);
+    const x2 = dot(e2, e1) / Math.max(x1, 1e-20);
+    const area = x1 * y2 * 0.5;
+    if (![x1, y2, x2, area].every(Number.isFinite) || x1 < 1e-10 || y2 < 1e-12 || area < 1e-13) {
+      return { ok: false, reason: 'A source triangle is degenerate and cannot be jointly optimized.', improvedCharts: 0 };
+    }
+    triangleInfo.push({ ids: triangle.ids, x1, x2, y2, area });
+    totalMeshArea += area;
+  }
+  if (triangleInfo.length !== triangleCount || !(totalMeshArea > 0)) {
+    return { ok: false, reason: 'The joint atlas triangle map is incomplete.', improvedCharts: 0 };
+  }
+  for (const chart of preparedCharts) for (const triangle of chart.triangles) {
+    const points = triangle.ids.map(id => chart.uvByVertex.get(id));
+    const determinant = ((points[1][0] - points[0][0]) / triangleInfo[expectedSigns.length].x1)
+      * ((points[2][1] - points[0][1] - (points[1][1] - points[0][1]) / triangleInfo[expectedSigns.length].x1 * triangleInfo[expectedSigns.length].x2) / triangleInfo[expectedSigns.length].y2)
+      - ((points[2][0] - points[0][0] - (points[1][0] - points[0][0]) / triangleInfo[expectedSigns.length].x1 * triangleInfo[expectedSigns.length].x2) / triangleInfo[expectedSigns.length].y2)
+      * ((points[1][1] - points[0][1]) / triangleInfo[expectedSigns.length].x1);
+    if (!Number.isFinite(determinant) || Math.abs(determinant) < 1e-12) {
+      return { ok: false, reason: 'The atlas contains a collapsed UV triangle.', improvedCharts: 0 };
+    }
+    expectedSigns.push(Math.sign(determinant));
+  }
+
+  const initial = new Float64Array(initialUV);
+  const evaluate = (coordinates, withGradient) => {
+    const records = [];
+    let uvArea = 0;
+    for (let index = 0; index < triangleInfo.length; index++) {
+      const info = triangleInfo[index], [i0, i1, i2] = info.ids;
+      const u0 = coordinates[i0 * 2], v0 = coordinates[i0 * 2 + 1];
+      const du1 = coordinates[i1 * 2] - u0, dv1 = coordinates[i1 * 2 + 1] - v0;
+      const du2 = coordinates[i2 * 2] - u0, dv2 = coordinates[i2 * 2 + 1] - v0;
+      const a = du1 / info.x1, c = dv1 / info.x1;
+      const b = (du2 - a * info.x2) / info.y2, d = (dv2 - c * info.x2) / info.y2;
+      const determinant = a * d - b * c;
+      if (![a, b, c, d, determinant].every(Number.isFinite)
+        || Math.abs(determinant) < 1e-12 || Math.sign(determinant) !== expectedSigns[index]) return null;
+      const trace = a * a + b * b + c * c + d * d;
+      const detSquared = determinant * determinant;
+      const uvTriangleArea = Math.abs(determinant) * info.area;
+      if (![trace, uvTriangleArea].every(Number.isFinite) || uvTriangleArea < 1e-14) return null;
+      uvArea += uvTriangleArea;
+      records.push({ ...info, a, b, c, d, determinant, trace, detSquared });
+    }
+    const q = uvArea / totalMeshArea;
+    if (!Number.isFinite(q) || q < 1e-15) return null;
+    let energy = 0, dEnergyDScale = 0;
+    for (const item of records) {
+      const inverseDetSquared = 1 / item.detSquared;
+      energy += item.area * (item.trace / q + q * item.trace * inverseDetSquared);
+      dEnergyDScale += item.area * (-item.trace / (q * q) + item.trace * inverseDetSquared);
+    }
+    if (!Number.isFinite(energy)) return null;
+    let gradient = null;
+    if (withGradient) {
+      gradient = new Float64Array(coordinates.length);
+      for (const item of records) {
+        const { a, b, c, d, determinant, trace, detSquared, area, x1, x2, y2, ids } = item;
+        const inverseDetSquared = 1 / detSquared;
+        const inverseDetCubed = inverseDetSquared / determinant;
+        const scaleDerivative = dEnergyDScale * area / totalMeshArea * Math.sign(determinant);
+        const ga = 2 * a / q + q * (2 * a * inverseDetSquared - 2 * trace * d * inverseDetCubed) + scaleDerivative * d;
+        const gb = 2 * b / q + q * (2 * b * inverseDetSquared + 2 * trace * c * inverseDetCubed) - scaleDerivative * c;
+        const gc = 2 * c / q + q * (2 * c * inverseDetSquared + 2 * trace * b * inverseDetCubed) - scaleDerivative * b;
+        const gd = 2 * d / q + q * (2 * d * inverseDetSquared - 2 * trace * a * inverseDetCubed) + scaleDerivative * a;
+        const gu1 = ga / x1 - gb * x2 / (x1 * y2), gu2 = gb / y2;
+        const gv1 = gc / x1 - gd * x2 / (x1 * y2), gv2 = gd / y2;
+        const contributions = [
+          [ids[0], -(gu1 + gu2), -(gv1 + gv2)],
+          [ids[1], gu1, gv1],
+          [ids[2], gu2, gv2]
+        ];
+        for (const [id, gu, gv] of contributions) {
+          if (fixedIds.has(id)) continue;
+          gradient[id * 2] += area * gu;
+          gradient[id * 2 + 1] += area * gv;
+        }
+      }
+      for (let id = 0; id < coordinates.length / 2; id++) {
+        if (fixedIds.has(id)) continue;
+        if (!Number.isFinite(gradient[id * 2]) || !Number.isFinite(gradient[id * 2 + 1])) return null;
+      }
+    }
+    return { energy, score: energy / totalMeshArea, q, gradient };
+  };
+
+  let evaluationCount = 0;
+  const consumeEvaluation = (coordinates, withGradient) => {
+    if (evaluationCount + triangleCount > maxTriangleEvaluations) return null;
+    evaluationCount += triangleCount;
+    return evaluate(coordinates, withGradient);
+  };
+  let current = initial;
+  let evaluated = consumeEvaluation(current, true);
+  if (!evaluated) return { ok: false, reason: 'The joint atlas exceeded its evaluation budget before starting.', improvedCharts: 0, triangleCount, vertexCount, triangleEvaluationBudget: evaluationCount };
+  const before = evaluated.score;
+  const requestedIterations = Math.max(1, Math.min(8, Math.floor(Number(iterations) || 4)));
+  const requestedLineSearch = Math.max(1, Math.min(12, Math.floor(Number(lineSearchSteps) || 10)));
+  let completedIterations = 0;
+  for (let iteration = 0; iteration < requestedIterations; iteration++) {
+    let maximumGradient = 0, gradientSquared = 0;
+    for (let id = 0; id < current.length / 2; id++) {
+      if (fixedIds.has(id)) continue;
+      const gu = evaluated.gradient[id * 2], gv = evaluated.gradient[id * 2 + 1];
+      maximumGradient = Math.max(maximumGradient, Math.abs(gu), Math.abs(gv));
+      gradientSquared += gu * gu + gv * gv;
+    }
+    if (!Number.isFinite(maximumGradient) || maximumGradient < 1e-8 || !Number.isFinite(gradientSquared)) break;
+    let step = 0.02 / maximumGradient;
+    let accepted = null;
+    for (let attempt = 0; attempt < requestedLineSearch; attempt++) {
+      const candidate = new Float64Array(current);
+      for (let id = 0; id < candidate.length / 2; id++) {
+        if (fixedIds.has(id)) continue;
+        candidate[id * 2] -= step * evaluated.gradient[id * 2];
+        candidate[id * 2 + 1] -= step * evaluated.gradient[id * 2 + 1];
+        if (!Number.isFinite(candidate[id * 2]) || !Number.isFinite(candidate[id * 2 + 1])
+          || Math.abs(candidate[id * 2]) > 16 || Math.abs(candidate[id * 2 + 1]) > 16) return { ok: false, reason: 'The joint optimizer reached an unsafe UV coordinate. No layout was changed.', improvedCharts: 0, triangleCount, vertexCount, triangleEvaluationBudget: evaluationCount };
+      }
+      const next = consumeEvaluation(candidate, false);
+      if (!next) break;
+      const armijoBound = evaluated.energy - 1e-4 * step * gradientSquared;
+      if (next.energy < evaluated.energy && next.energy <= armijoBound + Math.max(1e-12, evaluated.energy * 1e-10)) {
+        accepted = candidate;
+        break;
+      }
+      step *= 0.5;
+    }
+    if (!accepted) break;
+    current = accepted;
+    evaluated = consumeEvaluation(current, true);
+    if (!evaluated) break;
+    completedIterations++;
+  }
+
+  let improvedCharts = 0;
+  const outputCharts = charts.map((chart, chartIndex) => {
+    const resultMap = new Map();
+    for (const [sourceKey, syntheticId] of chartVertexMaps[chartIndex]) {
+      resultMap.set(sourceKey, [current[syntheticId * 2], current[syntheticId * 2 + 1]]);
+      if (current[syntheticId * 2] !== initial[syntheticId * 2] || current[syntheticId * 2 + 1] !== initial[syntheticId * 2 + 1]) {
+        // Count each chart once below.
+      }
+    }
+    const changed = [...chartVertexMaps[chartIndex].values()].some(id =>
+      current[id * 2] !== initial[id * 2] || current[id * 2 + 1] !== initial[id * 2 + 1]);
+    if (changed) improvedCharts++;
+    return { ...chart, uvByVertex: resultMap };
+  });
+  const reductionPercent = before > 1e-10 ? Math.max(0, (before - evaluated.score) / before * 100) : 0;
+  return {
+    ok: true,
+    charts: outputCharts,
+    improvedCharts,
+    candidateCharts: candidateChartIndexes.length,
+    availableCandidateCharts: candidateChartIndexes.length,
+    candidateChartIndexes: candidateChartIndexes.slice(),
+    deferredCandidateCharts: 0,
+    before,
+    after: evaluated.score,
+    reductionPercent,
+    triangleCount,
+    vertexCount,
+    iterationsPerChart: completedIterations,
+    triangleEvaluationBudget: evaluationCount,
+    fixedCharts: charts.length - candidateChartIndexes.length
+  };
+}
+
+function sameUVPoint(a, b, epsilon = 1e-7) {
+  return Boolean(a && b && Math.abs(Number(a[0]) - Number(b[0])) <= epsilon
+    && Math.abs(Number(a[1]) - Number(b[1])) <= epsilon);
+}
+
 function farthestPair(vertices, positions) {
   const first = vertices[0], origin = pointAt(positions, first);
   if (!origin) return null;

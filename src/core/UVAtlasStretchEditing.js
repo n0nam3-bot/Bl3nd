@@ -1,4 +1,4 @@
-import { optimizeUVAtlasStretch, measureUVAtlasStretch } from './UVStretchOptimizer.js';
+import { optimizeUVAtlasStretch, optimizeUVAtlasJointStretch, measureUVAtlasStretch } from './UVStretchOptimizer.js';
 import { getPinnedUVIslandIds, packUVIslandsWithPins } from './UVIslandPins.js';
 
 export const UV_ATLAS_STRETCH_EDIT_LIMITS = Object.freeze({
@@ -20,6 +20,19 @@ export const UV_ATLAS_STRETCH_LARGE_LIMITS = Object.freeze({
   maxTriangleEvaluations: 540000,
   iterations: 8,
   maxCandidateCharts: 3,
+  padding: 0.018,
+  coordinateLimit: 16,
+  improvementEpsilon: 1e-5
+});
+
+export const UV_ATLAS_STRETCH_JOINT_LIMITS = Object.freeze({
+  maxCharts: 16,
+  maxTriangles: 1200,
+  maxVertices: 6000,
+  maxTriangleEvaluations: 96000,
+  iterations: 4,
+  lineSearchSteps: 10,
+  joint: true,
   padding: 0.018,
   coordinateLimit: 16,
   improvementEpsilon: 1e-5
@@ -197,14 +210,18 @@ export function optimizeExistingUVLayout(geometry, islands, cornerUVs, pinnedTri
   const mixedOrientation = new Set(beforeMetric.mixedOrientationCharts || []);
   for (const index of mixedOrientation) charts[index].pinned = true;
 
-  const optimized = optimizeUVAtlasStretch(charts, data.positions, {
+  const optimizerOptions = {
     maxCharts: limits.maxCharts,
     maxTriangles: limits.maxTriangles,
     maxVertices: limits.maxVertices,
     maxTriangleEvaluations: limits.maxTriangleEvaluations,
     iterations: limits.iterations,
-    maxCandidateCharts: limits.maxCandidateCharts
-  });
+    maxCandidateCharts: limits.maxCandidateCharts,
+    lineSearchSteps: limits.lineSearchSteps
+  };
+  const optimized = limits.joint === true
+    ? optimizeUVAtlasJointStretch(charts, data.positions, optimizerOptions)
+    : optimizeUVAtlasStretch(charts, data.positions, optimizerOptions);
   if (!optimized.ok) return { ok: false, reason: optimized.reason || 'The UV atlas could not be refined safely.' };
   if (optimized.improvedCharts < 1) return { ok: false, reason: 'The current atlas has no eligible chart with a measurable stretch improvement.' };
 
@@ -277,7 +294,9 @@ export function optimizeExistingUVLayout(geometry, islands, cornerUVs, pinnedTri
       maxTriangles: limits.maxTriangles,
       maxVertices: limits.maxVertices,
       maxTriangleEvaluations: limits.maxTriangleEvaluations,
-      maxCandidateCharts: limits.maxCandidateCharts
+      maxCandidateCharts: limits.maxCandidateCharts,
+      joint: limits.joint === true,
+      lineSearchSteps: limits.lineSearchSteps
     }
   };
 }

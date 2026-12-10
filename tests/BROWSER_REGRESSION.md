@@ -1,3 +1,20 @@
+## v0.1.255 — Joint UV Atlas Stretch Optimization
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Select a mesh with an authored multi-chart UV layout, run Analyze UV Quality and confirm the analysis is complete/current. Confirm **Optimize Atlas Together** remains disabled until analysis succeeds and is disabled for partial/invalid analysis, stale UV signatures, evaluated geometry and atlas sizes above 16 charts / 1,200 triangles / 6,000 used vertices.
+2. Run Optimize Atlas Together on a small curved multi-chart atlas. Confirm the charts refine together in one shared atlas-density objective, all output triangles retain their original winding and non-zero area, the complete atlas score improves, and packing stays inside the 0–1 tile. Compare the result against repeated per-chart/large-atlas optimization; the joint solve should report one complete-atlas reduction rather than chart-by-chart partial progress.
+3. Pin a whole island and a UV vertex on another chart, then analyze and optimize. Confirm the corresponding entire charts remain byte-exact while other eligible charts can move. Repeat with a mixed-winding chart and a chart with ambiguous per-vertex UV seams; both must remain exact fixed contributors to the global objective.
+4. Confirm each eligible chart retains two deterministic gauge anchors and no chart drifts as a rigid component. The solve is bounded to four iterations, ten backtracking trials per step and 96,000 triangle evaluations. Check low/zero-budget and invalid/degenerate inputs reject without mutation.
+5. Apply once, Undo once and Redo once. Verify the operation remains one CommandBus UV-corner override transaction, survives local recovery/reload, and does not alter mesh positions, indices, Half-Edge topology, material slots, image maps, seams, whole-island pins or UV vertex pins.
+6. Record chart/triangle/vertex counts, fixed chart count, completed iterations, actual triangle evaluations, before/after atlas score, device/browser/backend, solve responsiveness, pack result and Undo/Redo/reload behavior.
+
+### Safety / implementation limits
+
+- Joint mode is a bounded heuristic across at most 16 charts / 1,200 triangles / 6,000 used vertices; it is not a global optimum. Every eligible chart is optimized in one shared-gradient solve, while each chart has two deterministic gauge anchors.
+- Whole-island/vertex-pinned, mixed-winding, ambiguous-seam and otherwise unsupported charts remain fixed in both the objective and output. The complete result must repack around those charts, remain in 0–1 and measurably improve the complete atlas score.
+- The existing independent per-chart and ranked large-atlas actions remain available and unchanged. No topology, material or scene-object data is modified.
+
 ## v0.1.254 — Bounded Larger-Atlas UV Stretch Optimization
 
 1. Open a mesh with 9–16 UV charts and no more than 1,200 triangles / 6,000 used source vertices. Run **Analyze UV Quality** and confirm the current layout is completely analyzed. The action label should switch to **Optimize Larger UV Atlas**; small atlases should retain **Optimize Existing UV Stretch**.
