@@ -1,3 +1,21 @@
+## v0.1.269 — Multi-object Safe Topology Repair
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. In Object Mode, select at least three editable meshes and enter Edit Mode. Use a repair fixture set with one safely repairable mesh (duplicate face, isolated vertex and/or orientable winding conflict), one already-valid mesh, and one mesh containing an unsupported non-manifold or contradictory component.
+2. Run the existing **Repair Safe Issues** control. Confirm every selected mesh receives its own before/after report, object names are shown beside their issue rows, and the group summary lists which objects changed. The safe mesh should be repaired; the valid and unsupported-only meshes should remain unchanged.
+3. Confirm non-manifold fans, faces adjacent to non-manifold fans, contradictory/non-orientable components, non-planar faces, self-intersections and untriangulatable geometry are preserved and called out in the relevant object's report. Boundary edges are valid open-surface boundaries and must not cause repair rejection.
+4. Add modifiers to two changed meshes. Confirm the modifier stack is re-evaluated for every changed object, while unchanged members are not needlessly rebuilt. Verify one Undo restores all repaired topologies and one Redo reapplies them; local recovery and refresh preserve the result.
+5. Repeat with one valid mesh and one unsupported-only mesh. Safe Repair should report the no-change outcome without replacing source HEM references or creating an unnecessary geometry update. Confirm object names and face/edge IDs remain scoped to their own mesh report.
+6. Record device/browser/backend, participant count, changed mesh count, issue counts before/after, preserved non-manifold/winding components, Undo/Redo and modifier results. Automated candidate-failure and render-rebuild rollback tests are separate and must also pass.
+
+### Safety / implementation limits
+
+- Each selected Edit Mode mesh is cloned and repaired independently. Every candidate is checked before any source HEM is replaced; an invalid report, exception or increased topology issue category rejects the entire group.
+- Only changed candidates are committed, through the shared group commit helper. A render rebuild failure restores every original HEM reference, UV topology annotation and source render geometry. The CommandBus supplies one Undo/autosave boundary, and every changed modifier stack is re-evaluated.
+- Safe Repair retains its established conservative policy: it can remove malformed/duplicate face records, compact unused vertices and reorient safe manifold components. Non-manifold fans, adjacent components that cannot be oriented safely, contradictory winding, non-planar/self-intersecting/untriangulatable faces remain preserved and reported. Boundary edge counts are diagnostic metadata, not errors.
+- This does not implement a general mesh-healing kernel or Blender BMesh parity. Separate Faces remains active-mesh-only. Automated tests cover per-mesh reports, later-candidate rejection and atomic render/annotation rollback; real Android/desktop interaction remains manual owner acceptance.
+
 ## v0.1.268 — Multi-object Dissolve and Subdivide
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

@@ -170,10 +170,92 @@ export const MeshOperators = {
     return commitGroupCandidates(document, candidates);
   },
   repairTopology(document) {
-    const hem = document.activeObject?.userData?.hem;
-    if (!hem) return null;
-    const result = hem.repairTopology();
-    if (result.changed) document.updateMesh();
+    document.lastMeshOperationError = '';
+    document.lastMeshOperationMeshes = [];
+    document.lastMeshOperationReports = [];
+    const targets = [...new Set(editTargets(document))].filter(mesh => mesh?.userData?.hem);
+    if (!targets.length) return null;
+
+    const records = [];
+    const candidates = [];
+    for (const mesh of targets) {
+      const source = mesh.userData.hem;
+      let before, candidate, repair, remaining;
+      try {
+        before = source.validateTopology();
+        if (!before?.counts || !before?.details || !Number.isFinite(before.issueCount)) {
+          throw new Error('the source returned an incomplete topology report');
+        }
+        candidate = cloneWithSelection(source);
+        repair = candidate.repairTopology();
+        remaining = candidate.validateTopology();
+        if (!repair || !remaining?.counts || !remaining?.details || !Number.isFinite(remaining.issueCount)) {
+          throw new Error('the repair candidate returned an incomplete topology report');
+        }
+        // Safe Repair is allowed to preserve explicitly unsupported issues, but
+        // it must never introduce a new issue or increase an existing category.
+        const issueKeys = [
+          'invalidPositions', 'invalidFaces', 'duplicateFaces', 'nonManifoldEdges',
+          'inconsistentWinding', 'isolatedVertices', 'nonPlanarFaces',
+          'selfIntersectingFaces', 'triangulationFailures'
+        ];
+        const worsened = issueKeys.find(key =>
+          Number(remaining.counts[key] || 0) > Number(before.counts[key] || 0));
+        if (worsened || remaining.issueCount > before.issueCount) {
+          throw new Error(`repair increased ${worsened || 'the total topology issue count'}`);
+        }
+      } catch (error) {
+        document.lastMeshOperationError = `${mesh.name || 'A selected mesh'} could not be safely repaired (${error?.message || 'invalid candidate'}). The complete mesh group was left unchanged.`;
+        document.lastMeshOperationReports = records;
+        return false;
+      }
+
+      const record = {
+        ...repair,
+        mesh,
+        objectName: String(mesh.name || 'Untitled mesh'),
+        before,
+        remaining,
+        changed: repair.changed === true
+      };
+      records.push(record);
+      if (record.changed) candidates.push({ mesh, candidate });
+    }
+
+    const total = key => records.reduce((sum, record) => sum + (Number(record[key]) || 0), 0);
+    const remaining = records.length === 1 ? records[0].remaining : (() => {
+      const countKeys = new Set(records.flatMap(record => Object.keys(record.remaining.counts || {})));
+      const counts = Object.fromEntries([...countKeys].map(key => [key,
+        records.reduce((sum, record) => sum + (Number(record.remaining.counts?.[key]) || 0), 0)
+      ]));
+      const issueCount = records.reduce((sum, record) => sum + record.remaining.issueCount, 0);
+      return { valid: issueCount === 0, issueCount, counts, details: {} };
+    })();
+
+    const result = {
+      changed: candidates.length > 0,
+      meshCount: records.length,
+      changedMeshCount: candidates.length,
+      changedMeshes: candidates.map(({ mesh }) => mesh),
+      meshes: records,
+      remaining,
+      removedInvalidFaces: total('removedInvalidFaces'),
+      removedDuplicateFaces: total('removedDuplicateFaces'),
+      flippedFaces: total('flippedFaces'),
+      removedIsolatedVertices: total('removedIsolatedVertices'),
+      skippedNonManifoldComponents: total('skippedNonManifoldComponents'),
+      skippedNonManifoldEdges: records.flatMap(record => record.skippedNonManifoldEdges || []),
+      skippedNonManifoldFaceIds: records.flatMap(record => record.skippedNonManifoldFaceIds || []),
+      skippedWindingConflictComponents: records.flatMap(record => record.skippedWindingConflictComponents || []),
+      skippedWindingConflictFaceIds: records.flatMap(record => record.skippedWindingConflictFaceIds || []),
+      componentsAdjacentToNonManifold: records.flatMap(record => record.componentsAdjacentToNonManifold || []),
+      skippedFaceIdsAdjacentToNonManifold: records.flatMap(record => record.skippedFaceIdsAdjacentToNonManifold || []),
+      policies: records[0]?.policies || {}
+    };
+
+    document.lastMeshOperationReports = records;
+    if (candidates.length && !commitGroupCandidates(document, candidates)) return false;
+    if (!candidates.length) document.lastMeshOperationMeshes = [];
     return result;
   },
   loopCut(document, options = {}) {

@@ -98,6 +98,12 @@ function renderTopologyDiagnostics(report, repairResult = null, objectName = '')
       const ids = (values, omitted) => values.length ? `${values.join(', ')}${omitted ? ` + ${omitted} more` : ''}` : 'none';
       preserved.textContent = `Preserved: ${r.preservedNonManifoldEdges} non-manifold edge(s) / face IDs [${ids(r.preservedNonManifoldFaceIds, r.omittedNonManifoldFaceIds)}], ${r.preservedWindingConflicts} contradictory winding component(s) / face IDs [${ids(r.preservedWindingConflictFaceIds, r.omittedWindingConflictFaceIds)}], and ${r.preservedAdjacentComponents} component(s) adjacent to non-manifold fans / face IDs [${ids(r.preservedAdjacentFaceIds, r.omittedAdjacentFaceIds)}].`;
       repairSummary.append(applied, preserved);
+      for (const mesh of model.meshSummaries || []) {
+        const row = document.createElement('p');
+        row.className = 'topology-diagnostics-mesh-summary';
+        row.textContent = `${mesh.objectName}: ${mesh.changed ? 'repaired' : 'no safe changes'} · ${mesh.beforeIssueCount} → ${mesh.remainingIssueCount} issue(s) · removed ${mesh.removedInvalidFaces} invalid / ${mesh.removedDuplicateFaces} duplicate face(s) · reoriented ${mesh.flippedFaces} · removed ${mesh.removedIsolatedVertices} unused vertex/vertices.`;
+        repairSummary.append(row);
+      }
     }
   }
   if (issueHost) {
@@ -2825,15 +2831,20 @@ function registerCommands() {
   commandBus.register('mesh.repair_topology', async () => {
     if (sceneDocument.mode !== 'edit') return false;
     const result = MeshOperators.repairTopology(sceneDocument);
-    if (!result) { notify('Select a mesh before repairing topology.'); return false; }
-    if (result.changed) await reapplyActiveModifiers();
+    if (!result) {
+      notify(sceneDocument.lastMeshOperationError || 'Select an editable mesh before repairing topology.', 'error');
+      return false;
+    }
+    if (result.changed) await reapplyModifiersForMeshes(result.changedMeshes || [sceneDocument.activeObject]);
     const remaining = result.remaining;
-    renderTopologyDiagnostics(remaining, result, sceneDocument.activeObject?.name || 'Active mesh');
+    const reportName = result.meshCount > 1 ? `${result.meshCount} selected meshes` : result.meshes?.[0]?.objectName || sceneDocument.activeObject?.name || 'Active mesh';
+    renderTopologyDiagnostics(remaining, result, reportName);
+    const meshSummary = result.meshCount > 1 ? ` across ${result.meshCount} meshes (${result.changedMeshCount} changed)` : '';
     const preservedNonManifold = result.skippedNonManifoldEdges?.length || 0;
     const preservedOrientation = result.skippedWindingConflictComponents?.length || 0;
-    notify(`Safe repair · removed ${result.removedInvalidFaces} invalid / ${result.removedDuplicateFaces} duplicate face(s), flipped ${result.flippedFaces}; preserved ${preservedNonManifold} non-manifold edge(s) and ${preservedOrientation} winding-conflict component(s). ${remaining.issueCount} issue(s) remain.`, remaining.issueCount ? 'error' : 'success');
+    notify(`Safe repair${meshSummary} · removed ${result.removedInvalidFaces} invalid / ${result.removedDuplicateFaces} duplicate face(s), reoriented ${result.flippedFaces}, and compacted ${result.removedIsolatedVertices} unused vertex/vertices; preserved ${preservedNonManifold} non-manifold edge(s) and ${preservedOrientation} winding-conflict component(s). ${remaining.issueCount} issue(s) remain.`, remaining.issueCount ? 'error' : 'success');
     console.info('[Bl3nd topology repair]', result);
-    refresh(); return result;
+    refresh(); return result.changed ? result : false;
   });
   commandBus.register('mesh.select_edge_loop', () => {
     const hem = sceneDocument.activeObject?.userData?.hem;

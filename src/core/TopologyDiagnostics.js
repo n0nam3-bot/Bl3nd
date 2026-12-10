@@ -50,7 +50,7 @@ function issueItems(report, key) {
 }
 
 /** Convert a strict HalfEdgeMesh validation/repair result into compact, display-ready records. */
-export function buildTopologyDiagnostics(report, repairResult = null, { limit = 24, objectName = '' } = {}) {
+function buildSingleTopologyDiagnostics(report, repairResult = null, { limit = 24, objectName = '' } = {}) {
   if (!report || !report.counts || !report.details || !Number.isFinite(report.issueCount)) return null;
   const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(100, limit)) : 24;
   const sections = ISSUE_SECTIONS.map(([key, label]) => {
@@ -102,5 +102,77 @@ export function buildTopologyDiagnostics(report, repairResult = null, { limit = 
     sections,
     policies,
     repair
+  };
+}
+
+function sumRepairMetric(meshModels, key) {
+  return meshModels.reduce((sum, model) => sum + (Number(model.repair?.[key]) || 0), 0);
+}
+
+/**
+ * Multi-object Safe Repair keeps each mesh report separate so face/edge IDs
+ * are never mistaken for IDs from another object. Totals are still available
+ * for the existing compact summary UI.
+ */
+export function buildTopologyDiagnostics(report, repairResult = null, options = {}) {
+  const meshResults = Array.isArray(repairResult?.meshes) ? repairResult.meshes : [];
+  if (meshResults.length <= 1) return buildSingleTopologyDiagnostics(report, repairResult, options);
+  if (!report || !report.counts || !Number.isFinite(report.issueCount)) return null;
+
+  const safeLimit = Number.isInteger(options.limit) ? Math.max(1, Math.min(100, options.limit)) : 24;
+  const meshModels = meshResults.map((record, index) => {
+    const name = String(record.objectName || record.mesh?.name || `Mesh ${index + 1}`);
+    return buildSingleTopologyDiagnostics(record.remaining, record, { limit: safeLimit, objectName: name });
+  }).filter(Boolean);
+  if (!meshModels.length) return null;
+
+  const sections = meshModels.flatMap(model => model.sections.map(section => ({
+    ...section,
+    label: `${model.objectName} · ${section.label}`,
+    meshName: model.objectName
+  })));
+  const meshSummaries = meshResults.map((record, index) => ({
+    objectName: String(record.objectName || record.mesh?.name || `Mesh ${index + 1}`),
+    changed: record.changed === true,
+    beforeIssueCount: Number(record.before?.issueCount) || 0,
+    remainingIssueCount: Number(record.remaining?.issueCount) || 0,
+    removedInvalidFaces: Number(record.removedInvalidFaces) || 0,
+    removedDuplicateFaces: Number(record.removedDuplicateFaces) || 0,
+    flippedFaces: Number(record.flippedFaces) || 0,
+    removedIsolatedVertices: Number(record.removedIsolatedVertices) || 0,
+    preservedNonManifoldEdges: record.skippedNonManifoldEdges?.length || 0,
+    preservedWindingConflicts: record.skippedWindingConflictComponents?.length || 0,
+    preservedAdjacentComponents: record.componentsAdjacentToNonManifold?.length || 0
+  }));
+
+  const labelledIds = key => meshResults.flatMap((record, index) =>
+    (record[key] || []).map(id => `${String(record.objectName || record.mesh?.name || `Mesh ${index + 1}`)}: F${id}`)
+  );
+  const repair = {
+    removedInvalidFaces: sumRepairMetric(meshModels, 'removedInvalidFaces'),
+    removedDuplicateFaces: sumRepairMetric(meshModels, 'removedDuplicateFaces'),
+    flippedFaces: sumRepairMetric(meshModels, 'flippedFaces'),
+    removedIsolatedVertices: sumRepairMetric(meshModels, 'removedIsolatedVertices'),
+    preservedNonManifoldEdges: sumRepairMetric(meshModels, 'preservedNonManifoldEdges'),
+    preservedWindingConflicts: sumRepairMetric(meshModels, 'preservedWindingConflicts'),
+    preservedAdjacentComponents: sumRepairMetric(meshModels, 'preservedAdjacentComponents'),
+    preservedNonManifoldFaceIds: labelledIds('skippedNonManifoldFaceIds').slice(0, safeLimit),
+    omittedNonManifoldFaceIds: Math.max(0, labelledIds('skippedNonManifoldFaceIds').length - safeLimit),
+    preservedWindingConflictFaceIds: labelledIds('skippedWindingConflictFaceIds').slice(0, safeLimit),
+    omittedWindingConflictFaceIds: Math.max(0, labelledIds('skippedWindingConflictFaceIds').length - safeLimit),
+    preservedAdjacentFaceIds: labelledIds('skippedFaceIdsAdjacentToNonManifold').slice(0, safeLimit),
+    omittedAdjacentFaceIds: Math.max(0, labelledIds('skippedFaceIdsAdjacentToNonManifold').length - safeLimit)
+  };
+
+  return {
+    title: 'Multi-object safe repair results',
+    objectName: `${meshResults.length} selected meshes`,
+    valid: report.valid === true,
+    issueCount: report.issueCount,
+    counts: { ...report.counts },
+    sections,
+    policies: meshModels[0].policies,
+    repair,
+    meshSummaries
   };
 }
