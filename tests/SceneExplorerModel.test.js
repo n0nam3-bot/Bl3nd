@@ -324,3 +324,44 @@ test('legacy unassigned objects appear in the first collection without changing 
   const legacy = buildSceneExplorerRows({ objects: [first] });
   assert.deepEqual(legacy.map(row => row.kind), ['object']);
 });
+
+
+test('nested collections render as an indented tree with recursive object counts', () => {
+  const rootObject = makeCube(); rootObject.name = 'Root Mesh'; rootObject.userData.bl3ndCollectionId = 'root';
+  const childObject = makeCube(); childObject.name = 'Child Mesh'; childObject.userData.bl3ndCollectionId = 'child';
+  const grandObject = makeCube(); grandObject.name = 'Nested Mesh'; grandObject.userData.bl3ndCollectionId = 'grand';
+  const collections = [
+    { id: 'root', name: 'Assets', parentId: null },
+    { id: 'child', name: 'Architecture', parentId: 'root' },
+    { id: 'grand', name: 'Interiors', parentId: 'child' },
+    { id: 'sibling', name: 'Nature', parentId: null }
+  ];
+  const rows = buildSceneExplorerRows({
+    objects: [rootObject, childObject, grandObject], collections,
+    selectedObjects: new Set([childObject]), activeCollectionId: 'grand'
+  });
+  assert.deepEqual(rows.filter(row => row.kind === 'collection').map(row => [row.name, row.depth, row.objectCount, row.descendantObjectCount, row.selectedCount]), [
+    ['Assets', 0, 1, 3, 1], ['Architecture', 1, 1, 2, 1], ['Interiors', 2, 1, 1, 0], ['Nature', 0, 0, 0, 0]
+  ]);
+  assert.deepEqual(rows.filter(row => row.kind === 'object').map(row => [row.name, row.collectionDepth]), [
+    ['Root Mesh', 0], ['Child Mesh', 1], ['Nested Mesh', 2]
+  ]);
+  const rootRow = rows.find(row => row.kind === 'collection' && row.collectionId === 'root');
+  const childRow = rows.find(row => row.kind === 'collection' && row.collectionId === 'child');
+  assert.equal(rootRow.canIndent, false);
+  assert.equal(childRow.canOutdent, true);
+  assert.equal(rows.find(row => row.collectionId === 'grand' && row.kind === 'collection').active, true);
+});
+
+test('collapsed parent collections hide the complete subtree and search expands matching ancestors', () => {
+  const child = makeCube(); child.name = 'Kitchen Mesh'; child.userData.bl3ndCollectionId = 'child';
+  const collections = [
+    { id: 'root', name: 'Building', parentId: null },
+    { id: 'child', name: 'Interior', parentId: 'root' }
+  ];
+  const collapsed = buildSceneExplorerRows({ objects: [child], collections, collapsedCollections: new Set(['root']) });
+  assert.deepEqual(collapsed.map(row => row.kind), ['collection']);
+  const searched = buildSceneExplorerRows({ objects: [child], collections, collapsedCollections: new Set(['root']), query: 'kitchen' });
+  assert.deepEqual(searched.filter(row => row.kind === 'collection').map(row => row.name), ['Building', 'Interior']);
+  assert.deepEqual(searched.filter(row => row.kind === 'object').map(row => row.name), ['Kitchen Mesh']);
+});

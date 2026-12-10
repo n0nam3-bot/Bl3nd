@@ -5,7 +5,7 @@ import { getDuplicableObjects, makeDuplicateObjectName } from './ObjectDuplicate
 import { separateSelectedFaceGroup } from './MeshSeparation.js';
 import { commitSeparatedFaceGroup } from './MultiObjectSeparation.js';
 import { makeUniqueObjectName } from './ObjectRename.js';
-import { DEFAULT_SCENE_COLLECTION_ID, DEFAULT_SCENE_COLLECTION_NAME, MAX_SCENE_COLLECTIONS, normalizeSceneCollections, makeUniqueSceneCollectionName, resolveSceneCollectionId } from './SceneCollections.js';
+import { DEFAULT_SCENE_COLLECTION_ID, DEFAULT_SCENE_COLLECTION_NAME, MAX_SCENE_COLLECTIONS, MAX_SCENE_COLLECTION_DEPTH, normalizeSceneCollections, makeUniqueSceneCollectionName, resolveSceneCollectionId, getSceneCollectionDepth, setSceneCollectionParent, deleteSceneCollectionRecord } from './SceneCollections.js';
 import { yieldToMainThread } from './SnapshotStream.js';
 import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperatively } from './CooperativeRestore.js';
 import { applyMaterialSettings, applyMaterialSlotSettings, inspectMaterialCapabilities, materialTargets, normalizeMaterialSettings, readMaterialSlotSettings, readMaterialSlotSettingsList } from './MaterialSettings.js';
@@ -336,8 +336,11 @@ export class SceneDocument {
     return true;
   }
 
-  createCollection(name = null) {
+  createCollection(name = null, parentId = null) {
     if (!Array.isArray(this.collections) || this.collections.length >= MAX_SCENE_COLLECTIONS) return null;
+    if (parentId !== null && !this.getSceneCollection(parentId)) return null;
+    const parentDepth = parentId === null ? -1 : getSceneCollectionDepth(this.collections, parentId);
+    if (parentId !== null && (!Number.isInteger(parentDepth) || parentDepth >= MAX_SCENE_COLLECTION_DEPTH - 1)) return null;
     let counter = Math.max(1, Number.isSafeInteger(this.collectionCounter) ? this.collectionCounter : 1);
     const ids = new Set(this.collections.map(collection => collection.id));
     // Imported scene IDs may contain a very large numeric suffix. Wrap to a
@@ -353,7 +356,7 @@ export class SceneDocument {
     const requested = name == null ? `Collection ${this.collections.length + 1}` : name;
     const uniqueName = makeUniqueSceneCollectionName(requested, this.collections);
     if (!uniqueName) return null;
-    const collection = { id, name: uniqueName };
+    const collection = { id, name: uniqueName, parentId };
     this.collections.push(collection);
     this.collectionCounter = counter;
     this.activeCollectionId = id;
@@ -367,6 +370,10 @@ export class SceneDocument {
     if (!uniqueName || uniqueName === collection.name) return false;
     collection.name = uniqueName;
     return true;
+  }
+
+  reparentCollection(id, parentId = null) {
+    return setSceneCollectionParent(this.collections, id, parentId);
   }
 
   moveSelectedObjectsToCollection(id) {
@@ -383,19 +390,15 @@ export class SceneDocument {
   }
 
   deleteCollection(id) {
-    if (this.collections.length <= 1) return { changed: false, reason: 'A scene must keep at least one collection.' };
-    const index = this.collections.findIndex(collection => collection.id === id);
-    if (index < 0) return { changed: false, reason: 'The collection no longer exists.' };
-    const [removed] = this.collections.splice(index, 1);
-    const target = this.collections[Math.min(index, this.collections.length - 1)] || this.collections[0];
-    let movedCount = 0;
+    const result = deleteSceneCollectionRecord(this.collections, id);
+    if (!result.changed) return result;
     for (const object of this.objects) {
-      if (object.userData?.bl3ndCollectionId !== removed.id) continue;
-      object.userData.bl3ndCollectionId = target.id;
-      movedCount++;
+      if (object.userData?.bl3ndCollectionId !== result.collection.id) continue;
+      object.userData.bl3ndCollectionId = result.target.id;
+      result.movedCount++;
     }
-    if (this.activeCollectionId === removed.id) this.activeCollectionId = target.id;
-    return { changed: true, collection: removed, target, movedCount };
+    if (this.activeCollectionId === result.collection.id) this.activeCollectionId = result.target.id;
+    return result;
   }
 
   setInactiveMeshStore(store) {
@@ -2793,7 +2796,7 @@ export class SceneDocument {
       activeIndex: this.objects.indexOf(this.activeObject),
       selectedIndices,
       activeSelectionKind: this.activeSelectionKind,
-      collections: this.collections.map(collection => ({ id: collection.id, name: collection.name })),
+      collections: this.collections.map(collection => ({ id: collection.id, name: collection.name, parentId: collection.parentId || null })),
       collectionCounter: this.collectionCounter,
       activeCollectionId: resolveSceneCollectionId(this.collections, this.activeCollectionId),
       lightingSettings: this.getLightingSettings(),

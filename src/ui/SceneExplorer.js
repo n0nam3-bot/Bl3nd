@@ -97,7 +97,7 @@ export class SceneExplorer {
     const cameraIndex = Number(button.dataset.cameraIndex);
     const scene = this.getDocument?.();
     if (!scene) return;
-    if (['toggle-collection', 'select-collection', 'rename-collection', 'move-selection-to-collection', 'delete-collection'].includes(action)) {
+    if (['toggle-collection', 'select-collection', 'rename-collection', 'move-selection-to-collection', 'delete-collection', 'create-child-collection', 'indent-collection', 'outdent-collection'].includes(action)) {
       const collectionId = String(button.dataset.collectionId || '');
       const collection = scene.collections?.find(item => item?.id === collectionId);
       if (!collection) return;
@@ -112,6 +112,11 @@ export class SceneExplorer {
         this.dispatch?.('scene.collection.rename', { collection });
       } else if (action === 'move-selection-to-collection') {
         this.dispatch?.('scene.collection.move_selection', { collectionId });
+      } else if (action === 'create-child-collection') {
+        this.dispatch?.('scene.collection.create', { parentId: collectionId });
+      } else if (action === 'indent-collection' || action === 'outdent-collection') {
+        const parentId = String(button.dataset.parentId || '') || null;
+        this.dispatch?.('scene.collection.reparent', { collectionId, parentId });
       } else {
         this.dispatch?.('scene.collection.delete', { collectionId });
       }
@@ -287,7 +292,7 @@ export class SceneExplorer {
     }
     this.hint.textContent = scene.mode === 'edit'
       ? `Tap a Vertex, Edge or Face row to select it · ${scene.selectionMode} mode · Shift/Add toggles more`
-      : 'Select meshes · group them into Collections · move the current selection with Move · eye/circle controls manage visibility or Camera View';
+      : 'Group meshes into nested Collections · + adds a child · ↳ nests · ↰ moves up · Move assigns the selection';
 
     const rows = buildSceneExplorerRows({
       objects: scene.objects,
@@ -314,7 +319,7 @@ export class SceneExplorer {
       query: this.query,
       activeCollectionId: scene.activeCollectionId,
       rows: rows.map(row => [row.kind, row.objectIndex, row.cameraIndex ?? -1, row.lightIndex ?? -1, row.collectionId || '', row.vertexId ?? row.edgeId ?? row.faceId ?? -1,
-        row.name || '', row.vertexCount ?? row.edgeCount ?? row.faceCount ?? row.count ?? row.objectCount ?? row.fov ?? -1,
+        row.name || '', row.vertexCount ?? row.edgeCount ?? row.faceCount ?? row.count ?? row.objectCount ?? row.fov ?? -1, row.depth ?? 0, row.parentId || '', row.expanded, row.canIndent, row.canOutdent,
         row.detail || '', row.type || '', row.intensity ?? -1, row.active, row.viewing, row.selected, row.visible, row.locked, row.expanded, row.selectedCount ?? -1])
     });
     if (renderKey === this.lastRenderKey) return;
@@ -345,12 +350,14 @@ export class SceneExplorer {
   makeCollectionRow(row) {
     const wrap = document.createElement('div');
     wrap.className = `scene-explorer-row scene-explorer-collection-row${row.active ? ' is-active' : ''}`;
+    if (wrap.style) wrap.style.marginLeft = `${Math.min(8, Math.max(0, Number(row.depth) || 0)) * 13}px`;
     const toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.className = 'scene-explorer-expand';
     toggle.dataset.explorerAction = 'toggle-collection';
     toggle.dataset.collectionId = row.collectionId;
-    toggle.textContent = row.expanded ? '⌄' : '›';
+    toggle.textContent = row.hasChildren ? (row.expanded ? '⌄' : '›') : '·';
+    toggle.disabled = !row.hasChildren;
     toggle.title = `${row.expanded ? 'Collapse' : 'Expand'} ${row.name}`;
     toggle.setAttribute('aria-expanded', String(row.expanded));
     toggle.setAttribute('aria-label', toggle.title);
@@ -372,13 +379,42 @@ export class SceneExplorer {
     name.textContent = row.name;
     const meta = document.createElement('span');
     meta.className = 'scene-explorer-meta';
-    meta.textContent = `${row.objectCount} OBJECT${row.objectCount === 1 ? '' : 'S'}${row.selectedCount ? ` · ${row.selectedCount} SELECTED` : ''}`;
+    const total = Math.max(row.objectCount || 0, row.descendantObjectCount || 0);
+    meta.textContent = `${row.objectCount} DIRECT · ${total} TOTAL OBJECT${total === 1 ? '' : 'S'}${row.selectedCount ? ` · ${row.selectedCount} SELECTED` : ''}`;
     details.append(name, meta);
     select.append(icon, details);
-    select.title = `${row.name} · ${row.objectCount} object(s)`;
+    select.title = `${row.name} · ${row.objectCount} direct object(s), ${total} including nested collections`;
 
     wrap.append(toggle, select);
     if (this.getDocument?.()?.mode === 'object') {
+      const addChild = document.createElement('button');
+      addChild.type = 'button';
+      addChild.className = 'scene-explorer-collection-structure';
+      addChild.dataset.explorerAction = 'create-child-collection';
+      addChild.dataset.collectionId = row.collectionId;
+      addChild.textContent = '+';
+      addChild.title = `Create a child collection inside ${row.name}`;
+      addChild.setAttribute('aria-label', addChild.title);
+      const nest = document.createElement('button');
+      nest.type = 'button';
+      nest.className = 'scene-explorer-collection-structure';
+      nest.dataset.explorerAction = 'indent-collection';
+      nest.dataset.collectionId = row.collectionId;
+      nest.dataset.parentId = row.indentTargetId || '';
+      nest.textContent = '↳';
+      nest.title = row.indentTargetId ? `Nest ${row.name} inside the previous collection` : 'No previous sibling collection to nest into';
+      nest.setAttribute('aria-label', nest.title);
+      nest.disabled = !row.canIndent;
+      const outdent = document.createElement('button');
+      outdent.type = 'button';
+      outdent.className = 'scene-explorer-collection-structure';
+      outdent.dataset.explorerAction = 'outdent-collection';
+      outdent.dataset.collectionId = row.collectionId;
+      outdent.dataset.parentId = row.outdentTargetId || '';
+      outdent.textContent = '↰';
+      outdent.title = row.canOutdent ? 'Move collection up one level' : 'Collection is already at the root';
+      outdent.setAttribute('aria-label', outdent.title);
+      outdent.disabled = !row.canOutdent;
       const move = document.createElement('button');
       move.type = 'button';
       move.className = 'scene-explorer-collection-move';
@@ -405,7 +441,7 @@ export class SceneExplorer {
       remove.title = `Delete ${row.name}`;
       remove.setAttribute('aria-label', remove.title);
       remove.disabled = !row.canDelete;
-      wrap.append(move, rename, remove);
+      wrap.append(addChild, nest, outdent, move, rename, remove);
     }
     return wrap;
   }
@@ -413,6 +449,7 @@ export class SceneExplorer {
   makeObjectRow(row) {
     const wrap = document.createElement('div');
     wrap.className = `scene-explorer-row scene-explorer-object-row${row.visible ? '' : ' is-hidden'}${row.locked ? ' is-locked' : ''}`;
+    if (row.collectionDepth && wrap.style) wrap.style.marginLeft = `${Math.min(8, row.collectionDepth + 1) * 13}px`;
     const toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.className = 'scene-explorer-expand';
@@ -595,6 +632,7 @@ export class SceneExplorer {
   makeGroupRow(row) {
     const wrap = document.createElement('div');
     wrap.className = `scene-explorer-row scene-explorer-child-row scene-explorer-group-row scene-explorer-${row.kind}-row`;
+    if (row.collectionDepth && wrap.style) wrap.style.marginLeft = `${Math.min(8, row.collectionDepth + 1) * 13}px`;
     const action = `toggle-${row.kind}`;
     const toggle = document.createElement('button');
     toggle.type = 'button';
@@ -621,6 +659,7 @@ export class SceneExplorer {
   makeLimitRow(row) {
     const limit = document.createElement('div');
     limit.className = 'scene-explorer-limit';
+    if (row.collectionDepth && limit.style) limit.style.marginLeft = `${Math.min(8, row.collectionDepth + 1) * 13}px`;
     limit.textContent = `Showing ${row.shown} of ${row.total} ${row.elementType}s · search by ${row.elementType} number to narrow the list.`;
     return limit;
   }
@@ -629,6 +668,7 @@ export class SceneExplorer {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = `scene-explorer-element scene-explorer-${row.kind}${row.selected ? ' is-selected' : ''}`;
+    if (row.collectionDepth && button.style) button.style.marginLeft = `${Math.min(8, row.collectionDepth + 1) * 13}px`;
     button.dataset.explorerAction = `select-${row.kind}`;
     button.dataset.objectIndex = String(row.objectIndex);
     if (row.vertexId !== undefined) button.dataset.vertexId = String(row.vertexId);

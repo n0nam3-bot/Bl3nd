@@ -1,3 +1,5 @@
+import { canSetSceneCollectionParent } from './SceneCollections.js';
+
 const ELEMENT_QUERY_ALIASES = [
   ['vertex', 'vertices', 'vert', 'verts', 'v'],
   ['edge', 'edges', 'e'],
@@ -179,35 +181,81 @@ export function buildSceneExplorerRows({
   };
 
   if (Array.isArray(collections) && collections.length) {
-    const firstCollectionId = collections[0]?.id;
-    for (const collection of collections) {
-      if (!collection || typeof collection.id !== 'string') continue;
-      const members = [];
-      objects.forEach((object, objectIndex) => {
-        const assigned = typeof object?.userData?.bl3ndCollectionId === 'string'
-          ? object.userData.bl3ndCollectionId : firstCollectionId;
-        if (assigned === collection.id || (!collections.some(item => item?.id === assigned) && collection.id === firstCollectionId)) {
-          members.push({ object, objectIndex });
-        }
-      });
+    const validCollections = collections.filter(collection => collection && typeof collection.id === 'string');
+    const collectionIds = new Set(validCollections.map(collection => collection.id));
+    const firstCollectionId = validCollections.find(collection => !collection.parentId)?.id || validCollections[0]?.id;
+    const childrenByParent = new Map();
+    const membersByCollection = new Map(validCollections.map(collection => [collection.id, []]));
+    for (const collection of validCollections) {
+      const parentId = collection.parentId && collectionIds.has(collection.parentId) ? collection.parentId : null;
+      if (!childrenByParent.has(parentId)) childrenByParent.set(parentId, []);
+      childrenByParent.get(parentId).push(collection);
+    }
+    objects.forEach((object, objectIndex) => {
+      const assigned = typeof object?.userData?.bl3ndCollectionId === 'string'
+        ? object.userData.bl3ndCollectionId : firstCollectionId;
+      const collectionId = collectionIds.has(assigned) ? assigned : firstCollectionId;
+      membersByCollection.get(collectionId)?.push({ object, objectIndex });
+    });
+
+    const visitCollection = (collection, depth = 0, revealSubtree = false) => {
       const collectionMatches = Boolean(search && String(collection.name || '').toLocaleLowerCase().includes(search));
+      const reveal = revealSubtree || collectionMatches;
       const memberRows = [];
-      for (const member of members) appendObject(member.object, member.objectIndex, memberRows, collectionMatches);
-      if (search && !collectionMatches && !memberRows.length) continue;
-      const expanded = !collapsedCollections.has(collection.id) || Boolean(search);
-      rows.push({
+      const members = membersByCollection.get(collection.id) || [];
+      for (const member of members) appendObject(member.object, member.objectIndex, memberRows, reveal);
+      for (const row of memberRows) row.collectionDepth = depth;
+
+      const childRows = [];
+      const children = childrenByParent.get(collection.id) || [];
+      let matchingChild = false;
+      for (const child of children) {
+        const result = visitCollection(child, depth + 1, reveal);
+        if (result.matches) matchingChild = true;
+        childRows.push(...result.rows);
+      }
+      const matches = !search || reveal || memberRows.length > 0 || matchingChild;
+      if (!matches) return { rows: [], matches: false };
+
+      const expanded = !collapsedCollections.has(collection.id) || Boolean(search) || reveal;
+      const siblings = validCollections.filter(item => (item.parentId || null) === (collection.parentId || null));
+      const siblingIndex = siblings.findIndex(item => item.id === collection.id);
+      const previousSibling = siblingIndex > 0 ? siblings[siblingIndex - 1] : null;
+      const parent = validCollections.find(item => item.id === collection.parentId) || null;
+      const outdentTargetId = parent?.parentId || null;
+      const directObjectCount = members.length;
+      const countSubtree = (id, countSelected = false) => {
+        const ownMembers = membersByCollection.get(id) || [];
+        const ownCount = countSelected ? ownMembers.filter(member => selected.has(member.object)).length : ownMembers.length;
+        return ownCount + (childrenByParent.get(id) || []).reduce((sum, child) => sum + countSubtree(child.id, countSelected), 0);
+      };
+      const descendantObjectCount = countSubtree(collection.id);
+      const selectedCount = countSubtree(collection.id, true);
+      const row = {
         kind: 'collection', collection, collectionId: collection.id,
-        name: String(collection.name || 'Collection'), objectCount: members.length,
-        selectedCount: members.filter(member => selected.has(member.object)).length,
-        canDelete: collections.length > 1,
-        active: activeCollectionId === collection.id, expanded
-      });
-      if (expanded) rows.push(...memberRows);
+        parentId: collection.parentId || null, depth,
+        name: String(collection.name || 'Collection'),
+        objectCount: directObjectCount, descendantObjectCount,
+        selectedCount,
+        canDelete: validCollections.length > 1,
+        active: activeCollectionId === collection.id, expanded,
+        hasChildren: members.length > 0 || children.length > 0,
+        canIndent: Boolean(previousSibling && canSetSceneCollectionParent(validCollections, collection.id, previousSibling.id)),
+        indentTargetId: previousSibling?.id || '',
+        canOutdent: Boolean(parent && canSetSceneCollectionParent(validCollections, collection.id, outdentTargetId)),
+        outdentTargetId
+      };
+      const resultRows = [row];
+      if (expanded) resultRows.push(...memberRows, ...childRows);
+      return { rows: resultRows, matches };
+    };
+
+    for (const root of childrenByParent.get(null) || []) {
+      rows.push(...visitCollection(root).rows);
     }
   } else {
     objects.forEach((object, objectIndex) => appendObject(object, objectIndex));
   }
-
 
   cameras.forEach((camera, cameraIndex) => {
     const name = String(camera?.name || `Camera ${cameraIndex + 1}`);

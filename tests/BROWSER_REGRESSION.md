@@ -1,4 +1,4 @@
-## v0.1.271 — Mesh Collections and Outliner Grouping
+## v0.1.272 — Nested Mesh Collections and Outliner Hierarchy
 
 1. Start a clean scene and verify the List tab shows one expanded **Collection** containing the starter mesh. Create an empty collection with **+ Collection**; verify its row appears, has a zero-object count and can be collapsed/expanded without selecting or moving scene objects.
 2. Add two meshes, select both in Object Mode, and use **Move** on the new collection. Verify both move together, object transforms/materials/visibility/selection locks remain unchanged, and the old collection count updates. Use the collection pencil to rename it; duplicate names should receive a unique numeric suffix.
@@ -6,7 +6,11 @@
 4. Select a collection row to make it the active creation destination. Add a new primitive and verify it appears in that collection. Duplicate an object and use Separate Selection on a face; verify both outputs remain in the source object's collection.
 5. Test collection search, object-name search, Vertex/Edge/Face typed search, empty collections, hidden objects, selection-locked objects, 100+ scene objects, and mobile narrow-width scrolling. Cameras and lights should remain in their existing separate Explorer sections.
 6. Undo/Redo create, rename, move and delete. Refresh and restore local saved work; verify collection order/names/active destination and mesh membership survive. Import/export GLB and confirm collection data remains a Bl3nd scene organization feature, not mesh geometry or a claim of GLB collection round-trip support.
-7. Repeat on desktop Chrome/Edge and Android Chrome. Record browser, renderer backend, device tier and results. Automated tests do not substitute for browser acceptance.
+7. Create child collections with the row **+** control. Use **Nest** (↳) to place a root/sibling collection beneath its previous sibling, then **Outdent** (↰) to return it to the grandparent level. Confirm controls disable when the move would create a cycle, exceed eight total levels, or has no valid previous sibling/parent. Imported cyclic, stale-parent and over-depth records must sanitize without an infinite traversal or orphaned collection.
+8. Build an eight-level hierarchy and confirm a ninth level is rejected without changing collection order, active destination, object membership or Undo history. Reparent a collection containing descendants and confirm the whole subtree moves while descendant parent links remain intact. Attempts to move a collection beneath itself or any descendant must be rejected.
+9. Collapse a parent and verify every descendant collection/object row disappears; expand it and verify the original expanded children state returns. Search for a deeply nested collection name and an object inside a nested collection; matching ancestors should reveal the path. Verify direct versus recursive object counts and selected counts remain accurate.
+10. Delete a populated nested parent and confirm its direct objects move to the parent collection while its child collections are promoted one level without changing their members. Delete a root with children and verify children become roots and direct members move to a safe surviving collection. Cancel each delete prompt once and verify no state changes.
+11. Repeat on desktop Chrome/Edge and Android Chrome. Record browser, renderer backend, device tier and results. Automated tests do not substitute for browser acceptance.
 
 ## v0.1.270 — Multi-object Separate Faces
 

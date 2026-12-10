@@ -417,28 +417,35 @@ test('Scene Explorer collection actions route the exact collection record or ID'
   clickAction(explorer, 'rename-collection', { collectionId: collection.id });
   clickAction(explorer, 'move-selection-to-collection', { collectionId: collection.id });
   clickAction(explorer, 'delete-collection', { collectionId: collection.id });
+  clickAction(explorer, 'create-child-collection', { collectionId: collection.id });
+  clickAction(explorer, 'indent-collection', { collectionId: collection.id, parentId: 'parent' });
+  clickAction(explorer, 'outdent-collection', { collectionId: collection.id, parentId: '' });
   assert.deepEqual(calls.map(call => call.name), [
     'scene.collection.set_active', 'scene.collection.rename',
-    'scene.collection.move_selection', 'scene.collection.delete'
+    'scene.collection.move_selection', 'scene.collection.delete', 'scene.collection.create',
+    'scene.collection.reparent', 'scene.collection.reparent'
   ]);
   assert.equal(calls[0].payload.collectionId, collection.id);
   assert.equal(calls[1].payload.collection, collection);
   assert.equal(calls[2].payload.collectionId, collection.id);
   assert.equal(calls[3].payload.collectionId, collection.id);
+  assert.deepEqual(calls[4].payload, { parentId: collection.id });
+  assert.deepEqual(calls[5].payload, { collectionId: collection.id, parentId: 'parent' });
+  assert.deepEqual(calls[6].payload, { collectionId: collection.id, parentId: null });
 });
 
 test('Scene Explorer renders collection counts and disables Move without a selection', () => {
   const { explorer } = makeExplorer();
   const row = withFakeDocument(() => explorer.makeCollectionRow({
     kind: 'collection', collectionId: 'collection-1', name: 'Architecture',
-    objectCount: 3, selectedCount: 0, active: true, expanded: true, canDelete: true
+    objectCount: 3, descendantObjectCount: 3, selectedCount: 0, active: true, expanded: true, hasChildren: true, canDelete: true,
   }));
   assert.equal(row.className.includes('is-active'), true);
   const select = row.children.find(child => child.dataset.explorerAction === 'select-collection');
   assert.equal(select.dataset.collectionId, 'collection-1');
   const toggle = row.children.find(child => child.dataset.explorerAction === 'toggle-collection');
   assert.equal(toggle.attributes['aria-expanded'], 'true');
-  assert.deepEqual(select.children[1].children.map(child => child.textContent), ['Architecture', '3 OBJECTS']);
+  assert.deepEqual(select.children[1].children.map(child => child.textContent), ['Architecture', '3 DIRECT · 3 TOTAL OBJECTS']);
   const move = row.children.find(child => child.dataset.explorerAction === 'move-selection-to-collection');
   assert.equal(move.disabled, true);
 });
@@ -450,5 +457,5 @@ test('Scene Explorer hides collection mutation actions in Edit Mode and protects
     kind: 'collection', collectionId: 'collection-1', name: 'Collection',
     objectCount: 1, selectedCount: 1, active: true, expanded: true, canDelete: false
   }));
-  assert.equal(row.children.some(child => ['rename-collection', 'move-selection-to-collection', 'delete-collection'].includes(child.dataset.explorerAction)), false);
+  assert.equal(row.children.some(child => ['rename-collection', 'move-selection-to-collection', 'delete-collection', 'create-child-collection', 'indent-collection', 'outdent-collection'].includes(child.dataset.explorerAction)), false);
 });

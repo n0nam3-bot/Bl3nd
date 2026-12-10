@@ -2434,13 +2434,13 @@ function registerCommands() {
     if (blocked) notify('Finish or cancel the active operation before changing collections.', 'error');
     return blocked;
   };
-  commandBus.register('scene.collection.create', ({ name = null } = {}) => {
+  commandBus.register('scene.collection.create', ({ name = null, parentId = null } = {}) => {
     if (sceneDocument.mode !== 'object') {
       notify('Switch to Object Mode to create a collection.', 'error');
       return false;
     }
     if (collectionOperationBlocked()) return false;
-    const collection = sceneDocument.createCollection(name);
+    const collection = sceneDocument.createCollection(name, parentId);
     if (!collection) {
       notify('Could not create a collection. The collection limit may have been reached.', 'error');
       return false;
@@ -2471,6 +2471,18 @@ function registerCommands() {
     notify(`Renamed collection to “${target.name}”.`, 'success');
     return true;
   });
+  commandBus.register('scene.collection.reparent', ({ collectionId, parentId = null } = {}) => {
+    if (sceneDocument.mode !== 'object') return false;
+    if (collectionOperationBlocked()) return false;
+    const result = sceneDocument.reparentCollection(collectionId, parentId);
+    if (!result.changed) {
+      notify(result.reason || 'The collection was not moved.', 'info');
+      return false;
+    }
+    refresh();
+    notify(result.parent ? `Nested “${result.collection.name}” inside “${result.parent.name}”.` : `Moved “${result.collection.name}” to the root level.`, 'success');
+    return true;
+  });
   commandBus.register('scene.collection.move_selection', ({ collectionId } = {}) => {
     if (collectionOperationBlocked()) return false;
     const result = sceneDocument.moveSelectedObjectsToCollection(collectionId);
@@ -2492,9 +2504,10 @@ function registerCommands() {
       return false;
     }
     const memberCount = sceneDocument.objects.filter(object => object.userData?.bl3ndCollectionId === collection.id).length;
-    if (memberCount) {
+    const childCount = sceneDocument.collections.filter(item => item.parentId === collection.id).length;
+    if (memberCount || childCount) {
       let accepted = true;
-      try { accepted = typeof globalThis.confirm !== 'function' || globalThis.confirm(`Delete “${collection.name}”? Its ${memberCount} object${memberCount === 1 ? '' : 's'} will move into the adjacent collection.`); }
+      try { accepted = typeof globalThis.confirm !== 'function' || globalThis.confirm(`Delete “${collection.name}”? Its ${memberCount} direct object${memberCount === 1 ? '' : 's'} will move to a remaining collection, and ${childCount} child collection${childCount === 1 ? '' : 's'} will be promoted one level.`); }
       catch { accepted = false; }
       if (!accepted) return false;
     }
@@ -2504,7 +2517,7 @@ function registerCommands() {
       return false;
     }
     refresh();
-    notify(`Deleted “${result.collection.name}”. ${result.movedCount ? `${result.movedCount} object${result.movedCount === 1 ? '' : 's'} moved to “${result.target.name}”.` : ''}`, 'success');
+    notify(`Deleted “${result.collection.name}”. ${result.movedCount ? `${result.movedCount} object${result.movedCount === 1 ? '' : 's'} moved to “${result.target.name}”.` : ''} ${result.promotedCount ? `${result.promotedCount} child collection${result.promotedCount === 1 ? '' : 's'} promoted.` : ''}`, 'success');
     return true;
   });
   commandBus.register('object.rename', ({ object = sceneDocument.activeObject, name } = {}) => {

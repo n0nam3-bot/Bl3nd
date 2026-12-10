@@ -198,7 +198,7 @@ test('UI reuses the same UV-corner CommandBus commit and exposes the larger-atla
   assert.match(html, /16 charts, 1,200 triangles and 6,000 used vertices/);
   assert.match(helper, /maxCandidateCharts: 3/);
   assert.match(optimizer, /weightedExcess/);
-  assert.equal(release, '0.1.271');
-  assert.match(html, /APP_RELEASE = '0\.1\.271'/);
-  assert.match(worker, /\|\| '0\.1\.271'/);
+  assert.equal(release, '0.1.272');
+  assert.match(html, /APP_RELEASE = '0\.1\.272'/);
+  assert.match(worker, /\|\| '0\.1\.272'/);
 });
