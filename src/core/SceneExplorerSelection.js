@@ -12,16 +12,23 @@ export function selectSceneExplorerElement(scene, { object, elementMode, element
   if (!selector || !scene?.objects?.includes(object) || object?.visible === false || object?.userData?.selectionLocked === true || !Array.isArray(collection) ||
       !Number.isInteger(elementId) || elementId < 0 || elementId >= collection.length) return false;
 
-  const wasEditingObject = scene.mode === 'edit' && scene.activeObject === object;
-  if (!wasEditingObject) {
-    if (scene.mode === 'edit') scene.setMode('object');
+  const wasEditing = scene.mode === 'edit';
+  const editTargets = wasEditing
+    ? (scene.getEditModeMeshes?.() || [...(scene.selectedObjects || [])])
+    : [];
+  const wasEditingGroupMember = wasEditing && editTargets.includes(object);
+  if (wasEditing && !wasEditingGroupMember) return false;
+  if (wasEditingGroupMember) {
+    if (scene.activeObject !== object) scene.setActive(object, { preserveSelection: true });
+  } else {
     scene.setActive(object);
     scene.setMode('edit');
   }
 
   scene.selectionMode = elementMode;
-  hem.setSelectionMode(elementMode);
-  if (!wasEditingObject) hem.clearSelection();
-  hem[selector.select](elementId, wasEditingObject && Boolean(additive));
+  const modeTargets = wasEditingGroupMember ? editTargets : [object];
+  for (const target of modeTargets) target.userData.hem.setSelectionMode(elementMode);
+  if (!wasEditingGroupMember) hem.clearSelection();
+  hem[selector.select](elementId, wasEditingGroupMember && Boolean(additive));
   return true;
 }

@@ -15,9 +15,28 @@ export const MeshOperators = {
     return document?.separateSelectedFaces?.() || { changed: false, reason: 'Select a mesh before separating faces.' };
   },
   deleteSelected(document) {
-    const hem = document.activeObject?.userData?.hem;
-    if (!hem || !hem.deleteSelectedElements()) return false;
-    document.updateMesh(); return true;
+    const meshes = document.mode === 'edit'
+      ? (document.getEditModeMeshes?.() || [document.activeObject].filter(Boolean))
+      : [document.activeObject].filter(Boolean);
+    const selectionKey = document.selectionMode === 'vertex' ? 'vertexSelection'
+      : document.selectionMode === 'edge' ? 'edgeSelection' : 'faceSelection';
+    const candidates = [];
+    for (const mesh of meshes) {
+      const source = mesh?.userData?.hem;
+      if (!source || !source[selectionKey]?.size) continue;
+      const candidate = source.clone();
+      candidate.selectionMode = source.selectionMode;
+      candidate.vertexSelection = new Set(source.vertexSelection);
+      candidate.edgeSelection = new Set(source.edgeSelection);
+      candidate.faceSelection = new Set(source.faceSelection);
+      if (!candidate.deleteSelectedElements()) return false;
+      candidates.push({ mesh, candidate });
+    }
+    if (!candidates.length) return false;
+    // Every target has a validated private result before the first source mesh is replaced.
+    for (const { mesh, candidate } of candidates) mesh.userData.hem = candidate;
+    for (const { mesh } of candidates) document.updateMesh(mesh);
+    return true;
   },
   deleteFaces(document) { return this.deleteSelected(document); },
   dissolveSelected(document) {

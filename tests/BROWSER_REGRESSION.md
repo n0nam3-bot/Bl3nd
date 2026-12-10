@@ -1,3 +1,24 @@
+## v0.1.264 — Multi-object Edit Mode Foundation
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. In Object Mode, create/select at least two separate editable meshes with different transforms and different topology sizes. Enter Edit Mode. Confirm the complete selected-object set remains present, each mesh has its own cage overlay, and no meshes or vertices are merged.
+2. Change active mesh by tapping/clicking its cage. Confirm its orange active outline/state changes while the other selected meshes stay in Edit Mode. Tap an unselected visible mesh; it must not enter the set or receive component selection. Return to Object Mode to change object selection, then re-enter.
+3. In Vertex, Edge and Face Select, verify each mesh retains its own selection IDs. Switch selection mode and confirm all meshes convert their own selections independently. Select All, Deselect and Invert must affect every mesh, respecting each mesh's different vertex/edge/face count. Repeat with Box, Circle and Lasso.
+4. Exercise G/R/S with Median, Bounds, Cursor and Individual Origins. Use differently translated, rotated and non-uniformly scaled meshes. Test Global and Local axes, view-plane movement, axis/plane constraints, numeric entry, grid/target snapping, Fine 10% and Proportional Editing. Confirm the active mesh supplies the shared Local orientation reference, world-space motion is consistent and each mesh's local vertices are transformed correctly.
+5. Confirm the viewport preview updates all selected mesh cages/render geometries while dragging. Apply once and check History has one group transform entry; Undo restores all original vertex coordinates, Redo reapplies all. Escape must restore every mesh exactly and create no history entry. Repeat after changing active mesh during a fresh modal.
+6. Select components on at least two meshes and Delete. Confirm every affected mesh changes, unaffected meshes remain identical, and one Undo restores all independent source topology and selections. Test an invalid/unsupported selected element on one mesh; no other mesh may be partially deleted. Test empty selection and ensure no history entry is created.
+7. Add active modifiers to multiple meshes. Confirm edit cages remain distinct, G/R/S modifies the underlying source cages, and accepting a transform re-evaluates every affected modifier stack. Confirm no concurrent modifier jobs or stale evaluated surfaces remain. Other topology commands (Extrude, Inset, Loop Cut, Bevel, Dissolve, Subdivide, repair and Separate Faces) are intentionally still active-mesh-only in v0.1.264; verify they do not silently mutate other selected meshes.
+8. Use Scene Explorer element rows to select a vertex/edge/face on a second selected mesh. Confirm the active mesh changes while the first mesh selection remains intact, and changing Vertex/Edge/Face mode converts the existing selections on every selected mesh. Attempt to choose an element from an unselected outsider; the request must be rejected without changing mode, active mesh, group selection or any component set. Return to Object Mode, change object selection, then re-enter Edit Mode and confirm the new group is respected.
+9. Duplicate/rename/hide/show/Local View, refresh and use local saved-work recovery. Confirm the selected mesh set and each object's independent vertex/edge/face selection state restore correctly. Export GLB and confirm meshes remain separate objects with unchanged cross-object topology and correct transformed geometry.
+
+### Safety / implementation limits
+
+- Every object retains its own HalfEdgeMesh, object transform, material slots and independent topology indices. No automatic joining, vertex welding or shared scene-level topology is performed.
+- Multi-mesh G/R/S uses one immutable source-position snapshot per mesh and one modal Undo transaction. World-space deltas are converted through each mesh's own transform; non-uniform world-axis shear limitations of the scene's TRS object transforms remain unchanged.
+- Multi-mesh Delete validates every selected private candidate before the first source mesh is replaced. A failed candidate must leave all source meshes and selection data unchanged.
+- The first release supports multi-mesh selection, overlays, region selection, G/R/S and Delete. Other topology-changing operators intentionally remain active-mesh-only until their per-mesh candidate policies and atomic rollback are implemented.
+
 ## v0.1.263 — Shallow-Water Shoreline Color Gradient
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

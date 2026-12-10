@@ -11,10 +11,15 @@ function makeCube() {
   return { name: 'Cube', userData: { hem } };
 }
 
-function makeScene(objects, mode = 'object', activeObject = null) {
+function makeScene(objects, mode = 'object', activeObject = null, selectedObjects = null) {
   return {
     objects, mode, activeObject, selectionMode: 'face',
-    setActive(object) { this.activeObject = object; },
+    selectedObjects: new Set(selectedObjects || (activeObject ? [activeObject] : [])),
+    getEditModeMeshes() { return this.objects.filter(object => this.selectedObjects.has(object) && object.visible !== false && object.userData?.hem); },
+    setActive(object, options = {}) {
+      this.activeObject = object;
+      if (!options.preserveSelection) this.selectedObjects = new Set([object]);
+    },
     setMode(mode) { this.mode = mode === 'edit' ? 'edit' : 'object'; }
   };
 }
@@ -57,17 +62,34 @@ test('selecting another row changes modes and Shift/Add toggles within that mode
   assert.deepEqual([...hem.faceSelection], [2]);
 });
 
-test('selecting an element on another object activates that object and clears the prior object cage selection', () => {
+test('Scene Explorer switches the active mesh within the multi-object Edit Mode set without clearing other cages', () => {
   const first = makeCube(), second = makeCube();
-  const scene = makeScene([first, second], 'edit', first);
-  first.userData.hem.setSelectionMode('vertex');
-  first.userData.hem.selectVertex(2);
-  second.userData.hem.setSelectionMode('edge');
+  const scene = makeScene([first, second], 'edit', first, [first, second]);
+  first.userData.hem.setSelectionMode('face');
+  first.userData.hem.selectFace(2);
+  second.userData.hem.setSelectionMode('face');
   const secondEdge = second.userData.hem.edges[3].id;
   assert.equal(selectSceneExplorerElement(scene, { object: second, elementMode: 'edge', elementId: secondEdge }), true);
   assert.equal(scene.activeObject, second);
   assert.equal(scene.mode, 'edit');
   assert.deepEqual([...second.userData.hem.edgeSelection], [secondEdge]);
+  assert.equal(first.userData.hem.selectionMode, 'edge');
+  assert.equal(second.userData.hem.selectionMode, 'edge');
+  assert.equal(first.userData.hem.edgeSelection.size, 4);
+  assert.deepEqual([...scene.selectedObjects], [first, second]);
+});
+
+test('Scene Explorer cannot switch Edit Mode to a mesh outside the selected object set', () => {
+  const first = makeCube(), second = makeCube(), outsider = makeCube();
+  const scene = makeScene([first, second, outsider], 'edit', first, [first, second]);
+  first.userData.hem.setSelectionMode('vertex');
+  first.userData.hem.selectVertex(1);
+  assert.equal(selectSceneExplorerElement(scene, { object: outsider, elementMode: 'face', elementId: 0 }), false);
+  assert.equal(scene.activeObject, first);
+  assert.equal(scene.mode, 'edit');
+  assert.deepEqual([...scene.selectedObjects], [first, second]);
+  assert.deepEqual([...first.userData.hem.vertexSelection], [1]);
+  assert.equal(outsider.userData.hem.faceSelection.size, 0);
 });
 
 test('invalid row targets and element IDs are rejected without changing scene state', () => {

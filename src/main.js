@@ -26,6 +26,7 @@ import { normalizeRockKind } from './core/RockObject.js';
 import { normalizeFlowerKind } from './core/FlowerObject.js';
 import { BIOME_SCATTER_PRESETS, normalizeBiomeScatterOptions } from './core/BiomeScatter.js';
 import { CommandBus } from './core/CommandBus.js';
+import { clearEditModeSelections, initializeEditModeSelections, invertEditModeSelections, isEditModeMeshTarget, selectAllEditModeElements, setEditModeSelectionMode } from './core/MultiObjectEditMode.js';
 import { SceneDocument } from './core/SceneDocument.js';
 import { SceneAutosave } from './core/SceneAutosave.js';
 import { InactiveMeshStore } from './core/InactiveMeshStore.js';
@@ -1339,6 +1340,13 @@ async function reapplyActiveModifiers() {
   const mesh=sceneDocument.activeObject;
   if(mesh?.userData.modifiers?.length) { try { await modifierStack.evaluate(mesh); } catch(error) { notify(error.message,'error'); } }
 }
+async function reapplyModifiersForMeshes(meshes = []) {
+  const targets = [...new Set(meshes)].filter(mesh => sceneDocument.objects.includes(mesh) && mesh.userData?.modifiers?.length);
+  for (const mesh of targets) {
+    try { await modifierStack.evaluate(mesh); }
+    catch (error) { notify(`${mesh.name || 'Mesh'} · ${error.message}`, 'error'); }
+  }
+}
 
 function frameCurrentBevelTarget() {
   if (!bevelModal.active || bevelModal.mode !== 'face-region' || !bevelModal.mesh) return false;
@@ -1387,6 +1395,34 @@ function initializeEditSelection(hem) {
   if (sceneDocument.selectionMode === 'vertex') hem.vertexSelection = new Set(hem.vertices.map((_, id) => id));
   else if (sceneDocument.selectionMode === 'edge') hem.edgeSelection = new Set(hem.edges.map((_, id) => id));
   else hem.faceSelection = new Set(hem.faces.map((_, id) => id));
+}
+async function transitionEditMode(mode) {
+  const nextMode = mode === 'edit' ? 'edit' : 'object';
+  if (nextMode !== 'edit') {
+    sceneDocument.setMode('object');
+    refresh();
+    return true;
+  }
+  let candidates = sceneDocument.getSelectedObjects().filter(mesh => mesh?.visible !== false);
+  if (!candidates.length && sceneDocument.activeObject) candidates = [sceneDocument.activeObject];
+  candidates = [...new Set(candidates)].filter(mesh => sceneDocument.objects.includes(mesh) && mesh.visible !== false);
+  if (!candidates.length) {
+    notify('Select one or more editable meshes before entering Edit Mode.');
+    return false;
+  }
+  for (const mesh of candidates) {
+    if (!await sceneDocument.ensureObjectMeshHot(mesh)) {
+      notify(`Could not load editable topology for ${mesh.name || 'a selected mesh'}.`);
+      return false;
+    }
+  }
+  sceneDocument.setMode('edit');
+  const targets = sceneDocument.getEditModeMeshes();
+  setEditModeSelectionMode(targets, sceneDocument.selectionMode);
+  initializeEditModeSelections(targets, sceneDocument.selectionMode);
+  refresh();
+  status(targets.length > 1 ? `Edit Mode · ${targets.length} independent meshes` : 'Edit Mode');
+  return targets.length > 0;
 }
 
 function assertStableModelForModifiers() {
@@ -2544,7 +2580,8 @@ function registerCommands() {
   registerExplorerElementSelection('face', 'faceId');
   commandBus.register('mesh.select_from_hit', ({ mesh, faceId, event = null }) => {
     if (!mesh?.userData?.hem || faceId < 0) return false;
-    if (sceneDocument.activeObject !== mesh) sceneDocument.setActive(mesh);
+    if (sceneDocument.mode === 'edit' && !isEditModeMeshTarget(sceneDocument.getEditModeMeshes(), mesh)) return false;
+    if (sceneDocument.activeObject !== mesh) sceneDocument.setActive(mesh, { preserveSelection: sceneDocument.mode === 'edit' });
     const hem = mesh.userData.hem, face = hem.faces[faceId] || [], additive = Boolean(event?.shiftKey);
     mesh.updateMatrixWorld(true); viewport.camera.updateMatrixWorld(true);
     const rect = viewport.renderer.domElement.getBoundingClientRect();
@@ -2576,25 +2613,26 @@ function registerCommands() {
     refresh();
     return true;
   }, { recordUndo: false });
-  commandBus.register('mesh.clear_selection', () => { sceneDocument.activeObject?.userData.hem.clearSelection(); refresh(); }, { recordUndo: false });
+  commandBus.register('mesh.clear_selection', () => {
+    const targets = sceneDocument.mode === 'edit' ? sceneDocument.getEditModeMeshes() : [sceneDocument.activeObject].filter(Boolean);
+    if (!targets.length) return false;
+    clearEditModeSelections(targets);
+    refresh();
+    return true;
+  }, { recordUndo: false });
   commandBus.register('mesh.select_all', () => {
-    const hem = sceneDocument.activeObject?.userData?.hem; if (!hem) return false;
-    hem.clearSelection();
-    const target = sceneDocument.selectionMode === 'vertex' ? hem.vertexSelection : sceneDocument.selectionMode === 'edge' ? hem.edgeSelection : hem.faceSelection;
-    const count = sceneDocument.selectionMode === 'vertex' ? hem.vertices.length : sceneDocument.selectionMode === 'edge' ? hem.edges.length : hem.faces.length;
-    for (let id = 0; id < count; id++) target.add(id);
-    refresh(); return true;
+    const targets = sceneDocument.mode === 'edit' ? sceneDocument.getEditModeMeshes() : [sceneDocument.activeObject].filter(Boolean);
+    if (!targets.length) return false;
+    selectAllEditModeElements(targets, sceneDocument.selectionMode);
+    refresh();
+    return true;
   }, { recordUndo: false });
   commandBus.register('mesh.invert_selection', () => {
-    const hem = sceneDocument.activeObject?.userData?.hem; if (!hem) return false;
-    const target = sceneDocument.selectionMode === 'vertex' ? hem.vertexSelection : sceneDocument.selectionMode === 'edge' ? hem.edgeSelection : hem.faceSelection;
-    const count = sceneDocument.selectionMode === 'vertex' ? hem.vertices.length : sceneDocument.selectionMode === 'edge' ? hem.edges.length : hem.faces.length;
-    const inverted = new Set(); for (let id = 0; id < count; id++) if (!target.has(id)) inverted.add(id);
-    hem.clearSelection();
-    if (sceneDocument.selectionMode === 'vertex') hem.vertexSelection = inverted;
-    else if (sceneDocument.selectionMode === 'edge') hem.edgeSelection = inverted;
-    else hem.faceSelection = inverted;
-    refresh(); return true;
+    const targets = sceneDocument.mode === 'edit' ? sceneDocument.getEditModeMeshes() : [sceneDocument.activeObject].filter(Boolean);
+    if (!targets.length) return false;
+    invertEditModeSelections(targets, sceneDocument.selectionMode);
+    refresh();
+    return true;
   }, { recordUndo: false });
   commandBus.register('view.camera', ({ camera = sceneDocument.activeCamera } = {}) => {
     if (!camera || !sceneDocument.cameras.includes(camera)) {
@@ -2640,24 +2678,15 @@ function registerCommands() {
     viewport.invalidateSelectionOutlines();
     refresh(); return true;
   });
-  commandBus.register('mode.toggle_edit', () => {
-    sceneDocument.setMode(sceneDocument.mode === 'object' ? 'edit' : 'object');
-    const hem = sceneDocument.activeObject?.userData.hem;
-    if (hem) hem.setSelectionMode(sceneDocument.selectionMode);
-    if (sceneDocument.mode === 'edit') initializeEditSelection(hem);
-    refresh(); return true;
-  }, { recordUndo: false });
-  commandBus.register('mode.set', ({ mode }) => {
-    sceneDocument.setMode(mode);
-    const hem = sceneDocument.activeObject?.userData.hem;
-    if (hem) hem.setSelectionMode(sceneDocument.selectionMode);
-    if (sceneDocument.mode === 'edit') initializeEditSelection(hem);
-    refresh();
-  }, { recordUndo: false });
+  commandBus.register('mode.toggle_edit', async () => transitionEditMode(sceneDocument.mode === 'object' ? 'edit' : 'object'), { recordUndo: false });
+  commandBus.register('mode.set', async ({ mode }) => transitionEditMode(mode), { recordUndo: false });
   commandBus.register('mesh.selection_mode', ({ mode }) => {
+    if (!['vertex', 'edge', 'face'].includes(mode)) return false;
     sceneDocument.selectionMode = mode;
-    sceneDocument.activeObject?.userData.hem.setSelectionMode(mode);
+    if (sceneDocument.mode === 'edit') setEditModeSelectionMode(sceneDocument.getEditModeMeshes(), mode);
+    else sceneDocument.activeObject?.userData?.hem?.setSelectionMode(mode);
     refresh();
+    return true;
   }, { recordUndo: false });
   commandBus.register('mesh.extrude_region', async () => {
     if (sceneDocument.mode !== 'edit') return false;
@@ -2735,9 +2764,10 @@ function registerCommands() {
   });
   commandBus.register('mesh.delete', async () => {
     if (sceneDocument.mode !== 'edit') return false;
+    const targets = sceneDocument.getEditModeMeshes();
     const result = MeshOperators.deleteSelected(sceneDocument);
     if (!result) notify(`Select ${sceneDocument.selectionMode} elements before deleting.`);
-    else await reapplyActiveModifiers();
+    else await reapplyModifiersForMeshes(targets);
     refresh(); return result;
   });
   commandBus.register('mesh.dissolve', async () => {
@@ -2748,10 +2778,19 @@ function registerCommands() {
     refresh(); return result;
   });
   commandBus.register('mesh.select_region', ({ tool, points, radius, additive }) => {
-    if (sceneDocument.mode !== 'edit' || !sceneDocument.activeObject) return false;
-    const result = SelectionOperators.selectRegion(sceneDocument.activeObject, viewport.camera,
-      viewport.renderer.domElement, { tool, points, radius, additive });
-    refresh(); return result;
+    if (sceneDocument.mode !== 'edit') return false;
+    const targets = sceneDocument.getEditModeMeshes();
+    if (!targets.length) return false;
+    if (!additive) clearEditModeSelections(targets);
+    let selected = 0;
+    for (const mesh of targets) {
+      const result = SelectionOperators.selectRegion(mesh, viewport.camera, viewport.renderer.domElement,
+        { tool, points, radius, additive: true });
+      if (Number.isFinite(result?.selected)) selected += result.selected;
+      else if (result === true) selected++;
+    }
+    refresh();
+    return selected > 0;
   }, { recordUndo: false });
   commandBus.register('selection.tool.set', ({ tool = 'tap' }) => {
     if (!['tap', 'box', 'circle', 'lasso'].includes(tool)) return false;
@@ -2999,11 +3038,15 @@ function registerCommands() {
   commandBus.register('transform.modal_confirm', async () => {
     viewport.resetTransformPointerOwners();
     const targetKind = modalTransform.targetKind;
+    const editTargets = sceneDocument.mode === 'edit' ? sceneDocument.getEditModeMeshes() : [];
     const result = await modalTransform.commit();
     viewport.modalOperationActive = false;
     document.body.classList.remove('transform-modal-active');
     viewport.controls.enabled = true;
-    if (targetKind !== 'light') await reapplyActiveModifiers();
+    if (targetKind !== 'light') {
+      if (editTargets.length > 1) await reapplyModifiersForMeshes(editTargets);
+      else await reapplyActiveModifiers();
+    }
     refresh();
     return result;
   }, { recordUndo: false, branchSensitive: true });
@@ -3365,6 +3408,10 @@ async function handleViewportSelection(hit, pointer, event) {
   if (sceneDocument.mode === 'object') {
     const additive = Boolean(event?.shiftKey);
     run('object.select',{mesh:hit.object,additive,toggle:additive});
+    return;
+  }
+  if (!isEditModeMeshTarget(sceneDocument.getEditModeMeshes(), hit.object)) {
+    status('Edit Mode selection is limited to the meshes selected when Edit Mode began. Return to Object Mode to change the mesh selection.');
     return;
   }
   try {
@@ -4814,7 +4861,7 @@ function refresh() {
   $('#selection-vertex').setAttribute('aria-pressed', String(sceneDocument.selectionMode==='vertex'));
   $('#selection-edge').setAttribute('aria-pressed', String(sceneDocument.selectionMode==='edge'));
   $('#selection-face').setAttribute('aria-pressed', String(sceneDocument.selectionMode==='face'));
-  viewport.updateEditOverlay(editing ? sceneDocument.activeObject : null, sceneDocument.selectionMode);
+  viewport.updateEditOverlays(editing ? sceneDocument.getEditModeMeshes() : [], sceneDocument.activeObject, sceneDocument.selectionMode);
   const hintDesktop = $('.hint-desktop'), hintMobile = $('.hint-mobile');
   if (editing) {
     hintDesktop.textContent = 'Edit: Click topology · Separate Faces button or P · O proportional · Alt+L loop · Ctrl+Alt+L ring · Ctrl+B bevel · Ctrl+R loop cut · X delete · Numpad: views/orbit/frame/projection';

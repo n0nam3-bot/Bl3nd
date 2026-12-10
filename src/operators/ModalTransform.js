@@ -45,6 +45,8 @@ export class ModalTransform {
     this.originalLightSettings = null;
     this.original = null;
     this.objectTransforms = [];
+    this.editTargets = [];
+    this.editVertexCount = 0;
     this.objectPivotWorlds = [];
     this.vertexIds = [];
     this.originalVertices = [];
@@ -106,6 +108,8 @@ export class ModalTransform {
       ? this.document.getLightSettings(target.object)
       : null;
     this.objectTransforms = [];
+    this.editTargets = [];
+    this.editVertexCount = 0;
     this.objectPivotWorlds = [];
     this.object.updateWorldMatrix(true, false);
     this.startWorldQuaternion.copy(this.object.getWorldQuaternion(new THREE.Quaternion()));
@@ -115,30 +119,55 @@ export class ModalTransform {
 
     const hem = this.object.userData.hem;
     if (this.document.mode === 'edit') {
-      this.objectTransforms = [];
-      this.objectPivotWorlds = [];
-      const selectedGroups = groupSelectedTransformVertices({
-        positions: hem.positions,
-        vertexIds: [...hem.vertexSelection],
-        edgeIds: [...hem.edgeSelection],
-        faceIds: [...hem.faceSelection],
-        edges: hem.edges,
-        faces: hem.faces
+      const selectedMeshes = this.document.getEditModeMeshes?.() || this.document.getSelectedObjects?.() || [this.object];
+      if (!selectedMeshes.includes(this.object)) selectedMeshes.push(this.object);
+      this.editTargets = selectedMeshes.filter(mesh =>
+        this.document.objects?.includes(mesh) && mesh.visible !== false && mesh.userData?.hem
+      ).map(mesh => {
+        const meshHem = mesh.userData.hem;
+        const selectedGroups = groupSelectedTransformVertices({
+          positions: meshHem.positions,
+          vertexIds: [...meshHem.vertexSelection],
+          edgeIds: [...meshHem.edgeSelection],
+          faceIds: [...meshHem.faceSelection],
+          edges: meshHem.edges,
+          faces: meshHem.faces
+        }).map(group => [...new Set(group)]).filter(group => group.length);
+        return {
+          object: mesh,
+          hem: meshHem,
+          sourcePositions: meshHem.positions.map(position => [...position]),
+          selectedGroups,
+          vertexIds: [...new Set(selectedGroups.flat())]
+        };
       });
-      this.vertexIds = selectedGroups.flat();
-      if (!this.vertexIds.length) {
+      const activeTarget = this.editTargets.find(item => item.object === this.object);
+      this.editVertexCount = this.editTargets.reduce((sum, item) => sum + item.vertexIds.length, 0);
+      this.vertexIds = activeTarget?.vertexIds.slice() || [];
+      this.selectedGroups = activeTarget?.selectedGroups.map(group => [...group]) || [];
+      this.sourcePositions = activeTarget?.sourcePositions.map(position => [...position]) || [];
+      this.originalVertices = this.vertexIds.map(id => [...this.sourcePositions[id]]);
+      if (!this.editTargets.length || !this.editVertexCount) {
         this.before = null;
         this.object = null;
+        this.editTargets = [];
+        this.vertexIds = [];
+        return false;
+      }
+      this.rebuildMultiEditTransformGroups();
+      if (!this.transformGroups.length) {
+        this.before = null;
+        this.object = null;
+        this.editTargets = [];
         return false;
       }
       if (!this.undoLabel) {
         const action = type[0].toUpperCase() + type.slice(1);
-        this.undoLabel = `${action}${this.object.name ? ` · ${this.object.name}` : ''} (Edit · ${this.vertexIds.length} verts)`;
+        const objectLabel = this.editTargets.length > 1
+          ? `Multi-Object Edit · ${this.editTargets.length} meshes`
+          : this.object.name || 'Mesh';
+        this.undoLabel = `${action} · ${objectLabel} (${this.editVertexCount} verts)`;
       }
-      this.sourcePositions = hem.positions.map(position => [...position]);
-      this.selectedGroups = selectedGroups.map(group => [...group]);
-      this.originalVertices = this.vertexIds.map(id => [...this.sourcePositions[id]]);
-      this.rebuildEditTransformGroups();
       this.original = null;
     } else {
       this.vertexIds = [];
@@ -222,7 +251,8 @@ export class ModalTransform {
       : '';
     const proportionalNote = this.document.mode === 'edit' && this.proportionalSettings.enabled
       ? ` · PROP ${this.proportionalSettings.falloff.toUpperCase()} ${this.proportionalSettings.radius.toFixed(2)} · ${this.proportionalInfluencedCount} influenced`
-      : '';
+      : this.document.mode === 'edit' && this.editTargets.length > 1 ? ` · ${this.editTargets.length} meshes · ${this.editVertexCount} verts`
+        : '';
     const targetNote = this.targetKind === 'light' ? ` · LIGHT · ${this.object.name || 'Scene Light'}` : '';
     const scaleTargetNote = this.activeScaleTargetMode !== 'off'
       ? ` · SCALE TARGET ${this.activeScaleTargetMode.toUpperCase()} · ${this.activeScaleTargetElement.toUpperCase()}${this.scaleTargetSource ? ' READY' : ' UNAVAILABLE'}`
@@ -232,6 +262,87 @@ export class ModalTransform {
       : this.transformSnapCandidates?.truncated ? ' · target set capped' : '';
     this.status?.(`${type.toUpperCase()}${targetNote}${scaleTargetNote} · ${this.orientation.toUpperCase()} orientation${objectCountNote}${individualNote}${proportionalNote}${targetBudgetNote} · drag in the current view · X/Y/Z axis · Shift+axis plane · hold Shift while dragging for temporary Fine 10% · F toggles Fine 10% · numeric value · Enter apply · Esc cancel`);
     this.onChange?.();
+    return true;
+  }
+
+  rebuildMultiEditTransformGroups() {
+    if (!this.editTargets.length) return false;
+    const mode = this.document.pivot || 'median';
+    const worldSelection = [];
+    const groups = [];
+    this.proportionalInfluencedCount = 0;
+
+    for (const target of this.editTargets) {
+      const { object, hem, sourcePositions, selectedGroups } = target;
+      if (!object || !hem || !sourcePositions.length || !selectedGroups.length) continue;
+      object.updateWorldMatrix(true, false);
+      const seedGroups = mode === 'individual'
+        ? selectedGroups
+        : [[...new Set(selectedGroups.flat())]];
+      let influenceGroups = seedGroups.map(group => group.map(vertexId => ({ vertexId, weight: 1, distance: 0 })));
+
+      if (this.proportionalSettings.enabled) {
+        const worldPositions = sourcePositions.map(position =>
+          object.localToWorld(new THREE.Vector3(...position)).toArray()
+        );
+        const seedFaceGroups = hem.selectionMode === 'face' && hem.faceSelection?.size
+          ? seedGroups.map(group => [...hem.faceSelection].filter(faceId =>
+            (hem.faces[faceId] || []).some(vertexId => group.includes(vertexId))))
+          : null;
+        const influence = buildProportionalInfluence({
+          positions: worldPositions,
+          edges: hem.edges,
+          faces: hem.faces,
+          seedGroups,
+          seedFaceGroups,
+          radius: this.proportionalSettings.radius,
+          falloff: this.proportionalSettings.falloff
+        });
+        if (influence.groups.length === seedGroups.length) {
+          influenceGroups = influence.groups;
+          this.proportionalInfluencedCount += influence.influencedCount;
+        }
+      }
+
+      for (let groupIndex = 0; groupIndex < seedGroups.length; groupIndex++) {
+        const selectedIds = seedGroups[groupIndex];
+        const influence = influenceGroups[groupIndex] || selectedIds.map(vertexId => ({ vertexId, weight: 1, distance: 0 }));
+        const vertexIds = influence.map(item => item.vertexId);
+        const originalVertices = vertexIds.map(id => [...sourcePositions[id]]);
+        const selectedPoints = selectedIds.map(id => sourcePositions[id]).filter(Boolean);
+        for (const point of selectedPoints) {
+          worldSelection.push(object.localToWorld(new THREE.Vector3(...point)).toArray());
+        }
+        const localPivot = resolveTransformPivotPoint(selectedPoints, 'median') || [0, 0, 0];
+        const pivotWorld = mode === 'individual'
+          ? object.localToWorld(new THREE.Vector3(...localPivot))
+          : null;
+        groups.push({
+          object,
+          hem,
+          vertexIds,
+          weights: influence.map(item => item.weight),
+          originalVertices,
+          pivotWorld
+        });
+      }
+    }
+
+    if (!groups.length || !worldSelection.length) return false;
+    const globalPivotValues = mode === 'cursor'
+      ? this.document.cursor.toArray()
+      : resolveTransformPivotPoint(worldSelection, mode === 'bounds' ? 'bounds' : 'median');
+    const globalPivot = new THREE.Vector3(...(globalPivotValues || worldSelection[0]));
+    for (const group of groups) if (mode !== 'individual') group.pivotWorld = globalPivot.clone();
+
+    this.transformGroups = groups;
+    this.worldPivot.copy(mode === 'individual'
+      ? new THREE.Vector3(...(resolveTransformPivotPoint(worldSelection, 'median') || globalPivot.toArray()))
+      : globalPivot);
+    this.individualPivotWorlds = mode === 'individual'
+      ? groups.map(group => group.pivotWorld.clone())
+      : [];
+    this.editPivot.copy(this.object.worldToLocal(this.worldPivot.clone()));
     return true;
   }
 
@@ -301,10 +412,18 @@ export class ModalTransform {
   setProportionalSettings(settings = {}) {
     this.proportionalSettings = normalizeProportionalSettings(settings, this.proportionalSettings);
     if (this.active && this.document.mode === 'edit') {
-      this.rebuildEditTransformGroups();
-      const hem = this.object?.userData?.hem;
-      if (hem) {
-        this.sourcePositions.forEach((position, id) => {
+      if (this.editTargets.length) {
+        for (const target of this.editTargets) {
+          target.sourcePositions.forEach((position, id) => {
+            target.hem.positions[id] = [...position];
+            if (target.hem.vertices[id]) target.hem.vertices[id].position = target.hem.positions[id];
+          });
+        }
+        this.rebuildMultiEditTransformGroups();
+      } else {
+        this.rebuildEditTransformGroups();
+        const hem = this.object?.userData?.hem;
+        if (hem) this.sourcePositions.forEach((position, id) => {
           hem.positions[id] = [...position];
           if (hem.vertices[id]) hem.vertices[id].position = hem.positions[id];
         });
@@ -464,7 +583,7 @@ export class ModalTransform {
       return null;
     }
     const excluded = this.document.mode === 'edit'
-      ? [this.object]
+      ? (this.editTargets.length ? this.editTargets.map(item => item.object) : [this.object])
       : this.objectTransforms.map(item => item.object);
     this.transformSnapCandidates = this.viewport?.captureTransformSnapCandidates?.(excluded) || null;
     return this.transformSnapCandidates;
@@ -551,7 +670,7 @@ export class ModalTransform {
 
     const content = this.viewport.contentGroup || this.document.content;
     const objects = this.document.mode === 'edit'
-      ? [this.object]
+      ? (this.editTargets.length ? this.editTargets.map(item => item.object) : [this.object])
       : this.objectTransforms.map(item => item.object);
     if (!content || !objects.length || objects.some(object =>
       !object?.isMesh || object.parent !== content || object.children?.length ||
@@ -777,18 +896,21 @@ export class ModalTransform {
     if (!this.active || !this.object || !this.viewFrame) return;
     const numeric = this.numeric.trim() !== '' && Number.isFinite(Number(this.numeric));
 
-    if (this.document.mode === 'edit') {
-      const hem = this.object.userData.hem;
+    if (this.document.mode === 'edit' && this.editTargets.length) {
       const delta = this.type === 'move' ? this.getMoveWorldDelta(numeric) : null;
       const factor = this.type === 'scale' ? this.scaleFactor(numeric) : 1;
       const rotation = this.type === 'rotate' ? this.rotationDelta(numeric) : null;
+      const updated = new Set();
 
       for (const group of this.transformGroups) {
+        const mesh = group.object;
+        const hem = group.hem;
+        if (!mesh?.userData?.hem || mesh.userData.hem !== hem) continue;
         const groupPivot = this.document.pivot === 'individual' ? group.pivotWorld : this.worldPivot;
         group.vertexIds.forEach((id, index) => {
           const weight = Math.max(0, Math.min(1, Number(group.weights[index]) || 0));
           const localPoint = new THREE.Vector3(...group.originalVertices[index]);
-          const worldPoint = this.object.localToWorld(localPoint.clone());
+          const worldPoint = mesh.localToWorld(localPoint.clone());
           let transformed;
           if (this.type === 'move') {
             transformed = worldPoint.addScaledVector(delta, weight);
@@ -799,6 +921,35 @@ export class ModalTransform {
             const effectiveFactor = 1 + (factor - 1) * weight;
             const offset = worldPoint.sub(groupPivot);
             transformed = this.scaleWorldOffset(offset, effectiveFactor).add(groupPivot);
+          }
+          hem.positions[id] = mesh.worldToLocal(transformed).toArray();
+          if (hem.vertices[id]) hem.vertices[id].position = hem.positions[id];
+        });
+        updated.add(mesh);
+      }
+      for (const mesh of updated) this.document.updateMesh(mesh);
+      return;
+    }
+
+    if (this.document.mode === 'edit') {
+      const hem = this.object.userData.hem;
+      const delta = this.type === 'move' ? this.getMoveWorldDelta(numeric) : null;
+      const factor = this.type === 'scale' ? this.scaleFactor(numeric) : 1;
+      const rotation = this.type === 'rotate' ? this.rotationDelta(numeric) : null;
+      for (const group of this.transformGroups) {
+        const groupPivot = this.document.pivot === 'individual' ? group.pivotWorld : this.worldPivot;
+        group.vertexIds.forEach((id, index) => {
+          const weight = Math.max(0, Math.min(1, Number(group.weights[index]) || 0));
+          const localPoint = new THREE.Vector3(...group.originalVertices[index]);
+          const worldPoint = this.object.localToWorld(localPoint.clone());
+          let transformed;
+          if (this.type === 'move') transformed = worldPoint.addScaledVector(delta, weight);
+          else if (this.type === 'rotate') {
+            const weightedRotation = new THREE.Quaternion().identity().slerp(rotation, weight);
+            transformed = worldPoint.sub(groupPivot).applyQuaternion(weightedRotation).add(groupPivot);
+          } else {
+            const effectiveFactor = 1 + (factor - 1) * weight;
+            transformed = this.scaleWorldOffset(worldPoint.sub(groupPivot), effectiveFactor).add(groupPivot);
           }
           hem.positions[id] = this.object.worldToLocal(transformed).toArray();
           if (hem.vertices[id]) hem.vertices[id].position = hem.positions[id];
@@ -1119,6 +1270,8 @@ export class ModalTransform {
     this.originalLightSettings = null;
     this.original = null;
     this.objectTransforms = [];
+    this.editTargets = [];
+    this.editVertexCount = 0;
     this.objectPivotWorlds = [];
     this.vertexIds = [];
     this.originalVertices = [];

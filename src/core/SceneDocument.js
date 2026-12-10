@@ -31,6 +31,7 @@ import { normalizeUVPinnedTriangles, updateUVPinnedTriangles } from './UVIslandP
 import { normalizeUVVertexPins, updateUVVertexPins } from './UVVertexPins.js';
 import { addOriginOffsets, addTextureSpaceOffset, getObjectOriginOffset, hasValidOriginPositions, normalizeTextureSpaceOffset } from './ObjectOrigin.js';
 import { averageSelectionPoints, getEditSelectionLocalCenters } from './SelectionCenter.js';
+import { resolveEditModeMeshes } from './MultiObjectEditMode.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -2511,13 +2512,20 @@ export class SceneDocument {
     return true;
   }
 
+  getEditModeMeshes() {
+    return resolveEditModeMeshes({
+      objects: this.objects,
+      selectedObjects: this.selectedObjects,
+      activeObject: this.activeObject
+    });
+  }
+
   setMode(mode) {
     this.mode = mode === 'edit' ? 'edit' : 'object';
-    // The current editing foundation operates on one active mesh. Collapse an
-    // Object Mode multi-selection to that mesh before entering Edit Mode. A
-    // light/camera may remain active in List, but Edit Mode always targets mesh data.
     if (this.mode === 'edit') {
-      if (this.activeObject) this.selectedObjects = new Set([this.activeObject]);
+      const targets = this.getEditModeMeshes();
+      this.selectedObjects = new Set(targets);
+      if (!targets.includes(this.activeObject)) this.activeObject = targets[0] || null;
       this.activeSelectionKind = 'mesh';
       this.syncLightSelectionAppearance();
     }

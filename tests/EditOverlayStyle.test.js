@@ -41,5 +41,7 @@ test('X-ray activates only when at least one enabled modifier has an evaluated r
   assert.equal(hasActiveEvaluatedModifiers({ userData: { modifiers: [{ enabled: true }] } }), false);
   assert.equal(hasActiveEvaluatedModifiers({ userData: { evaluatedGeometry: {}, modifiers: [] } }), false);
   assert.match(viewportSource, /modifierActive: hasActiveEvaluatedModifiers\(mesh\)/);
-  assert.match(viewportSource, /this\.editOverlay\.update\(mesh\.userData\.hem, selectionMode/);
+  assert.match(viewportSource, /overlay\.update\(mesh\.userData\.hem, selectionMode/);
+  assert.match(viewportSource, /this\.editOverlays = new Map\(\)/);
+  assert.match(viewportSource, /updateEditOverlays\(meshes = \[\], activeMesh = null/);
 });

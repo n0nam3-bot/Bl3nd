@@ -118,6 +118,7 @@ export class Viewport {
     this.onSurfaceAlignModeChange = null;
     this.perspectiveFov = 48;
     this.editOverlay = null;
+    this.editOverlays = new Map();
     this.selectionTool = 'tap';
     this.sculptModeEnabled = false;
     this.groundPaintModeEnabled = false;
@@ -1457,8 +1458,9 @@ export class Viewport {
   }
 
   clearEditOverlay() {
-    const wasEditing = Boolean(this.editOverlay);
-    this.editOverlay?.dispose();
+    const wasEditing = this.editOverlays.size > 0 || Boolean(this.editOverlay);
+    for (const overlay of this.editOverlays.values()) overlay.dispose();
+    this.editOverlays.clear();
     this.editOverlay = null;
     if (wasEditing) {
       this.waterAnimationLastUpdate = -Infinity;
@@ -1756,22 +1758,43 @@ export class Viewport {
     if (gesture.moved) this.onTransformGizmoCancel?.(event);
   }
 
-  updateEditOverlay(mesh, selectionMode = 'face') {
-    if (!mesh?.userData?.hem) { this.clearEditOverlay(); return; }
-    if (!this.editOverlay) {
+  updateEditOverlays(meshes = [], activeMesh = null, selectionMode = 'face') {
+    const targets = [...new Set(Array.isArray(meshes) ? meshes : [])]
+      .filter(mesh => mesh?.userData?.hem && mesh.visible !== false);
+    const targetSet = new Set(targets);
+    const wasEditing = this.editOverlays.size > 0;
+    if (!wasEditing && targets.length) {
       this.resetAllWaterSurfacesToSourcePose();
       this.resetAllVegetationWindToSourcePose();
     }
-    if (this.editOverlay?.mesh !== mesh) {
-      this.clearEditOverlay();
-      this.editOverlay = new EditModeOverlay(mesh);
+    for (const [mesh, overlay] of [...this.editOverlays]) {
+      if (targetSet.has(mesh)) continue;
+      overlay.dispose();
+      this.editOverlays.delete(mesh);
     }
-    this.editOverlay.update(mesh.userData.hem, selectionMode, {
-      // Non-destructive modifiers replace the visible render geometry while
-      // Edit Mode still targets the original half-edge cage. Keep only the
-      // selected cage elements visible through that evaluated surface.
-      modifierActive: hasActiveEvaluatedModifiers(mesh)
-    });
+    for (const mesh of targets) {
+      let overlay = this.editOverlays.get(mesh);
+      if (!overlay) {
+        overlay = new EditModeOverlay(mesh);
+        this.editOverlays.set(mesh, overlay);
+      }
+      overlay.update(mesh.userData.hem, selectionMode, {
+        // Non-destructive modifiers replace the visible render geometry while
+        // Edit Mode still targets the original half-edge cage.
+        modifierActive: hasActiveEvaluatedModifiers(mesh)
+      });
+    }
+    this.editOverlay = (activeMesh && this.editOverlays.get(activeMesh)) || this.editOverlays.values().next().value || null;
+    if (!targets.length && wasEditing) {
+      this.waterAnimationLastUpdate = -Infinity;
+      this.resetAnimatedWaterClockTimestamps();
+      this.vegetationWindLastUpdate = -Infinity;
+      this.resetVegetationWindClockTimestamps();
+    }
+  }
+
+  updateEditOverlay(mesh, selectionMode = 'face') {
+    this.updateEditOverlays(mesh?.userData?.hem ? [mesh] : [], mesh, selectionMode);
   }
 
   getPointerOrigin() {
