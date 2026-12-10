@@ -73,8 +73,8 @@ test('Cursor Snap has a direct Scene control, Command Search entry and nested He
 
 test('Cursor Snap module is precached and current release markers agree', () => {
   assert.match(worker, /'\.\/src\/core\/CursorSnap\.js'/);
-  assert.match(html, /APP_RELEASE = '0\.1\.257'/);
-  assert.match(worker, /'0\.1\.257'/);
+  assert.match(html, /APP_RELEASE = '0\.1\.258'/);
+  assert.match(worker, /'0\.1\.258'/);
   assert.match(handoff, /v0\.1\.244 — Cursor Snap to Visible Elements/);
   assert.match(regression, /v0\.1\.244.*Cursor Snap/);
 });

@@ -4436,6 +4436,8 @@ function refresh() {
   const groundCoverStyle = $('#ground-cover-style');
   const groundCoverDensity = $('#ground-cover-density');
   const groundCoverDensityValue = $('#ground-cover-density-value');
+  const groundCoverWind = $('#ground-cover-wind');
+  const groundCoverWindValue = $('#ground-cover-wind-value');
   if (groundCoverEnabled) {
     if (document.activeElement !== groundCoverEnabled && groundCoverSettings) groundCoverEnabled.checked = groundCoverSettings.enabled;
     groundCoverEnabled.disabled = !activeGround;
@@ -4450,6 +4452,12 @@ function refresh() {
   }
   if (groundCoverDensityValue) groundCoverDensityValue.textContent = groundCoverSettings
     ? `${groundCoverSettings.density.toFixed(2)}×` : '—';
+  if (groundCoverWind) {
+    if (document.activeElement !== groundCoverWind && groundCoverSettings) groundCoverWind.value = String(groundCoverSettings.windStrength);
+    groundCoverWind.disabled = !activeGround || !groundCoverSettings?.enabled;
+  }
+  if (groundCoverWindValue) groundCoverWindValue.textContent = groundCoverSettings
+    ? `${groundCoverSettings.windStrength.toFixed(2)}×` : '—';
   const groundLayerProfile = $('#ground-surface-layer-profile');
   const groundLayerStrength = $('#ground-surface-layer-strength');
   const groundLayerStrengthValue = $('#ground-surface-layer-strength-value');
@@ -5566,6 +5574,12 @@ $('#ground-cover-density').addEventListener('input', event => {
 });
 $('#ground-cover-density').addEventListener('change', event => run('object.set_ground_cover', {
   object: sceneDocument.activeObject, settings: { density: Number(event.target.value) }
+}));
+$('#ground-cover-wind').addEventListener('input', event => {
+  $('#ground-cover-wind-value').textContent = `${Number(event.target.value).toFixed(2)}×`;
+});
+$('#ground-cover-wind').addEventListener('change', event => run('object.set_ground_cover', {
+  object: sceneDocument.activeObject, settings: { windStrength: Number(event.target.value) }
 }));
 function readGroundSurfaceLayerControls() {
   return {

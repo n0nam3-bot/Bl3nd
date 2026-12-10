@@ -1,4 +1,4 @@
-const RELEASE_VERSION = new URL(self.location.href).searchParams.get('v') || '0.1.257';
+const RELEASE_VERSION = new URL(self.location.href).searchParams.get('v') || '0.1.258';
 const CACHE_VERSION = RELEASE_VERSION.replace(/[^a-zA-Z0-9._-]/g, '-');
 const SHELL_CACHE = `bl3nd-shell-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `bl3nd-runtime-${CACHE_VERSION}`;
@@ -9,7 +9,7 @@ const APP_SHELL = [
   './src/operators/ModalTransform.js', './src/operators/LoopCutModal.js', './src/operators/BevelModal.js', './src/operators/VertexBevelSegments.js', './src/operators/FaceOperationModal.js', './src/operators/MeshOperators.js',
   './src/input/KeyboardController.js', './src/input/TouchController.js', './src/input/SelectionGestureController.js',
   './src/io/ModelIO.js', './src/operators/SelectionOperators.js', './src/modifiers/ModifierStack.js', './src/modifiers/CatmullClark.js', './src/modifiers/MirrorGeometry.js', './src/modifiers/SolidifyGeometry.js', './src/modifiers/ModifierBudget.js', './src/modifiers/ModifierStackOrder.js',
-  './src/ui/Viewport.js', './src/ui/SceneExplorer.js', './src/ui/EditModeOverlay.js', './src/ui/RadialPieMenu.js', './src/ui/CommandSearch.js', './src/core/GroundCoverInstances.js', './src/workers/modifier.worker.js', './assets/icon.svg', './assets/icon-192.png', './assets/icon-512.png'
+  './src/ui/Viewport.js', './src/ui/SceneExplorer.js', './src/ui/EditModeOverlay.js', './src/ui/RadialPieMenu.js', './src/ui/CommandSearch.js', './src/core/GroundCoverInstances.js', './src/core/GroundCoverWind.js', './src/workers/modifier.worker.js', './assets/icon.svg', './assets/icon-192.png', './assets/icon-512.png'
 ];
 
 self.addEventListener('install', event => {

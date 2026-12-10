@@ -10,9 +10,10 @@ import {
   createGroundCoverGeometry
 } from '../src/core/GroundCoverInstances.js';
 import { buildGroundHeightField } from '../src/core/WaterShorelineFoam.js';
+import { GROUND_COVER_WIND_LIMITS, computeGroundCoverWindAngle, normalizeGroundCoverWindStrength } from '../src/core/GroundCoverWind.js';
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
-const [sceneSource, viewportSource, mainSource, htmlSource, workerSource, modelIOSource, handoffSource, regressionSource] = await Promise.all([
+const [sceneSource, viewportSource, mainSource, htmlSource, workerSource, modelIOSource, handoffSource, regressionSource, windSource] = await Promise.all([
   read('../src/core/SceneDocument.js'),
   read('../src/ui/Viewport.js'),
   read('../src/main.js'),
@@ -20,7 +21,8 @@ const [sceneSource, viewportSource, mainSource, htmlSource, workerSource, modelI
   read('../sw.js'),
   read('../src/io/ModelIO.js'),
   read('../HANDOFF.md'),
-  read('./BROWSER_REGRESSION.md')
+  read('./BROWSER_REGRESSION.md'),
+  read('../src/core/GroundCoverWind.js')
 ]);
 
 function makeGrid({ size = 4, segments = 4, height = (x, y) => 0 } = {}) {
@@ -42,6 +44,8 @@ test('Ground cover settings default safely and clamp invalid styles, density and
   assert.equal(normalizeGroundCoverSettings({ style: 'unknown' }).style, 'meadow');
   assert.equal(normalizeGroundCoverSettings({ style: ' ALPINE ' }).style, 'alpine');
   assert.equal(normalizeGroundCoverSettings({ seed: -1 }).seed, 0xffffffff);
+  assert.equal(normalizeGroundCoverSettings({ windStrength: -4 }).windStrength, 0);
+  assert.equal(normalizeGroundCoverSettings({ windStrength: 5 }).windStrength, 1);
   assert.equal(GROUND_COVER_LIMITS.maxGrounds, 4);
   assert.equal(GROUND_COVER_LIMITS.maxTotalInstances, 2048);
   assert.equal(normalizeGroundCoverSettings({ density: NaN, seed: Infinity }).density, GROUND_COVER_DEFAULTS.density);
@@ -123,8 +127,16 @@ test('Ground cover is per-Ground persisted, duplicated, undoable, viewport-only 
   assert.match(viewportSource, /maxTotalInstances - totalInstances/);
   assert.match(viewportSource, /record\.mesh\.dispose\?\.\(\)/);
   assert.match(viewportSource, /this\.scene\.add\(instances\)/);
+  assert.match(viewportSource, /baseMatrices: Float32Array\.from\(instances\.instanceMatrix\.array\)/);
+  assert.match(viewportSource, /updateAnimatedGroundCoverWind\(performance\.now\(\)\)/);
+  assert.match(viewportSource, /mesh\.instanceMatrix\.array\.set\(record\.baseMatrices\)/);
+  assert.match(mainSource, /ground-cover-wind/);
+  assert.match(htmlSource, /id="ground-cover-wind"/);
+  assert.match(htmlSource, /Breeze Strength/);
+  assert.match(workerSource, /GroundCoverWind\.js/);
+  assert.match(windSource, /GROUND_COVER_WIND_LIMITS/);
   assert.match(modelIOSource, /const group=this\.document\.content/);
   assert.match(workerSource, /GroundCoverInstances\.js/);
-  assert.match(handoffSource, /v0\.1\.257 — GPU-Instanced Ground Cover/);
+  assert.match(handoffSource, /v0\.1\.258 — Animated GPU-Instanced Ground Cover/);
   assert.match(regressionSource, /v0\.1\.257 — GPU-Instanced Ground Cover/);
 });

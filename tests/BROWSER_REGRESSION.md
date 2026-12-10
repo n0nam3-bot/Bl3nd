@@ -1,3 +1,23 @@
+## v0.1.258 — Animated GPU-Instanced Ground Cover
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create a Ground, enable **Show Dense Ground Cover**, and confirm Meadow, Alpine and Dry styles appear as terrain-conforming instances. Change Density and confirm placement rebuilds deterministically without creating Scene Explorer objects.
+2. Adjust **Breeze Strength** through 0, 0.25, 0.5 and 1. Confirm sway is smooth, spatially varied and remains within a gentle lean; set it to 0 and verify the exact original instance transforms are restored without rebuilding the source Ground.
+3. Change Breeze Strength while the cover remains enabled. Confirm it takes effect without changing instance count, random layout, selected object, terrain geometry, UVs or the setting's expected single CommandBus/Undo change.
+4. Enter Edit Mode on another mesh and return to Object Mode. Confirm ground-cover wind pauses in Edit Mode and resumes without cumulative transform drift. Hide the Ground, exclude it via Local View, move/scale/rotate it, edit its terrain profile and delete it; the render-only cover must follow, rebuild or disappear within the existing registry refresh window.
+5. Duplicate a Ground and confirm style, density, seed and Breeze Strength copy. Undo/Redo and reload/local recovery must restore the saved settings. Set Breeze Strength to 0 and confirm the cover remains static after reload.
+6. Confirm no cover tuft is pickable, selectable, snappable or included in Scale/Move target acquisition; the source Ground selection and paint tools remain usable. Export GLB and confirm no InstancedMesh cover is exported and no source mesh positions/topology are modified.
+7. Test four visible Grounds and the 2,048-instance total cap. Record device/browser/backend, frame pacing, visual sway, visibility/rebuild cleanup, Edit Mode pause, setting persistence and export behavior.
+
+### Safety / implementation limits
+
+- Wind is viewport-only and rotates bounded instance matrices around a fixed world breeze axis; it never deforms source Ground/Grass/Tree geometry. Each Ground's instance matrices are captured immutably and restored byte-for-byte when Breeze Strength is zero or Edit Mode pauses animation.
+- Animation updates at no more than 20 Hz and is capped by the existing 2,048 total instance ceiling. Maximum lean is 0.18 radians at strength 1; strength defaults to 0.35 and is saved per Ground.
+- No physics, collision, wind shadowing, gust simulation, tree interaction or export animation is added. Android WebGPU and desktop WebGL2 runtime/performance acceptance remains pending.
+
+---
+
 ## v0.1.257 — GPU-Instanced Ground Cover
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

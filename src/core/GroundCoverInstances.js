@@ -1,4 +1,5 @@
 import { sampleGroundHeightField } from './WaterShorelineFoam.js';
+import { GROUND_COVER_WIND_LIMITS, normalizeGroundCoverWindStrength } from './GroundCoverWind.js';
 
 export const GROUND_COVER_LIMITS = Object.freeze({
   minDensity: 0.25,
@@ -21,7 +22,8 @@ export const GROUND_COVER_DEFAULTS = Object.freeze({
   enabled: false,
   density: GROUND_COVER_LIMITS.defaultDensity,
   style: 'meadow',
-  seed: 1
+  seed: 1,
+  windStrength: GROUND_COVER_WIND_LIMITS.defaultStrength
 });
 
 export function normalizeGroundCoverSettings(value = {}) {
@@ -35,7 +37,8 @@ export function normalizeGroundCoverSettings(value = {}) {
     enabled: typeof source.enabled === 'boolean' ? source.enabled : GROUND_COVER_DEFAULTS.enabled,
     density: Math.round(Math.min(GROUND_COVER_LIMITS.maxDensity, Math.max(GROUND_COVER_LIMITS.minDensity, density)) * 100) / 100,
     style: Object.prototype.hasOwnProperty.call(GROUND_COVER_STYLES, styleKey) ? styleKey : GROUND_COVER_DEFAULTS.style,
-    seed: Number.isFinite(seedValue) ? (Math.trunc(seedValue) >>> 0) : GROUND_COVER_DEFAULTS.seed
+    seed: Number.isFinite(seedValue) ? (Math.trunc(seedValue) >>> 0) : GROUND_COVER_DEFAULTS.seed,
+    windStrength: normalizeGroundCoverWindStrength(source.windStrength)
   };
 }
 

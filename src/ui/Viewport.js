@@ -14,6 +14,7 @@ import { chooseGroundGridDetail, STUDIO_KEY_CASTS_SHADOWS, VIEWPORT_STUDIO_LIGHT
 import { isGroundObject } from '../core/GroundObject.js';
 import { buildGroundHeightField, buildWaterShorelineFoamSamples } from '../core/WaterShorelineFoam.js';
 import { GROUND_COVER_LIMITS, createGroundCoverGeometry, generateGroundCoverLayout, normalizeGroundCoverSettings } from '../core/GroundCoverInstances.js';
+import { GROUND_COVER_WIND_LIMITS, computeGroundCoverWindAngle, normalizeGroundCoverWindStrength } from '../core/GroundCoverWind.js';
 import { DEFAULT_SCENE_LIGHTING, STUDIO_ENVIRONMENT_WIDTH, STUDIO_ENVIRONMENT_HEIGHT, createStudioEnvironmentPixels, normalizeSceneLighting, sameSceneLighting } from '../core/SceneLighting.js';
 import { resolveViewportScenePick } from '../core/ViewportScenePick.js';
 import { computePlanarPolygonCentroid, resolveTransformTargetSnap } from '../core/TransformTargetSnap.js';
@@ -291,6 +292,8 @@ export class Viewport {
     this.waterAnimationDeformedGeometries = new WeakSet();
     this.waterAnimationClocks = new WeakMap();
     this.groundCoverLastScan = -Infinity;
+    this.groundCoverWindLastUpdate = -Infinity;
+    this.groundCoverWindScratch = null;
     this.groundCoverInstances = new Map();
     this.groundCoverResources = new Map();
     this.vegetationWindMeshes = [];
@@ -568,8 +571,13 @@ export class Viewport {
     instances.instanceMatrix.needsUpdate = true;
     if (instances.instanceColor) instances.instanceColor.needsUpdate = true;
     instances.computeBoundingSphere?.();
+    if (instances.boundingSphere) instances.boundingSphere.radius += 0.22;
     this.scene.add(instances);
-    return { mesh: instances, signature, count: layout.length };
+    return {
+      mesh: instances, signature, count: placedCount, ground,
+      baseMatrices: Float32Array.from(instances.instanceMatrix.array),
+      windActive: false
+    };
   }
 
   invalidateGroundCoverRegistry() {
@@ -626,6 +634,59 @@ export class Viewport {
       if (!visibleGrounds.has(ground)) this.removeGroundCoverVisual(ground);
     }
     return this.groundCoverInstances;
+  }
+
+  updateAnimatedGroundCoverWind(timestamp = performance.now()) {
+    const now = Number.isFinite(Number(timestamp)) ? Number(timestamp) : performance.now();
+    if (now - this.groundCoverWindLastUpdate < GROUND_COVER_WIND_LIMITS.frameIntervalMs) return 0;
+    this.groundCoverWindLastUpdate = now;
+    if (!this.groundCoverWindScratch) {
+      this.groundCoverWindScratch = {
+        matrix: new THREE.Matrix4(),
+        position: new THREE.Vector3(),
+        baseQuaternion: new THREE.Quaternion(),
+        finalQuaternion: new THREE.Quaternion(),
+        scale: new THREE.Vector3(),
+        leanQuaternion: new THREE.Quaternion(),
+        windAxis: new THREE.Vector3(0, 1, 0),
+        compose: new THREE.Matrix4()
+      };
+    }
+    const scratch = this.groundCoverWindScratch;
+    const canAnimate = this.running && !this.editOverlay;
+    let updated = 0;
+    for (const record of this.groundCoverInstances.values()) {
+      const mesh = record?.mesh;
+      if (!mesh?.parent || !record.baseMatrices || !mesh.instanceMatrix?.array) continue;
+      const settings = normalizeGroundCoverSettings(record.ground?.userData?.bl3ndGroundCoverSettings);
+      const strength = canAnimate ? normalizeGroundCoverWindStrength(settings.windStrength) : 0;
+      if (strength <= 0) {
+        if (record.windActive) {
+          mesh.instanceMatrix.array.set(record.baseMatrices);
+          mesh.instanceMatrix.needsUpdate = true;
+          record.windActive = false;
+          updated += mesh.count || 0;
+        }
+        continue;
+      }
+      const base = record.baseMatrices;
+      for (let index = 0; index < mesh.count; index++) {
+        scratch.matrix.fromArray(base, index * 16);
+        scratch.matrix.decompose(scratch.position, scratch.baseQuaternion, scratch.scale);
+        const angle = computeGroundCoverWindAngle({
+          x: scratch.position.x, y: scratch.position.y, index,
+          timeSeconds: now * 0.001, strength
+        });
+        scratch.leanQuaternion.setFromAxisAngle(scratch.windAxis, angle);
+        scratch.finalQuaternion.copy(scratch.baseQuaternion).premultiply(scratch.leanQuaternion);
+        scratch.compose.compose(scratch.position, scratch.finalQuaternion, scratch.scale);
+        mesh.setMatrixAt(index, scratch.compose);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      record.windActive = true;
+      updated += mesh.count || 0;
+    }
+    return updated;
   }
 
   refreshAnimatedWaterSurfaceRegistry(timestamp = performance.now()) {
@@ -2282,6 +2343,7 @@ export class Viewport {
     this.controls.update();
     this.updateGroundGridDetail();
     this.refreshGroundCoverRegistry(performance.now());
+    this.updateAnimatedGroundCoverWind(performance.now());
     this.updateAnimatedWaterSurfaces(performance.now());
     this.updateAnimatedVegetationWind(performance.now());
     if (this.selectionOutlinesDirty) this.updateSelectionOutlines();
