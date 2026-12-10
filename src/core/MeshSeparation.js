@@ -164,3 +164,49 @@ export function separateSelectedFaces(hem) {
     duplicatedBoundaryVertices: [...selectedVertices].filter(vertexId => retainedVertices.has(vertexId)).length
   };
 }
+
+/**
+ * Build independent separation candidates for every selected mesh in an
+ * Edit Mode group. One unsupported participant rejects the complete group;
+ * source meshes are never mutated while candidates are being prepared.
+ */
+export function separateSelectedFaceGroup(meshes = [], selectionMode = 'face') {
+  const fail = reason => ({ changed: false, reason });
+  if (!Array.isArray(meshes) || !['vertex', 'edge', 'face'].includes(selectionMode)) {
+    return fail('Choose Vertex, Edge or Face Select before separating geometry.');
+  }
+
+  const records = [];
+  for (const mesh of meshes) {
+    const hem = mesh?.userData?.hem;
+    if (!hem) continue;
+    const selection = selectionMode === 'vertex' ? hem.vertexSelection
+      : selectionMode === 'edge' ? hem.edgeSelection : hem.faceSelection;
+    if (hem.selectionMode !== selectionMode) {
+      const hasAnySelection = Boolean(hem.vertexSelection?.size || hem.edgeSelection?.size || hem.faceSelection?.size);
+      if (hasAnySelection) {
+        return fail(`${mesh.name || 'A selected mesh'} has a different component selection mode. The complete group was left unchanged.`);
+      }
+      continue;
+    }
+    if (!(selection instanceof Set) || selection.size === 0) continue;
+
+    const split = separateSelectedFaces(hem);
+    if (!split.changed) {
+      return fail(`${mesh.name || 'A selected mesh'}: ${split.reason || 'The selection cannot be separated.'} The complete group was left unchanged.`);
+    }
+    records.push({ mesh, source: mesh, sourceHem: hem, split });
+  }
+
+  if (!records.length) return fail(`Select ${selectionMode} geometry on at least one Edit Mode mesh before separating.`);
+  return {
+    changed: true,
+    selectionMode,
+    records,
+    meshCount: records.length,
+    selectedFaceCount: records.reduce((sum, record) => sum + record.split.selectedFaceCount, 0),
+    remainingFaceCount: records.reduce((sum, record) => sum + record.split.remainingFaceCount, 0),
+    selectedElementCount: records.reduce((sum, record) => sum + record.split.selectedElementCount, 0),
+    duplicatedBoundaryVertices: records.reduce((sum, record) => sum + record.split.duplicatedBoundaryVertices, 0)
+  };
+}

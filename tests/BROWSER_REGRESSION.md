@@ -1,3 +1,24 @@
+## v0.1.270 — Multi-object Separate Faces
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. In Object Mode, select at least three independent editable mesh objects and enter Edit Mode. Keep transforms/materials distinct so the results are easy to identify. Choose Face Select and select one or more supported complete face regions on two meshes; leave the third without selected components.
+2. Run **Separate Selection** using the existing Edit Mesh panel button, mobile Separate action or `P`. Confirm one new editable object is created for each participating source, each source retains its unselected remainder, and the untouched mesh remains unchanged. The new objects should appear beside their source objects in the Scene Explorer, become selected together in Object Mode, and be framed as one group.
+3. Repeat using Vertex Select with every vertex of each intended face selected, and Edge Select with every edge around each intended face boundary selected. Confirm each mesh independently infers its complete face set. Partial faces, partial edge paths, loose vertices/edges, extra unrelated selected elements and stale IDs must reject the complete group without changing any source or creating objects.
+4. Include a valid first participant and a later participant whose selection covers its entire mesh or otherwise cannot be split. The operation must reject before any scene object, HEM, render geometry, selection or History entry changes. Meshes with no active-mode components remain non-participating.
+5. Confirm cut-boundary vertices are duplicated independently between each source remainder and its separated object, and across separate source objects. Move/edit a new object and verify no source or other separated mesh follows. Confirm source objects are never merged and no cross-object vertices are welded.
+6. Check that every new object inherits its source transform, material slots, texture/UV mapping settings, texture-space offset, applicable procedural surface/tree identity, render flags and modifier settings. Verify source remainder and separated-object modifier stacks are both re-evaluated after the split. New object names must remain unique even when several sources have similar names.
+7. Confirm all new objects are selected together. One Undo must restore the exact original object list/order, source topologies, source selection set and Edit Mode; Redo must restore all new objects and group selection. Refresh and local recovery must retain the split object list. Export a GLB and confirm the source/remainder/new objects remain independent.
+8. Inject or reproduce a late retained-source render rebuild failure and a later scene-object add failure. Verify all original source HEM references, userData/UV annotations, render-geometry references, source materials, object-list order, active object, selection set and mode are restored; no staged new object or cloned resource remains attached.
+9. Record device/browser/backend, number of source meshes, selected mode, participants, selected face counts, new object count, Undo/Redo, modifier, recovery and GLB results. Automated rollback tests do not substitute for browser acceptance.
+
+### Safety / implementation limits
+
+- Each participant uses the established non-mutating `MeshSeparation` face-subset builder. A participant must provide a supported complete-face split; full-mesh selections are rejected because they would leave an empty source object. Vertex/Edge modes infer only complete face polygons, not arbitrary loose elements or partial paths.
+- All split records and new render objects are built before source mutation. Source render rebuilds retain their old geometry until every source rebuild, scene attachment and selection transition succeeds. Any failure removes staged objects and restores the original scene object list, active/selected state, source HEM references, userData annotations, material and render-geometry references.
+- Each source remainder and separated object owns compact independent topology; every cut-boundary vertex is duplicated. No objects are merged and no topology is welded across object boundaries.
+- The command reuses the existing `mesh.separate_faces` CommandBus entry and desktop/touch controls, so it remains one scene Undo/autosave transaction. All created objects are selected together in Object Mode and framed as a group.
+
 ## v0.1.269 — Multi-object Safe Topology Repair
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

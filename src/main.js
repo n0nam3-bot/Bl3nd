@@ -2765,15 +2765,14 @@ function registerCommands() {
       notify(result?.reason || 'Select faces to separate.', 'error');
       return false;
     }
-    for (const mesh of [result.sourceObject, result.object]) {
-      if (!mesh?.userData?.modifiers?.length) continue;
-      try { await modifierStack.evaluate(mesh); }
-      catch (error) { notify(error?.message || 'Modifier evaluation failed after separating faces.', 'error'); }
-    }
+    await reapplyModifiersForMeshes(result.meshes || [result.sourceObject, result.object]);
     touchController?.syncObjectSelectionButton();
     refresh();
-    viewport.frame(result.object);
-    notify(`Separated ${result.selectedFaceCount} face(s) into ${result.object.name}. The new object is selected.`, 'success');
+    const separatedObjects = result.separatedObjects || [result.object].filter(Boolean);
+    viewport.frameObjects(separatedObjects);
+    const meshSummary = result.meshCount > 1 ? ` from ${result.meshCount} source meshes` : '';
+    const objectSummary = result.objectCount > 1 ? `${result.objectCount} new objects are` : 'the new object is';
+    notify(`Separated ${result.selectedFaceCount} face(s)${meshSummary} into ${result.objectCount || separatedObjects.length} independent object(s). ${objectSummary} selected.`, 'success');
     return result;
   });
   commandBus.register('mesh.delete', async () => {
@@ -4885,13 +4884,17 @@ function refresh() {
   if (mobileProportionalRadiusValue) mobileProportionalRadiusValue.textContent = modalTransform.proportionalSettings.radius.toFixed(2);
   if (!editing && viewport.selectionTool !== 'tap') viewport.selectionTool = 'tap';
   ['selection-vertex','selection-edge','selection-face','select-all-btn','deselect-btn','selection-menu-btn','dissolve-panel-btn','validate-topology-btn','repair-topology-btn','loop-cut-btn'].forEach(id => { const control = document.getElementById(id); if (control) control.disabled = !editing; });
-  const canSeparateFaces = editing && sceneDocument.selectionMode === 'face';
+  const separationSelectionKey = sceneDocument.selectionMode === 'vertex' ? 'vertexSelection'
+    : sceneDocument.selectionMode === 'edge' ? 'edgeSelection'
+      : sceneDocument.selectionMode === 'face' ? 'faceSelection' : null;
+  const canSeparateFaces = editing && Boolean(separationSelectionKey) &&
+    sceneDocument.getEditModeMeshes().some(mesh => mesh?.userData?.hem?.[separationSelectionKey]?.size);
   const separateFacesPanelButton = $('#separate-faces-panel-btn');
   if (separateFacesPanelButton) {
     separateFacesPanelButton.disabled = !canSeparateFaces;
     separateFacesPanelButton.title = canSeparateFaces
-      ? 'Separate selected faces into a new object (P)'
-      : 'Enter Edit Mode and switch to Face Select to separate faces';
+      ? 'Separate complete selected faces from every participating Edit Mode mesh (P)'
+      : 'Enter Edit Mode and select complete face geometry in Vertex, Edge or Face Select';
   }
   const mobileSeparateFacesButton = $('#mobile-separate-faces');
   if (mobileSeparateFacesButton) mobileSeparateFacesButton.hidden = !canSeparateFaces;

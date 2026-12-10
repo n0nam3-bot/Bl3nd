@@ -158,7 +158,7 @@ test('Separate Selected Faces has direct desktop and mobile controls, with Comma
   assert.match(html, /id="mobile-separate-faces"[^>]*aria-label="Separate Selected Geometry"[^>]*hidden/);
   assert.match(main, /\$\('#separate-faces-panel-btn'\)\.addEventListener\('click',\(\)=>run\('mesh\.separate_faces'\)\)/);
   assert.match(main, /\$\('#mobile-separate-faces'\)\.addEventListener\('click',\(\)=>run\('mesh\.separate_faces'\)\)/);
-  assert.match(main, /const canSeparateFaces = editing && sceneDocument\.selectionMode === 'face'/);
+  assert.match(main, /const canSeparateFaces = editing && Boolean\(separationSelectionKey\)/);
   assert.match(main, /separateFacesPanelButton\.disabled = !canSeparateFaces/);
   assert.match(main, /mobileSeparateFacesButton\.hidden = !canSeparateFaces/);
   assert.ok(searchCommandItems('separate selected faces', 'edit').some(item => item.id === 'separate-faces'), 'Command Search remains available as a backup');

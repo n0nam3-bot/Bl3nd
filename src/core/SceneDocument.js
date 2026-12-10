@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { HalfEdgeMesh } from './HalfEdgeMesh.js';
 import { resolveObjectSelection, resolveRestoredObjectSelection } from './ObjectSelection.js';
 import { getDuplicableObjects, makeDuplicateObjectName } from './ObjectDuplicate.js';
-import { separateSelectedFaces as buildSeparatedMeshes } from './MeshSeparation.js';
+import { separateSelectedFaceGroup } from './MeshSeparation.js';
+import { commitSeparatedFaceGroup } from './MultiObjectSeparation.js';
 import { makeUniqueObjectName } from './ObjectRename.js';
 import { yieldToMainThread } from './SnapshotStream.js';
 import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperatively } from './CooperativeRestore.js';
@@ -1309,7 +1310,7 @@ export class SceneDocument {
     return geometry;
   }
 
-  updateMesh(mesh = this.activeObject) {
+  updateMesh(mesh = this.activeObject, { disposePrevious = true } = {}) {
     if (!mesh?.userData?.hem) return;
     const topologySignature = (mesh.userData.bl3ndUVCornerOverrides || mesh.userData.bl3ndUVSeamEdges || mesh.userData.bl3ndUVPinnedTriangles || mesh.userData.bl3ndUVVertexPins)
       ? getUVCornerTopologySignature(mesh.userData.hem) : null;
@@ -1370,7 +1371,7 @@ export class SceneDocument {
       }
     }
     if (mesh.userData.evaluatedGeometry === previous) delete mesh.userData.evaluatedGeometry;
-    previous?.dispose?.();
+    if (disposePrevious) previous?.dispose?.();
   }
 
   removeSelectionHelper(mesh) {
@@ -2424,72 +2425,90 @@ export class SceneDocument {
 
 
   separateSelectedFaces() {
-    if (this.mode !== 'edit' || !this.activeObject?.userData?.hem) {
-      return { changed: false, reason: 'Enter Edit Mode on a mesh before separating faces.' };
-    }
-    const source = this.activeObject;
-    const sourceHem = source.userData.hem;
-    const split = buildSeparatedMeshes(sourceHem);
-    if (!split.changed) return split;
-
-    const sourceIndex = this.objects.indexOf(source);
-    if (sourceIndex < 0) return { changed: false, reason: 'The source object is no longer in the scene.' };
-
-    const sourceMaterial = source.material;
-    const material = Array.isArray(sourceMaterial)
-      ? sourceMaterial.map(item => item?.clone?.() || item)
-      : sourceMaterial?.clone?.() || DEFAULT_MATERIAL();
-    for (const item of Array.isArray(material) ? material : [material]) {
-      if (item) { item.side = THREE.DoubleSide; item.needsUpdate = true; }
+    if (this.mode !== 'edit') {
+      return { changed: false, reason: 'Enter Edit Mode on one or more selected editable meshes before separating geometry.' };
     }
 
-    const separated = new THREE.Mesh(this.geometryFromHem(split.separated, { treeKind: isTreeObject(source) ? source.userData.bl3ndTreeKind : null, surfacePattern: source.userData.bl3ndSurfacePattern || null, textureScale: source.userData.bl3ndTextureScale || 1, textureSpaceOffset: source.userData.bl3ndTextureSpaceOffset || null, uvMapping: source.userData.bl3ndUVMapping || null, uvBounds: source.userData.bl3ndUVBounds || null, uvTransform: source.userData.bl3ndUVTransform || null, inheritActive: false }), material);
-    const baseObjectName = source.name.replace(/\.\d{3,}$/, '');
-    separated.name = makeUniqueObjectName(`${baseObjectName}.001`, this.objects);
-    separated.position.copy(source.position);
-    separated.quaternion.copy(source.quaternion);
-    separated.scale.copy(source.scale);
-    separated.visible = true;
-    separated.castShadow = source.castShadow;
-    separated.receiveShadow = source.receiveShadow;
-    separated.frustumCulled = source.frustumCulled;
-    separated.renderOrder = source.renderOrder;
-    separated.userData.hem = split.separated;
-    separated.userData.modifiers = JSON.parse(JSON.stringify(source.userData.modifiers || []));
-    separated.userData.baseMaterialColor = source.userData.baseMaterialColor ??
-      (Array.isArray(material) ? material[0]?.color?.getHex?.() : material?.color?.getHex?.()) ?? 0xc8cbd0;
-    separated.userData.selectionLocked = false;
-    separated.userData.bl3ndTextureScale = normalizeEnvironmentTextureScale(source.userData.bl3ndTextureScale, 1);
-    if (source.userData.bl3ndTextureSpaceOffset) separated.userData.bl3ndTextureSpaceOffset = normalizeTextureSpaceOffset(source.userData.bl3ndTextureSpaceOffset);
-    if (['planar', 'box', 'cylinder', 'sphere', 'smart'].includes(source.userData.bl3ndUVMapping)) {
-      separated.userData.bl3ndUVMapping = source.userData.bl3ndUVMapping;
-      separated.userData.bl3ndUVBounds = source.userData.bl3ndUVMapping === 'box' ? normalizeBoxUVBounds(source.userData.bl3ndUVBounds)
-        : source.userData.bl3ndUVMapping === 'cylinder' ? normalizeCylinderUVBounds(source.userData.bl3ndUVBounds)
-          : source.userData.bl3ndUVMapping === 'sphere' ? normalizeSphereUVBounds(source.userData.bl3ndUVBounds)
-            : normalizePlanarUVBounds(source.userData.bl3ndUVBounds);
-    }
-    const separatedUVTransform = normalizeUVTransform(source.userData.bl3ndUVTransform);
-    if (!isDefaultUVTransform(separatedUVTransform)) separated.userData.bl3ndUVTransform = separatedUVTransform;
-    if (isTreeObject(source)) {
-      separated.userData.bl3ndEnvironmentType = 'tree';
-      separated.userData.bl3ndTreeKind = source.userData.bl3ndTreeKind;
-    }
-    if (source.userData.bl3ndSurfacePattern) separated.userData.bl3ndSurfacePattern = source.userData.bl3ndSurfacePattern;
+    const group = separateSelectedFaceGroup(this.getEditModeMeshes(), this.selectionMode);
+    if (!group.changed) return group;
 
-    source.userData.hem = split.remaining;
-    this.updateMesh(source);
-    this.content.add(separated);
-    this.objects.splice(sourceIndex + 1, 0, separated);
-    this.mode = 'object';
-    this.selectionMode = 'face';
-    this.selectedObjects = new Set([separated]);
-    this.activeObject = separated;
-    this.syncObjectSelectionAppearance();
+    const buildObject = (record, availableObjects) => {
+      const source = record.source;
+      const split = record.split;
+      const sourceMaterial = source.material;
+      const material = Array.isArray(sourceMaterial)
+        ? sourceMaterial.map(item => item?.clone?.() || item)
+        : sourceMaterial?.clone?.() || DEFAULT_MATERIAL();
+      let geometry = null;
+      try {
+        for (const item of Array.isArray(material) ? material : [material]) {
+          if (item) { item.side = THREE.DoubleSide; item.needsUpdate = true; }
+        }
 
+        geometry = this.geometryFromHem(split.separated, {
+          treeKind: isTreeObject(source) ? source.userData.bl3ndTreeKind : null,
+          surfacePattern: source.userData.bl3ndSurfacePattern || null,
+          textureScale: source.userData.bl3ndTextureScale || 1,
+          textureSpaceOffset: source.userData.bl3ndTextureSpaceOffset || null,
+          uvMapping: source.userData.bl3ndUVMapping || null,
+          uvBounds: source.userData.bl3ndUVBounds || null,
+          uvTransform: source.userData.bl3ndUVTransform || null,
+          inheritActive: false
+        });
+        const separated = new THREE.Mesh(geometry, material);
+        const baseObjectName = String(source.name || 'Object').replace(/\.\d{3,}$/, '');
+        separated.name = makeUniqueObjectName(`${baseObjectName}.001`, availableObjects);
+        if (!separated.name) throw new Error(`${source.name || 'A selected mesh'} could not receive a unique object name.`);
+        separated.position.copy(source.position);
+        separated.quaternion.copy(source.quaternion);
+        separated.scale.copy(source.scale);
+        separated.visible = true;
+        separated.castShadow = source.castShadow;
+        separated.receiveShadow = source.receiveShadow;
+        separated.frustumCulled = source.frustumCulled;
+        separated.renderOrder = source.renderOrder;
+        separated.userData.hem = split.separated;
+        separated.userData.modifiers = JSON.parse(JSON.stringify(source.userData.modifiers || []));
+        separated.userData.baseMaterialColor = source.userData.baseMaterialColor ??
+          (Array.isArray(material) ? material[0]?.color?.getHex?.() : material?.color?.getHex?.()) ?? 0xc8cbd0;
+        separated.userData.selectionLocked = false;
+        separated.userData.bl3ndTextureScale = normalizeEnvironmentTextureScale(source.userData.bl3ndTextureScale, 1);
+        if (source.userData.bl3ndTextureSpaceOffset) {
+          separated.userData.bl3ndTextureSpaceOffset = normalizeTextureSpaceOffset(source.userData.bl3ndTextureSpaceOffset);
+        }
+        if (['planar', 'box', 'cylinder', 'sphere', 'smart'].includes(source.userData.bl3ndUVMapping)) {
+          separated.userData.bl3ndUVMapping = source.userData.bl3ndUVMapping;
+          separated.userData.bl3ndUVBounds = source.userData.bl3ndUVMapping === 'box' ? normalizeBoxUVBounds(source.userData.bl3ndUVBounds)
+            : source.userData.bl3ndUVMapping === 'cylinder' ? normalizeCylinderUVBounds(source.userData.bl3ndUVBounds)
+              : source.userData.bl3ndUVMapping === 'sphere' ? normalizeSphereUVBounds(source.userData.bl3ndUVBounds)
+                : normalizePlanarUVBounds(source.userData.bl3ndUVBounds);
+        }
+        const separatedUVTransform = normalizeUVTransform(source.userData.bl3ndUVTransform);
+        if (!isDefaultUVTransform(separatedUVTransform)) separated.userData.bl3ndUVTransform = separatedUVTransform;
+        if (isTreeObject(source)) {
+          separated.userData.bl3ndEnvironmentType = 'tree';
+          separated.userData.bl3ndTreeKind = source.userData.bl3ndTreeKind;
+        }
+        if (source.userData.bl3ndSurfacePattern) separated.userData.bl3ndSurfacePattern = source.userData.bl3ndSurfacePattern;
+        return separated;
+      } catch (error) {
+        geometry?.dispose?.();
+        for (const item of Array.isArray(material) ? material : [material]) item?.dispose?.();
+        throw error;
+      }
+    };
+
+    const committed = commitSeparatedFaceGroup(this, group.records, buildObject);
+    if (!committed.changed) return committed;
     return {
-      ...split,
-      sourceObject: source,
-      object: separated
+      ...committed,
+      selectionMode: group.selectionMode,
+      meshCount: group.meshCount,
+      objectCount: group.meshCount,
+      selectedFaceCount: group.selectedFaceCount,
+      remainingFaceCount: group.remainingFaceCount,
+      selectedElementCount: group.selectedElementCount,
+      duplicatedBoundaryVertices: group.duplicatedBoundaryVertices
     };
   }
 

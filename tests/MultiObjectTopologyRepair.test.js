@@ -181,7 +181,7 @@ test('Safe Repair leaves unsupported-only meshes unchanged and still returns the
 test('repair command re-evaluates each changed modifier stack and exposes the multi-object repair topic in Help', () => {
   assert.match(mainSource, /reapplyModifiersForMeshes\(result\.changedMeshes/);
   assert.match(mainSource, /model\.meshSummaries \|\| \[\]/);
-  assert.match(helpSource, /Safe Repair builds one private candidate per selected mesh/);
+  assert.match(helpSource, /Safe Repair also keeps separate before\/after diagnostics for each object/);
   assert.match(handoffSource, /v0\.1\.269 extends Safe Repair across selected Edit Mode meshes/);
   assert.match(browserSource, /v0\.1\.269 — Multi-object Safe Topology Repair/);
 });

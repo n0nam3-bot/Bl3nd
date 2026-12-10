@@ -284,7 +284,7 @@ test('multi-object Dissolve/Subdivide commands re-evaluate all target modifier s
   assert.match(mainSource, /mesh\.dissolve'[\s\S]*?reapplyModifiersForMeshes\(sceneDocument\.lastMeshOperationMeshes \|\| targets\)/);
   assert.match(mainSource, /MeshOperators\.subdivide\(sceneDocument\)/);
   assert.match(mainSource, /mesh\.subdivide'[\s\S]*?reapplyModifiersForMeshes\(sceneDocument\.lastMeshOperationMeshes \|\| targets\)/);
-  assert.match(helpSource, /Dissolve and Subdivide also process independent candidates across the selected group/);
+  assert.match(helpSource, /Dissolve, triangle-only Subdivide and Safe Repair operate across the selected Edit Mode mesh group/);
   assert.match(handoffSource, /v0\.1\.268 extends `MeshOperators` with atomic multi-object Dissolve and Subdivide/);
   assert.match(handoffSource, /existing triangle-only algorithm/);
 });
