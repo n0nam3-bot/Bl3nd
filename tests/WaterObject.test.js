@@ -571,7 +571,7 @@ test('Water is exposed through Add, selectable Scene size controls and offline a
   assert.match(viewportSource, /prepareAnimatedWaterSurface\(mesh\)/);
   assert.match(viewportSource, /waterAnimationBasePositions = new WeakMap\(\)/);
   assert.match(viewportSource, /waterAnimationBaseColors = new WeakMap\(\)/);
-  assert.match(viewportSource, /applyAnimatedWaterFoamColors\(positions, colors, size, phaseSeconds, 1, baselineColors, materialColor, settings\.foamStrength, shorelineFoam, settings\.shorelineFoamStrength, settings\.currentDirection, settings\.currentStrength, settings\.waveChoppiness, settings\.waveLength, settings\.waveProfileSharpness, settings\.waveDirection, settings\.waveAmplitude, settings\.waveTurbulence, settings\.wavePhaseOffset\)/);
+  assert.match(viewportSource, /applyAnimatedWaterFoamColors\(positions, colors, size, phaseSeconds, 1, baselineColors, materialColor, settings\.foamStrength, shorelineAppearance\?\.foam \?\? null, settings\.shorelineFoamStrength, settings\.currentDirection, settings\.currentStrength, settings\.waveChoppiness, settings\.waveLength, settings\.waveProfileSharpness, settings\.waveDirection, settings\.waveAmplitude, settings\.waveTurbulence, settings\.wavePhaseOffset, shorelineAppearance\?\.shallowTint \?\? null\)/);
   assert.match(viewportSource, /foamWidth: settings\.shorelineFoamWidth/);
   assert.match(viewportSource, /foamPatchScale: settings\.shorelineFoamPatchScale/);
   assert.match(viewportSource, /material\.vertexColors = true/);
@@ -628,8 +628,8 @@ test('Water is exposed through Add, selectable Scene size controls and offline a
   assert.match(viewportSource, /settings\.waveLength/);
   assert.match(viewportSource, /settings\.waveProfileSharpness/);
   assert.match(viewportSource, /currentStrength: settings\.currentStrength/);
-  assert.match(indexSource, /APP_RELEASE = '0\.1\.262'/);
-  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.262'/);
+  assert.match(indexSource, /APP_RELEASE = '0\.1\.263'/);
+  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.263'/);
 });
 
 test('Wave Length is a bounded per-Water setting with exact 1x legacy parity', () => {
@@ -673,8 +673,8 @@ test('Wave Length is a bounded per-Water setting with exact 1x legacy parity', (
   assert.match(sceneSource, /bl3ndWaterWaveLength/);
   assert.match(sceneSource, /waveLength: item\.waterWaveLength === undefined \? WATER_WAVE_LENGTH_DEFAULT/);
   assert.match(viewportSource, /settings\.waveLength/);
-  assert.match(indexSource, /APP_RELEASE = '0\.1\.262'/);
-  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.262'/);
+  assert.match(indexSource, /APP_RELEASE = '0\.1\.263'/);
+  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.263'/);
 });
 
 test('Wave Profile Sharpness is a bounded per-Water shape control with exact zero-strength parity', () => {
@@ -776,8 +776,8 @@ test('Wave Direction rotates the local wave field independently from Current Dir
   assert.match(sceneSource, /waterWaveAmplitude:/);
   assert.match(sceneSource, /waveAmplitude: item\.waterWaveAmplitude === undefined \? WATER_WAVE_AMPLITUDE_DEFAULT/);
   assert.match(viewportSource, /settings\.waveAmplitude/);
-  assert.match(indexSource, /APP_RELEASE = '0\.1\.262'/);
-  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.262'/);
+  assert.match(indexSource, /APP_RELEASE = '0\.1\.263'/);
+  assert.match(workerSource, /RELEASE_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\('v'\) \|\| '0\.1\.263'/);
 });
 
 

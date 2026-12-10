@@ -1,3 +1,22 @@
+## v0.1.263 — Shallow-Water Shoreline Color Gradient
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create a flat Ground and Water with a visible overlap along the Ground boundary. Confirm a restrained cyan/teal depth tint appears smoothly in the shallow supported shoreline region and fades toward deeper water. The tint should be continuous rather than broken into the animated foam patches.
+2. Create a gently sloped Ground contour beneath Water away from the Ground mesh edge. Confirm shallow coloration also follows the supported sloped near-water contour. Deep overlap (at or beyond the existing 0.42-unit depth limit), raised land above Water, and uniformly shallow interior overlap must retain the prior base Water color.
+3. Compare flat, sloped and mixed-height Ground, then translate/rotate/scale Ground and Water within the supported horizontal/yaw transform envelope. Tint must follow the same sampled Ground/Water relationship as shoreline foam. Unsupported tilted or malformed pairs must safely opt out without changing source colors.
+4. Change Crest Foam Strength, Shoreline Foam Strength, Foam Width, Patch Size and Current Direction/Strength. These controls may affect only their established foam layers/advection; the smooth shallow tint must stay stable and must not become patchy or disappear when foam strength is zero.
+5. Verify wave movement still changes only the existing bounded local-Z preview. The ±0.04-unit displacement envelope, three-surface / 8,192-vertex / 20-Hz budgets, Ground clearance, baseline color capture and exact source-color restoration must remain unchanged.
+6. Enter Edit Mode, pause/resume animation, hide/show Water/Ground, use Local View, duplicate Water, Undo/Redo, refresh/local recovery and export GLB. The exact source vertex colors/material maps and saved records must be restored; no tint mask, helper mesh, setting or generated data may be serialized/exported.
+7. Repeat with up to four visible Ground fields and three Water surfaces. Record device/backend, Ground and Water sizes/transforms, Water vertex counts, frame time and observed tint quality. The new sampler may allocate only its bounded foam/tint arrays for the existing selected Water update; it must not add per-object UI or persistent state.
+
+### Safety / implementation limits
+
+- Shallow tint is a renderer-only, linear-space vertex-color multiplier computed from the same actual Ground height field, shallow depth, boundary distance and slope support used by shoreline foam. It is smooth and time-stable; crest/shoreline foam remains separately animated.
+- The tint blends a restrained cyan bias from the immutable captured Water vertex-color baseline before the existing whitening pass. Omitted tint data preserves the old color path exactly; malformed masks reject before any color mutation.
+- No Ground/Water source mesh, Half-Edge topology, Base Color/Roughness/Normal map, UV0/UV1, saved material record, scene setting, Undo record or GLB content changes. This is not depth-buffer refraction, physical water optics or fluid simulation.
+- Automated tests establish bounded sampling and color-buffer behavior only; Android WebGPU and desktop WebGL2 appearance/frame-time acceptance remains manual owner verification.
+
 ## v0.1.262 — Natural Ground Cover Growth Patches
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

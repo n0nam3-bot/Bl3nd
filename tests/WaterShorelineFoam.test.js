@@ -4,7 +4,8 @@ import { readFile } from 'node:fs/promises';
 import {
   buildGroundHeightField,
   sampleGroundHeightField,
-  buildWaterShorelineFoamSamples
+  buildWaterShorelineFoamSamples,
+  buildWaterShorelineAppearanceSamples
 } from '../src/core/WaterShorelineFoam.js';
 import { applyAnimatedWaterFoamColors } from '../src/core/WaterObject.js';
 
@@ -135,14 +136,65 @@ test('shoreline samples blend through the existing non-destructive foam color pa
   assert.deepEqual([...untouched], [...base]);
 });
 
-test('Viewport builds bounded horizontal-only Ground fields and composes shoreline foam at the Water update', () => {
+test('Water shoreline appearance samples add a smooth shallow tint only around supported shallow banks', () => {
+  const field = buildGroundHeightField(groundGrid({ size: 2, height: () => -0.07 }));
+  const water = new Float32Array([-1, 0, 0, -0.5, 0, 0, 0, 0, 0, 0.5, 0, 0, 1, 0, 0]);
+  const appearance = buildWaterShorelineAppearanceSamples(water, [identityEntry(field)], { waterSize: 2, timeSeconds: 0.8 });
+  assert.ok(appearance?.foam && appearance?.shallowTint);
+  assert.equal(appearance.foam.length, 5);
+  assert.equal(appearance.shallowTint.length, 5);
+  assert.ok(appearance.shallowTint[0] > 0.9, 'the shallow water edge receives the strongest tint');
+  assert.ok(appearance.shallowTint[1] > appearance.shallowTint[2], 'the depth tint fades smoothly toward the interior');
+  assert.equal(appearance.shallowTint[2], 0, 'flat shallow water far from a mesh edge is not tinted');
+  assert.deepEqual([...buildWaterShorelineFoamSamples(water, [identityEntry(field)], { waterSize: 2, timeSeconds: 0.8 })], [...appearance.foam]);
+  const deepField = buildGroundHeightField(groundGrid({ size: 2, height: () => -0.5 }));
+  const deep = buildWaterShorelineAppearanceSamples(water, [identityEntry(deepField)], { waterSize: 2 });
+  assert.ok(deep);
+  assert.ok(deep.shallowTint.every(value => value === 0), 'deep overlap must retain its existing water color');
+  assert.equal(buildWaterShorelineAppearanceSamples(water, [], { waterSize: 2 }), null);
+});
+
+test('shallow tint samples use immutable Water source heights while foam keeps following the live wave pose', () => {
+  const field = buildGroundHeightField(groundGrid({ size: 2, height: () => -0.07 }));
+  const basePositions = new Float32Array([-1, 0, 0, -0.5, 0, 0, 0, 0, 0]);
+  const animatedPositions = new Float32Array([-1, 0, 0.04, -0.5, 0, 0.04, 0, 0, 0.04]);
+  const baselineHeights = new Float32Array([0, 0, 0]);
+  const baseline = buildWaterShorelineAppearanceSamples(basePositions, [identityEntry(field)], { waterSize: 2, referenceHeights: baselineHeights });
+  const animated = buildWaterShorelineAppearanceSamples(animatedPositions, [identityEntry(field)], { waterSize: 2, timeSeconds: 0.8, referenceHeights: baselineHeights });
+  assert.ok(baseline && animated);
+  assert.deepEqual([...animated.shallowTint], [...baseline.shallowTint], 'shallow coloration does not pulse with the animated wave height');
+  assert.notDeepEqual([...animated.foam], [...baseline.foam], 'foam remains evaluated from the live wave surface');
+  assert.equal(buildWaterShorelineAppearanceSamples(animatedPositions, [identityEntry(field)], { waterSize: 2, referenceHeights: [0] }), null);
+});
+
+test('shallow tint blends a subtle cyan shift from immutable source colors and rejects malformed masks atomically', () => {
+  const positions = new Float32Array([-1, 0, 0, 0, 0, 0, 1, 0, 0]);
+  const baseline = new Float32Array([0.4, 0.5, 0.6, 0.4, 0.5, 0.6, 0.4, 0.5, 0.6]);
+  const colors = { array: new Float32Array(baseline), needsUpdate: false };
+  const result = applyAnimatedWaterFoamColors(positions, colors, 2, 0, 1, baseline, [1, 1, 1], 0, null, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, new Float32Array([1, 0.5, 0]));
+  assert.equal(result.maximumShallowTint, 1);
+  assert.ok(colors.array[0] < baseline[0], 'shallow red is restrained');
+  assert.ok(colors.array[1] > baseline[1], 'shallow green is raised');
+  assert.ok(colors.array[2] > baseline[2], 'shallow blue is raised');
+  assert.deepEqual([...colors.array.slice(6)], [...baseline.slice(6)], 'untinted vertices preserve exact source colors');
+  const untouched = new Float32Array(baseline);
+  assert.equal(applyAnimatedWaterFoamColors(positions, untouched, 2, 0, 1, baseline, [1, 1, 1], 0, null, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, new Float32Array([0, NaN, 0])), false);
+  assert.deepEqual([...untouched], [...baseline], 'malformed tint masks cannot partially modify colors');
+  const compatibility = new Float32Array(baseline);
+  applyAnimatedWaterFoamColors(positions, compatibility, 2, 0, 1, baseline, [1, 1, 1], 0);
+  assert.deepEqual([...compatibility], [...baseline], 'omitting tint preserves the previous appearance exactly');
+});
+
+test('Viewport builds bounded horizontal-only Ground fields and composes shoreline appearance at the Water update', () => {
   assert.match(viewportSource, /buildGroundHeightField\(positions\)/);
   assert.match(viewportSource, /groundCandidates\.length >= 4/);
   assert.match(viewportSource, /groundVertexBudget \+ count > 10000/);
   assert.match(viewportSource, /waterUp\.z < 0\.995/);
   assert.match(viewportSource, /groundUp\.z < 0\.995/);
-  assert.match(viewportSource, /buildWaterShorelineFoamSamples\(positions, shorelineEntries/);
-  assert.match(viewportSource, /settings\.foamStrength, shorelineFoam/);
+  assert.match(viewportSource, /buildWaterShorelineAppearanceSamples\(positions, shorelineEntries/);
+  assert.match(viewportSource, /settings\.foamStrength, shorelineAppearance\?\.foam/);
+  assert.match(viewportSource, /shorelineAppearance\?\.shallowTint/);
+  assert.match(viewportSource, /referenceHeights: this\.waterAnimationBasePositions\.get\(geometry\)/);
   assert.match(workerSource, /\.\/src\/core\/WaterShorelineFoam\.js/);
   assert.match(htmlSource, /Shoreline foam/);
   assert.match(viewportSource, /foamWidth: settings\.shorelineFoamWidth/);

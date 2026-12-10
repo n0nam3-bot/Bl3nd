@@ -48,6 +48,7 @@ export const WATER_WAVE_PHASE_OFFSET_DEFAULT = 0;
 export const WATER_WAVE_PHASE_OFFSET_MIN = 0;
 export const WATER_WAVE_PHASE_OFFSET_MAX = 360;
 export const WATER_SHORELINE_FOAM_MAX = 0.46;
+const WATER_SHALLOW_TINT_MULTIPLIERS = Object.freeze([0.88, 1.12, 1.18]);
 
 const smoothStep = (minimum, maximum, value) => {
   const t = Math.max(0, Math.min(1, (value - minimum) / (maximum - minimum)));
@@ -424,7 +425,7 @@ export function restoreWaterSurfaceBaseColors(colorAttribute, baseColors) {
 }
 
 /** Blend each vertex's material multiplier toward white at moving wave crests. */
-export function applyAnimatedWaterFoamColors(positionAttribute, colorAttribute, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1, baseColors = null, materialColor = [1, 1, 1], foamStrength = WATER_FOAM_DEFAULT_STRENGTH, shorelineFoam = null, shorelineFoamStrength = WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, currentDirection = WATER_CURRENT_DEFAULT_DIRECTION, currentStrength = WATER_CURRENT_DEFAULT_STRENGTH, waveChoppiness = WATER_WAVE_CHOPPINESS_DEFAULT, waveLength = WATER_WAVE_LENGTH_DEFAULT, waveProfileSharpness = WATER_WAVE_PROFILE_SHARPNESS_DEFAULT, waveDirection = WATER_WAVE_DIRECTION_DEFAULT, waveAmplitude = WATER_WAVE_AMPLITUDE_DEFAULT, waveTurbulence = WATER_WAVE_TURBULENCE_DEFAULT, wavePhaseOffset = WATER_WAVE_PHASE_OFFSET_DEFAULT) {
+export function applyAnimatedWaterFoamColors(positionAttribute, colorAttribute, size = WATER_DEFAULT_SIZE, timeSeconds = 0, speed = 1, baseColors = null, materialColor = [1, 1, 1], foamStrength = WATER_FOAM_DEFAULT_STRENGTH, shorelineFoam = null, shorelineFoamStrength = WATER_SHORELINE_FOAM_DEFAULT_STRENGTH, currentDirection = WATER_CURRENT_DEFAULT_DIRECTION, currentStrength = WATER_CURRENT_DEFAULT_STRENGTH, waveChoppiness = WATER_WAVE_CHOPPINESS_DEFAULT, waveLength = WATER_WAVE_LENGTH_DEFAULT, waveProfileSharpness = WATER_WAVE_PROFILE_SHARPNESS_DEFAULT, waveDirection = WATER_WAVE_DIRECTION_DEFAULT, waveAmplitude = WATER_WAVE_AMPLITUDE_DEFAULT, waveTurbulence = WATER_WAVE_TURBULENCE_DEFAULT, wavePhaseOffset = WATER_WAVE_PHASE_OFFSET_DEFAULT, shallowTintSamples = null) {
   const positions = positionAttribute?.array || positionAttribute;
   const colors = colorAttribute?.array || colorAttribute;
   if (!positions || typeof positions.length !== 'number' || positions.length < 9 || positions.length % 3 !== 0
@@ -445,6 +446,11 @@ export function applyAnimatedWaterFoamColors(positionAttribute, colorAttribute, 
   if (shorelineFoam) for (let index = 0; index < shorelineFoam.length; index++) {
     if (!Number.isFinite(Number(shorelineFoam[index]))) return false;
   }
+  if (shallowTintSamples && (typeof shallowTintSamples.length !== 'number' || shallowTintSamples.length !== positions.length / 3)) return false;
+  if (shallowTintSamples) for (let index = 0; index < shallowTintSamples.length; index++) {
+    const value = Number(shallowTintSamples[index]);
+    if (!Number.isFinite(value) || value < 0 || value > 1) return false;
+  }
   const safeFoamStrength = normalizeWaterFoamStrength(foamStrength);
   const safeShorelineFoamStrength = normalizeWaterFoamStrength(shorelineFoamStrength, WATER_SHORELINE_FOAM_DEFAULT_STRENGTH);
   const safeCurrentDirection = normalizeWaterCurrentDirection(currentDirection);
@@ -462,20 +468,26 @@ export function applyAnimatedWaterFoamColors(positionAttribute, colorAttribute, 
   const waveOrientation = createWaterWaveOrientation(safeWaveDirection);
   const choppiness = createWaterWaveChoppinessSettings(safeCurrentDirection, waveChoppiness);
   let maximumFoam = 0;
+  let maximumShallowTint = 0;
   for (let index = 0; index < positions.length; index += 3) {
     const crestFoam = evaluateAnimatedWaterFoamAtOffset(positions[index], positions[index + 1], span, animationTime, currentOffset, choppiness, waveLength, waveProfileSharpness, waveOrientation, safeWaveAmplitude, safeWaveTurbulence, wavePhaseRadians);
     const shoreFoam = shorelineFoam ? Math.max(0, Math.min(WATER_SHORELINE_FOAM_MAX, Number(shorelineFoam[index / 3]))) : 0;
     const foam = Math.max(crestFoam * safeFoamStrength, shoreFoam * safeShorelineFoamStrength);
+    const tint = shallowTintSamples ? Math.max(0, Math.min(1, Number(shallowTintSamples[index / 3]))) : 0;
     maximumFoam = Math.max(maximumFoam, foam);
+    maximumShallowTint = Math.max(maximumShallowTint, tint);
+    // A restrained linear-space cyan bias makes shallow near-shore water lighter
+    // and clearer. It is applied from the immutable baseline every frame.
     for (let channel = 0; channel < 3; channel++) {
       const source = sourceColors[index + channel];
+      const shadedSource = source * (1 + (WATER_SHALLOW_TINT_MULTIPLIERS[channel] - 1) * tint);
       // Material colors are linear; multiply by the inverse baseline to approach white exactly.
       const whiteMultiplier = 1 / safeMaterial[channel];
-      colors[index + channel] = source + foam * (whiteMultiplier - source);
+      colors[index + channel] = shadedSource + foam * (whiteMultiplier - shadedSource);
     }
   }
   if (colorAttribute?.array) colorAttribute.needsUpdate = true;
-  return { vertexCount: positions.length / 3, maximumFoam };
+  return { vertexCount: positions.length / 3, maximumFoam, maximumShallowTint };
 }
 
 /** Backwards-compatible static profile used when creating/editing the source mesh. */

@@ -137,7 +137,13 @@ function evaluateShorelineBand(depth, x, y, size, timeSeconds, foamWidth = 1, pa
  * boundary or a sloped near-water contour, so a uniformly shallow overlap does
  * not turn the whole Water surface white.
  */
-export function buildWaterShorelineFoamSamples(positionAttribute, groundEntries = [], {
+/**
+ * Build one bounded shoreline field containing both broken foam and a smooth
+ * shallow-water tint. The tint follows actual Ground/Water depth and boundary
+ * support, but intentionally has no animated noise so it reads as a stable
+ * depth cue beneath the moving crest/shoreline foam.
+ */
+export function buildWaterShorelineAppearanceSamples(positionAttribute, groundEntries = [], {
   waterSize = 20,
   timeSeconds = 0,
   waterScaleX = 1,
@@ -145,28 +151,35 @@ export function buildWaterShorelineFoamSamples(positionAttribute, groundEntries 
   foamWidth = 1,
   foamPatchScale = 1,
   currentDirection = 0,
-  currentStrength = 0
+  currentStrength = 0,
+  referenceHeights = null
 } = {}) {
   const positions = positionAttribute?.array || positionAttribute;
   if (!positions || typeof positions.length !== 'number' || positions.length < 9 || positions.length % 3 !== 0
       || !Array.isArray(groundEntries) || !groundEntries.length) return null;
+  if (referenceHeights && (typeof referenceHeights.length !== 'number' || referenceHeights.length !== positions.length / 3)) return null;
   for (let index = 0; index < positions.length; index++) if (!Number.isFinite(Number(positions[index]))) return null;
+  if (referenceHeights) for (let index = 0; index < referenceHeights.length; index++) {
+    if (!Number.isFinite(Number(referenceHeights[index]))) return null;
+  }
   const entries = groundEntries.filter(entry => entry?.field?.heights && entry.matrixElements?.length === 16
     && Number.isFinite(entry.verticalScale) && entry.verticalScale > 1e-5
     && Number.isFinite(entry.horizontalScaleX) && entry.horizontalScaleX > 1e-5
     && Number.isFinite(entry.horizontalScaleY) && entry.horizontalScaleY > 1e-5
     && [...entry.matrixElements].every(Number.isFinite));
   if (!entries.length) return null;
-  const result = new Float32Array(positions.length / 3);
+  const foam = new Float32Array(positions.length / 3);
+  const shallowTint = new Float32Array(positions.length / 3);
   const halfWater = Math.max(2, Number(waterSize) || 20) * 0.5;
   const safeFoamWidth = Math.max(0.25, Math.min(2, Number.isFinite(Number(foamWidth)) ? Number(foamWidth) : 1));
   const currentTime = Number.isFinite(Number(timeSeconds)) ? Number(timeSeconds) : 0;
   const currentOffset = getWaterCurrentOffset(currentTime, currentDirection, currentStrength);
   const waterScale = Math.max(1e-5, Math.min(Math.abs(Number(waterScaleX)) || 1, Math.abs(Number(waterScaleY)) || 1));
-  for (let vertex = 0; vertex < result.length; vertex++) {
+  for (let vertex = 0; vertex < foam.length; vertex++) {
     const offset = vertex * 3;
     const x = Number(positions[offset]), y = Number(positions[offset + 1]), z = Number(positions[offset + 2]);
-    let strongest = 0;
+    let strongestFoam = 0;
+    let strongestTint = 0;
     const waterEdgeDistance = Math.max(0, halfWater - Math.max(Math.abs(x), Math.abs(y))) * waterScale;
     for (const entry of entries) {
       const point = transformedPoint(entry.matrixElements, x, y, z);
@@ -174,7 +187,12 @@ export function buildWaterShorelineFoamSamples(positionAttribute, groundEntries 
       const groundHeight = sampleGroundHeightField(entry.field, point.x, point.y);
       if (!Number.isFinite(groundHeight)) continue;
       const depth = (point.z - groundHeight) * entry.verticalScale;
-      if (depth <= 0.008 || depth >= 0.42) continue;
+      const referenceZ = referenceHeights ? Number(referenceHeights[vertex]) : z;
+      const referencePoint = referenceZ === z ? point : transformedPoint(entry.matrixElements, x, y, referenceZ);
+      const tintDepth = referencePoint ? (referencePoint.z - groundHeight) * entry.verticalScale : Infinity;
+      const hasFoamDepth = depth > 0.008 && depth < 0.42;
+      const hasTintDepth = tintDepth > 0.008 && tintDepth < 0.42;
+      if (!hasFoamDepth && !hasTintDepth) continue;
       const groundEdgeDistance = Math.max(0, Math.min(
         point.x - entry.field.minX, entry.field.maxX - point.x,
         point.y - entry.field.minY, entry.field.maxY - point.y
@@ -192,11 +210,23 @@ export function buildWaterShorelineFoamSamples(positionAttribute, groundEntries 
       const slopeBand = smoothStep(0.035, 0.22, Math.hypot(gx, gy));
       const shorelineWeight = Math.max(edgeBand, slopeBand * 0.72);
       if (shorelineWeight <= 0) continue;
-      const band = evaluateShorelineBand(depth, x, y, waterSize, currentTime, safeFoamWidth, foamPatchScale, currentOffset);
-      strongest = Math.max(strongest, band * shorelineWeight);
-      if (strongest >= MAX_SHORELINE_FOAM) break;
+      if (hasTintDepth) {
+        const tintDepthWeight = 1 - smoothStep(0.02, 0.42, tintDepth);
+        strongestTint = Math.max(strongestTint, tintDepthWeight * shorelineWeight);
+      }
+      if (hasFoamDepth) {
+        const band = evaluateShorelineBand(depth, x, y, waterSize, currentTime, safeFoamWidth, foamPatchScale, currentOffset);
+        strongestFoam = Math.max(strongestFoam, band * shorelineWeight);
+      }
+      if (strongestFoam >= MAX_SHORELINE_FOAM && strongestTint >= 0.999) break;
     }
-    result[vertex] = strongest;
+    foam[vertex] = strongestFoam;
+    shallowTint[vertex] = strongestTint;
   }
-  return result;
+  return { foam, shallowTint };
+}
+
+/** Backwards-compatible foam-only sampler; its return type and values are unchanged. */
+export function buildWaterShorelineFoamSamples(positionAttribute, groundEntries = [], options = {}) {
+  return buildWaterShorelineAppearanceSamples(positionAttribute, groundEntries, options)?.foam ?? null;
 }

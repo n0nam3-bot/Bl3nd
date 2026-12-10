@@ -12,7 +12,7 @@ import { cameraUnitsPerPixel, orthographicFrustum, orthographicViewHeight, persp
 import { createRendererWithFallback } from '../core/RendererSelection.js';
 import { chooseGroundGridDetail, STUDIO_KEY_CASTS_SHADOWS, VIEWPORT_STUDIO_LIGHTING } from '../core/ViewportVisualPolicy.js';
 import { isGroundObject } from '../core/GroundObject.js';
-import { buildGroundHeightField, buildWaterShorelineFoamSamples } from '../core/WaterShorelineFoam.js';
+import { buildGroundHeightField, buildWaterShorelineAppearanceSamples } from '../core/WaterShorelineFoam.js';
 import { GROUND_COVER_LIMITS, createGroundCoverGeometry, generateGroundCoverLayout, normalizeGroundCoverSettings } from '../core/GroundCoverInstances.js';
 import { GROUND_COVER_WIND_LIMITS, computeGroundCoverWindAngle, normalizeGroundCoverWindStrength } from '../core/GroundCoverWind.js';
 import { GROUND_COVER_ACCENT_LIMITS, generateGroundCoverAccentLayout, createGroundCoverAccentGeometry } from '../core/GroundCoverAccents.js';
@@ -954,7 +954,7 @@ export class Viewport {
       const materialColor = material?.color || [1, 1, 1];
       const shorelineEntries = this.getWaterShorelineGroundEntries(mesh);
       const worldScale = mesh.getWorldScale?.(new THREE.Vector3()) || new THREE.Vector3(1, 1, 1);
-      const shorelineFoam = shorelineEntries.length ? buildWaterShorelineFoamSamples(positions, shorelineEntries, {
+      const shorelineAppearance = shorelineEntries.length ? buildWaterShorelineAppearanceSamples(positions, shorelineEntries, {
         waterSize: size,
         timeSeconds: phaseSeconds,
         waterScaleX: worldScale.x,
@@ -962,9 +962,10 @@ export class Viewport {
         foamWidth: settings.shorelineFoamWidth,
         foamPatchScale: settings.shorelineFoamPatchScale,
         currentDirection: settings.currentDirection,
-        currentStrength: settings.currentStrength
+        currentStrength: settings.currentStrength,
+        referenceHeights: this.waterAnimationBasePositions.get(geometry)
       }) : null;
-      if (colors && baselineColors) applyAnimatedWaterFoamColors(positions, colors, size, phaseSeconds, 1, baselineColors, materialColor, settings.foamStrength, shorelineFoam, settings.shorelineFoamStrength, settings.currentDirection, settings.currentStrength, settings.waveChoppiness, settings.waveLength, settings.waveProfileSharpness, settings.waveDirection, settings.waveAmplitude, settings.waveTurbulence, settings.wavePhaseOffset);
+      if (colors && baselineColors) applyAnimatedWaterFoamColors(positions, colors, size, phaseSeconds, 1, baselineColors, materialColor, settings.foamStrength, shorelineAppearance?.foam ?? null, settings.shorelineFoamStrength, settings.currentDirection, settings.currentStrength, settings.waveChoppiness, settings.waveLength, settings.waveProfileSharpness, settings.waveDirection, settings.waveAmplitude, settings.waveTurbulence, settings.wavePhaseOffset, shorelineAppearance?.shallowTint ?? null);
       this.waterAnimationDeformedGeometries.add(geometry);
       geometry.computeVertexNormals?.();
       updated += result.vertexCount;
