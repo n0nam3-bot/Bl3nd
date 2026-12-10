@@ -39,7 +39,9 @@ test('A second touch cancels a pending Cursor Snap tap without disarming the too
 });
 
 test('Cursor Snap raycasts only visible mesh content and disarms only after success', () => {
-  assert.match(viewport, /this\.contentGroup\.children\.filter\(object => object\.visible !== false\)/);
+  assert.match(viewport, /getVisibleSceneMeshes\(\)/);
+  assert.match(viewport, /isViewportObjectVisible\(object\)/);
+  assert.match(viewport, /intersectObjects\(pickableObjects, false\)/);
   assert.match(viewport, /await this\.onCursorSnap\(hit, \{ x, y \}, event\)/);
   assert.match(viewport, /if \(accepted\) this\.setCursorSnapMode\(false\)/);
   assert.match(viewport, /Finish the active viewport tool before enabling Cursor Snap/);
@@ -73,8 +75,8 @@ test('Cursor Snap has a direct Scene control, Command Search entry and nested He
 
 test('Cursor Snap module is precached and current release markers agree', () => {
   assert.match(worker, /'\.\/src\/core\/CursorSnap\.js'/);
-  assert.match(html, /APP_RELEASE = '0\.1\.272'/);
-  assert.match(worker, /'0\.1\.272'/);
+  assert.match(html, /APP_RELEASE = '0\.1\.273'/);
+  assert.match(worker, /'0\.1\.273'/);
   assert.match(handoff, /v0\.1\.244 — Cursor Snap to Visible Elements/);
   assert.match(regression, /v0\.1\.244.*Cursor Snap/);
 });

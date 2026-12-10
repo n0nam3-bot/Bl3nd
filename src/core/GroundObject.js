@@ -1,3 +1,4 @@
+import { isObjectHierarchyVisible } from './ObjectParenting.js';
 import { sampleGroundSurfacePaintMask } from './GroundSurfaceLayerPaint.js';
 export const GROUND_DEFAULT_SIZE = 20;
 export const GROUND_MIN_SIZE = 4;
@@ -489,7 +490,7 @@ function alignLocalQuaternionToGroundNormal(THREE, object, normal) {
  * are excluded because their origins do not represent ground roots.
  */
 export function buildGroundRepositionPlan(THREE, ground, objects = [], { alignToSurface = false } = {}) {
-  if (!THREE?.Vector3 || !isGroundObject(ground) || ground.visible === false || !ground.geometry || !Array.isArray(objects)) return false;
+  if (!THREE?.Vector3 || !isGroundObject(ground) || !isObjectHierarchyVisible(ground) || !ground.geometry || !Array.isArray(objects)) return false;
   ground.updateMatrixWorld?.(true);
   const candidates = objects.filter(isGroundRepositionableObject);
   const plans = [];
@@ -560,7 +561,7 @@ export function sampleGroundSurfaceAt(THREE, objects = [], x, y, { fallbackZ = 0
   }
 
   const grounds = (Array.isArray(objects) ? objects : [])
-    .filter(object => isGroundObject(object) && object.visible !== false && object.geometry);
+    .filter(object => isGroundObject(object) && isObjectHierarchyVisible(object) && object.geometry);
   if (!grounds.length) {
     return { foundGround: false, hit: false, height: fallback, normal: up, ground: null };
   }

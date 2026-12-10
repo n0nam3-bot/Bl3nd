@@ -1,3 +1,4 @@
+import { isObjectHierarchyVisible } from './ObjectParenting.js';
 export const VEGETATION_WIND_DEFAULTS = Object.freeze({ enabled: true, speed: 0.65, strength: 0.2 });
 export const VEGETATION_WIND_LIMITS = Object.freeze({
   minSpeed: 0.1,
@@ -217,7 +218,7 @@ export function selectVegetationWindMeshes(meshes, {
   const selected = [];
   let vertices = 0;
   for (const mesh of meshes) {
-    if (!isVegetationWindObject(mesh) || mesh.visible === false || readVegetationWindSettings(mesh)?.enabled !== true) continue;
+    if (!isVegetationWindObject(mesh) || !isObjectHierarchyVisible(mesh) || readVegetationWindSettings(mesh)?.enabled !== true) continue;
     const count = Number(mesh.geometry?.getAttribute?.('position')?.count ?? mesh.geometry?.attributes?.position?.count);
     if (!Number.isInteger(count) || count < 3 || count > vertexLimit || vertices + count > vertexLimit) continue;
     if (selected.length >= objectLimit) break;

@@ -1,3 +1,4 @@
+import { isObjectHierarchyVisible } from './ObjectParenting.js';
 /**
  * Temporary viewport-only object isolation. It uses a reserved Three.js layer
  * instead of changing Object3D.visible, so scene visibility and snapshots are
@@ -36,7 +37,7 @@ export class LocalViewState {
     const sceneObjects = [...new Set(asArray(objects).filter(supportsLayers))];
     const sceneSet = new Set(sceneObjects);
     const selected = [...new Set(asArray(selectedObjects).filter(object =>
-      sceneSet.has(object) && object.visible !== false
+      sceneSet.has(object) && isObjectHierarchyVisible(object)
     ))];
     if (!sceneObjects.length || !selected.length) return false;
 
@@ -63,7 +64,7 @@ export class LocalViewState {
     const sceneObjects = [...new Set(asArray(objects).filter(supportsLayers))];
     const sceneSet = new Set(sceneObjects);
     const selected = new Set(asArray(selectedObjects).filter(object =>
-      sceneSet.has(object) && object.visible !== false
+      sceneSet.has(object) && isObjectHierarchyVisible(object)
     ));
     let changed = false;
 

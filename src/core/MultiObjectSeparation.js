@@ -75,7 +75,11 @@ export function commitSeparatedFaceGroup(document, records = [], buildObject) {
       document.updateMesh(record.source, { disposePrevious: false });
     }
 
-    for (const object of staged) document.content.add(object);
+    for (let index = 0; index < staged.length; index++) {
+      const record = records[index];
+      const parent = document.objects.includes(record.source.parent) ? record.source.parent : document.content;
+      parent.add(staged[index]);
+    }
     attached = true;
 
     const recordBySource = new Map(records.map(record => [record.source, record]));
@@ -122,7 +126,10 @@ export function commitSeparatedFaceGroup(document, records = [], buildObject) {
     // current object before throwing. Dispose cloned resources afterward.
     for (const object of staged) {
       try { document.removeSelectionHelper?.(object); } catch { /* continue rollback */ }
-      try { document.content.remove(object); } catch { /* continue rollback */ }
+      try {
+        if (typeof object.removeFromParent === 'function') object.removeFromParent();
+        else document.content.remove?.(object);
+      } catch { /* continue rollback */ }
     }
     if (attached || document.objects.length !== originalObjects.length) {
       document.objects.splice(0, document.objects.length, ...originalObjects);

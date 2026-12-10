@@ -1,4 +1,5 @@
 import { canSetSceneCollectionParent } from './SceneCollections.js';
+import { getSceneObjectDepth, isObjectHierarchyVisible } from './ObjectParenting.js';
 
 const ELEMENT_QUERY_ALIASES = [
   ['vertex', 'vertices', 'vert', 'verts', 'v'],
@@ -71,6 +72,7 @@ export function buildSceneExplorerRows({
   const search = String(query || '').trim().toLocaleLowerCase();
   const typedQuery = parseElementQuery(search);
   const rows = [];
+  const objectSet = new Set(objects);
 
   const appendObject = (object, objectIndex, targetRows = rows, forceShow = false) => {
     const name = String(object?.name || `Mesh ${objectIndex + 1}`);
@@ -85,6 +87,8 @@ export function buildSceneExplorerRows({
     const faceCount = hem ? faces.length : Math.max(0, Number(coldStats?.faces) || 0);
     const objectMatches = !search || name.toLocaleLowerCase().includes(search);
     const isActiveEditObject = object === activeObject && mode === 'edit';
+    const parentObject = objectSet.has(object?.parent) ? object.parent : null;
+    const parentDepth = getSceneObjectDepth(object, objectSet) || 0;
 
     const groups = [
       {
@@ -146,12 +150,13 @@ export function buildSceneExplorerRows({
     targetRows.push({
       kind: 'object', object, objectIndex, name,
       vertexCount, edgeCount, faceCount,
-      active: object === activeObject, selected: selected.has(object), visible: object.visible !== false,
+      active: object === activeObject, selected: selected.has(object), visible: isObjectHierarchyVisible(object),
+      parentName: parentObject ? String(parentObject.name || 'Object') : '', parentDepth,
       locked: object.userData?.selectionLocked === true,
-      expanded: object.visible !== false && (expandedObjects.has(object) || elementSearch)
+      expanded: isObjectHierarchyVisible(object) && (expandedObjects.has(object) || elementSearch)
     });
 
-    if (object.visible === false || (!expandedObjects.has(object) && !elementSearch)) return;
+    if (!isObjectHierarchyVisible(object) || (!expandedObjects.has(object) && !elementSearch)) return;
 
     for (const group of results) {
       const expanded = group.set.has(object) || (elementSearch && group.result.total > 0);

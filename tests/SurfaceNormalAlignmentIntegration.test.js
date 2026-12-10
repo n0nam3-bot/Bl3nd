@@ -66,9 +66,9 @@ test('Scene button, local-axis selector, Help and Command Search expose the feat
 
 test('the rotation-alignment helper is in the offline app shell and release markers agree', () => {
   assert.match(worker, /\.\/src\/core\/SurfaceNormalAlignment\.js/);
-  assert.match(worker, /0\.1\.272/);
-  assert.match(html, /app-release" content="0\.1\.272/);
-  assert.match(html, /APP_RELEASE = '0\.1\.272'/);
+  assert.match(worker, /0\.1\.273/);
+  assert.match(html, /app-release" content="0\.1\.273/);
+  assert.match(html, /APP_RELEASE = '0\.1\.273'/);
   assert.match(regression, /v0\.1\.248.*Surface-normal Rotation Alignment/i);
 });
 

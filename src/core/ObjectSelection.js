@@ -1,3 +1,4 @@
+import { isObjectHierarchyVisible } from './ObjectParenting.js';
 /**
  * Resolve Object Mode selection without mutating the scene document.
  * The active object is always part of a non-empty selection. Additive toggles
@@ -13,7 +14,7 @@ export function resolveObjectSelection({
   toggle = false
 } = {}) {
   const validObjects = new Set(objects);
-  const canSelect = object => validObjects.has(object) && object?.visible !== false && object?.userData?.selectionLocked !== true;
+  const canSelect = object => validObjects.has(object) && isObjectHierarchyVisible(object) && object?.userData?.selectionLocked !== true;
   const current = [...new Set(selectedObjects)].filter(canSelect);
   const activeIsValid = validObjects.has(activeObject) && current.includes(activeObject);
   const currentActive = activeIsValid ? activeObject : current.at(-1) || null;
@@ -58,16 +59,16 @@ export function resolveRestoredObjectSelection({
   const selected = hasStoredSelection
     ? [...new Set(selectedIndices.filter(index => Number.isInteger(index) && index >= 0 && index < objects.length))]
         .map(index => objects[index])
-        .filter(object => object && object.visible !== false && object.userData?.selectionLocked !== true)
+        .filter(object => object && isObjectHierarchyVisible(object) && object.userData?.selectionLocked !== true)
     : [];
   const candidateActive = Number.isInteger(activeIndex) && activeIndex >= 0 && activeIndex < objects.length
     ? objects[activeIndex]
     : null;
-  const storedActive = candidateActive && candidateActive.visible !== false && candidateActive.userData?.selectionLocked !== true
+  const storedActive = candidateActive && isObjectHierarchyVisible(candidateActive) && candidateActive.userData?.selectionLocked !== true
     ? candidateActive
     : null;
   const legacyActive = !hasStoredSelection
-    ? objects.slice().reverse().find(object => object && object.visible !== false && object.userData?.selectionLocked !== true) || null
+    ? objects.slice().reverse().find(object => object && isObjectHierarchyVisible(object) && object.userData?.selectionLocked !== true) || null
     : null;
   const activeObject = storedActive || selected.at(-1) || legacyActive;
   if (activeObject && !selected.includes(activeObject)) selected.push(activeObject);
@@ -82,7 +83,7 @@ export function resolveObjectSelectionAction({
   activeObject = null,
   action = ''
 } = {}) {
-  const visible = objects.filter(object => object && object.visible !== false && object.userData?.selectionLocked !== true);
+  const visible = objects.filter(object => object && isObjectHierarchyVisible(object) && object.userData?.selectionLocked !== true);
   const current = new Set(selectedObjects instanceof Set ? selectedObjects : (selectedObjects || []));
   let next;
 

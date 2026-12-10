@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { resolveTransformAxis } from '../core/TransformOrientation.js';
 import { groupSelectedTransformVertices, resolveObjectTransformPivot, resolveTransformPivotPoint } from '../core/TransformPivot.js';
+import { getSceneObjectDepth, isObjectHierarchyVisible } from '../core/ObjectParenting.js';
 import { applyScaleTransformPrecision, applyTransformPrecision, getTransformSnapStep, isTransformPrecisionEnabled, normalizeTransformSnapSettings, resolveMoveSnapAmount, resolveRotateSnapDegrees, resolveScaleSnapFactor } from '../core/TransformSnap.js';
 import { buildProportionalInfluence, normalizeProportionalSettings } from '../core/ProportionalEditing.js';
 import { cameraUnitsPerPixel } from '../core/CameraProjection.js';
@@ -122,7 +123,7 @@ export class ModalTransform {
       const selectedMeshes = this.document.getEditModeMeshes?.() || this.document.getSelectedObjects?.() || [this.object];
       if (!selectedMeshes.includes(this.object)) selectedMeshes.push(this.object);
       this.editTargets = selectedMeshes.filter(mesh =>
-        this.document.objects?.includes(mesh) && mesh.visible !== false && mesh.userData?.hem
+        this.document.objects?.includes(mesh) && isObjectHierarchyVisible(mesh) && mesh.userData?.hem
       ).map(mesh => {
         const meshHem = mesh.userData.hem;
         const selectedGroups = groupSelectedTransformVertices({
@@ -190,9 +191,10 @@ export class ModalTransform {
           quaternion: object.quaternion.clone(),
           scale: object.scale.clone(),
           worldPosition: object.getWorldPosition(new THREE.Vector3()),
-          worldQuaternion: object.getWorldQuaternion(new THREE.Quaternion())
+          worldQuaternion: object.getWorldQuaternion(new THREE.Quaternion()),
+          depth: getSceneObjectDepth(object, this.document.objects) ?? 0
         };
-      });
+      }).sort((a, b) => a.depth - b.depth);
       const activeTransform = this.objectTransforms.find(item => item.object === this.object);
       if (!activeTransform) {
         this.before = null;
@@ -997,14 +999,25 @@ export class ModalTransform {
       this.document.syncLightTransform(light, { rebuildGuide: true });
       return;
     }
+    const selectedTransformObjects = new Set(this.objectTransforms.map(item => item.object));
     for (const item of this.objectTransforms) {
+      // A selected descendant already receives the selected ancestor's scale
+      // through the Object3D hierarchy. Applying the same local scale again
+      // would square the factor, so only independently rooted selections scale
+      // their own local dimensions.
+      let inheritsSelectedScale = false;
+      for (let parent = item.object.parent; parent && this.document.objects.includes(parent); parent = parent.parent) {
+        if (selectedTransformObjects.has(parent)) { inheritsSelectedScale = true; break; }
+      }
       item.object.scale.copy(item.scale);
-      if (this.axis) item.object.scale[this.axis] = item.scale[this.axis] * factor;
-      else if (this.planeNormal) {
-        for (const name of ['x', 'y', 'z'].filter(axisName => axisName !== this.planeNormal)) {
-          item.object.scale[name] = item.scale[name] * factor;
-        }
-      } else item.object.scale.copy(item.scale).multiplyScalar(factor);
+      if (!inheritsSelectedScale) {
+        if (this.axis) item.object.scale[this.axis] = item.scale[this.axis] * factor;
+        else if (this.planeNormal) {
+          for (const name of ['x', 'y', 'z'].filter(axisName => axisName !== this.planeNormal)) {
+            item.object.scale[name] = item.scale[name] * factor;
+          }
+        } else item.object.scale.copy(item.scale).multiplyScalar(factor);
+      }
       const pivot = this.document.pivot === 'individual' ? item.worldPosition : this.worldPivot;
       const offset = item.worldPosition.clone().sub(pivot);
       this.setObjectWorldPosition(pivot.clone().add(this.scaleWorldOffset(offset, factor)), item.object);

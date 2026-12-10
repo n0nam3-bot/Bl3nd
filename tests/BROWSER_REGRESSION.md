@@ -1,3 +1,24 @@
+## v0.1.273 — Object Parenting and World-Transform Preservation
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create at least two ordinary mesh objects with visibly different locations, rotations and scales. Select the child objects, then make the intended parent active last. In the Scene Explorer List, choose **Parent**. Record world matrices/locations before and after; no child may visibly jump. Confirm the parent label/depth is reflected in the Outliner.
+2. Move, rotate and uniformly scale the parent. Confirm the child follows. Test a nested chain with at least three levels, then repeat with a child having a different local rotation and non-uniform scale. Where the resulting relative matrix would require shear or a parent matrix is singular, Parent must reject the complete selection without changing any link or transform.
+3. Select a child and choose **Clear Parent**. Confirm it becomes a root under the scene content with its world transform unchanged. Repeat with both a parent and child selected; descendants must detach deepest-first and remain visually stationary. Confirm Parent and Clear Parent each create exactly one History/Undo entry; Undo and Redo restore both the links and transforms.
+4. Select both a parent and one or more descendants. Test G/R/S using Median, Bounds and Individual Origins, axis constraints and numeric entry. Confirm parent-first application prevents descendants receiving duplicate inherited movement/rotation/scale. Compare against selecting only the parent, and confirm unselected descendants continue to follow naturally.
+5. Duplicate a selection containing both parent and child. Confirm the copies reproduce the same parent-child relationships while remaining independent from the originals. Duplicate only a child and confirm the new copy stays under the original parent. Run Separate Selection on a parented mesh and confirm the new object inherits that parent.
+6. Hide a parent. Every descendant must become unpickable and unselectable, descendant component rows must not accept selection, and an active child must leave Edit Mode. Reveal the parent and confirm the child local visibility choice is preserved. Test selection locks independently.
+7. Delete a parent while keeping its children. Confirm surviving child roots attach to the closest remaining ancestor and retain their world transforms. Repeat deleting a selected parent+child ancestor pair with a surviving grandchild. Deletion must reject before mutation if any surviving subtree cannot be represented safely.
+8. Refresh/local recovery and export GLB. Confirm hierarchy and local transforms survive restore, Undo/Redo and export. Import the exported GLB and inspect parent-child movement; record device/browser/backend, parent/child transforms, hierarchy depth and any visual drift.
+
+### Safety / implementation limits
+
+- Parenting is an Object Mode relation between managed scene mesh objects. It never merges Half-Edge meshes or collection records. Cameras and lights remain independent scene objects.
+- Parent relationships are serialized as object-array parent indices. Older snapshots without parentIndex restore all meshes as independent roots. Invalid/self/dangling/cyclic imported links are normalized deterministically; managed hierarchy depth is capped at 64.
+- Parent/Clear Parent preflight every selected root against its current world transform. Singular transforms and relative matrices that require shear are rejected, not approximated. This is limited to the app's PRS transform representation, not a general arbitrary affine parent-inverse matrix.
+- A selected descendant of a selected parent inherits that parent transform once. It is not independently scaled a second time in the same Object Mode group operation. Descendant visibility inherits from every ancestor.
+- Live Android WebGPU and desktop WebGL2 acceptance is owner-run; Node tests do not prove browser behavior or export parity.
+
 ## v0.1.272 — Nested Mesh Collections and Outliner Hierarchy
 
 1. Start a clean scene and verify the List tab shows one expanded **Collection** containing the starter mesh. Create an empty collection with **+ Collection**; verify its row appears, has a zero-object count and can be collapsed/expanded without selecting or moving scene objects.

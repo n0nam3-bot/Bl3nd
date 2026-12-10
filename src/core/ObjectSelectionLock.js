@@ -1,3 +1,4 @@
+import { isObjectHierarchyVisible } from './ObjectParenting.js';
 /** Selection lock is independent of viewport visibility and mesh editability. */
 export function isObjectSelectionLocked(object) {
   return object?.userData?.selectionLocked === true;
@@ -18,7 +19,7 @@ export function setSceneObjectSelectionLocked(scene, object, locked) {
     }
     const selected = new Set([...(scene.selectedObjects || [])].filter(candidate =>
       candidate !== object && scene.objects.includes(candidate) &&
-      candidate.visible !== false && !isObjectSelectionLocked(candidate)
+      isObjectHierarchyVisible(candidate) && !isObjectSelectionLocked(candidate)
     ));
     scene.selectedObjects = selected;
     if (wasActive || !selected.has(scene.activeObject)) {

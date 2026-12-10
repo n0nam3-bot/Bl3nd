@@ -1,3 +1,4 @@
+import { isObjectHierarchyVisible } from '../core/ObjectParenting.js';
 import { buildSceneExplorerRows, summarizeSceneExplorer } from '../core/SceneExplorerModel.js';
 
 /** UI-only scene tree. Selection and mesh operations remain in CommandBus handlers. */
@@ -30,6 +31,8 @@ export class SceneExplorer {
     this.selectAllObjectsButton = root?.querySelector('#scene-explorer-select-all-objects');
     this.invertObjectSelectionButton = root?.querySelector('#scene-explorer-invert-object-selection');
     this.deselectObjectsButton = root?.querySelector('#scene-explorer-deselect-objects');
+    this.parentObjectsButton = root?.querySelector('#scene-explorer-parent-objects');
+    this.clearParentButton = root?.querySelector('#scene-explorer-clear-parent');
     this.addCollectionButton = root?.querySelector('#scene-explorer-add-collection');
 
     this.searchInput?.addEventListener('input', () => {
@@ -44,6 +47,8 @@ export class SceneExplorer {
     this.selectAllObjectsButton?.addEventListener('click', () => this.dispatch?.('object.select_all', {}));
     this.invertObjectSelectionButton?.addEventListener('click', () => this.dispatch?.('object.invert_selection', {}));
     this.deselectObjectsButton?.addEventListener('click', () => this.dispatch?.('object.deselect_all', {}));
+    this.parentObjectsButton?.addEventListener('click', () => this.dispatch?.('object.parent_to_active', {}));
+    this.clearParentButton?.addEventListener('click', () => this.dispatch?.('object.clear_parent', {}));
     this.addCollectionButton?.addEventListener('click', () => this.dispatch?.('scene.collection.create', {}));
   }
 
@@ -220,7 +225,7 @@ export class SceneExplorer {
     }
 
     if (action === 'select-object') {
-      if (object.visible === false || object.userData?.selectionLocked === true) return;
+      if (!isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true) return;
       const additive = Boolean(event.shiftKey || this.isAdditive('object'));
       this.dispatch?.('explorer.select_object', { object, additive });
       return;
@@ -244,9 +249,9 @@ export class SceneExplorer {
   }
 
   refreshObjectSelectionActions(scene) {
-    const visibleCount = scene.objects.filter(object => object && object.visible !== false && object.userData?.selectionLocked !== true).length;
+    const visibleCount = scene.objects.filter(object => object && isObjectHierarchyVisible(object) && object.userData?.selectionLocked !== true).length;
     const selectedVisibleCount = scene.objects.filter(object =>
-      object && object.visible !== false && object.userData?.selectionLocked !== true && scene.selectedObjects?.has?.(object)
+      object && isObjectHierarchyVisible(object) && object.userData?.selectionLocked !== true && scene.selectedObjects?.has?.(object)
     ).length;
     if (this.objectSelectionActions) {
       this.objectSelectionActions.hidden = scene.mode !== 'object' || visibleCount === 0;
@@ -257,6 +262,9 @@ export class SceneExplorer {
     }
     if (this.invertObjectSelectionButton) this.invertObjectSelectionButton.disabled = visibleCount === 0;
     if (this.deselectObjectsButton) this.deselectObjectsButton.disabled = selectedVisibleCount === 0;
+    const selected = scene.objects.filter(object => scene.selectedObjects?.has?.(object));
+    if (this.parentObjectsButton) this.parentObjectsButton.disabled = scene.mode !== 'object' || selected.length < 2 || !scene.activeObject || !selected.includes(scene.activeObject);
+    if (this.clearParentButton) this.clearParentButton.disabled = scene.mode !== 'object' || !selected.some(object => scene.objects.includes(object?.parent));
   }
 
   refresh() {
@@ -319,7 +327,7 @@ export class SceneExplorer {
       query: this.query,
       activeCollectionId: scene.activeCollectionId,
       rows: rows.map(row => [row.kind, row.objectIndex, row.cameraIndex ?? -1, row.lightIndex ?? -1, row.collectionId || '', row.vertexId ?? row.edgeId ?? row.faceId ?? -1,
-        row.name || '', row.vertexCount ?? row.edgeCount ?? row.faceCount ?? row.count ?? row.objectCount ?? row.fov ?? -1, row.depth ?? 0, row.parentId || '', row.expanded, row.canIndent, row.canOutdent,
+        row.name || '', row.parentName || '', row.parentDepth ?? 0, row.vertexCount ?? row.edgeCount ?? row.faceCount ?? row.count ?? row.objectCount ?? row.fov ?? -1, row.depth ?? 0, row.parentId || '', row.expanded, row.canIndent, row.canOutdent,
         row.detail || '', row.type || '', row.intensity ?? -1, row.active, row.viewing, row.selected, row.visible, row.locked, row.expanded, row.selectedCount ?? -1])
     });
     if (renderKey === this.lastRenderKey) return;
@@ -449,7 +457,8 @@ export class SceneExplorer {
   makeObjectRow(row) {
     const wrap = document.createElement('div');
     wrap.className = `scene-explorer-row scene-explorer-object-row${row.visible ? '' : ' is-hidden'}${row.locked ? ' is-locked' : ''}`;
-    if (row.collectionDepth && wrap.style) wrap.style.marginLeft = `${Math.min(8, row.collectionDepth + 1) * 13}px`;
+    const rowDepth = Math.min(10, Math.max(0, Number(row.collectionDepth) || 0) + Math.max(0, Number(row.parentDepth) || 0));
+    if (rowDepth && wrap.style) wrap.style.marginLeft = `${rowDepth * 13}px`;
     const toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.className = 'scene-explorer-expand';
@@ -470,9 +479,9 @@ export class SceneExplorer {
     const details = document.createElement('span'); details.className = 'scene-explorer-object-details';
     const name = document.createElement('span'); name.className = 'scene-explorer-name'; name.textContent = row.name;
     const meta = document.createElement('span'); meta.className = 'scene-explorer-meta';
-    meta.textContent = `${row.vertexCount}V · ${row.edgeCount}E · ${row.faceCount}F`;
+    meta.textContent = `${row.vertexCount}V · ${row.edgeCount}E · ${row.faceCount}F${row.parentName ? ` · PARENT: ${row.parentName}` : ''}`;
     details.append(name, meta);
-    select.title = row.name;
+    select.title = row.parentName ? `${row.name} · Child of ${row.parentName}` : row.name;
     select.setAttribute('aria-label', `${row.name}${row.active ? ', active' : ''}${row.selected ? ', selected' : ''}, ${row.vertexCount} vertices, ${row.edgeCount} edges, ${row.faceCount} faces${row.locked ? ', selection locked; unlock it to select' : ''}${row.visible ? '' : ', hidden; show it to select'}`);
     select.append(icon, details);
     const rename = document.createElement('button');

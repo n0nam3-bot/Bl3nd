@@ -1,3 +1,5 @@
+import { isObjectAncestor, isObjectHierarchyVisible } from './ObjectParenting.js';
+
 /** Change one scene object's visibility while keeping hidden objects out of transforms. */
 export function setSceneObjectVisible(scene, object, visible) {
   if (!Array.isArray(scene?.objects) || !scene.objects.includes(object) || typeof visible !== 'boolean') return false;
@@ -5,9 +7,13 @@ export function setSceneObjectVisible(scene, object, visible) {
 
   object.visible = visible;
   if (!visible) {
-    const wasActive = scene.activeObject === object;
+    const hiddenSubtree = scene.objects.filter(candidate => candidate === object || isObjectAncestor(object, candidate));
+    const hiddenSet = new Set(hiddenSubtree);
+    const wasActive = hiddenSet.has(scene.activeObject);
     const selected = scene.selectedObjects;
-    if (selected && typeof selected.delete === 'function') selected.delete(object);
+    if (selected && typeof selected.delete === 'function') {
+      for (const candidate of hiddenSubtree) selected.delete(candidate);
+    }
 
     if (wasActive) {
       if (scene.mode === 'edit') {
@@ -15,7 +21,7 @@ export function setSceneObjectVisible(scene, object, visible) {
         else scene.mode = 'object';
       }
       const nextActive = selected && typeof selected[Symbol.iterator] === 'function'
-        ? [...selected].filter(candidate => scene.objects.includes(candidate) && candidate.visible !== false).at(-1) || null
+        ? [...selected].filter(candidate => scene.objects.includes(candidate) && isObjectHierarchyVisible(candidate)).at(-1) || null
         : null;
       scene.activeObject = nextActive;
     }

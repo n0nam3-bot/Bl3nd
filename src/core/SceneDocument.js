@@ -6,6 +6,7 @@ import { separateSelectedFaceGroup } from './MeshSeparation.js';
 import { commitSeparatedFaceGroup } from './MultiObjectSeparation.js';
 import { makeUniqueObjectName } from './ObjectRename.js';
 import { DEFAULT_SCENE_COLLECTION_ID, DEFAULT_SCENE_COLLECTION_NAME, MAX_SCENE_COLLECTIONS, MAX_SCENE_COLLECTION_DEPTH, normalizeSceneCollections, makeUniqueSceneCollectionName, resolveSceneCollectionId, getSceneCollectionDepth, setSceneCollectionParent, deleteSceneCollectionRecord } from './SceneCollections.js';
+import { getWorldPreservingLocalTransform, getSceneObjectDepth, isObjectAncestor, isObjectHierarchyVisible, normalizeObjectParentIndices } from './ObjectParenting.js';
 import { yieldToMainThread } from './SnapshotStream.js';
 import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperatively } from './CooperativeRestore.js';
 import { applyMaterialSettings, applyMaterialSlotSettings, inspectMaterialCapabilities, materialTargets, normalizeMaterialSettings, readMaterialSlotSettings, readMaterialSlotSettingsList } from './MaterialSettings.js';
@@ -688,7 +689,7 @@ export class SceneDocument {
   }
 
   paintGroundSurfaceLayer(ground = this.activeObject, points = [], settings = {}) {
-    if (!this.objects.includes(ground) || !isGroundObject(ground) || !ground.userData?.hem || ground.visible === false) return false;
+    if (!this.objects.includes(ground) || !isGroundObject(ground) || !ground.userData?.hem || !isObjectHierarchyVisible(ground)) return false;
     const profile = normalizeGroundSurfaceLayerSettings(
       ground.userData.bl3ndGroundSurfaceLayerProfile, ground.userData.bl3ndGroundSurfaceLayerStrength
     );
@@ -1483,7 +1484,7 @@ export class SceneDocument {
           this.selectionHelpers.set(item, helper);
         }
         helper.material.color.setHex(active ? 0xffa34a : 0x43bfe8);
-        helper.visible = this.mode === 'object' && item.visible !== false;
+        helper.visible = this.mode === 'object' && isObjectHierarchyVisible(item);
         helper.update();
       } else if (helper) {
         this.removeSelectionHelper(item);
@@ -1498,7 +1499,7 @@ export class SceneDocument {
 
   setActive(mesh, { additive = false, toggle = false, preserveSelection = false } = {}) {
     if (preserveSelection) {
-      const selectable = object => this.objects.includes(object) && object.visible !== false && object.userData?.selectionLocked !== true;
+      const selectable = object => this.objects.includes(object) && isObjectHierarchyVisible(object) && object.userData?.selectionLocked !== true;
       this.selectedObjects = new Set([...this.selectedObjects].filter(selectable));
       this.activeObject = selectable(mesh) && this.selectedObjects.has(mesh)
         ? mesh
@@ -1531,12 +1532,12 @@ export class SceneDocument {
       if (this.activeSelectionKind && this.activeSelectionKind !== 'mesh') return false;
       let targets = this.getSelectedObjects();
       if (!targets.length && this.activeObject && this.objects.includes(this.activeObject)) targets = [this.activeObject];
-      return targets.length > 0 && targets.every(mesh => this.objects.includes(mesh) && mesh.visible !== false);
+      return targets.length > 0 && targets.every(mesh => this.objects.includes(mesh) && isObjectHierarchyVisible(mesh));
     }
     if (this.mode !== 'edit') return false;
     const mesh = this.activeObject;
     const hem = mesh?.userData?.hem;
-    if (!mesh || !this.objects.includes(mesh) || mesh.visible === false || mesh.userData?.bl3ndColdMeshRef || !hem) return false;
+    if (!mesh || !this.objects.includes(mesh) || !isObjectHierarchyVisible(mesh) || mesh.userData?.bl3ndColdMeshRef || !hem) return false;
     const selection = hem.selectionMode === 'vertex' ? hem.vertexSelection
       : hem.selectionMode === 'edge' ? hem.edgeSelection
         : hem.selectionMode === 'face' ? hem.faceSelection : null;
@@ -1552,7 +1553,7 @@ export class SceneDocument {
       if (!targets.length) return null;
       const origins = [];
       for (const mesh of targets) {
-        if (!this.objects.includes(mesh) || mesh.visible === false) return null;
+        if (!this.objects.includes(mesh) || !isObjectHierarchyVisible(mesh)) return null;
         mesh.updateWorldMatrix?.(true, false);
         const point = mesh.getWorldPosition?.(new THREE.Vector3());
         if (!point || ![point.x, point.y, point.z].every(Number.isFinite)) return null;
@@ -1563,7 +1564,7 @@ export class SceneDocument {
     if (this.mode !== 'edit') return null;
     const mesh = this.activeObject;
     const hem = mesh?.userData?.hem;
-    if (!mesh || !this.objects.includes(mesh) || mesh.visible === false || mesh.userData?.bl3ndColdMeshRef || !hem) return null;
+    if (!mesh || !this.objects.includes(mesh) || !isObjectHierarchyVisible(mesh) || mesh.userData?.bl3ndColdMeshRef || !hem) return null;
     const localCenters = getEditSelectionLocalCenters(hem);
     if (!localCenters?.length) return null;
     mesh.updateWorldMatrix?.(true, false);
@@ -2322,6 +2323,94 @@ export class SceneDocument {
     return readTreeMaterialColors(tree);
   }
 
+  /** Parent selected root objects to the active object without changing their world transforms. */
+  parentSelectedToActive() {
+    if (this.mode !== 'object' || this.activeSelectionKind !== 'mesh') {
+      return { changed: false, reason: 'Select mesh objects in Object Mode before parenting.' };
+    }
+    const parent = this.activeObject;
+    const selected = this.getSelectedObjects().filter(object => isObjectHierarchyVisible(object) && object.userData?.selectionLocked !== true);
+    if (!parent || !this.objects.includes(parent) || !selected.includes(parent)) {
+      return { changed: false, reason: 'The active mesh must be part of the object selection.' };
+    }
+    const selectedSet = new Set(selected);
+    const roots = selected.filter(object => {
+      if (object === parent) return false;
+      for (let ancestor = object.parent; ancestor && this.objects.includes(ancestor); ancestor = ancestor.parent) {
+        if (selectedSet.has(ancestor)) return false;
+      }
+      return true;
+    });
+    if (!roots.length) return { changed: false, reason: 'Select at least one other object that is not already inside the active object.' };
+    if (roots.some(object => isObjectAncestor(object, parent))) {
+      return { changed: false, reason: 'Parenting would create a hierarchy cycle. Choose an active object outside the selected child hierarchy.' };
+    }
+    this.content.updateMatrixWorld(true);
+    parent.updateWorldMatrix(true, false);
+    const plans = roots.map(object => ({ object, transform: getWorldPreservingLocalTransform(object, parent) }));
+    const invalid = plans.find(plan => !plan.transform);
+    if (invalid) {
+      return { changed: false, reason: `Cannot preserve the world transform of “${invalid.object.name || 'Object'}” under that parent. Zero-scale or sheared hierarchies are not supported.` };
+    }
+    const changed = plans.filter(plan => plan.object.parent !== parent);
+    if (!changed.length) return { changed: false, reason: 'The selected objects are already parented to the active object.' };
+    const previous = changed.map(plan => ({
+      object: plan.object, parent: plan.object.parent,
+      position: plan.object.position.clone(), quaternion: plan.object.quaternion.clone(), scale: plan.object.scale.clone()
+    }));
+    try {
+      for (const plan of changed) parent.attach(plan.object);
+    } catch (error) {
+      for (const entry of previous) {
+        try {
+          (entry.parent || this.content).add(entry.object);
+          entry.object.position.copy(entry.position);
+          entry.object.quaternion.copy(entry.quaternion);
+          entry.object.scale.copy(entry.scale);
+          entry.object.updateMatrixWorld(true);
+        } catch { /* keep restoring remaining group members */ }
+      }
+      return { changed: false, reason: `Parent operation was rolled back: ${error?.message || String(error)}` };
+    }
+    this.syncObjectSelectionAppearance();
+    return { changed: true, count: changed.length, parent };
+  }
+
+  /** Clear parent links for the selected objects while preserving each world transform. */
+  clearSelectedParent() {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before clearing parents.' };
+    const selected = this.getSelectedObjects().filter(object => this.objects.includes(object));
+    const targets = selected.filter(object => this.objects.includes(object.parent));
+    if (!targets.length) return { changed: false, reason: 'The selection has no object parents to clear.' };
+    this.content.updateMatrixWorld(true);
+    const plans = targets.map(object => ({ object, depth: getSceneObjectDepth(object, this.objects), transform: getWorldPreservingLocalTransform(object, this.content) }));
+    const invalid = plans.find(plan => !plan.transform || !Number.isInteger(plan.depth));
+    if (invalid) {
+      return { changed: false, reason: `Cannot clear the parent of “${invalid.object.name || 'Object'}” without changing its world transform.` };
+    }
+    const previous = plans.map(plan => ({
+      object: plan.object, parent: plan.object.parent,
+      position: plan.object.position.clone(), quaternion: plan.object.quaternion.clone(), scale: plan.object.scale.clone()
+    }));
+    try {
+      // Detach deepest first, so selecting both a parent and child makes both independent roots.
+      for (const plan of [...plans].sort((a, b) => b.depth - a.depth)) this.content.attach(plan.object);
+    } catch (error) {
+      for (const entry of previous.sort((a, b) => getSceneObjectDepth(b.object, this.objects) - getSceneObjectDepth(a.object, this.objects))) {
+        try {
+          (entry.parent || this.content).add(entry.object);
+          entry.object.position.copy(entry.position);
+          entry.object.quaternion.copy(entry.quaternion);
+          entry.object.scale.copy(entry.scale);
+          entry.object.updateMatrixWorld(true);
+        } catch { /* continue rollback */ }
+      }
+      return { changed: false, reason: `Clear Parent was rolled back: ${error?.message || String(error)}` };
+    }
+    this.syncObjectSelectionAppearance();
+    return { changed: true, count: targets.length };
+  }
+
   duplicateSelectedObjects() {
     if (this.mode !== 'object') return [];
     const sources = getDuplicableObjects({ objects: this.objects, selectedObjects: this.selectedObjects });
@@ -2498,6 +2587,14 @@ export class SceneDocument {
       return duplicate;
     });
 
+    const duplicateBySource = new Map(sources.map((source, index) => [source, duplicates[index]]));
+    for (let index = 0; index < sources.length; index++) {
+      const source = sources[index];
+      const duplicate = duplicates[index];
+      const parent = duplicateBySource.get(source.parent) || (this.objects.includes(source.parent) ? source.parent : this.content);
+      parent.add(duplicate);
+    }
+
     this.mode = 'object';
     this.selectedObjects = new Set(duplicates);
     this.activeObject = duplicates.at(-1) || null;
@@ -2599,14 +2696,44 @@ export class SceneDocument {
     const targets = this.getSelectedObjects();
     if (!targets.length && this.activeObject) targets.push(this.activeObject);
     if (!targets.length) return false;
+    const targetSet = new Set(targets);
+    const detachPlans = [];
+    this.content.updateMatrixWorld(true);
+    for (const mesh of this.objects) {
+      if (targetSet.has(mesh) || !targetSet.has(mesh.parent)) continue;
+      let destination = mesh.parent?.parent || this.content;
+      while (destination && targetSet.has(destination)) destination = destination.parent || this.content;
+      if (!destination || !destination.isObject3D) destination = this.content;
+      const transform = getWorldPreservingLocalTransform(mesh, destination);
+      if (!transform) return false;
+      detachPlans.push({ mesh, destination });
+    }
+    const originals = detachPlans.map(plan => ({
+      mesh: plan.mesh, parent: plan.mesh.parent,
+      position: plan.mesh.position.clone(), quaternion: plan.mesh.quaternion.clone(), scale: plan.mesh.scale.clone()
+    }));
+    try {
+      for (const plan of detachPlans) plan.destination.attach(plan.mesh);
+    } catch {
+      for (const entry of originals) {
+        try {
+          (entry.parent || this.content).add(entry.mesh);
+          entry.mesh.position.copy(entry.position);
+          entry.mesh.quaternion.copy(entry.quaternion);
+          entry.mesh.scale.copy(entry.scale);
+          entry.mesh.updateMatrixWorld(true);
+        } catch { /* restore all remaining children */ }
+      }
+      return false;
+    }
     for (const mesh of targets) {
       this.removeSelectionHelper(mesh);
-      this.content.remove(mesh);
+      mesh.removeFromParent();
       clearGroundSurfaceLayerMap(mesh, { fallbackVertexColors: false });
       mesh.geometry?.dispose?.();
       this.selectedObjects.delete(mesh);
     }
-    this.objects = this.objects.filter(item => !targets.includes(item));
+    this.objects = this.objects.filter(item => !targetSet.has(item));
     const nextActive = this.objects.at(-1) || null;
     this.selectedObjects = new Set(nextActive ? [nextActive] : []);
     this.activeSelectionKind = 'mesh';
@@ -2704,6 +2831,7 @@ export class SceneDocument {
       const materialSettings = this.getMaterialSettings(mesh);
       objects[index] = {
         name: mesh.name,
+        parentIndex: this.objects.includes(mesh.parent) ? this.objects.indexOf(mesh.parent) : -1,
         positions,
         faces,
         position: mesh.position.toArray(), rotation: mesh.rotation.toArray(), scale: mesh.scale.toArray(),
@@ -3120,6 +3248,13 @@ export class SceneDocument {
         checkAbort();
       }
 
+      const restoredParentIndices = normalizeObjectParentIndices(Array.isArray(data.objects) ? data.objects : []);
+      for (let index = 0; index < stagedObjects.length; index++) {
+        const parentIndex = restoredParentIndices[index];
+        if (parentIndex < 0 || parentIndex >= stagedObjects.length) continue;
+        stagedObjects[parentIndex].add(stagedObjects[index]);
+      }
+
       for (const cameraRecord of Array.isArray(data.cameras) ? data.cameras : []) {
         checkAbort();
         const pair = this.createCameraPair(cameraRecord || {});
@@ -3147,6 +3282,7 @@ export class SceneDocument {
       const nextLightingSettings = normalizeSceneLighting(data.lightingSettings || DEFAULT_SCENE_LIGHTING);
       previousState = {
         objects: this.objects,
+        objectParents: new Map(this.objects.map(object => [object, object.parent])),
         activeObject: this.activeObject,
         selectedObjects: this.selectedObjects,
         cursor: this.cursor.clone(),
@@ -3175,7 +3311,7 @@ export class SceneDocument {
       commitStarted = true;
       for (const mesh of previousState.objects) {
         this.removeSelectionHelper(mesh);
-        this.content.remove(mesh);
+        mesh.removeFromParent();
       }
       for (const camera of previousState.cameras) {
         this.scene.remove(camera);
@@ -3186,7 +3322,7 @@ export class SceneDocument {
         const target = previousState.lightTargets.get(light);
         if (target) this.scene.remove(target);
       }
-      for (const mesh of stagedObjects) this.content.add(mesh);
+      for (const mesh of stagedObjects) if (!stagedObjects.includes(mesh.parent)) this.content.add(mesh);
       for (const pair of stagedCameras) this.scene.add(pair.camera, pair.helper);
       for (const pair of stagedLights) {
         this.scene.add(pair.light, pair.helper);
@@ -3246,10 +3382,15 @@ export class SceneDocument {
       return true;
     } catch (error) {
       if (!committed && commitStarted && previousState) {
-        for (const mesh of stagedObjects) this.content.remove(mesh);
+        for (const mesh of stagedObjects) mesh.removeFromParent();
         for (const pair of stagedCameras) { this.scene.remove(pair.camera); this.scene.remove(pair.helper); }
         for (const pair of stagedLights) { this.scene.remove(pair.light, pair.helper); if (pair.target) this.scene.remove(pair.target); }
-        for (const mesh of previousState.objects) this.content.add(mesh);
+        for (const mesh of previousState.objects) mesh.removeFromParent();
+        for (const mesh of previousState.objects) {
+          const parent = previousState.objectParents.get(mesh);
+          if (parent && previousState.objects.includes(parent)) parent.add(mesh);
+          else this.content.add(mesh);
+        }
         for (const camera of previousState.cameras) this.scene.add(camera, previousState.cameraHelpers.get(camera));
         for (const light of previousState.lights) {
           this.scene.add(light, previousState.lightHelpers.get(light));

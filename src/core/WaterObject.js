@@ -1,3 +1,4 @@
+import { isObjectHierarchyVisible } from './ObjectParenting.js';
 export const WATER_DEFAULT_SIZE = 20;
 export const WATER_MIN_SIZE = 4;
 export const WATER_MAX_SIZE = 200;
@@ -556,7 +557,7 @@ export function selectAnimatedWaterMeshes(meshes, {
   const selected = [];
   let vertices = 0;
   for (const mesh of meshes) {
-    if (!isWaterObject(mesh) || mesh.visible === false || readWaterAnimationSettings(mesh)?.enabled !== true) continue;
+    if (!isWaterObject(mesh) || !isObjectHierarchyVisible(mesh) || readWaterAnimationSettings(mesh)?.enabled !== true) continue;
     const count = Number(mesh.geometry?.getAttribute?.('position')?.count ?? mesh.geometry?.attributes?.position?.count);
     if (!Number.isInteger(count) || count < 3 || count > vertexLimit || vertices + count > vertexLimit) continue;
     if (selected.length >= surfaceLimit) break;

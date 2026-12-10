@@ -139,10 +139,11 @@ function makeCommitFixture({ failUpdate = null, failAdd = null } = {}) {
   const content = {
     children: [],
     add(object) {
+      object.parent = this;
       this.children.push(object);
       if (object.name === failAdd) throw new Error('injected scene add failure');
     },
-    remove(object) { this.children = this.children.filter(item => item !== object); }
+    remove(object) { this.children = this.children.filter(item => item !== object); object.parent = null; }
   };
   const document = {
     objects: [first, second, other], content,
@@ -270,7 +271,7 @@ test('Scene UI and CommandBus use one group transaction, re-evaluate all split m
   assert.match(handoffSource, /v0\.1\.270 — Multi-object Separate Faces/);
   assert.match(browserSource, /v0\.1\.270 — Multi-object Separate Faces/);
   assert.match(workerSource, /\.\/src\/core\/MultiObjectSeparation\.js/);
-  assert.match(workerSource, /0\.1\.272/);
-  assert.match(indexSource, /APP_RELEASE = '0\.1\.272'/);
-  assert.equal(JSON.parse(versionSource).version, '0.1.272');
+  assert.match(workerSource, /0\.1\.273/);
+  assert.match(indexSource, /APP_RELEASE = '0\.1\.273'/);
+  assert.equal(JSON.parse(versionSource).version, '0.1.273');
 });

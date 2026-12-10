@@ -1,10 +1,11 @@
+import { isObjectHierarchyVisible } from './ObjectParenting.js';
 /** Resolve selected, visible, editable objects in stable scene order. */
 export function getDuplicableObjects(input = {}) {
   const { objects = [], selectedObjects = [] } = input && typeof input === 'object' ? input : {};
   const selected = selectedObjects instanceof Set
     ? selectedObjects
     : new Set(Array.isArray(selectedObjects) ? selectedObjects : []);
-  return objects.filter(object => selected.has(object) && object?.visible !== false && object?.userData?.hem);
+  return objects.filter(object => selected.has(object) && isObjectHierarchyVisible(object) && object?.userData?.hem);
 }
 
 /** Create a deterministic, non-colliding display name for a duplicate. */

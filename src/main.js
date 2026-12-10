@@ -27,6 +27,7 @@ import { normalizeFlowerKind } from './core/FlowerObject.js';
 import { BIOME_SCATTER_PRESETS, normalizeBiomeScatterOptions } from './core/BiomeScatter.js';
 import { CommandBus } from './core/CommandBus.js';
 import { clearEditModeSelections, initializeEditModeSelections, invertEditModeSelections, isEditModeMeshTarget, selectAllEditModeElements, setEditModeSelectionMode } from './core/MultiObjectEditMode.js';
+import { isObjectHierarchyVisible } from './core/ObjectParenting.js';
 import { SceneDocument } from './core/SceneDocument.js';
 import { SceneAutosave } from './core/SceneAutosave.js';
 import { InactiveMeshStore } from './core/InactiveMeshStore.js';
@@ -970,7 +971,7 @@ function beginSculptStroke(event) {
     return false;
   }
   const mesh = sceneDocument.activeObject;
-  if (!mesh?.userData?.hem || mesh.visible === false || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) {
+  if (!mesh?.userData?.hem || !isObjectHierarchyVisible(mesh) || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) {
     notify('Select an unlocked, visible mesh before sculpting.', 'error');
     return false;
   }
@@ -1087,7 +1088,7 @@ function beginGroundPaintStroke(event) {
   const layerSettings = mesh && normalizeGroundSurfaceLayerSettings(
     mesh.userData?.bl3ndGroundSurfaceLayerProfile, mesh.userData?.bl3ndGroundSurfaceLayerStrength
   );
-  if (!mesh || sceneDocument.activeSelectionKind !== 'mesh' || !isGroundObject(mesh) || mesh.visible === false || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) {
+  if (!mesh || sceneDocument.activeSelectionKind !== 'mesh' || !isGroundObject(mesh) || !isObjectHierarchyVisible(mesh) || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) {
     notify('Select a visible, unlocked Ground before painting its layer mask.', 'error');
     return false;
   }
@@ -1165,7 +1166,7 @@ async function setGroundPaintMode(enabled, { announce = true } = {}) {
       return false;
     }
     const mesh = sceneDocument.activeObject;
-    if (!mesh || sceneDocument.activeSelectionKind !== 'mesh' || !isGroundObject(mesh) || mesh.visible === false || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) {
+    if (!mesh || sceneDocument.activeSelectionKind !== 'mesh' || !isGroundObject(mesh) || !isObjectHierarchyVisible(mesh) || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) {
       notify('Select a visible, unlocked Ground in the List or viewport first.', 'error');
       return false;
     }
@@ -1203,7 +1204,7 @@ function syncGroundPaintUI() {
   const strengthValue = $('#ground-paint-strength-value');
   const activeGround = sceneDocument.activeSelectionKind === 'mesh' && isGroundObject(sceneDocument.activeObject) ? sceneDocument.activeObject : null;
   const layers = activeGround ? normalizeGroundSurfaceLayerSettings(activeGround.userData.bl3ndGroundSurfaceLayerProfile, activeGround.userData.bl3ndGroundSurfaceLayerStrength) : null;
-  const canPaint = Boolean(activeGround && activeGround.visible !== false && activeGround.userData.selectionLocked !== true
+  const canPaint = Boolean(activeGround && isObjectHierarchyVisible(activeGround) && activeGround.userData.selectionLocked !== true
     && !(activeGround.userData.modifiers || []).some(modifier => modifier?.enabled !== false)
     && layers?.profile !== 'off' && layers?.strength > 0);
   if (button) {
@@ -1233,7 +1234,7 @@ async function setSculptMode(enabled, { announce = true } = {}) {
       if (changed === false) return false;
     }
     const mesh = sceneDocument.activeObject;
-    if (!mesh?.userData?.hem || mesh.visible === false || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) {
+    if (!mesh?.userData?.hem || !isObjectHierarchyVisible(mesh) || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) {
       notify('Select an unlocked, visible mesh before entering Sculpt Mode.', 'error');
       return false;
     }
@@ -1416,9 +1417,9 @@ async function transitionEditMode(mode) {
     refresh();
     return true;
   }
-  let candidates = sceneDocument.getSelectedObjects().filter(mesh => mesh?.visible !== false);
+  let candidates = sceneDocument.getSelectedObjects().filter(mesh => isObjectHierarchyVisible(mesh));
   if (!candidates.length && sceneDocument.activeObject) candidates = [sceneDocument.activeObject];
-  candidates = [...new Set(candidates)].filter(mesh => sceneDocument.objects.includes(mesh) && mesh.visible !== false);
+  candidates = [...new Set(candidates)].filter(mesh => sceneDocument.objects.includes(mesh) && isObjectHierarchyVisible(mesh));
   if (!candidates.length) {
     notify('Select one or more editable meshes before entering Edit Mode.');
     return false;
@@ -1475,7 +1476,7 @@ function registerCommands() {
     return true;
   }, { recordUndo: false });
   commandBus.register('sculpt.stroke', async ({ mesh, samples, settings, symmetryPlanes } = {}) => {
-    if (sceneDocument.mode !== 'object' || !mesh || mesh !== sceneDocument.activeObject || !mesh.userData?.hem || mesh.visible === false || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) return false;
+    if (sceneDocument.mode !== 'object' || !mesh || mesh !== sceneDocument.activeObject || !mesh.userData?.hem || !isObjectHierarchyVisible(mesh) || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) return false;
     if ((mesh.userData.modifiers || []).some(modifier => modifier?.enabled !== false)) {
       notify('Disable active modifiers before sculpting the editable base mesh.', 'error');
       return false;
@@ -1571,7 +1572,7 @@ function registerCommands() {
     return true;
   });
   commandBus.register('sculpt.voxel_remesh', async ({ mesh, resolution = 32 } = {}) => {
-    if (sceneDocument.mode !== 'object' || !mesh || mesh !== sceneDocument.activeObject || !mesh.userData?.hem || mesh.visible === false || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) {
+    if (sceneDocument.mode !== 'object' || !mesh || mesh !== sceneDocument.activeObject || !mesh.userData?.hem || !isObjectHierarchyVisible(mesh) || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) {
       notify('Select one visible, unlocked mesh in Object Mode before voxel remeshing.', 'error');
       return false;
     }
@@ -2434,6 +2435,42 @@ function registerCommands() {
     if (blocked) notify('Finish or cancel the active operation before changing collections.', 'error');
     return blocked;
   };
+  const objectParentingOperationBlocked = () => {
+    const blocked = modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive;
+    if (blocked) notify('Finish or cancel the active operation before changing object parenting.', 'error');
+    return blocked;
+  };
+  commandBus.register('object.parent_to_active', () => {
+    if (sceneDocument.mode !== 'object') {
+      notify('Switch to Object Mode before parenting objects.', 'error');
+      return false;
+    }
+    if (objectParentingOperationBlocked()) return false;
+    const result = sceneDocument.parentSelectedToActive();
+    if (!result.changed) {
+      notify(result.reason || 'The objects could not be parented.', 'error');
+      return false;
+    }
+    refresh();
+    notify(`Parented ${result.count} object${result.count === 1 ? '' : 's'} to “${result.parent.name || 'Object'}” · world transforms preserved.`, 'success');
+    return true;
+  });
+  commandBus.register('object.clear_parent', () => {
+    if (sceneDocument.mode !== 'object') {
+      notify('Switch to Object Mode before clearing object parents.', 'error');
+      return false;
+    }
+    if (objectParentingOperationBlocked()) return false;
+    const result = sceneDocument.clearSelectedParent();
+    if (!result.changed) {
+      notify(result.reason || 'No selected object parent links could be cleared.', 'info');
+      return false;
+    }
+    refresh();
+    notify(`Cleared ${result.count} object parent link${result.count === 1 ? '' : 's'} · world transforms preserved.`, 'success');
+    return true;
+  });
+
   commandBus.register('scene.collection.create', ({ name = null, parentId = null } = {}) => {
     if (sceneDocument.mode !== 'object') {
       notify('Switch to Object Mode to create a collection.', 'error');
@@ -2640,7 +2677,7 @@ function registerCommands() {
   commandBus.register('object.deselect_all', () => runObjectSelectionAction('deselect_all'), { recordUndo: false });
 
   commandBus.register('explorer.select_object', ({ object, additive = false }) => {
-    if (!sceneDocument.objects.includes(object) || object.visible === false || object.userData?.selectionLocked === true) return false;
+    if (!sceneDocument.objects.includes(object) || !isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true) return false;
     if (sceneDocument.mode === 'edit') sceneDocument.setMode('object');
     sceneDocument.setActive(object, { additive, toggle: additive });
     touchController?.syncObjectSelectionButton();
@@ -3254,7 +3291,7 @@ function registerCommands() {
     if (!targets.length) targets.push(active);
     if (!targets.includes(active)) targets.push(active);
     if (targets.length > 64 || targets.some(object => !object?.isMesh || !sceneDocument.objects.includes(object) ||
-        object.visible === false || !viewport.isViewportObjectVisible(object))) {
+        !isObjectHierarchyVisible(object) || !viewport.isViewportObjectVisible(object))) {
       notify('Surface alignment requires at most 64 visible selected mesh objects.', 'error');
       return false;
     }
@@ -3429,7 +3466,7 @@ function faceIdForTriangle(hem, triangleIndex) {
 async function handleViewportCursorSnap(hit, pointer) {
   if (!hit?.point?.isVector3) return false;
   const mesh = hit.object;
-  if (!mesh?.isMesh || mesh.visible === false) return false;
+  if (!mesh?.isMesh || !isObjectHierarchyVisible(mesh)) return false;
   let worldPoint = hit.point.clone();
   let kind = 'surface';
   if (sceneDocument.mode === 'edit') {
@@ -4691,9 +4728,9 @@ function refresh() {
   if (groundTerrainHeightValue) groundTerrainHeightValue.textContent = terrainSettings
     ? (terrainSettings.shape === 'flat' ? 'micro-relief' : `${terrainSettings.height.toFixed(2)} units`) : '—';
   const groundRegroundButton = $('#ground-reground-environment');
-  if (groundRegroundButton) groundRegroundButton.disabled = !activeGround || activeGround.visible === false;
+  if (groundRegroundButton) groundRegroundButton.disabled = !activeGround || !isObjectHierarchyVisible(activeGround);
   const groundAlignSlope = $('#ground-reground-align-slope');
-  if (groundAlignSlope) groundAlignSlope.disabled = !activeGround || activeGround.visible === false;
+  if (groundAlignSlope) groundAlignSlope.disabled = !activeGround || !isObjectHierarchyVisible(activeGround);
   const activeWater = sceneDocument.activeSelectionKind === 'mesh' && isWaterObject(sceneDocument.activeObject) ? sceneDocument.activeObject : null;
   const waterSettings = $('#water-settings');
   const waterSize = $('#water-size');

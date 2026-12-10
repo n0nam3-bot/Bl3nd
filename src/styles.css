@@ -505,3 +505,6 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 .transform-guide [data-gizmo-visual]{transition:filter 90ms ease}
 .transform-guide [data-gizmo-visual].is-hovered{filter:drop-shadow(0 0 3px rgba(255,255,255,.86))}
 .transform-guide [data-gizmo-visual].is-active{filter:drop-shadow(0 0 5px rgba(255,222,166,.98)) drop-shadow(0 0 2px rgba(255,255,255,.9))}
+
+/* Object parenting controls share the existing compact Outliner action row. */
+#scene-explorer-parent-objects, #scene-explorer-clear-parent { min-width: 0; padding-inline: 7px; font-size: 10px; letter-spacing: 0; }

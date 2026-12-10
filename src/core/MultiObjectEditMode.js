@@ -1,13 +1,14 @@
+import { isObjectHierarchyVisible } from './ObjectParenting.js';
 const SELECTION_MODES = Object.freeze(['vertex', 'edge', 'face']);
 
 export function resolveEditModeMeshes({ objects = [], selectedObjects = [], activeObject = null } = {}) {
   const orderedObjects = Array.isArray(objects) ? objects : [];
   const selected = selectedObjects instanceof Set ? selectedObjects : new Set(selectedObjects || []);
   const targets = orderedObjects.filter(object =>
-    selected.has(object) && object?.visible !== false && object?.userData?.hem
+    selected.has(object) && isObjectHierarchyVisible(object) && object?.userData?.hem
   );
   if (targets.length) return targets;
-  return activeObject && orderedObjects.includes(activeObject) && activeObject.visible !== false && activeObject.userData?.hem
+  return activeObject && orderedObjects.includes(activeObject) && isObjectHierarchyVisible(activeObject) && activeObject.userData?.hem
     ? [activeObject]
     : [];
 }

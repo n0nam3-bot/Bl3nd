@@ -1,3 +1,4 @@
+import { isObjectHierarchyVisible } from './ObjectParenting.js';
 const ELEMENT_SELECTORS = Object.freeze({
   vertex: { collection: 'vertices', select: 'selectVertex' },
   edge: { collection: 'edges', select: 'selectEdge' },
@@ -9,7 +10,7 @@ export function selectSceneExplorerElement(scene, { object, elementMode, element
   const selector = ELEMENT_SELECTORS[elementMode];
   const hem = object?.userData?.hem;
   const collection = hem?.[selector?.collection];
-  if (!selector || !scene?.objects?.includes(object) || object?.visible === false || object?.userData?.selectionLocked === true || !Array.isArray(collection) ||
+  if (!selector || !scene?.objects?.includes(object) || !isObjectHierarchyVisible(object) || object?.userData?.selectionLocked === true || !Array.isArray(collection) ||
       !Number.isInteger(elementId) || elementId < 0 || elementId >= collection.length) return false;
 
   const wasEditing = scene.mode === 'edit';

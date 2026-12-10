@@ -12,6 +12,7 @@ import { cameraUnitsPerPixel, orthographicFrustum, orthographicViewHeight, persp
 import { createRendererWithFallback } from '../core/RendererSelection.js';
 import { chooseGroundGridDetail, STUDIO_KEY_CASTS_SHADOWS, VIEWPORT_STUDIO_LIGHTING } from '../core/ViewportVisualPolicy.js';
 import { isGroundObject } from '../core/GroundObject.js';
+import { isObjectHierarchyVisible } from '../core/ObjectParenting.js';
 import { buildGroundHeightField, buildWaterShorelineAppearanceSamples } from '../core/WaterShorelineFoam.js';
 import { GROUND_COVER_LIMITS, createGroundCoverGeometry, generateGroundCoverLayout, normalizeGroundCoverSettings } from '../core/GroundCoverInstances.js';
 import { GROUND_COVER_WIND_LIMITS, computeGroundCoverWindAngle, normalizeGroundCoverWindStrength } from '../core/GroundCoverWind.js';
@@ -1152,7 +1153,7 @@ export class Viewport {
     }
     const sceneObjects = Array.isArray(objects) ? objects : [...(objects || [])];
     const selected = Array.isArray(selectedObjects) ? selectedObjects : [...(selectedObjects || [])];
-    const localSelection = selected.filter(object => sceneObjects.includes(object) && object?.visible !== false);
+    const localSelection = selected.filter(object => sceneObjects.includes(object) && isObjectHierarchyVisible(object));
     if (!this.localViewState.enter(sceneObjects, localSelection)) {
       this.onStatus?.('Select one or more visible mesh objects to enter Local View.');
       return false;
@@ -1196,6 +1197,16 @@ export class Viewport {
       if (parent.visible === false) return false;
     }
     return true;
+  }
+
+  getVisibleSceneMeshes({ selectableOnly = false } = {}) {
+    const meshes = [];
+    this.contentGroup?.traverse?.(object => {
+      if (!object?.isMesh || !this.isViewportObjectVisible(object)) return;
+      if (selectableOnly && object.userData?.selectionLocked === true) return;
+      meshes.push(object);
+    });
+    return meshes;
   }
 
   projectTransformSnapPoint(mesh, localPosition, rect) {
@@ -1760,7 +1771,7 @@ export class Viewport {
 
   updateEditOverlays(meshes = [], activeMesh = null, selectionMode = 'face') {
     const targets = [...new Set(Array.isArray(meshes) ? meshes : [])]
-      .filter(mesh => mesh?.userData?.hem && mesh.visible !== false);
+      .filter(mesh => mesh?.userData?.hem && isObjectHierarchyVisible(mesh));
     const targetSet = new Set(targets);
     const wasEditing = this.editOverlays.size > 0;
     if (!wasEditing && targets.length) {
@@ -2055,8 +2066,8 @@ export class Viewport {
     this.onBeforePick?.({ x, y, event });
     this.pointer.copy(this.pointerToNdc(x, y));
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    const pickableObjects = this.contentGroup.children.filter(object => object.visible !== false);
-    const hit = this.raycaster.intersectObjects(pickableObjects, true)
+    const pickableObjects = this.getVisibleSceneMeshes();
+    const hit = this.raycaster.intersectObjects(pickableObjects, false)
       .find(candidate => candidate.object?.isMesh && candidate.point?.isVector3) || null;
     if (!hit) {
       this.onStatus?.('No visible mesh surface at that point. Tap a mesh to snap the cursor.');
@@ -2078,12 +2089,12 @@ export class Viewport {
   }
 
   raycastMeshAt(x, y, mesh) {
-    if (!mesh?.isMesh || mesh.visible === false || !this.contentGroup) return null;
+    if (!mesh?.isMesh || !this.isViewportObjectVisible(mesh) || !this.contentGroup) return null;
     mesh.updateWorldMatrix?.(true, false);
     this.pointer.copy(this.pointerToNdc(x, y));
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    const visibleObjects = this.contentGroup.children.filter(object => object.visible !== false);
-    const firstSurface = this.raycaster.intersectObjects(visibleObjects, true).find(hit => hit.object?.isMesh) || null;
+    const visibleObjects = this.getVisibleSceneMeshes();
+    const firstSurface = this.raycaster.intersectObjects(visibleObjects, false).find(hit => hit.object?.isMesh) || null;
     return firstSurface?.object === mesh ? firstSurface : null;
   }
 
@@ -2091,8 +2102,8 @@ export class Viewport {
     if (!this.contentGroup) return;
     this.onBeforePick?.({ x, y, event });
     this.pointer.copy(this.pointerToNdc(x,y)); this.raycaster.setFromCamera(this.pointer,this.camera);
-    const pickableObjects = this.contentGroup.children.filter(object => object.visible !== false && object.userData?.selectionLocked !== true);
-    const meshHit = this.raycaster.intersectObjects(pickableObjects,true)
+    const pickableObjects = this.getVisibleSceneMeshes({ selectableOnly: true });
+    const meshHit = this.raycaster.intersectObjects(pickableObjects, false)
       .find(hit => hit.object?.isMesh && hit.object.userData?.hem) || null;
 
     // Light guides live beside the mesh collection, so they can be selected
@@ -2138,8 +2149,8 @@ export class Viewport {
   placeCursorFromPointer(x,y) {
     this.onBeforePick?.({ x, y, event: null });
     this.pointer.copy(this.pointerToNdc(x,y)); this.raycaster.setFromCamera(this.pointer,this.camera);
-    const pickableObjects = this.contentGroup?.children?.filter(object => object.visible !== false) || [];
-    const hits = this.contentGroup ? this.raycaster.intersectObjects(pickableObjects,true) : [];
+    const pickableObjects = this.getVisibleSceneMeshes();
+    const hits = this.contentGroup ? this.raycaster.intersectObjects(pickableObjects, false) : [];
     let point;
     if (hits.length) point = hits[0].point.clone();
     else {
