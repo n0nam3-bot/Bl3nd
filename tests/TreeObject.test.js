@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
-  TREE_DEFAULTS, TREE_CROWN_LAYOUTS, TREE_BRANCH_LAYOUTS, TREE_GEOMETRY_BUDGET, TREE_DETAIL_PROFILE, normalizeTreeKind, isTreeObject, createTreeGeometry, applyTreeTrunkRootFlare, applyTreeCrownVariation, applyTreeMaterialGroups, createTreeMaterials, readTreeMaterialColors
+  TREE_DEFAULTS, TREE_CROWN_LAYOUTS, TREE_BRANCH_LAYOUTS, TREE_GEOMETRY_BUDGET, TREE_DETAIL_PROFILE, TREE_FOLIAGE_DETAIL, normalizeTreeKind, isTreeObject, createTreeGeometry, createTreeFoliageDetailGeometry, applyTreeTrunkRootFlare, applyTreeCrownVariation, applyTreeMaterialGroups, createTreeMaterials, readTreeMaterialColors
 } from '../src/core/TreeObject.js';
+import { captureVegetationWindBaseline, applyVegetationWind } from '../src/core/VegetationWind.js';
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
 const [sceneSource, mainSource, historySource, searchSource, radialSource, workerSource, htmlSource, handoffSource] = await Promise.all([
@@ -58,7 +59,7 @@ function mockThree() {
     setAttribute(name, value) { this[name] = value; }
     getAttribute(name) { return this[name] || null; }
     setIndex(value) { this.index = value; }
-    getIndex() { return this.index ? { count: this.index.length, getX: index => this.index[index] } : null; }
+    getIndex() { return this.index ? { array: this.index, count: this.index.length, getX: index => this.index[index] } : null; }
     dispose() { this.isDisposed = true; disposed.push(this); }
     addGroup(start, count, materialIndex) { (this.groups ||= []).push({ start, count, materialIndex }); }
     clearGroups() { this.groups = []; }
@@ -84,10 +85,11 @@ test('tree catalogue is limited to Pine, Oak and Cluster with a conservative geo
   assert.equal(normalizeTreeKind('bad'), 'pine');
   assert.equal(normalizeTreeKind('bad', 'cluster'), 'cluster');
   assert.equal(normalizeTreeKind('bad', 'bad'), 'pine');
-  assert.ok(TREE_GEOMETRY_BUDGET.maxComponents <= 4);
+  assert.ok(TREE_GEOMETRY_BUDGET.maxComponents <= 5);
   assert.ok(TREE_GEOMETRY_BUDGET.maxRadialSegments <= 6);
-  assert.ok(TREE_GEOMETRY_BUDGET.maxVertices <= 192);
-  assert.ok(TREE_GEOMETRY_BUDGET.maxTriangles <= 96);
+  assert.ok(TREE_GEOMETRY_BUDGET.maxVertices <= 320);
+  assert.ok(TREE_GEOMETRY_BUDGET.maxTriangles <= 160);
+  assert.equal(TREE_FOLIAGE_DETAIL.sprigsPerCrown, 8);
   assert.equal(TREE_CROWN_LAYOUTS.cluster.length, 3);
 });
 
@@ -148,7 +150,7 @@ test('tree identity only accepts known tree kinds', () => {
 
 test('each tree form merges its trunk and crown into one budget-checked indexed geometry', () => {
   for (const [kind, expectedComponents, expectedDisposed] of [
-    ['pine', 4, 4], ['oak', 4, 7], ['cluster', 4, 7]
+    ['pine', 5, 5], ['oak', 5, 8], ['cluster', 5, 8]
   ]) {
     const mock = mockThree();
     const geometry = createTreeGeometry(mock.THREE, kind);
@@ -163,6 +165,7 @@ test('each tree form merges its trunk and crown into one budget-checked indexed 
     assert.equal(geometry.normalsComputed, true);
     assert.equal(geometry.boundsComputed, true);
     assert.equal(geometry.userData.bl3ndTreeKind, kind);
+    assert.equal(geometry.userData.bl3ndTreeFoliageLeafCount, 24);
     assert.equal(expectedComponents, TREE_GEOMETRY_BUDGET.maxComponents);
     assert.equal(mock.disposed.length, expectedDisposed);
     assert.ok(mock.disposed.every(part => part.isDisposed));
@@ -224,6 +227,48 @@ test('Cluster uses one tapered foliage leader and two side crowns, with forked s
   }
 });
 
+test('each crown receives deterministic leaf/needle blades that extend beyond the crown surface', () => {
+  for (const kind of ['pine', 'oak', 'cluster']) {
+    const mock = mockThree();
+    const detail = createTreeFoliageDetailGeometry(mock.THREE, kind);
+    const crownCount = TREE_CROWN_LAYOUTS[kind].length;
+    const leafCount = crownCount * TREE_FOLIAGE_DETAIL.sprigsPerCrown;
+    assert.equal(detail.position.count, leafCount * 4);
+    assert.equal(detail.index.length / 3, leafCount * 2);
+    assert.deepEqual(detail.userData.bl3ndTreeFoliageDetail, {
+      kind, leafCount, sprigsPerCrown: 8, conifer: kind === 'pine'
+    });
+    assert.ok(Array.from(detail.position.array).every(Number.isFinite));
+    assert.ok(detail.index.every(index => Number.isInteger(index) && index >= 0 && index < detail.position.count));
+    const firstLeaf = Array.from({ length: 4 }, (_, vertex) => [
+      detail.position.getX(vertex), detail.position.getY(vertex), detail.position.getZ(vertex)
+    ]);
+    assert.ok(Math.hypot(...firstLeaf[2].map((value, axis) => value - firstLeaf[0][axis])) > 0.1,
+      'the blade tip must extend beyond its embedded crown base');
+    assert.ok(mock.disposed.length === 0, 'the detail geometry remains owned by the assembled tree');
+  }
+});
+
+test('generated foliage blades are assigned foliage material and participate in wind without moving the trunk', () => {
+  const mock = mockThree();
+  const geometry = createTreeGeometry(mock.THREE, 'oak');
+  applyTreeMaterialGroups(geometry, geometry.position.array, geometry.index, 'oak');
+  const mesh = { userData: { bl3ndEnvironmentType: 'tree', bl3ndTreeKind: 'oak' }, geometry };
+  const baseline = captureVegetationWindBaseline(mesh);
+  assert.ok(baseline);
+  assert.ok(baseline.influencedVertexCount > 0, 'foliage detail must be included in the normal foliage wind region');
+  const original = new Float32Array(geometry.position.array);
+  const result = applyVegetationWind(geometry.position, baseline, { timeSeconds: 2.7, speed: 1.1, strength: 0.5, seed: 17, kind: 'tree' });
+  assert.ok(result && result.maximumDisplacement > 0);
+  const movedFoliage = baseline.weights.some((weight, vertex) => weight > 0
+    && Math.hypot(...[0, 1].map(axis => geometry.position.array[vertex * 3 + axis] - original[vertex * 3 + axis])) > 0.00001);
+  assert.equal(movedFoliage, true);
+  const stationaryBark = baseline.weights.some((weight, vertex) => weight === 0
+    && Math.abs(geometry.position.array[vertex * 3] - original[vertex * 3]) < 1e-7
+    && Math.abs(geometry.position.array[vertex * 3 + 1] - original[vertex * 3 + 1]) < 1e-7);
+  assert.equal(stationaryBark, true, 'the wood trunk/support region remains rigid');
+});
+
 test('SceneDocument places trees on the Ground contact plane and stores their tree identity', () => {
   assert.match(sceneSource, /addTree\(kind = 'pine', \{ at = this\.cursor, groundSurface = null \} = \{\}\)/);
   assert.match(sceneSource, /sampleGroundSurfaceAt\(THREE, this\.objects, x, y/);
@@ -273,6 +318,8 @@ test('Add wheel and Command Search expose all tree forms as direct actions', () 
 
 test('trees have nested Scene help, readable History labels and service-worker precache coverage', () => {
   assert.match(htmlSource, /<summary>Low-poly trees and vegetation scatter<\/summary>/);
+  assert.match(htmlSource, /eight geometry-attached detail blades per crown/);
+  assert.match(htmlSource, /APP v0\.1\.256/);
   assert.match(htmlSource, /Tree Appearance/);
   assert.match(htmlSource, /id="material-slot"/);
   assert.match(sceneSource, /return \['Bark', 'Foliage', 'Foliage Accent'\]\.slice/);
@@ -283,7 +330,7 @@ test('trees have nested Scene help, readable History labels and service-worker p
   assert.match(historySource, /Add \$\{kind\} Tree/);
   assert.match(historySource, /Set Tree/);
   assert.match(workerSource, /\.\/src\/core\/TreeObject\.js/);
-  assert.match(workerSource, /0\.1\.255/);
+  assert.match(workerSource, /0\.1\.256/);
   assert.match(handoffSource, /Improve environmental realism in staged increments/);
   assert.match(handoffSource, /owner confirms \(2026-12-03\) this removed the duplicate\/offset silhouette/);
 });

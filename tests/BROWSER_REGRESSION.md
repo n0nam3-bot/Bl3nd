@@ -1,3 +1,20 @@
+## v0.1.256 — Procedural Tree Foliage Detail
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Add one Pine, one Oak and one Cluster from Add → Surface → Trees. Confirm each is still one ordinary editable mesh and has 24 geometry-attached leaf/needle blades (eight per crown). Pine detail should read as narrow tapered needles; Oak and Cluster should have visibly broader leaf blades. Inspect the canopy from multiple angles and distances; no blade should float away from its crown or form a separate Scene Explorer object.
+2. Rotate each tree through a full view orbit. Check that the new cards extend the silhouette without obscuring the underlying canopy, crossing the trunk/support branches excessively, or creating conspicuous one-sided gaps. Inspect materials in solid/material preview; bark must remain on trunk/supports and foliage slots on blades/crowns.
+3. Enable Vegetation Wind and vary Speed/Strength. Confirm leaf/needle blades sway with the existing foliage preview while the trunk and branch supports remain rigid. Pause wind, enter Edit Mode, exit Edit Mode and export GLB; source/edit/export geometry must be stable and the preview must resume without a jump.
+4. Duplicate, rename, transform, hide/show, Undo/Redo, save and reload a newly created tree. Confirm its detail is retained as ordinary source mesh topology and all existing object/material/recovery behavior remains intact. Existing trees saved before this release intentionally keep their previously stored geometry; they are not automatically rebuilt. Adding a new tree exercises the updated geometry.
+5. Scatter a mixed grove at 2, 12 and 24 trees. Confirm each tree remains independent and editable, placement and one-step rollback remain unchanged, and the shared wind limits remain 48 objects / 12,000 vertices / 20 Hz. Compare memory/frame time on an actual Android device and desktop; do not infer live renderer performance from Node tests.
+6. Record device/browser/backend, tree kind/count, renderer frame time, scene size, wind enabled/disabled behavior, Edit Mode/export, Undo/Redo and reload results. The source generator must remain at or below 5 geometry components / 320 vertices / 160 triangles per tree.
+
+### Safety / compatibility limits
+
+- Each newly generated tree adds 24 deterministic leaf/needle blades across its three crowns (two triangles per blade). Detail is attached to the existing merged editable mesh and uses the established foliage material groups and wind preview; it adds no objects, background services or new dependencies.
+- Existing saved trees retain their serialized geometry. Rebuild/replacement is intentionally not automatic, avoiding changes to user-edited geometry. This is a staged low-poly silhouette enhancement, not physically simulated botanical foliage or a high-density leaf system.
+- Automated geometry/material/wind regression coverage does not replace Android/desktop visual, interaction or performance acceptance.
+
 ## v0.1.255 — Joint UV Atlas Stretch Optimization
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

@@ -1,10 +1,10 @@
 import { createEnvironmentMaterial } from './EnvironmentMaterials.js';
 
 export const TREE_GEOMETRY_BUDGET = Object.freeze({
-  maxComponents: 4,
+  maxComponents: 5,
   maxRadialSegments: 6,
-  maxVertices: 192,
-  maxTriangles: 96
+  maxVertices: 320,
+  maxTriangles: 160
 });
 
 export const TREE_DETAIL_PROFILE = Object.freeze({
@@ -12,6 +12,15 @@ export const TREE_DETAIL_PROFILE = Object.freeze({
   trunkIrregularity: 0.025,
   crownIrregularity: 0.075,
   crownVerticalRelief: 0.012
+});
+
+export const TREE_FOLIAGE_DETAIL = Object.freeze({
+  sprigsPerCrown: 8,
+  pineNeedleLength: 0.42,
+  pineNeedleWidth: 0.028,
+  broadLeafLength: 0.36,
+  broadLeafWidth: 0.105,
+  baseInset: 0.86
 });
 
 export const TREE_DEFAULTS = Object.freeze({
@@ -316,6 +325,81 @@ function createTreeBranchGeometry(THREE, branch) {
   return geometry;
 }
 
+/** Build a single bounded mesh of outward-facing foliage blades for every crown.
+ * The material is double-sided, so each blade needs only one two-triangle quad.
+ * Bases begin inside the crown and tips break the silhouette; no helper objects
+ * or per-frame geometry are created. */
+export function createTreeFoliageDetailGeometry(THREE, value = 'pine') {
+  if (!THREE?.BufferGeometry || !THREE?.Float32BufferAttribute) {
+    throw new TypeError('Tree foliage detail requires Three.js buffer geometry support.');
+  }
+  const kind = normalizeTreeKind(value);
+  const crowns = TREE_CROWN_LAYOUTS[kind];
+  const positions = [];
+  const indices = [];
+  const sprigsPerCrown = TREE_FOLIAGE_DETAIL.sprigsPerCrown;
+  const conifer = kind === 'pine';
+
+  for (let crownIndex = 0; crownIndex < crowns.length; crownIndex++) {
+    const crown = crowns[crownIndex];
+    const cx = Number(crown.x) || 0;
+    const cy = Number(crown.y) || 0;
+    const cz = Number(crown.z) || 0;
+    const radius = Number(crown.radius);
+    const isCone = crown.shape === 'cone' || conifer;
+
+    for (let leafIndex = 0; leafIndex < sprigsPerCrown; leafIndex++) {
+      const phase = crownIndex * 0.37 + (leafIndex / sprigsPerCrown) * Math.PI * 2;
+      const angle = phase + 0.11 * Math.sin(leafIndex * 2.17 + crownIndex);
+      const radialX = Math.cos(angle);
+      const radialY = Math.sin(angle);
+      let baseRadius;
+      let baseZ;
+      let normalZ;
+
+      if (isCone) {
+        const heightFraction = 0.29 + (leafIndex % 4) * 0.145;
+        const coneRadius = radius * (1 - heightFraction);
+        baseRadius = coneRadius * TREE_FOLIAGE_DETAIL.baseInset;
+        baseZ = cz - Number(crown.height) * 0.5 + Number(crown.height) * heightFraction;
+        normalZ = 0.12;
+      } else {
+        const elevations = [-0.22, 0.12, 0.28, -0.06];
+        const elevation = elevations[leafIndex % elevations.length];
+        const horizontal = Math.sqrt(Math.max(0, 1 - elevation * elevation));
+        baseRadius = radius * horizontal * TREE_FOLIAGE_DETAIL.baseInset;
+        baseZ = cz + elevation * radius;
+        normalZ = elevation;
+      }
+
+      const base = [cx + radialX * baseRadius, cy + radialY * baseRadius, baseZ];
+      const radialLift = conifer ? 0.63 : 0.78;
+      const verticalLift = conifer ? 0.78 : 0.63;
+      const directionLength = Math.hypot(radialLift, verticalLift) || 1;
+      const direction = [radialX * radialLift / directionLength, radialY * radialLift / directionLength, verticalLift / directionLength];
+      const sizeVariation = 0.88 + 0.12 * (0.5 + 0.5 * Math.sin(leafIndex * 3.71 + crownIndex * 1.9));
+      const bladeLength = radius * (conifer ? TREE_FOLIAGE_DETAIL.pineNeedleLength : TREE_FOLIAGE_DETAIL.broadLeafLength) * sizeVariation;
+      const bladeWidth = radius * (conifer ? TREE_FOLIAGE_DETAIL.pineNeedleWidth : TREE_FOLIAGE_DETAIL.broadLeafWidth) * (0.92 + 0.08 * Math.cos(leafIndex * 2.3 + crownIndex));
+      const middle = base.map((component, axis) => component + direction[axis] * bladeLength * 0.52);
+      const side = [-radialY, radialX, 0.08 * normalZ];
+      const sideLength = Math.hypot(...side) || 1;
+      for (let axis = 0; axis < 3; axis++) side[axis] /= sideLength;
+      const left = middle.map((component, axis) => component + side[axis] * bladeWidth);
+      const right = middle.map((component, axis) => component - side[axis] * bladeWidth);
+      const tip = base.map((component, axis) => component + direction[axis] * bladeLength);
+      const start = positions.length / 3;
+      positions.push(...base, ...left, ...tip, ...right);
+      indices.push(start, start + 1, start + 2, start, start + 2, start + 3);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.userData = { ...(geometry.userData || {}), bl3ndTreeFoliageDetail: { kind, leafCount: crowns.length * sprigsPerCrown, sprigsPerCrown, conifer } };
+  return geometry;
+}
+
 /** Build a bounded Z-up silhouette. Per-part vertex welding is important because Three's flat IcosahedronGeometry is non-indexed. */
 export function createTreeGeometry(THREE, value = 'pine') {
   if (!THREE?.BufferGeometry || !THREE?.CylinderGeometry || !THREE?.ConeGeometry || !THREE?.IcosahedronGeometry) {
@@ -335,8 +419,8 @@ export function createTreeGeometry(THREE, value = 'pine') {
 
   if (kind === 'cluster') {
     const woodParts = [trunk, ...TREE_BRANCH_LAYOUTS.cluster.map(branch => createTreeBranchGeometry(THREE, branch))];
-    // One combined wood component preserves the four-component cap while
-    // keeping both forked supports attached to the central trunk.
+    // One combined wood component keeps both forked supports attached to the
+    // central trunk while leaving room for the crown and foliage-detail meshes.
     parts.push(combineTreeGeometries(THREE, woodParts));
     const leader = TREE_CROWN_LAYOUTS.cluster[0];
     const leaderGeometry = new THREE.ConeGeometry(leader.radius, leader.height, radial, 1, false);
@@ -352,8 +436,8 @@ export function createTreeGeometry(THREE, value = 'pine') {
     }
   } else if (kind === 'oak') {
     const woodParts = [trunk, ...TREE_BRANCH_LAYOUTS.oak.map(branch => createTreeBranchGeometry(THREE, branch))];
-    // The two thin, three-sided branches consume only 12 triangles, keeping
-    // Oak exactly inside the existing 96-triangle maximum.
+    // The two thin, three-sided branches add only 12 wood triangles; the
+    // foliage cards are accounted for by the expanded total geometry budget.
     parts.push(combineTreeGeometries(THREE, woodParts));
     for (const crown of TREE_CROWN_LAYOUTS.oak) {
       const geometry = new THREE.IcosahedronGeometry(crown.radius, 0);
@@ -371,6 +455,10 @@ export function createTreeGeometry(THREE, value = 'pine') {
       parts.push(geometry);
     }
   }
+
+  // One merged foliage-detail component keeps all needles/leaves part of the
+  // editable tree mesh and inside the same scene, selection and wind budgets.
+  parts.push(createTreeFoliageDetailGeometry(THREE, kind));
 
   const positions = [];
   const indices = [];
@@ -410,7 +498,7 @@ export function createTreeGeometry(THREE, value = 'pine') {
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
     geometry.computeBoundingSphere();
-    geometry.userData = { ...(geometry.userData || {}), bl3ndTreeKind: kind };
+    geometry.userData = { ...(geometry.userData || {}), bl3ndTreeKind: kind, bl3ndTreeFoliageLeafCount: TREE_CROWN_LAYOUTS[kind].length * TREE_FOLIAGE_DETAIL.sprigsPerCrown };
     return geometry;
   } finally {
     for (const part of parts) part.dispose?.();
