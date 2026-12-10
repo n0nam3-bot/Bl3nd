@@ -36,6 +36,8 @@ export class BevelModal {
     this.numeric = '';
     this.lastResult = null;
     this.lastError = '';
+    this.meshes = [];
+    this.meshRecords = [];
   }
 
   profileSafetyNote() {
@@ -59,65 +61,107 @@ export class BevelModal {
   previewStatus() {
     if (this.mode === 'face-region') return this.faceStatusText();
     if (this.mode === 'vertex') {
-      return `Vertex Bevel · ${this.seedVertexIds.length} corner(s) · fan valence ${this.lastResult?.maxFanValence || '—'} · ${this.segments} segment(s) · profile ${this.profile.toFixed(2)}${this.profileSafetyNote()} · amount ${this.amount.toFixed(2)} · width ${this.lastResult?.width?.toFixed(3) || '—'} · Enter apply / Esc cancel`;
+      return `Vertex Bevel${this.meshSummary()} · ${this.lastResult?.bevelCount || this.seedVertexIds.length} corner(s) · fan valence ${this.lastResult?.maxFanValence || '—'} · ${this.segments} segment(s) · profile ${this.profile.toFixed(2)}${this.profileSafetyNote()} · amount ${this.amount.toFixed(2)} · width ${this.lastResult?.width?.toFixed(3) || '—'} · Enter apply / Esc cancel`;
     }
-    return `Bevel${this.chainSummary()} · ${this.segments} segment(s) · profile ${this.profile.toFixed(2)}${this.profileSafetyNote()} · amount ${this.amount.toFixed(2)} · width ${this.lastResult?.width?.toFixed(3) || '—'} · Enter apply / Esc cancel`;
+    return `Bevel${this.meshSummary()}${this.chainSummary()} · ${this.segments} segment(s) · profile ${this.profile.toFixed(2)}${this.profileSafetyNote()} · amount ${this.amount.toFixed(2)} · width ${this.lastResult?.width?.toFixed(3) || '—'} · Enter apply / Esc cancel`;
   }
 
   async begin() {
     if (this.active) return false;
     if (this.document.mode !== 'edit') { this.lastError = 'Bevel is available in Edit Mode.'; return false; }
-    const mesh = this.document.activeObject;
-    const source = mesh?.userData?.hem;
-    if (!source) { this.lastError = 'Select a mesh before using Bevel.'; return false; }
-    const selectionMode = this.document.selectionMode || source.selectionMode;
-    this.continuousCurvedRegionCandidate = false;
-    this.planarRegionCandidate = false;
-    this.multiRegionCandidate = false;
-    if (selectionMode === 'face' && source.selectionMode === 'face' && source.faceSelection.size > 0) {
-      this.mode = 'face-region';
-      this.seedFaceIds = [...source.faceSelection].sort((a, b) => a - b);
-      this.seedEdgeIds = [];
-      this.seedVertexIds = [];
-      this.faceBevelMode = 'region';
-      this.activeFaceIndex = 0;
-      if (this.seedFaceIds.length > 1) {
-        const analysis = source.analyzeFaceRegion(this.seedFaceIds);
-        const separateRegions = analyzeSelectedFaceRegions(source, this.seedFaceIds);
-        this.multiRegionCandidate = Boolean(separateRegions.valid && separateRegions.regions.length > 1);
-        this.planarRegionCandidate = Boolean(separateRegions.valid && separateRegions.regions.length === 1 && analysis.connected);
-        if (this.multiRegionCandidate) {
-          // Treat disconnected, non-touching planar islands as independent
-          // shared regions, not as unrelated per-face panels.
-          this.faceBevelMode = 'multi-region';
-        } else if (analysis.valid && analysis.connected && !analysis.planar && analysis.loopCount === 1) {
-          // Prefer a shared continuous transition on locally smooth curved
-          // patches. The geometry validator may still fall back to panels.
-          this.faceBevelMode = 'curved-region';
-        } else if (analysis.valid && (!analysis.connected || !analysis.planar || analysis.loopCount !== 1)) {
-          this.faceBevelMode = 'individual';
-        }
-      }
-    } else if (selectionMode === 'edge' && source.selectionMode === 'edge' && source.edgeSelection.size >= 1 && source.edgeSelection.size <= 8) {
-      this.mode = 'edge';
-      this.seedEdgeIds = [...source.edgeSelection];
-      this.seedVertexIds = [];
-      this.seedFaceIds = [];
-    } else if (selectionMode === 'vertex' && source.selectionMode === 'vertex' && source.vertexSelection.size >= 1 && source.vertexSelection.size <= 8) {
-      this.mode = 'vertex';
-      this.seedVertexIds = [...source.vertexSelection].sort((a, b) => a - b);
-      this.seedEdgeIds = [];
-      this.seedFaceIds = [];
-    } else {
-      this.lastError = 'Select a supported face region, one to eight edges, or one to eight closed-fan vertices.';
+
+    const activeMesh = this.document.activeObject;
+    const activeSource = activeMesh?.userData?.hem;
+    const selectionMode = this.document.selectionMode || activeSource?.selectionMode;
+    if (!activeSource || !['face', 'edge', 'vertex'].includes(selectionMode)) {
+      this.lastError = 'Select a mesh and supported components before using Bevel.';
       return false;
     }
 
-    this.mesh = mesh;
+    const editMeshes = this.document.getEditModeMeshes?.() || [activeMesh].filter(Boolean);
+    const records = [];
+    let totalSeeds = 0;
+    for (const mesh of editMeshes) {
+      const source = mesh?.userData?.hem;
+      if (!source) continue;
+      if (source.selectionMode !== selectionMode) {
+        this.lastError = `${mesh.name || 'A selected mesh'} is not in ${selectionMode} select mode. Switch the Edit Mode group to one selection mode before using Bevel.`;
+        return false;
+      }
+      const seedEdgeIds = selectionMode === 'edge' ? [...source.edgeSelection].sort((a, b) => a - b) : [];
+      const seedVertexIds = selectionMode === 'vertex' ? [...source.vertexSelection].sort((a, b) => a - b) : [];
+      const seedFaceIds = selectionMode === 'face' ? [...source.faceSelection].sort((a, b) => a - b) : [];
+      const seedCount = seedEdgeIds.length || seedVertexIds.length || seedFaceIds.length;
+      if (!seedCount) continue;
+      if (selectionMode !== 'face') {
+        totalSeeds += seedCount;
+        if (totalSeeds > 8) {
+          this.lastError = `Bevel supports up to eight selected ${selectionMode} seeds across the complete Edit Mode group.`;
+          return false;
+        }
+      }
+
+      let faceBevelMode = 'region';
+      let continuousCurvedRegionCandidate = false;
+      let planarRegionCandidate = false;
+      let multiRegionCandidate = false;
+      if (selectionMode === 'face' && seedFaceIds.length > 1) {
+        const analysis = source.analyzeFaceRegion(seedFaceIds);
+        const separateRegions = analyzeSelectedFaceRegions(source, seedFaceIds);
+        multiRegionCandidate = Boolean(separateRegions.valid && separateRegions.regions.length > 1);
+        planarRegionCandidate = Boolean(separateRegions.valid && separateRegions.regions.length === 1 && analysis.connected);
+        if (multiRegionCandidate) faceBevelMode = 'multi-region';
+        else if (analysis.valid && analysis.connected && !analysis.planar && analysis.loopCount === 1) {
+          faceBevelMode = 'curved-region';
+          continuousCurvedRegionCandidate = true;
+        } else if (analysis.valid && (!analysis.connected || !analysis.planar || analysis.loopCount !== 1)) {
+          faceBevelMode = 'individual';
+        }
+      }
+
+      const topology = source.validateTopology({ allowSafeWarpedQuads: true });
+      if (!topology.valid) {
+        this.lastError = `${mesh.name || 'A selected mesh'} has invalid topology. Validate and repair safe issues before using Bevel.`;
+        return false;
+      }
+      records.push({
+        mesh,
+        mode: selectionMode === 'face' ? 'face-region' : selectionMode,
+        basePositions: source.positions.map(point => [...point]),
+        baseFaces: source.faces.map(face => [...face]),
+        baseSafeWarpedQuadSignatures: source.getSafeWarpedQuadSignatures(),
+        seedEdgeIds,
+        seedVertexIds,
+        seedFaceIds,
+        faceBevelMode,
+        continuousCurvedRegionCandidate,
+        planarRegionCandidate,
+        multiRegionCandidate
+      });
+    }
+
+    if (!records.length) {
+      this.lastError = `Select one to eight ${selectionMode} components across the Edit Mode mesh group before using Bevel.`;
+      return false;
+    }
+
+    this.meshRecords = records;
+    this.meshes = records.map(record => record.mesh);
+    const primary = records.find(record => record.mesh === activeMesh) || records[0];
+    this.mesh = primary.mesh;
+    this.mode = primary.mode;
+    this.baseSafeWarpedQuadSignatures = primary.baseSafeWarpedQuadSignatures;
+    this.basePositions = primary.basePositions;
+    this.baseFaces = primary.baseFaces;
+    this.seedEdgeIds = [...primary.seedEdgeIds];
+    this.seedVertexIds = [...primary.seedVertexIds];
+    this.seedFaceIds = [...primary.seedFaceIds];
+    this.continuousCurvedRegionCandidate = primary.continuousCurvedRegionCandidate;
+    this.planarRegionCandidate = primary.planarRegionCandidate;
+    this.multiRegionCandidate = primary.multiRegionCandidate;
+    this.faceBevelMode = records.length > 1 && this.mode === 'face-region' ? 'multi-mesh' : primary.faceBevelMode;
+
     this.before = await this.document.serialize();
-    this.baseSafeWarpedQuadSignatures = source.getSafeWarpedQuadSignatures();
-    this.basePositions = source.positions.map(point => [...point]);
-    this.baseFaces = source.faces.map(face => [...face]);
     const rect = this.viewport?.renderer?.domElement?.getBoundingClientRect?.();
     const pointer = this.viewport?.lastPointer;
     this.startPointer = pointer && rect && pointer.x >= rect.left && pointer.x <= rect.right && pointer.y >= rect.top && pointer.y <= rect.bottom
@@ -135,27 +179,40 @@ export class BevelModal {
     }]));
 
     let preview = this.buildPreview(this.amount, this.segments, this.profile, this.heightAmount);
-    if (!preview.result?.changed && ['curved-region', 'multi-region'].includes(this.faceBevelMode)) {
-      // Keep the existing individually validated face-panel path as a safe
-      // fallback when one shared component cannot pass its candidate checks.
-      this.faceBevelMode = 'individual';
-      this.continuousCurvedRegionCandidate = false;
-      preview = this.buildPreview(this.amount, this.segments, this.profile, this.heightAmount);
+    if (!preview.result?.changed && this.mode === 'face-region') {
+      if (records.length > 1) {
+        let changedMode = false;
+        for (const record of records) {
+          if (['curved-region', 'multi-region'].includes(record.faceBevelMode)) {
+            record.faceBevelMode = 'individual';
+            changedMode = true;
+          }
+        }
+        if (changedMode) preview = this.buildPreview(this.amount, this.segments, this.profile, this.heightAmount);
+      } else if (['curved-region', 'multi-region'].includes(this.faceBevelMode)) {
+        this.faceBevelMode = 'individual';
+        primary.faceBevelMode = 'individual';
+        this.continuousCurvedRegionCandidate = false;
+        preview = this.buildPreview(this.amount, this.segments, this.profile, this.heightAmount);
+      }
     }
     if (!preview.result?.changed) {
-      this.lastError = preview.result?.reason || 'This edge neighborhood is not supported.';
+      this.lastError = preview.result?.reason || 'This bevel selection is not supported.';
       this.clear();
       return false;
     }
     this.lastResult = preview.result;
-    if (this.faceBevelMode === 'curved-region') this.continuousCurvedRegionCandidate = true;
-    this.applyPreview(preview.hem);
+    if (!this.applyBuiltPreview(preview)) {
+      this.lastError = this.lastError || 'The group preview could not be displayed safely.';
+      this.clear();
+      return false;
+    }
     this.active = true;
     this.status?.(this.mode === 'face-region'
       ? this.faceStatusText()
       : this.mode === 'vertex'
-        ? `VERTEX BEVEL · ${this.seedVertexIds.length} corner(s) · drag amount · +/- segments · [ ] profile · type amount · Enter apply · Esc cancel`
-        : `BEVEL${this.chainSummary()} · ${this.segments} segment(s) · profile ${this.profile.toFixed(2)}${this.profileSafetyNote()} · drag width · +/- segments · [ ] profile · Enter apply · Esc cancel`);
+        ? `VERTEX BEVEL${this.meshSummary()} · ${this.lastResult?.bevelCount || this.seedVertexIds.length} corner(s) · fan valence ${this.lastResult?.maxFanValence || '—'} · ${this.segments} segment(s) · profile ${this.profile.toFixed(2)}${this.profileSafetyNote()} · amount ${this.amount.toFixed(2)} · width ${this.lastResult?.width?.toFixed(3) || '—'} · Enter apply / Esc cancel`
+        : `BEVEL${this.meshSummary()}${this.chainSummary()} · ${this.segments} segment(s) · profile ${this.profile.toFixed(2)}${this.profileSafetyNote()} · amount ${this.amount.toFixed(2)} · drag width · +/- segments · [ ] profile · type amount · Enter apply · Esc cancel`);
     this.onChange?.();
     return true;
   }
@@ -183,18 +240,26 @@ export class BevelModal {
   faceStatusText() {
     const result = this.lastResult || {};
     const individual = this.faceBevelMode === 'individual';
+    const grouped = this.meshes.length > 1;
     const curved = this.faceBevelMode === 'curved-region';
     const activeFaceId = individual ? this.seedFaceIds[this.activeFaceIndex] : null;
     const activeResult = individual ? result.perFace?.find(item => item.faceId === activeFaceId) : result;
     const multiRegion = this.faceBevelMode === 'multi-region';
-    const target = individual ? `INDIVIDUAL · FACE ${this.activeFaceIndex + 1}/${this.seedFaceIds.length}`
-      : curved ? 'CONTINUOUS SURFACE' : multiRegion ? `MULTI-REGION · ${result.regionCount || 0} islands` : 'CONNECTED REGION';
-    const modeHint = this.seedFaceIds.length > 1 ? ' · I toggles mode' : '';
+    const target = grouped ? `MULTI-MESH · ${this.meshes.length} objects`
+      : individual ? `INDIVIDUAL · FACE ${this.activeFaceIndex + 1}/${this.seedFaceIds.length}`
+        : curved ? 'CONTINUOUS SURFACE' : multiRegion ? `MULTI-REGION · ${result.regionCount || 0} islands` : 'CONNECTED REGION';
+    const modeHint = !grouped && this.seedFaceIds.length > 1 ? ' · I toggles mode' : '';
     const faceHint = individual ? ' · PageUp/PageDown changes face' : '';
     return `FACE BEVEL · ${target} · ${result.reflexCorners || 0} reflex · ${this.segments} segment(s) · profile ${this.profile.toFixed(2)} · width ${Number(activeResult?.width || 0).toFixed(3)} · height ${Number(activeResult?.height || 0).toFixed(3)} · H switches width/height${modeHint}${faceHint} · Enter apply / Esc cancel`;
   }
 
   buildPreview(amount = this.amount, segments = this.segments, profile = this.profile, heightAmount = this.heightAmount,
+    faceSettings = this.faceSettings, faceBevelMode = this.faceBevelMode) {
+    if (this.meshRecords.length > 1) return this.buildGroupPreview(amount, segments, profile, heightAmount);
+    return this.buildSinglePreview(amount, segments, profile, heightAmount, faceSettings, faceBevelMode);
+  }
+
+  buildSinglePreview(amount = this.amount, segments = this.segments, profile = this.profile, heightAmount = this.heightAmount,
     faceSettings = this.faceSettings, faceBevelMode = this.faceBevelMode) {
     const hem = new HalfEdgeMesh(this.basePositions, this.baseFaces);
     if (this.mode === 'vertex') {
@@ -221,6 +286,119 @@ export class BevelModal {
     return { hem, result };
   }
 
+
+  buildGroupPreview(amount = this.amount, segments = this.segments, profile = this.profile, heightAmount = this.heightAmount) {
+    const contextKeys = [
+      'mesh', 'mode', 'basePositions', 'baseFaces', 'baseSafeWarpedQuadSignatures',
+      'seedEdgeIds', 'seedVertexIds', 'seedFaceIds', 'faceBevelMode', 'faceSettings',
+      'continuousCurvedRegionCandidate', 'planarRegionCandidate', 'multiRegionCandidate'
+    ];
+    const original = Object.fromEntries(contextKeys.map(key => [key, this[key]]));
+    const candidates = [];
+    const results = [];
+    for (const record of this.meshRecords) {
+      Object.assign(this, {
+        mesh: record.mesh,
+        mode: record.mode,
+        basePositions: record.basePositions,
+        baseFaces: record.baseFaces,
+        baseSafeWarpedQuadSignatures: record.baseSafeWarpedQuadSignatures,
+        seedEdgeIds: record.seedEdgeIds,
+        seedVertexIds: record.seedVertexIds,
+        seedFaceIds: record.seedFaceIds,
+        faceBevelMode: record.faceBevelMode,
+        faceSettings: new Map(record.seedFaceIds.map(faceId => [faceId, {
+          amount, heightAmount, segments, profile
+        }])),
+        continuousCurvedRegionCandidate: record.continuousCurvedRegionCandidate,
+        planarRegionCandidate: record.planarRegionCandidate,
+        multiRegionCandidate: record.multiRegionCandidate
+      });
+
+      let preview;
+      let previewError = null;
+      try {
+        preview = this.buildSinglePreview(amount, segments, profile, heightAmount, this.faceSettings, record.faceBevelMode);
+      } catch (error) {
+        previewError = error;
+      } finally {
+        Object.assign(this, original);
+      }
+      if (previewError || !preview?.result?.changed) {
+        return {
+          candidates: [],
+          result: {
+            changed: false,
+            reason: `${record.mesh?.name || 'Mesh'} rejected the group Bevel: ${previewError?.message || preview?.result?.reason || 'unsupported geometry.'} No mesh was changed.`
+          }
+        };
+      }
+
+      const topology = preview.hem.validateTopology({ allowedSafeWarpedQuadSignatures: record.baseSafeWarpedQuadSignatures });
+      if (!topology.valid || preview.hem.faces.some((_, faceId) => !preview.hem.triangulateFace(faceId).length)) {
+        return {
+          candidates: [],
+          result: {
+            changed: false,
+            reason: `${record.mesh?.name || 'Mesh'} rejected the group Bevel because its candidate failed topology or triangulation validation. No mesh was changed.`
+          }
+        };
+      }
+      candidates.push({ mesh: record.mesh, hem: preview.hem });
+      results.push({ ...preview.result, mesh: record.mesh, topology });
+    }
+
+    const sum = key => results.reduce((total, item) => total + (Number(item[key]) || 0), 0);
+    const average = key => results.reduce((total, item) => total + (Number(item[key]) || 0), 0) / Math.max(1, results.length);
+    const maximum = key => Math.max(0, ...results.map(item => Number(item[key]) || 0));
+    const minimum = key => Math.min(1, ...results.map(item => Number.isFinite(Number(item[key])) ? Number(item[key]) : 1));
+    const face = this.mode === 'face-region';
+    return {
+      candidates,
+      result: {
+        changed: true,
+        operation: face ? 'face-multi-mesh' : this.mode === 'vertex' ? 'vertex-multi-mesh' : 'edge-multi-mesh',
+        meshCount: candidates.length,
+        meshes: candidates.map(item => item.mesh),
+        meshResults: results,
+        amount,
+        heightAmount,
+        segments,
+        profile,
+        width: average('width'),
+        height: average('height'),
+        bevelCount: sum('bevelCount'),
+        chainCount: sum('chainCount'),
+        miterPairCount: sum('miterPairCount'),
+        singleEdgeCount: sum('singleEdgeCount'),
+        insertedVertices: sum('insertedVertices'),
+        createdFaces: sum('createdFaces'),
+        selectedFaces: sum('selectedFaces'),
+        boundaryEdges: sum('boundaryEdges'),
+        reflexCorners: sum('reflexCorners'),
+        regionCount: sum('regionCount'),
+        maxFanValence: maximum('maxFanValence'),
+        profileScale: minimum('profileScale'),
+        topology: { valid: true, meshCount: candidates.length }
+      }
+    };
+  }
+
+  meshSummary(result = this.lastResult) {
+    const count = Math.max(1, Number(result?.meshCount) || this.meshes.length || 1);
+    return count > 1 ? ` · ${count} meshes` : '';
+  }
+
+  applyBuiltPreview(preview) {
+    try {
+      if (Array.isArray(preview?.candidates)) return this.applyPreview(preview.candidates);
+      return this.applyPreview(preview?.hem);
+    } catch (error) {
+      this.lastError = `The Bevel preview was rolled back: ${error?.message || 'render rebuild failed'}`;
+      this.status?.(this.lastError);
+      return false;
+    }
+  }
 
   bevelSelectedFaceRegions(hem, options) {
     const fail = reason => ({ changed: false, reason });
@@ -266,6 +444,11 @@ export class BevelModal {
 
   setFaceBevelMode(mode) {
     if (!this.active || this.mode !== 'face-region' || !['region', 'individual', 'curved-region', 'multi-region'].includes(mode)) return false;
+    if (this.meshes.length > 1) {
+      this.lastError = 'Multi-object Face Bevel uses one shared setting set; switch to one selected mesh to change per-face modes.';
+      this.status?.(this.lastError);
+      return false;
+    }
     if (mode === this.faceBevelMode) return true;
     if (mode === 'individual' && this.seedFaceIds.length < 2) {
       this.lastError = 'Select at least two faces to use Individual Faces mode.';
@@ -303,6 +486,7 @@ export class BevelModal {
       this.status?.(this.lastError);
       return false;
     }
+    if (!this.applyBuiltPreview(preview)) return false;
     const hadContinuousCurvedCandidate = this.continuousCurvedRegionCandidate;
     const hadPlanarRegionCandidate = this.planarRegionCandidate;
     this.faceBevelMode = mode;
@@ -324,7 +508,6 @@ export class BevelModal {
     this.lastError = '';
     this.numeric = '';
     this.startPointer = null;
-    this.applyPreview(preview.hem);
     this.status?.(this.faceStatusText());
     this.onChange?.();
     return true;
@@ -366,9 +549,27 @@ export class BevelModal {
     return true;
   }
 
-  applyPreview(hem) {
-    this.mesh.userData.hem = hem;
-    this.document.updateMesh(this.mesh);
+  applyPreview(target) {
+    const candidates = Array.isArray(target)
+      ? target
+      : target ? [{ mesh: this.mesh, hem: target }] : [];
+    if (!candidates.length) return false;
+    const previous = candidates.map(({ mesh }) => ({ mesh, hem: mesh?.userData?.hem }));
+    const applied = [];
+    try {
+      for (const candidate of candidates) {
+        applied.push(candidate.mesh);
+        candidate.mesh.userData.hem = candidate.hem;
+        this.document.updateMesh(candidate.mesh);
+      }
+      return true;
+    } catch (error) {
+      for (const item of previous) item.mesh.userData.hem = item.hem;
+      for (const mesh of applied) {
+        try { this.document.updateMesh(mesh); } catch { /* Keep the original HEM if render restoration also fails. */ }
+      }
+      throw error;
+    }
   }
 
   setAmount(value, { preserveNumeric = false } = {}) {
@@ -384,12 +585,12 @@ export class BevelModal {
       this.status?.(`Bevel amount rejected · ${this.lastError}`);
       return false;
     }
+    if (!this.applyBuiltPreview(preview)) return false;
     this.amount = next;
     if (this.faceBevelMode === 'individual') this.faceSettings = faceSettings;
     if (!preserveNumeric) this.numeric = '';
     this.lastResult = preview.result;
     this.lastError = '';
-    this.applyPreview(preview.hem);
     this.status?.(this.previewStatus());
     this.onChange?.();
     return true;
@@ -406,12 +607,12 @@ export class BevelModal {
       this.status?.(`Face Bevel height rejected · ${this.lastError}`);
       return false;
     }
+    if (!this.applyBuiltPreview(preview)) return false;
     this.heightAmount = next;
     if (this.faceBevelMode === 'individual') this.faceSettings = faceSettings;
     if (!preserveNumeric) this.numeric = '';
     this.lastResult = preview.result;
     this.lastError = '';
-    this.applyPreview(preview.hem);
     this.status?.(this.faceStatusText());
     this.onChange?.();
     return true;
@@ -444,11 +645,11 @@ export class BevelModal {
       this.status?.(`Bevel segments rejected · ${this.lastError}`);
       return false;
     }
+    if (!this.applyBuiltPreview(preview)) return false;
     this.segments = next;
     if (this.faceBevelMode === 'individual') this.faceSettings = faceSettings;
     this.lastResult = preview.result;
     this.lastError = '';
-    this.applyPreview(preview.hem);
     this.status?.(this.previewStatus());
     this.onChange?.();
     return true;
@@ -470,11 +671,11 @@ export class BevelModal {
       this.status?.(`Bevel profile rejected · ${this.lastError}`);
       return false;
     }
+    if (!this.applyBuiltPreview(preview)) return false;
     this.profile = next;
     if (this.faceBevelMode === 'individual') this.faceSettings = faceSettings;
     this.lastResult = preview.result;
     this.lastError = '';
-    this.applyPreview(preview.hem);
     this.status?.(this.previewStatus());
     this.onChange?.();
     return true;
@@ -537,15 +738,20 @@ export class BevelModal {
     if (!this.active) return false;
     const after = await this.document.serialize();
     const label = this.mode === 'face-region' ? 'Face Bevel' : this.mode === 'vertex' ? 'Vertex Bevel' : 'Bevel';
-    await this.undoManager?.record(this.mesh?.name ? `${label} · ${this.mesh.name}` : label, this.before, after);
+    const meshCount = this.meshes.length || 1;
+    const historyLabel = meshCount > 1 ? `${label} · ${meshCount} meshes` : (this.mesh?.name ? `${label} · ${this.mesh.name}` : label);
+    await this.undoManager?.record(historyLabel, this.before, after);
     const result = this.lastResult ? {
       ...this.lastResult,
+      meshes: [...(this.lastResult.meshes || this.meshes || [this.mesh])],
+      meshCount,
+      mode: this.mode,
       amount: this.amount,
       heightAmount: this.heightAmount,
       segments: this.segments,
       profile: this.profile
     } : null;
-    const completionSummary = this.mode === 'vertex' ? ` · ${result?.bevelCount || this.seedVertexIds.length} corner(s)` : this.chainSummary();
+    const completionSummary = `${this.meshSummary(result)}${this.mode === 'vertex' ? ` · ${result?.bevelCount || this.seedVertexIds.length} corner(s)` : this.chainSummary()}`;
     this.clear();
     this.status?.(`${label} applied${completionSummary}`);
     this.onChange?.();
@@ -580,6 +786,8 @@ export class BevelModal {
     this.numeric = '';
     this.lastResult = null;
     this.mesh = null;
+    this.meshes = [];
+    this.meshRecords = [];
     this.before = null;
     this.basePositions = [];
     this.baseFaces = [];

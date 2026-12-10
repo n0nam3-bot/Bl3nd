@@ -1349,7 +1349,7 @@ async function reapplyModifiersForMeshes(meshes = []) {
 }
 
 function frameCurrentBevelTarget() {
-  if (!bevelModal.active || bevelModal.mode !== 'face-region' || !bevelModal.mesh) return false;
+  if (!bevelModal.active || bevelModal.mode !== 'face-region' || !bevelModal.mesh || bevelModal.meshes.length > 1) return false;
   const sourceTopology = { positions: bevelModal.basePositions, faces: bevelModal.baseFaces };
   if (bevelModal.faceBevelMode === 'individual') {
     const faceId = bevelModal.seedFaceIds?.[bevelModal.activeFaceIndex];
@@ -2860,20 +2860,23 @@ function registerCommands() {
   commandBus.register('mesh.subdivide', async () => { if (sceneDocument.mode !== 'edit') return false; MeshOperators.subdivide(sceneDocument); await reapplyActiveModifiers(); refresh(); return true; });
   commandBus.register('mesh.bevel', async () => {
     if (modalTransform.active || loopCutModal.active || faceOperationModal.active) { notify('Confirm or cancel the current operation before starting Bevel.'); return false; }
-    const selectedObject = sceneDocument.activeObject;
-    const sourceTopology = selectedObject?.userData?.hem;
-    const selection = {
-      faceIds: [...(sourceTopology?.faceSelection || [])],
-      edgeIds: [...(sourceTopology?.edgeSelection || [])],
-      vertexIds: [...(sourceTopology?.vertexSelection || [])]
-    };
     await checkpointCommittedSceneBeforeModal();
     const started = await bevelModal.begin();
     if (!started) { notify(`Bevel skipped · ${bevelModal.lastError || 'Unable to start Bevel.'}`, 'error'); return false; }
     minimizeMobilePropertiesPanel();
-    const framed = bevelModal.mode === 'face-region'
-      ? frameCurrentBevelTarget()
-      : viewport.frameSelection(selectedObject, sourceTopology, selection);
+    let framed = false;
+    if (bevelModal.meshes.length === 1) {
+      const record = bevelModal.meshRecords[0];
+      const sourceTopology = { positions: record.basePositions, faces: record.baseFaces };
+      const selection = {
+        faceIds: record.seedFaceIds,
+        edgeIds: record.seedEdgeIds,
+        vertexIds: record.seedVertexIds
+      };
+      framed = bevelModal.mode === 'face-region'
+        ? frameCurrentBevelTarget()
+        : viewport.frameSelection(record.mesh, sourceTopology, selection);
+    }
     if (framed) bevelModal.startPointer = null;
     viewport.controls.enabled = false;
     viewport.selectionTool = 'tap';
@@ -2942,9 +2945,12 @@ function registerCommands() {
     ui.refreshSelectionTool();
     document.body.classList.remove('bevel-modal-active');
     if (result) {
-      await reapplyActiveModifiers();
+      await reapplyModifiersForMeshes(result.meshes || [sceneDocument.activeObject]);
+      const meshSummary = Number(result.meshCount) > 1 ? ` · ${result.meshCount} meshes` : '';
       if (String(result.operation || '').startsWith('face-')) {
-        notify(`Face Bevel applied · ${result.selectedFaces} face(s) · ${result.reflexCorners || 0} reflex corner(s) · ${result.boundaryEdges} boundary edges · ${result.insertedVertices} vertices · width ${result.width.toFixed(3)} · height ${result.height.toFixed(3)}.`, 'success');
+        notify(`Face Bevel applied${meshSummary} · ${result.selectedFaces} face(s) · ${result.reflexCorners || 0} reflex corner(s) · ${result.boundaryEdges} boundary edges · ${result.insertedVertices} vertices · width ${result.width.toFixed(3)} · height ${result.height.toFixed(3)}.`, 'success');
+      } else if (result.mode === 'vertex') {
+        notify(`Vertex Bevel applied${meshSummary} · ${result.bevelCount || 1} corner(s) · ${result.insertedVertices} vertices · ${result.createdFaces} faces · avg width ${result.width.toFixed(3)}.`, 'success');
       } else {
         const chainCount = Number(result.chainCount) || 0;
         const miterPairCount = Number(result.miterPairCount) || 0;
@@ -2954,7 +2960,7 @@ function registerCommands() {
         if (miterPairCount > 0) batchParts.push(miterPairCount === 1 ? '1 miter pair' : `${miterPairCount} miter pairs`);
         if (singleEdgeCount > 0) batchParts.push(`${singleEdgeCount} single edge(s)`);
         const batchSummary = batchParts.length ? ` · ${batchParts.join(' + ')}` : '';
-        notify(`Bevel applied${batchSummary} · ${result.bevelCount || 1} edge(s) · ${result.insertedVertices} vertices · ${result.createdFaces} faces · avg width ${result.width.toFixed(3)}.`, 'success');
+        notify(`Bevel applied${meshSummary}${batchSummary} · ${result.bevelCount || 1} edge(s) · ${result.insertedVertices} vertices · ${result.createdFaces} faces · avg width ${result.width.toFixed(3)}.`, 'success');
       }
     }
     refresh(); ui.refreshModal();
@@ -5244,11 +5250,12 @@ ui = {
       const activeFaceResult = individualFace
         ? bevelModal.lastResult?.perFace?.find(item => item.faceId === activeFaceId)
         : bevelModal.lastResult;
+      const meshSummary = bevelModal.meshes.length > 1 ? ` · ${bevelModal.meshes.length} meshes` : '';
       readout.textContent=faceRegion
-        ? `FACE BEVEL · ${individualFace ? `INDIVIDUAL ${bevelModal.activeFaceIndex + 1}/${bevelModal.seedFaceIds.length}` : curvedSurface ? 'CONTINUOUS SURFACE' : multiRegion ? `MULTI-REGION ${bevelModal.lastResult?.regionCount || 0}` : 'CONNECTED REGION'} · ${bevelModal.lastResult?.selectedFaces || bevelModal.seedFaceIds.length} face(s) · ${bevelModal.segments} segment(s) · Profile ${bevelModal.profile.toFixed(2)} · Width ${activeFaceResult?.width?.toFixed(3) || '—'} · Height ${activeFaceResult?.height?.toFixed(3) || '—'} · Drag / arrows / type: ${bevelModal.activeDimension} · H switches · I changes mode${individualFace ? ' · PageUp/PageDown changes face' : ''} · Enter apply / Esc cancel`
+        ? `FACE BEVEL${meshSummary} · ${bevelModal.meshes.length > 1 ? 'SHARED SETTINGS' : individualFace ? `INDIVIDUAL ${bevelModal.activeFaceIndex + 1}/${bevelModal.seedFaceIds.length}` : curvedSurface ? 'CONTINUOUS SURFACE' : multiRegion ? `MULTI-REGION ${bevelModal.lastResult?.regionCount || 0}` : 'CONNECTED REGION'} · ${bevelModal.lastResult?.selectedFaces || bevelModal.seedFaceIds.length} face(s) · ${bevelModal.segments} segment(s) · Profile ${bevelModal.profile.toFixed(2)} · Width ${activeFaceResult?.width?.toFixed(3) || '—'} · Height ${activeFaceResult?.height?.toFixed(3) || '—'} · Drag / arrows / type: ${bevelModal.activeDimension} · H switches${bevelModal.meshes.length > 1 ? '' : ' · I changes mode'}${individualFace && bevelModal.meshes.length === 1 ? ' · PageUp/PageDown changes face' : ''} · Enter apply / Esc cancel`
         : vertexBevel
-          ? `VERTEX BEVEL · ${bevelModal.seedVertexIds.length} corner(s) · Closed fan valence ${bevelModal.lastResult?.maxFanValence || '—'} · Amount ${bevelModal.amount.toFixed(2)} · Width ${bevelModal.lastResult?.width?.toFixed(3) || '—'} · Drag / arrows / type amount · Enter apply / Esc cancel`
-        : `BEVEL${bevelModal.chainSummary()} · ${bevelModal.seedEdgeIds.length} edge(s) · ${bevelModal.segments} segment(s) · Profile ${bevelModal.profile.toFixed(2)} · Amount ${bevelModal.amount.toFixed(2)} · Drag / arrows: width · +/-: segments · [ ]: profile · Enter apply / Esc cancel`;
+          ? `VERTEX BEVEL${meshSummary} · ${bevelModal.lastResult?.bevelCount || bevelModal.seedVertexIds.length} corner(s) · Closed fan valence ${bevelModal.lastResult?.maxFanValence || '—'} · Amount ${bevelModal.amount.toFixed(2)} · Width ${bevelModal.lastResult?.width?.toFixed(3) || '—'} · Drag / arrows / type amount · Enter apply / Esc cancel`
+        : `BEVEL${meshSummary}${bevelModal.chainSummary()} · ${bevelModal.lastResult?.bevelCount || bevelModal.seedEdgeIds.length} edge(s) · ${bevelModal.segments} segment(s) · Profile ${bevelModal.profile.toFixed(2)} · Amount ${bevelModal.amount.toFixed(2)} · Drag / arrows: width · +/-: segments · [ ]: profile · Enter apply / Esc cancel`;
       pad.hidden=!capabilities.tier.includes('Mobile');
       pad.classList.remove('loop-cut-mode','bevel-mode');
       pad.classList.add('bevel-mode');
@@ -5262,12 +5269,12 @@ ui = {
       $('#pad-bevel-dimension-toggle').hidden=!faceRegion;
       $('#pad-bevel-height').textContent=bevelModal.heightAmount.toFixed(2);
       $('#pad-bevel-dimension-toggle').textContent=`EDIT ${bevelModal.activeDimension==='width'?'HEIGHT':'WIDTH'}`;
-      $('#pad-bevel-face-target-row').hidden=!individualFace || bevelModal.seedFaceIds.length < 2;
+      $('#pad-bevel-face-target-row').hidden=!individualFace || bevelModal.seedFaceIds.length < 2 || bevelModal.meshes.length > 1;
       $('#pad-bevel-face-index').textContent=String(bevelModal.activeFaceIndex + 1);
       $('#pad-bevel-face-count').textContent=String(bevelModal.seedFaceIds.length);
       const hasMultiRegionAlternative = bevelModal.hasMultiRegionCandidate();
       const hasSharedAlternative = bevelModal.hasContinuousCurvedRegionCandidate() || bevelModal.hasPlanarRegionCandidate() || hasMultiRegionAlternative;
-      $('#pad-bevel-mode-toggle').hidden=!faceRegion || bevelModal.seedFaceIds.length < 2 || (individualFace && !hasSharedAlternative);
+      $('#pad-bevel-mode-toggle').hidden=!faceRegion || bevelModal.meshes.length > 1 || bevelModal.seedFaceIds.length < 2 || (individualFace && !hasSharedAlternative);
       $('#pad-bevel-mode-toggle').textContent=individualFace
         ? (bevelModal.hasContinuousCurvedRegionCandidate()?'CONTINUOUS SURFACE':hasMultiRegionAlternative?'MULTI-REGION':'USE REGION MODE')
         : 'INDIVIDUAL FACES';

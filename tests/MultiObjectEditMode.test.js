@@ -12,11 +12,11 @@ import {
 } from '../src/core/MultiObjectEditMode.js';
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
-const [sceneSource, mainSource, viewportSource, transformSource, workerSource, handoffSource, meshOperatorSource, htmlSource, explorerSource, loopCutModalSource] = await Promise.all([
+const [sceneSource, mainSource, viewportSource, transformSource, workerSource, handoffSource, meshOperatorSource, htmlSource, explorerSource, loopCutModalSource, bevelModalSource] = await Promise.all([
   read('../src/core/SceneDocument.js'), read('../src/main.js'), read('../src/ui/Viewport.js'),
   read('../src/operators/ModalTransform.js'),
   read('../sw.js'), read('../HANDOFF.md'), read('../src/operators/MeshOperators.js'),
-  read('../index.html'), read('../src/core/SceneExplorerSelection.js'), read('../src/operators/LoopCutModal.js')
+  read('../index.html'), read('../src/core/SceneExplorerSelection.js'), read('../src/operators/LoopCutModal.js'), read('../src/operators/BevelModal.js')
 ]);
 
 function makeMesh(name, { visible = true, vertices = 4, edges = 4, faces = 1, selected = [] } = {}) {
@@ -145,9 +145,14 @@ test('multi-object Extrude, Inset and Loop Cut use group candidates while unsupp
   assert.match(mainSource, /reapplyModifiersForMeshes\(result\.meshes \|\| \[sceneDocument\.activeObject\]\)/);
   assert.match(loopCutModalSource, /for \(const record of this\.meshRecords\)/);
   assert.match(loopCutModalSource, /this\.applyPreview\(preview\.candidates\)/);
+  assert.match(bevelModalSource, /buildGroupPreview\(/);
+  assert.match(bevelModalSource, /Bevel supports up to eight selected/);
+  assert.match(bevelModalSource, /rejected the group Bevel/);
+  assert.match(bevelModalSource, /this\.applyPreview\(preview\.candidates\)/);
   assert.match(loopCutModalSource, /up to eight seed edges across the complete Edit Mode group/);
   assert.match(loopCutModalSource, /record\(targetLabel \? `Loop Cut/);
+  assert.match(handoffSource, /v0\.1\.267 extends `BevelModal` across the selected Edit Mode group/);
   assert.match(meshOperatorSource, /deleteSelected\(document\)/);
   assert.match(handoffSource, /Multi-object Loop Cut/);
-  assert.match(handoffSource, /Bevel, Dissolve, Subdivide, topology repair, Separate Faces and the other topology operators remain active-mesh-only/);
+  assert.match(handoffSource, /Dissolve, Subdivide, topology repair and Separate Faces remain active-mesh-only/);
 });
