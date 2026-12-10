@@ -231,6 +231,6 @@ test('Ground cover is per-Ground persisted, duplicated, undoable, viewport-only 
   assert.match(regressionSource, /v0\.1\.261 — Ground Cover Blade Color Variation/);
   assert.match(handoffSource, /v0\.1\.262 — Natural Ground Cover Growth Patches/);
   assert.match(regressionSource, /v0\.1\.262 — Natural Ground Cover Growth Patches/);
-  assert.match(htmlSource, /APP_RELEASE = '0\.1\.273'/);
-  assert.match(workerSource, /0\.1\.273/);
+  assert.match(htmlSource, /APP_RELEASE = '0\.1\.274'/);
+  assert.match(workerSource, /0\.1\.274/);
 });

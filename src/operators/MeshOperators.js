@@ -1,3 +1,5 @@
+import { mergeSelectedVerticesByDistance, DEFAULT_MERGE_DISTANCE } from '../core/MergeByDistance.js';
+
 const SELECTION_KEYS = Object.freeze({
   vertex: 'vertexSelection',
   edge: 'edgeSelection',
@@ -50,7 +52,7 @@ function restoreTopologyAnnotations(mesh, snapshot) {
  * restores every source HEM and its topology annotations, then attempts to
  * regenerate all original render geometries.
  */
-function commitGroupCandidates(document, candidates) {
+function commitGroupCandidates(document, candidates, { clearTopologyAnnotations = false } = {}) {
   document.lastMeshOperationMeshes = [];
   if (!candidates.length) return false;
   const originals = candidates.map(({ mesh }) => ({
@@ -60,7 +62,12 @@ function commitGroupCandidates(document, candidates) {
     annotations: captureTopologyAnnotations(mesh)
   }));
   try {
-    for (const { mesh, candidate } of candidates) mesh.userData.hem = candidate;
+    for (const { mesh, candidate } of candidates) {
+      mesh.userData.hem = candidate;
+      if (clearTopologyAnnotations) {
+        for (const key of TOPOLOGY_ANNOTATION_KEYS) delete mesh.userData[key];
+      }
+    }
     for (const { mesh } of candidates) document.updateMesh(mesh);
     document.lastMeshOperationMeshes = candidates.map(({ mesh }) => mesh);
     return true;
@@ -274,6 +281,63 @@ export const MeshOperators = {
   },
   validateTopology(document) {
     return document.activeObject?.userData?.hem?.validateTopology() || null;
+  },
+  mergeByDistance(document, distance = DEFAULT_MERGE_DISTANCE) {
+    document.lastMeshOperationError = '';
+    document.lastMeshOperationMeshes = [];
+    document.lastMergeByDistanceSummary = null;
+    if (document.mode !== 'edit') {
+      document.lastMeshOperationError = 'Merge by Distance requires Edit Mode.';
+      return false;
+    }
+    const selectionMode = document.selectionMode || document.activeObject?.userData?.hem?.selectionMode;
+    const selectionKey = SELECTION_KEYS[selectionMode];
+    if (!selectionKey) {
+      document.lastMeshOperationError = 'Choose Vertex, Edge or Face Select before merging by distance.';
+      return false;
+    }
+    const meshes = editTargets(document);
+    const selectedParticipants = meshes.filter(mesh => mesh?.userData?.hem?.[selectionKey]?.size);
+    if (!selectedParticipants.length) {
+      document.lastMeshOperationError = `Select ${selectionMode} geometry on at least one Edit Mode mesh before merging by distance.`;
+      return false;
+    }
+    const candidates = [];
+    const results = [];
+    for (const mesh of selectedParticipants) {
+      const source = mesh.userData.hem;
+      if (source.selectionMode !== selectionMode) {
+        document.lastMeshOperationError = `${mesh.name || 'A selected mesh'} uses a different component selection mode. The group was left unchanged.`;
+        return false;
+      }
+      const result = mergeSelectedVerticesByDistance(source, distance);
+      if (result.changed) {
+        candidates.push({ mesh, candidate: result.candidate });
+        results.push({ mesh, ...result });
+      } else if (!/^No selected vertices are within /.test(result.reason || '')) {
+        document.lastMeshOperationError = `${mesh.name || 'A selected mesh'}: ${result.reason || 'Merge by Distance was rejected.'} The complete group was left unchanged.`;
+        return false;
+      }
+    }
+    if (!candidates.length) {
+      const distanceText = clampMergeDistance(distance).toFixed(6);
+      document.lastMeshOperationError = `No selected vertices are within ${distanceText} units of one another.`;
+      return false;
+    }
+    const mergedVertexCount = results.reduce((sum, result) => sum + result.mergedVertexCount, 0);
+    const mergedGroupCount = results.reduce((sum, result) => sum + result.mergedGroupCount, 0);
+    const removedDegenerateFaces = results.reduce((sum, result) => sum + result.removedDegenerateFaces, 0);
+    const removedDuplicateFaces = results.reduce((sum, result) => sum + result.removedDuplicateFaces, 0);
+    if (!commitGroupCandidates(document, candidates, { clearTopologyAnnotations: true })) return false;
+    document.lastMergeByDistanceSummary = {
+      distance: results[0].distance,
+      meshCount: results.length,
+      mergedVertexCount,
+      mergedGroupCount,
+      removedDegenerateFaces,
+      removedDuplicateFaces
+    };
+    return true;
   },
   subdivide(document) {
     document.lastMeshOperationError = '';

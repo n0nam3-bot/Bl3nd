@@ -2911,6 +2911,28 @@ function registerCommands() {
     else await reapplyModifiersForMeshes(sceneDocument.lastMeshOperationMeshes || targets);
     refresh(); return result;
   });
+  commandBus.register('mesh.merge_by_distance', async () => {
+    if (sceneDocument.mode !== 'edit') return false;
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active modeling operation before merging vertices.', 'error');
+      return false;
+    }
+    const targets = sceneDocument.getEditModeMeshes();
+    const distance = $('#merge-distance')?.value ?? 0.001;
+    const result = MeshOperators.mergeByDistance(sceneDocument, distance);
+    if (!result) {
+      notify(sceneDocument.lastMeshOperationError || 'Merge by Distance was rejected. No mesh was changed.', 'error');
+    } else {
+      await reapplyModifiersForMeshes(sceneDocument.lastMeshOperationMeshes || targets);
+      const summary = sceneDocument.lastMergeByDistanceSummary || {};
+      const meshDetail = summary.meshCount > 1 ? ` across ${summary.meshCount} meshes` : '';
+      const cleanup = summary.removedDegenerateFaces || summary.removedDuplicateFaces
+        ? ` · removed ${summary.removedDegenerateFaces || 0} collapsed / ${summary.removedDuplicateFaces || 0} duplicate faces` : '';
+      notify(`Merged ${summary.mergedVertexCount || 0} vertex${summary.mergedVertexCount === 1 ? '' : 'es'} in ${summary.mergedGroupCount || 0} group${summary.mergedGroupCount === 1 ? '' : 's'}${meshDetail}${cleanup}.`, 'success');
+    }
+    refresh();
+    return result;
+  });
   commandBus.register('mesh.dissolve', async () => {
     if (sceneDocument.mode !== 'edit') return false;
     const targets = sceneDocument.getEditModeMeshes();
@@ -5017,6 +5039,12 @@ function refresh() {
       : sceneDocument.selectionMode === 'face' ? 'faceSelection' : null;
   const canSeparateFaces = editing && Boolean(separationSelectionKey) &&
     sceneDocument.getEditModeMeshes().some(mesh => mesh?.userData?.hem?.[separationSelectionKey]?.size);
+  const canMergeByDistance = editing && Boolean(separationSelectionKey) &&
+    sceneDocument.getEditModeMeshes().some(mesh => mesh?.userData?.hem?.[separationSelectionKey]?.size);
+  const mergeByDistanceButton = $('#merge-by-distance-btn');
+  if (mergeByDistanceButton) mergeByDistanceButton.disabled = !canMergeByDistance;
+  const mobileMergeByDistanceButton = $('#mobile-merge-by-distance');
+  if (mobileMergeByDistanceButton) mobileMergeByDistanceButton.hidden = !canMergeByDistance;
   const separateFacesPanelButton = $('#separate-faces-panel-btn');
   if (separateFacesPanelButton) {
     separateFacesPanelButton.disabled = !canSeparateFaces;
@@ -5712,6 +5740,8 @@ $('#select-all-btn').addEventListener('click',()=>run('mesh.select_all'));
 $('#deselect-btn').addEventListener('click',()=>run('mesh.clear_selection'));
 $('#selection-menu-btn').addEventListener('click',()=>ui.togglePie('selection'));
 $('#dissolve-panel-btn').addEventListener('click',()=>run('mesh.dissolve'));
+$('#merge-by-distance-btn').addEventListener('click',()=>run('mesh.merge_by_distance'));
+$('#mobile-merge-by-distance').addEventListener('click',()=>run('mesh.merge_by_distance'));
 $('#bevel-panel-btn').addEventListener('click',()=>run('mesh.bevel'));
 $('#validate-topology-btn').addEventListener('click',()=>run('mesh.validate_topology'));
 $('#topology-diagnostics-close-btn').addEventListener('click',()=>{ $('#topology-diagnostics-panel').hidden = true; });
