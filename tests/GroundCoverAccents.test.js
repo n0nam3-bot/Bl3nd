@@ -11,6 +11,7 @@ import {
 } from '../src/core/GroundCoverAccents.js';
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
+const accentSource = await read('../src/core/GroundCoverAccents.js');
 const [viewportSource, sceneSource, mainSource, htmlSource, workerSource, handoffSource, browserSource] = await Promise.all([
   read('../src/ui/Viewport.js'), read('../src/core/SceneDocument.js'), read('../src/main.js'),
   read('../index.html'), read('../sw.js'), read('../HANDOFF.md'), read('./BROWSER_REGRESSION.md')
@@ -83,6 +84,24 @@ test('accents respect the shared per-Ground instance reserve and global total li
   assert.equal(GROUND_COVER_LIMITS.maxTotalInstances, 2048);
 });
 
+test('flower and stone accents follow deterministic growth patches without exceeding their reserve', () => {
+  const field = makeField({ size: 250, segments: 16 });
+  const settings = { enabled: true, density: 1.5, style: 'meadow', seed: 99 };
+  const first = generateGroundCoverAccentLayout(field, settings);
+  assert.equal(first.length, GROUND_COVER_ACCENT_LIMITS.maxPerGround);
+  assert.deepEqual(first, generateGroundCoverAccentLayout(field, settings));
+  const bins = new Array(64).fill(0);
+  for (const item of first) {
+    const column = Math.min(7, Math.floor((item.x - field.minX) / (field.maxX - field.minX) * 8));
+    const row = Math.min(7, Math.floor((item.y - field.minY) / (field.maxY - field.minY) * 8));
+    bins[row * 8 + column]++;
+  }
+  const mean = first.length / bins.length;
+  const deviation = Math.sqrt(bins.reduce((sum, count) => sum + (count - mean) ** 2, 0) / bins.length);
+  assert.ok(deviation / mean > 0.55, 'accent placement should show deterministic local patches and open gaps');
+  assert.notDeepEqual(first, generateGroundCoverAccentLayout(field, { ...settings, seed: 100 }));
+});
+
 test('style-specific accents provide distinct flower and stone palettes', () => {
   for (const style of ['meadow', 'alpine', 'dry']) {
     assert.ok(GROUND_COVER_ACCENT_PALETTES[style].flowers.length >= 3);
@@ -127,6 +146,9 @@ test('accent controls persist per Ground and viewport accents remain non-pickabl
   assert.match(viewportSource, /record\.accentMeshes/);
   assert.match(viewportSource, /GROUND_COVER_ACCENT_LIMITS\.maxFraction/);
   assert.match(workerSource, /GroundCoverAccents\.js/);
+  assert.match(accentSource, /createGroundCoverPatchCandidates/);
   assert.match(handoffSource, /v0\.1\.259 — Ground Cover Flowers and Stone Accents/);
   assert.match(browserSource, /v0\.1\.259 — Ground Cover Flowers and Stone Accents/);
+  assert.match(handoffSource, /v0\.1\.262 — Natural Ground Cover Growth Patches/);
+  assert.match(browserSource, /v0\.1\.262 — Natural Ground Cover Growth Patches/);
 });

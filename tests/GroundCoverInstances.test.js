@@ -7,6 +7,7 @@ import {
   GROUND_COVER_STYLES,
   normalizeGroundCoverSettings,
   generateGroundCoverLayout,
+  createGroundCoverPatchCandidates,
   createGroundCoverGeometry
 } from '../src/core/GroundCoverInstances.js';
 import { buildGroundHeightField } from '../src/core/WaterShorelineFoam.js';
@@ -51,7 +52,7 @@ test('Ground cover settings default safely and clamp invalid styles, density and
   assert.equal(normalizeGroundCoverSettings({ density: NaN, seed: Infinity }).density, GROUND_COVER_DEFAULTS.density);
 });
 
-test('Ground cover layout is deterministic, unique by grid cell and constrained to the terrain bounds', () => {
+test('Ground cover layout is deterministic, unique by patch candidate cell and constrained to terrain bounds', () => {
   const { field } = makeGrid();
   const settings = { enabled: true, density: 0.8, style: 'meadow', seed: 0x1234abcd };
   const first = generateGroundCoverLayout(field, settings);
@@ -60,9 +61,42 @@ test('Ground cover layout is deterministic, unique by grid cell and constrained 
   assert.ok(first.every(item => item.x >= field.minX && item.x <= field.maxX));
   assert.ok(first.every(item => item.y >= field.minY && item.y <= field.maxY));
   assert.ok(first.every(item => Number.isFinite(item.z) && item.nz > 0.58));
-  const occupied = new Set(first.map(item => `${Math.floor((item.x - field.minX) / ((field.maxX - field.minX) / 4))}:${Math.floor((item.y - field.minY) / ((field.maxY - field.minY) / 3))}`));
+  const patchGrid = createGroundCoverPatchCandidates(first.length, 1, settings.seed);
+  const occupied = new Set(first.map(item => {
+    const column = Math.min(patchGrid.columns - 1, Math.floor((item.x - field.minX) / (field.maxX - field.minX) * patchGrid.columns));
+    const row = Math.min(patchGrid.rows - 1, Math.floor((item.y - field.minY) / (field.maxY - field.minY) * patchGrid.rows));
+    return `${column}:${row}`;
+  }));
   assert.equal(occupied.size, first.length);
+  assert.equal(new Set(patchGrid.candidates.map(item => item.index)).size, patchGrid.candidates.length);
   assert.notDeepEqual(first, generateGroundCoverLayout(field, { ...settings, seed: settings.seed + 1 }));
+});
+
+test('Ground cover forms repeatable natural growth patches within the existing instance cap', () => {
+  const { field } = makeGrid({ size: 100, segments: 2 });
+  const settings = { enabled: true, density: 1.5, style: 'meadow', seed: 99 };
+  const layout = generateGroundCoverLayout(field, settings);
+  assert.equal(layout.length, GROUND_COVER_LIMITS.maxInstancesPerGround);
+  assert.deepEqual(layout, generateGroundCoverLayout(field, settings));
+  assert.notDeepEqual(layout, generateGroundCoverLayout(field, { ...settings, seed: 100 }));
+  const bins = new Array(64).fill(0);
+  for (const item of layout) {
+    const column = Math.min(7, Math.floor((item.x - field.minX) / (field.maxX - field.minX) * 8));
+    const row = Math.min(7, Math.floor((item.y - field.minY) / (field.maxY - field.minY) * 8));
+    bins[row * 8 + column]++;
+  }
+  const mean = layout.length / bins.length;
+  const deviation = Math.sqrt(bins.reduce((sum, count) => sum + (count - mean) ** 2, 0) / bins.length);
+  assert.ok(deviation / mean > 0.45, 'seeded growth patches should be measurably less uniform than a regular scatter');
+  const candidates = createGroundCoverPatchCandidates(512, 1, settings.seed);
+  assert.ok(candidates.candidates.length >= 512 * 2);
+  assert.ok(candidates.candidates.length <= 1224);
+  for (const aspect of [1 / 16, 1, 16]) {
+    const bounded = createGroundCoverPatchCandidates(512, aspect, settings.seed);
+    assert.ok(bounded.candidates.length <= 1224);
+    assert.equal(new Set(bounded.candidates.map(item => item.index)).size, bounded.candidates.length);
+  }
+  assert.ok(candidates.candidates.every(item => Number.isFinite(item.score) && item.offsetX >= 0.16 && item.offsetX <= 0.84 && item.offsetY >= 0.16 && item.offsetY <= 0.84));
 });
 
 test('Ground cover respects steep-slope rejection, disabled state, malformed fields and the 512-instance hard cap', () => {
@@ -195,6 +229,8 @@ test('Ground cover is per-Ground persisted, duplicated, undoable, viewport-only 
   assert.match(regressionSource, /v0\.1\.260 — Distinct Ground Cover Tuft Silhouettes/);
   assert.match(handoffSource, /v0\.1\.261 — Ground Cover Blade Color Variation/);
   assert.match(regressionSource, /v0\.1\.261 — Ground Cover Blade Color Variation/);
-  assert.match(htmlSource, /APP_RELEASE = '0\.1\.261'/);
-  assert.match(workerSource, /0\.1\.261/);
+  assert.match(handoffSource, /v0\.1\.262 — Natural Ground Cover Growth Patches/);
+  assert.match(regressionSource, /v0\.1\.262 — Natural Ground Cover Growth Patches/);
+  assert.match(htmlSource, /APP_RELEASE = '0\.1\.262'/);
+  assert.match(workerSource, /0\.1\.262/);
 });

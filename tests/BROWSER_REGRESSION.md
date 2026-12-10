@@ -1,3 +1,21 @@
+## v0.1.262 — Natural Ground Cover Growth Patches
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create/select a Ground, enable Show Dense Ground Cover and compare Meadow, Alpine and Dry Grass at matching seed/density. Confirm grass tufts form irregular seeded patches with visible open clearings rather than evenly filling the surface. Flower and stone accents should concentrate in compatible patch regions without forming a separate uniform carpet.
+2. Change only the Ground seed. Confirm the patch arrangement changes deterministically; restoring the previous seed reproduces the exact same grass, flower and stone positions, kinds, yaw, scales and colors. Reload the same saved Ground and confirm the arrangement is identical.
+3. Test small/large and wide/tall Grounds, minimum/maximum density, Flat/Rolling Hills/Hills/Mountains, and Natural/Alpine/Arid/Rocky surface profiles. Confirm all accepted samples stay within Ground bounds and conform to sampled surface heights/normals; steep or invalid regions remain rejected.
+4. Confirm grass retains its terrain/style tint and v0.1.261 root-to-tip vertex-color shading. Flower/stone accents retain their existing palettes. Do not expect a new UI setting: the patch field is deterministic from the existing per-Ground seed.
+5. Test four enabled Grounds and the reduced shared budget on later Grounds. Grass + flowers + stones must remain at or below 512 combined instances per Ground and 2,048 globally; accents remain at or below 64 per Ground. Candidate generation is bounded to at most 1,224 cells per full-budget Ground and runs only when the existing 400 ms registry scan rebuilds a changed preview.
+6. Verify the 20 Hz Breeze preview still affects grass only and returns exactly to its baseline matrices at zero strength and in Edit Mode. Confirm changing style, density, seed or terrain invalidates/rebuilds the preview without stale meshes.
+7. Test Ground transforms, terrain painting/profile edits, Hide/Show, Local View, duplication, Undo/Redo, reload/local recovery and GLB export. Scene Explorer, Half-Edge topology, editable Grass objects, source Ground materials/maps, UV0/UV1 and GLB contents must remain unchanged; renderer-only instances must remain non-pickable and excluded from export.
+
+### Safety / implementation limits
+
+- Patch ranking uses deterministic smooth value noise over a bounded oversampled candidate grid. Each candidate cell is used at most once; output count remains governed by the existing requested density, slope filtering and instance reserves.
+- This is a spatial distribution heuristic, not ecological simulation, real species competition, terrain growth or physical plant placement. It adds no scene objects, stored settings, persistent masks, geometry, dependencies or per-frame animation cost.
+- Visual quality and frame pacing still require owner verification on the named browser/backend targets; automated tests only verify deterministic bounded layout behavior.
+
 ## v0.1.261 — Ground Cover Blade Color Variation
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

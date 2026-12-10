@@ -1,5 +1,5 @@
 import { sampleGroundHeightField } from './WaterShorelineFoam.js';
-import { GROUND_COVER_STYLES, normalizeGroundCoverSettings } from './GroundCoverInstances.js';
+import { GROUND_COVER_STYLES, createGroundCoverPatchCandidates, normalizeGroundCoverSettings } from './GroundCoverInstances.js';
 
 export const GROUND_COVER_ACCENT_LIMITS = Object.freeze({
   maxPerGround: 64,
@@ -71,23 +71,15 @@ export function generateGroundCoverAccentLayout(field, options = {}, { maxInstan
   const palette = GROUND_COVER_ACCENT_PALETTES[settings.style];
   const random = createRandom((settings.seed ^ 0x9e3779b9) >>> 0);
   const aspect = (field.maxX - field.minX) / Math.max(1e-6, field.maxY - field.minY);
-  const columns = Math.max(1, Math.ceil(Math.sqrt(targetCount * aspect)));
-  const rows = Math.max(1, Math.ceil(targetCount / columns));
-  const cellWidth = (field.maxX - field.minX) / columns;
-  const cellHeight = (field.maxY - field.minY) / rows;
-  const cellOrder = Array.from({ length: columns * rows }, (_, index) => index);
-  for (let index = cellOrder.length - 1; index > 0; index--) {
-    const swap = Math.floor(random() * (index + 1));
-    [cellOrder[index], cellOrder[swap]] = [cellOrder[swap], cellOrder[index]];
-  }
+  const patchGrid = createGroundCoverPatchCandidates(targetCount, aspect, settings.seed);
+  const cellWidth = (field.maxX - field.minX) / patchGrid.columns;
+  const cellHeight = (field.maxY - field.minY) / patchGrid.rows;
   const flowerShare = settings.style === 'meadow' ? 0.78 : settings.style === 'alpine' ? 0.62 : 0.38;
   const result = [];
-  for (const cell of cellOrder) {
+  for (const candidate of patchGrid.candidates) {
     if (result.length >= targetCount) break;
-    const column = cell % columns;
-    const row = Math.floor(cell / columns);
-    const x = field.minX + (column + 0.2 + random() * 0.6) * cellWidth;
-    const y = field.minY + (row + 0.2 + random() * 0.6) * cellHeight;
+    const x = field.minX + (candidate.column + candidate.offsetX) * cellWidth;
+    const y = field.minY + (candidate.row + candidate.offsetY) * cellHeight;
     const z = sampleGroundHeightField(field, x, y);
     if (!Number.isFinite(z)) continue;
     const normal = sampleNormal(field, x, y, z);

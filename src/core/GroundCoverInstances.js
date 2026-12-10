@@ -36,6 +36,14 @@ export const GROUND_COVER_STYLES = Object.freeze({
   })
 });
 
+export const GROUND_COVER_DISTRIBUTION = Object.freeze({
+  candidateOversample: 2.25,
+  minimumExtraCandidates: 12,
+  patchFrequency: 3.25,
+  patchNoiseWeight: 0.86,
+  patchJitterWeight: 0.14
+});
+
 export const GROUND_COVER_DEFAULTS = Object.freeze({
   enabled: false,
   density: GROUND_COVER_LIMITS.defaultDensity,
@@ -71,6 +79,61 @@ function createRandom(seed) {
     value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
     return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+function hashPatchValue(seed, x, y) {
+  let value = (seed ^ Math.imul(x + 1, 0x9e3779b1) ^ Math.imul(y + 1, 0x85ebca77)) >>> 0;
+  value = Math.imul(value ^ (value >>> 16), 0x7feb352d);
+  value = Math.imul(value ^ (value >>> 15), 0x846ca68b);
+  return ((value ^ (value >>> 16)) >>> 0) / 4294967296;
+}
+
+function smoothPatchNoise(u, v, seed) {
+  const frequency = GROUND_COVER_DISTRIBUTION.patchFrequency;
+  const x = Math.max(0, Math.min(1, u)) * frequency;
+  const y = Math.max(0, Math.min(1, v)) * frequency;
+  const x0 = Math.floor(x), y0 = Math.floor(y);
+  const tx = x - x0, ty = y - y0;
+  const sx = tx * tx * (3 - 2 * tx);
+  const sy = ty * ty * (3 - 2 * ty);
+  const top = hashPatchValue(seed, x0, y0) * (1 - sx) + hashPatchValue(seed, x0 + 1, y0) * sx;
+  const bottom = hashPatchValue(seed, x0, y0 + 1) * (1 - sx) + hashPatchValue(seed, x0 + 1, y0 + 1) * sx;
+  return top * (1 - sy) + bottom * sy;
+}
+
+/**
+ * Make a deterministic, oversampled candidate grid and prioritize smooth seeded
+ * growth patches. Each returned cell is unique; callers still enforce the exact
+ * requested instance budget after terrain-slope rejection.
+ */
+export function createGroundCoverPatchCandidates(targetCount, aspect = 1, seed = GROUND_COVER_DEFAULTS.seed) {
+  const count = Math.max(0, Math.min(GROUND_COVER_LIMITS.maxInstancesPerGround, Math.trunc(Number(targetCount) || 0)));
+  if (!count) return { columns: 0, rows: 0, candidates: [] };
+  const ratio = Number.isFinite(Number(aspect)) ? Math.max(1 / 16, Math.min(16, Number(aspect))) : 1;
+  const candidateCount = Math.max(
+    count + GROUND_COVER_DISTRIBUTION.minimumExtraCandidates,
+    Math.ceil(count * GROUND_COVER_DISTRIBUTION.candidateOversample)
+  );
+  const columns = Math.max(1, Math.ceil(Math.sqrt(candidateCount * ratio)));
+  const rows = Math.max(1, Math.ceil(candidateCount / columns));
+  const random = createRandom((Math.trunc(Number(seed) || 0) ^ 0x68bc21eb) >>> 0);
+  const candidates = [];
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const index = row * columns + column;
+      const offsetX = 0.16 + random() * 0.68;
+      const offsetY = 0.16 + random() * 0.68;
+      const patch = smoothPatchNoise((column + 0.5) / columns, (row + 0.5) / rows, Math.trunc(Number(seed) || 0) >>> 0);
+      const tieBreak = random();
+      candidates.push({
+        index, column, row, offsetX, offsetY,
+        score: patch * GROUND_COVER_DISTRIBUTION.patchNoiseWeight
+          + tieBreak * GROUND_COVER_DISTRIBUTION.patchJitterWeight
+      });
+    }
+  }
+  candidates.sort((left, right) => right.score - left.score || left.index - right.index);
+  return { columns, rows, candidates };
 }
 
 function sampleSlope(field, x, y, centerHeight) {
@@ -118,25 +181,17 @@ export function generateGroundCoverLayout(field, options = {}, { maxInstances = 
   if (!targetCount) return [];
   const random = createRandom(settings.seed);
   const aspect = (field.maxX - field.minX) / Math.max(1e-6, field.maxY - field.minY);
-  const columns = Math.max(1, Math.ceil(Math.sqrt(targetCount * aspect)));
-  const rows = Math.max(1, Math.ceil(targetCount / columns));
-  const cellWidth = (field.maxX - field.minX) / columns;
-  const cellHeight = (field.maxY - field.minY) / rows;
+  const patchGrid = createGroundCoverPatchCandidates(targetCount, aspect, settings.seed);
+  const cellWidth = (field.maxX - field.minX) / patchGrid.columns;
+  const cellHeight = (field.maxY - field.minY) / patchGrid.rows;
   const minimumNormalZ = style.minNormalZ;
   const result = [];
-  // Visit each grid cell at most once in a deterministic shuffled order. This
-  // avoids accidental duplicate clumps when steep terrain rejects a sample.
-  const cellOrder = Array.from({ length: columns * rows }, (_, index) => index);
-  for (let index = cellOrder.length - 1; index > 0; index--) {
-    const swap = Math.floor(random() * (index + 1));
-    [cellOrder[index], cellOrder[swap]] = [cellOrder[swap], cellOrder[index]];
-  }
-  for (const cell of cellOrder) {
+  // Prefer smooth seeded growth patches while retaining one sample per
+  // candidate cell and continuing past terrain samples rejected by the slope gate.
+  for (const candidate of patchGrid.candidates) {
     if (result.length >= targetCount) break;
-    const column = cell % columns;
-    const row = Math.floor(cell / columns);
-    const x = field.minX + (column + 0.18 + random() * 0.64) * cellWidth;
-    const y = field.minY + (row + 0.18 + random() * 0.64) * cellHeight;
+    const x = field.minX + (candidate.column + candidate.offsetX) * cellWidth;
+    const y = field.minY + (candidate.row + candidate.offsetY) * cellHeight;
     const z = sampleGroundHeightField(field, x, y);
     if (!Number.isFinite(z)) continue;
     const normal = sampleSlope(field, x, y, z);
