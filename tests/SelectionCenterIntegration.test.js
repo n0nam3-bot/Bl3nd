@@ -63,6 +63,6 @@ test('Cursor to Selected has a direct Scene control, Command Search action and n
 
 test('Selection center helper is included in the offline app shell and release markers agree', () => {
   assert.match(worker, /'\.\/src\/core\/SelectionCenter\.js'/);
-  assert.match(html, /APP_RELEASE = '0\.1\.258'/);
-  assert.match(worker, /'0\.1\.258'/);
+  assert.match(html, /APP_RELEASE = '0\.1\.259'/);
+  assert.match(worker, /'0\.1\.259'/);
 });

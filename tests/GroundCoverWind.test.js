@@ -47,7 +47,7 @@ test('Ground cover wind animates only instance matrices and restores the exact s
   assert.match(viewportSource, /const canAnimate = this\.running && !this\.editOverlay/);
   assert.match(sceneSource, /normalizeGroundCoverSettings\(ground\.userData\.bl3ndGroundCoverSettings\)/);
   assert.match(indexSource, /id="ground-cover-wind"/);
-  assert.match(indexSource, /set it to 0 to keep the cover still/i);
+  assert.match(indexSource, /set it to 0 to keep grass still/i);
   assert.match(workerSource, /GroundCoverWind\.js/);
   assert.match(handoffSource, /v0\.1\.258 — Animated GPU-Instanced Ground Cover/);
 });

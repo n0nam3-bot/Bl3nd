@@ -4434,6 +4434,7 @@ function refresh() {
   const groundCoverSettings = activeGround ? normalizeGroundCoverSettings(activeGround.userData.bl3ndGroundCoverSettings) : null;
   const groundCoverEnabled = $('#ground-cover-enabled');
   const groundCoverStyle = $('#ground-cover-style');
+  const groundCoverAccents = $('#ground-cover-accents-enabled');
   const groundCoverDensity = $('#ground-cover-density');
   const groundCoverDensityValue = $('#ground-cover-density-value');
   const groundCoverWind = $('#ground-cover-wind');
@@ -4445,6 +4446,10 @@ function refresh() {
   if (groundCoverStyle) {
     if (document.activeElement !== groundCoverStyle && groundCoverSettings) groundCoverStyle.value = groundCoverSettings.style;
     groundCoverStyle.disabled = !activeGround;
+  }
+  if (groundCoverAccents) {
+    if (document.activeElement !== groundCoverAccents && groundCoverSettings) groundCoverAccents.checked = groundCoverSettings.accentsEnabled;
+    groundCoverAccents.disabled = !activeGround || !groundCoverSettings?.enabled;
   }
   if (groundCoverDensity) {
     if (document.activeElement !== groundCoverDensity && groundCoverSettings) groundCoverDensity.value = String(groundCoverSettings.density);
@@ -5567,6 +5572,9 @@ $('#ground-cover-enabled').addEventListener('change', event => run('object.set_g
 }));
 $('#ground-cover-style').addEventListener('change', event => run('object.set_ground_cover', {
   object: sceneDocument.activeObject, settings: { style: event.target.value }
+}));
+$('#ground-cover-accents-enabled').addEventListener('change', event => run('object.set_ground_cover', {
+  object: sceneDocument.activeObject, settings: { accentsEnabled: event.target.checked }
 }));
 $('#ground-cover-density').addEventListener('input', event => {
   const settings = normalizeGroundCoverSettings({ density: event.target.value });

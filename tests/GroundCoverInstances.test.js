@@ -127,7 +127,7 @@ test('Ground cover is per-Ground persisted, duplicated, undoable, viewport-only 
   assert.match(viewportSource, /maxTotalInstances - totalInstances/);
   assert.match(viewportSource, /record\.mesh\.dispose\?\.\(\)/);
   assert.match(viewportSource, /this\.scene\.add\(instances\)/);
-  assert.match(viewportSource, /baseMatrices: Float32Array\.from\(instances\.instanceMatrix\.array\)/);
+  assert.match(viewportSource, /Float32Array\.from\(instances\.instanceMatrix\.array\)/);
   assert.match(viewportSource, /updateAnimatedGroundCoverWind\(performance\.now\(\)\)/);
   assert.match(viewportSource, /mesh\.instanceMatrix\.array\.set\(record\.baseMatrices\)/);
   assert.match(mainSource, /ground-cover-wind/);

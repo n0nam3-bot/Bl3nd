@@ -2859,3 +2859,22 @@ On Android Chrome/WebGPU and desktop Chrome/Edge WebGL2, select each of at least
 - Vary Wave Choppiness and Current Direction independently; confirm all wave layers remain aligned to the local pattern axes and Wave Speed still changes only temporal motion.
 - Confirm all heights remain within ±0.04 units, Ground clearance remains, Edit Mode freezes the exact source pose, export restores the baked shape, and the 3-surface / 8,192-vertex / 20-Hz budget is unchanged.
 - Change the setting on two Water objects; verify independent settings, History, Undo/Redo, duplicate independence, refresh/local recovery, and legacy Water defaults to 1×.
+
+## v0.1.259 — Ground Cover Flowers and Stone Accents
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create or select a Ground and enable **Show Dense Ground Cover**. Confirm Meadow, Alpine and Dry Grass still produce their existing terrain-conforming grass layer. Confirm **Wildflower & Stone Accents** defaults on, then toggle it off and on; grass remains when accents are disabled and the flower/stone layers return when enabled.
+2. At a medium/large Ground size, confirm the Meadow palette favors small warm/cream flowers with gray stones, Alpine has pale/cooler flowers and lighter stones, and Dry uses warm yellow/orange flowers with sandy stones. Placement should be deterministic for a fixed Ground seed and settings. Changing the style or seed should rebuild the accent pattern without adding editable scene objects.
+3. Inspect slopes and terrain boundaries. Flowers must stay on sufficiently gentle sampled terrain; stones may remain on somewhat steeper supported samples. Neither type may float over invalid height samples or escape the Ground's local bounds. Transform Ground position, rotation and non-uniform scale; accents must follow the same world-space terrain transform as grass.
+4. Set Cover Density to minimum and maximum. Confirm accent generation respects the <=64 accent cap and that grass + flowers + stones never exceed 512 total instances on a Ground. With four enabled Grounds, the global preview must stay at <=2,048 total instances. The accent reserve must shrink when the remaining shared budget is smaller; it must never allocate a separate unbounded budget.
+5. With Breeze Strength enabled, confirm only grass sways; flowers and stones remain rigid. Set Breeze Strength to 0 and enter Edit Mode; confirm exact grass baseline restoration. All three preview types must be non-pickable and must not steal mesh selection, cursor snap, transform-target snap, box/circle/lasso selection or Local View gestures.
+6. Hide a Ground, isolate another object, delete a Ground, edit its terrain profile/height, and change size/style/density/seed/accent toggle. Confirm stale preview meshes are removed and rebuilt within the existing bounded registry scan. No orphaned InstancedMeshes or disposed geometry should remain visible.
+7. Duplicate a Ground and confirm its style, density, seed, accent toggle and breeze strength copy to the duplicate. Test each setting through one-step Undo/Redo, page reload/local recovery and legacy scenes with no `accentsEnabled` field; legacy normalization must default the accent toggle on only when Ground Cover itself is enabled.
+8. Export GLB before and after enabling accents. Confirm the export contains the editable Ground mesh but no render-only grass, flower or stone instances. Scene Explorer counts, Half-Edge topology, source render geometry, material slots, UVs and per-object scene object count must remain unchanged.
+
+### Safety / implementation limits
+
+- Grass, flowers and stones share the same 512-instance per-Ground and 2,048-instance global caps across up to four Grounds. Up to 12.5% of the currently available Ground budget is reserved for at most 64 accents; no fifth Ground is rendered by this layer.
+- Accent placements are deterministic, bounded grid samples of the existing Ground height field. Flower and stone materials/geometries are shared per style/type. Accent meshes cast/receive no shadows and use empty raycast functions.
+- The preview is viewport-only and does not produce editable flower/stone objects, dense ground-cover flowers, physical ecology/biome simulation, shadowed accents or exported animation. Use the existing Add → Surface → Flowers / Rocks tools for independently editable scene objects.

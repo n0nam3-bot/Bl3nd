@@ -23,7 +23,8 @@ export const GROUND_COVER_DEFAULTS = Object.freeze({
   density: GROUND_COVER_LIMITS.defaultDensity,
   style: 'meadow',
   seed: 1,
-  windStrength: GROUND_COVER_WIND_LIMITS.defaultStrength
+  windStrength: GROUND_COVER_WIND_LIMITS.defaultStrength,
+  accentsEnabled: true
 });
 
 export function normalizeGroundCoverSettings(value = {}) {
@@ -38,7 +39,8 @@ export function normalizeGroundCoverSettings(value = {}) {
     density: Math.round(Math.min(GROUND_COVER_LIMITS.maxDensity, Math.max(GROUND_COVER_LIMITS.minDensity, density)) * 100) / 100,
     style: Object.prototype.hasOwnProperty.call(GROUND_COVER_STYLES, styleKey) ? styleKey : GROUND_COVER_DEFAULTS.style,
     seed: Number.isFinite(seedValue) ? (Math.trunc(seedValue) >>> 0) : GROUND_COVER_DEFAULTS.seed,
-    windStrength: normalizeGroundCoverWindStrength(source.windStrength)
+    windStrength: normalizeGroundCoverWindStrength(source.windStrength),
+    accentsEnabled: typeof source.accentsEnabled === 'boolean' ? source.accentsEnabled : GROUND_COVER_DEFAULTS.accentsEnabled
   };
 }
 

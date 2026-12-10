@@ -15,6 +15,7 @@ import { isGroundObject } from '../core/GroundObject.js';
 import { buildGroundHeightField, buildWaterShorelineFoamSamples } from '../core/WaterShorelineFoam.js';
 import { GROUND_COVER_LIMITS, createGroundCoverGeometry, generateGroundCoverLayout, normalizeGroundCoverSettings } from '../core/GroundCoverInstances.js';
 import { GROUND_COVER_WIND_LIMITS, computeGroundCoverWindAngle, normalizeGroundCoverWindStrength } from '../core/GroundCoverWind.js';
+import { GROUND_COVER_ACCENT_LIMITS, generateGroundCoverAccentLayout, createGroundCoverAccentGeometry } from '../core/GroundCoverAccents.js';
 import { DEFAULT_SCENE_LIGHTING, STUDIO_ENVIRONMENT_WIDTH, STUDIO_ENVIRONMENT_HEIGHT, createStudioEnvironmentPixels, normalizeSceneLighting, sameSceneLighting } from '../core/SceneLighting.js';
 import { resolveViewportScenePick } from '../core/ViewportScenePick.js';
 import { computePlanarPolygonCentroid, resolveTransformTargetSnap } from '../core/TransformTargetSnap.js';
@@ -296,6 +297,7 @@ export class Viewport {
     this.groundCoverWindScratch = null;
     this.groundCoverInstances = new Map();
     this.groundCoverResources = new Map();
+    this.groundCoverAccentResources = new Map();
     this.vegetationWindMeshes = [];
     this.vegetationWindLastScan = -Infinity;
     this.vegetationWindLastUpdate = -Infinity;
@@ -498,40 +500,54 @@ export class Viewport {
     return resources;
   }
 
+  getGroundCoverAccentResources(style, kind) {
+    const key = `${String(style || 'meadow')}:${String(kind || 'flower')}`;
+    let resources = this.groundCoverAccentResources.get(key);
+    if (resources) return resources;
+    const geometry = createGroundCoverAccentGeometry(THREE, kind, style);
+    const material = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: kind === 'stone' ? 0.88 : 0.9,
+      metalness: 0,
+      side: THREE.DoubleSide,
+      vertexColors: kind === 'flower'
+    });
+    resources = { geometry, material };
+    this.groundCoverAccentResources.set(key, resources);
+    return resources;
+  }
+
   removeGroundCoverVisual(ground) {
     const record = this.groundCoverInstances.get(ground);
     if (!record) return false;
-    this.scene.remove(record.mesh);
-    record.mesh.count = 0;
-    record.mesh.dispose?.();
+    if (record.mesh) {
+      this.scene.remove(record.mesh);
+      record.mesh.count = 0;
+      record.mesh.dispose?.();
+    }
+    for (const mesh of record.accentMeshes || []) {
+      this.scene.remove(mesh);
+      mesh.count = 0;
+      mesh.dispose?.();
+    }
     this.groundCoverInstances.delete(ground);
     return true;
   }
 
   buildGroundCoverVisual(ground, field, settings, signature, maxInstances = GROUND_COVER_LIMITS.maxInstancesPerGround) {
-    const layout = generateGroundCoverLayout(field, settings, { maxInstances });
-    if (!layout.length) return null;
-    const resources = this.getGroundCoverResources(settings.style);
-    const instances = new THREE.InstancedMesh(resources.geometry, resources.material, layout.length);
-    instances.name = `Ground Cover · ${ground.name || 'Ground'}`;
-    instances.castShadow = false;
-    instances.receiveShadow = false;
-    instances.frustumCulled = true;
-    instances.userData.bl3ndRenderOnlyGroundCover = true;
-    // These preview blades are visual-only: they never compete with the Ground
-    // for viewport selection, cursor snapping or transform-target raycasts.
-    instances.raycast = () => {};
+    const safeMaximum = Math.max(0, Math.min(GROUND_COVER_LIMITS.maxInstancesPerGround, Math.trunc(Number(maxInstances) || 0)));
+    if (!safeMaximum) return null;
+    const accentMaximum = settings.accentsEnabled
+      ? Math.min(GROUND_COVER_ACCENT_LIMITS.maxPerGround, Math.floor(safeMaximum * GROUND_COVER_ACCENT_LIMITS.maxFraction))
+      : 0;
+    const accents = accentMaximum ? generateGroundCoverAccentLayout(field, settings, { maxInstances: accentMaximum }) : [];
+    const layout = generateGroundCoverLayout(field, settings, { maxInstances: Math.max(0, safeMaximum - accents.length) });
+    if (!layout.length && !accents.length) return null;
     const determinant = ground.matrixWorld.determinant();
-    if (!Number.isFinite(determinant) || Math.abs(determinant) < 1e-10) {
-      instances.dispose?.();
-      return null;
-    }
+    if (!Number.isFinite(determinant) || Math.abs(determinant) < 1e-10) return null;
     const normalMatrix = new THREE.Matrix3().getNormalMatrix(ground.matrixWorld);
     const worldScale = ground.getWorldScale?.(new THREE.Vector3()) || new THREE.Vector3(1, 1, 1);
-    if (![worldScale.x, worldScale.y, worldScale.z].every(value => Number.isFinite(value) && Math.abs(value) >= 1e-5)) {
-      instances.dispose?.();
-      return null;
-    }
+    if (![worldScale.x, worldScale.y, worldScale.z].every(value => Number.isFinite(value) && Math.abs(value) >= 1e-5)) return null;
     const scaleX = Math.max(0.08, Math.min(6, Math.abs(worldScale.x)));
     const scaleY = Math.max(0.08, Math.min(6, Math.abs(worldScale.y)));
     const scaleZ = Math.max(0.08, Math.min(6, Math.abs(worldScale.z)));
@@ -542,40 +558,105 @@ export class Viewport {
     const worldPosition = new THREE.Vector3();
     const dummy = new THREE.Object3D();
     const instanceColor = new THREE.Color();
+    let instances = null;
     let placedCount = 0;
-    for (let index = 0; index < layout.length; index++) {
-      const item = layout[index];
-      worldPosition.set(item.x, item.y, item.z).applyMatrix4(ground.matrixWorld);
-      worldNormal.set(item.nx, item.ny, item.nz).applyMatrix3(normalMatrix).normalize();
-      if (!Number.isFinite(worldNormal.lengthSq()) || worldNormal.lengthSq() < 1e-8
-          || ![worldPosition.x, worldPosition.y, worldPosition.z].every(Number.isFinite)) continue;
-      worldPosition.addScaledVector(worldNormal, GROUND_COVER_LIMITS.surfaceOffset);
-      orientation.setFromUnitVectors(up, worldNormal);
-      yawRotation.setFromAxisAngle(up, item.yaw);
-      orientation.multiply(yawRotation);
-      dummy.position.copy(worldPosition);
-      dummy.quaternion.copy(orientation);
-      const width = item.widthScale;
-      dummy.scale.set(scaleX * width, scaleY * width, scaleZ * item.heightScale);
-      dummy.updateMatrix();
-      instances.setMatrixAt(placedCount, dummy.matrix);
-      instanceColor.setHex(item.color, THREE.SRGBColorSpace);
-      instances.setColorAt(placedCount, instanceColor);
-      placedCount++;
+    if (layout.length) {
+      const resources = this.getGroundCoverResources(settings.style);
+      instances = new THREE.InstancedMesh(resources.geometry, resources.material, layout.length);
+      instances.name = `Ground Cover · ${ground.name || 'Ground'}`;
+      instances.castShadow = false;
+      instances.receiveShadow = false;
+      instances.frustumCulled = true;
+      instances.userData.bl3ndRenderOnlyGroundCover = true;
+      instances.raycast = () => {};
+      for (let index = 0; index < layout.length; index++) {
+        const item = layout[index];
+        worldPosition.set(item.x, item.y, item.z).applyMatrix4(ground.matrixWorld);
+        worldNormal.set(item.nx, item.ny, item.nz).applyMatrix3(normalMatrix).normalize();
+        if (!Number.isFinite(worldNormal.lengthSq()) || worldNormal.lengthSq() < 1e-8
+            || ![worldPosition.x, worldPosition.y, worldPosition.z].every(Number.isFinite)) continue;
+        worldPosition.addScaledVector(worldNormal, GROUND_COVER_LIMITS.surfaceOffset);
+        orientation.setFromUnitVectors(up, worldNormal);
+        yawRotation.setFromAxisAngle(up, item.yaw);
+        orientation.multiply(yawRotation);
+        dummy.position.copy(worldPosition);
+        dummy.quaternion.copy(orientation);
+        const width = item.widthScale;
+        dummy.scale.set(scaleX * width, scaleY * width, scaleZ * item.heightScale);
+        dummy.updateMatrix();
+        instances.setMatrixAt(placedCount, dummy.matrix);
+        instanceColor.setHex(item.color, THREE.SRGBColorSpace);
+        instances.setColorAt(placedCount, instanceColor);
+        placedCount++;
+      }
+      instances.count = placedCount;
+      if (!placedCount) {
+        instances.dispose?.();
+        instances = null;
+      } else {
+        instances.instanceMatrix.needsUpdate = true;
+        if (instances.instanceColor) instances.instanceColor.needsUpdate = true;
+        instances.computeBoundingSphere?.();
+        if (instances.boundingSphere) instances.boundingSphere.radius += 0.22;
+        this.scene.add(instances);
+      }
     }
-    instances.count = placedCount;
-    if (!placedCount) {
-      instances.dispose?.();
-      return null;
+
+    const accentMeshes = [];
+    for (const kind of ['flower', 'stone']) {
+      const items = accents.filter(item => item.kind === kind);
+      if (!items.length) continue;
+      const resources = this.getGroundCoverAccentResources(settings.style, kind);
+      const accentMesh = new THREE.InstancedMesh(resources.geometry, resources.material, items.length);
+      accentMesh.name = `Ground Cover ${kind === 'flower' ? 'Flowers' : 'Stones'} · ${ground.name || 'Ground'}`;
+      accentMesh.castShadow = false;
+      accentMesh.receiveShadow = false;
+      accentMesh.frustumCulled = true;
+      accentMesh.userData.bl3ndRenderOnlyGroundCoverAccent = kind;
+      accentMesh.raycast = () => {};
+      let accentPlaced = 0;
+      for (const item of items) {
+        worldPosition.set(item.x, item.y, item.z).applyMatrix4(ground.matrixWorld);
+        worldNormal.set(item.nx, item.ny, item.nz).applyMatrix3(normalMatrix).normalize();
+        if (!Number.isFinite(worldNormal.lengthSq()) || worldNormal.lengthSq() < 1e-8
+            || ![worldPosition.x, worldPosition.y, worldPosition.z].every(Number.isFinite)) continue;
+        worldPosition.addScaledVector(worldNormal, GROUND_COVER_ACCENT_LIMITS.surfaceOffset);
+        orientation.setFromUnitVectors(up, worldNormal);
+        yawRotation.setFromAxisAngle(up, item.yaw);
+        orientation.multiply(yawRotation);
+        dummy.position.copy(worldPosition);
+        dummy.quaternion.copy(orientation);
+        if (kind === 'flower') {
+          const flowerScale = item.scale;
+          dummy.scale.set(scaleX * flowerScale, scaleY * flowerScale, scaleZ * flowerScale);
+        } else {
+          const stoneScale = item.scale * GROUND_COVER_ACCENT_LIMITS.stoneRadius;
+          dummy.scale.set(scaleX * stoneScale, scaleY * stoneScale, scaleZ * stoneScale);
+        }
+        dummy.updateMatrix();
+        accentMesh.setMatrixAt(accentPlaced, dummy.matrix);
+        instanceColor.setHex(item.color, THREE.SRGBColorSpace);
+        accentMesh.setColorAt(accentPlaced, instanceColor);
+        accentPlaced++;
+      }
+      accentMesh.count = accentPlaced;
+      if (!accentPlaced) {
+        accentMesh.dispose?.();
+        continue;
+      }
+      accentMesh.instanceMatrix.needsUpdate = true;
+      if (accentMesh.instanceColor) accentMesh.instanceColor.needsUpdate = true;
+      accentMesh.computeBoundingSphere?.();
+      if (accentMesh.boundingSphere) accentMesh.boundingSphere.radius += 0.12;
+      this.scene.add(accentMesh);
+      accentMeshes.push(accentMesh);
     }
-    instances.instanceMatrix.needsUpdate = true;
-    if (instances.instanceColor) instances.instanceColor.needsUpdate = true;
-    instances.computeBoundingSphere?.();
-    if (instances.boundingSphere) instances.boundingSphere.radius += 0.22;
-    this.scene.add(instances);
+    const grassCount = instances?.count || 0;
+    const accentCount = accentMeshes.reduce((sum, mesh) => sum + (mesh.count || 0), 0);
+    if (!grassCount && !accentCount) return null;
     return {
-      mesh: instances, signature, count: placedCount, ground,
-      baseMatrices: Float32Array.from(instances.instanceMatrix.array),
+      mesh: instances, accentMeshes, signature, count: grassCount + accentCount, ground,
+      baseMatrices: instances ? Float32Array.from(instances.instanceMatrix.array) : new Float32Array(),
       windActive: false
     };
   }
@@ -613,7 +694,7 @@ export class Viewport {
           terrainHash = Math.imul(terrainHash, 16777619);
         }
       }
-      const signature = `${ground.geometry?.uuid || ''}|${settings.style}|${settings.density}|${settings.seed}|${transformKey}|${positions.length}|${terrainHash >>> 0}`;
+      const signature = `${ground.geometry?.uuid || ''}|${settings.style}|${settings.density}|${settings.seed}|${settings.accentsEnabled ? 1 : 0}|${transformKey}|${positions.length}|${terrainHash >>> 0}`;
       const current = this.groundCoverInstances.get(ground);
       if (current?.signature === signature) {
         visibleGrounds.add(ground);
@@ -2384,6 +2465,11 @@ export class Viewport {
       resources.material?.dispose?.();
     }
     this.groundCoverResources.clear();
+    for (const resources of this.groundCoverAccentResources.values()) {
+      resources.geometry?.dispose?.();
+      resources.material?.dispose?.();
+    }
+    this.groundCoverAccentResources.clear();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
