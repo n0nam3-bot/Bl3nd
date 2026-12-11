@@ -1,3 +1,13 @@
+## v0.1.278 — Camera Still PNG Output
+
+- Create or select a scene Camera in List, adjust its world Location/Rotation and Field of View, then open Scene → Render Output. Confirm HD (1280 × 720) is available on Android; desktop PC should also offer Full HD (1920 × 1080) and QHD (2560 × 1440). Mobile must not offer larger sizes.
+- Render a scene with Ground, Water, vegetation, mesh materials, scene lights and an environment map. Confirm the PNG downloads at the exact selected dimensions and shows the scene from the selected camera, not the free viewport camera. Verify the framing and scene-camera FOV/aspect ratio.
+- Confirm viewport grids, axes, selection outlines, Edit Mode cages, camera frustums and light guides are absent from the PNG. Enter Local View before rendering and confirm the still includes the full scene; after capture, the original Local View filter and all editor helpers must be restored exactly.
+- Render while Water waves, Tree/Grass wind and Ground Cover wind are enabled. The still should use stable source poses, and viewport motion should resume after capture. Verify no scene geometry, camera transform, visibility, selection, undo history or saved-work state changes.
+- Resize the browser while rendering if practical. Confirm the live viewport returns at its current size, with its original pixel ratio, camera projection and navigation unaffected. Confirm another render can start after completion or an encoding error.
+- Test a camera with a non-default name and confirm the downloaded PNG filename is sanitized. Test unsupported/missing camera and unavailable PNG encoding failure paths. Record device, browser/backend, output size, PNG dimensions/file size and any restoration/visual defects.
+- This is a real-time renderer capture, not path tracing. Inspect whether current WebGPU/WebGL2 lighting, shadows, material maps, HDR environment and generated Ground Cover render acceptably; do not treat the automated source tests as visual/browser acceptance.
+
 ## v0.1.277 — Material slot management
 
 - On an ordinary static editable mesh in Object Mode, select a slot and choose Duplicate Slot. Confirm a new independent slot is appended and becomes active. Change its Base Color, Roughness/Metalness and image maps; verify the source slot remains unchanged. Confirm the cloned image texture can be replaced/cleared without altering the original slot.

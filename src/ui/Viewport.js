@@ -296,6 +296,7 @@ export class Viewport {
     this.waterAnimationClocks = new WeakMap();
     this.groundCoverLastScan = -Infinity;
     this.groundCoverWindLastUpdate = -Infinity;
+    this.groundCoverWindExportPaused = false;
     this.groundCoverWindScratch = null;
     this.groundCoverInstances = new Map();
     this.groundCoverResources = new Map();
@@ -308,6 +309,8 @@ export class Viewport {
     this.vegetationWindDeformedGeometries = new WeakSet();
     this.vegetationWindClocks = new WeakMap();
     this.running = true;
+    this.renderCaptureActive = false;
+    this.renderCaptureResizePending = false;
     this.setupStage(); this.resizeObserver = new ResizeObserver(() => this.resize()); this.resizeObserver.observe(container); this.resize();
     this.trackPointer = event => {
       // During a transform modal, only its initiating pointer may update
@@ -736,7 +739,7 @@ export class Viewport {
       };
     }
     const scratch = this.groundCoverWindScratch;
-    const canAnimate = this.running && !this.editOverlay;
+    const canAnimate = this.running && !this.editOverlay && !this.groundCoverWindExportPaused;
     let updated = 0;
     for (const record of this.groundCoverInstances.values()) {
       const mesh = record?.mesh;
@@ -1117,6 +1120,7 @@ export class Viewport {
   }
 
   resize() {
+    if (this.renderCaptureActive) { this.renderCaptureResizePending = true; return; }
     const width = Math.max(1, this.container.clientWidth), height = Math.max(1, this.container.clientHeight);
     const aspect = width / height;
     this.viewportAspect = aspect;
@@ -2453,15 +2457,127 @@ export class Viewport {
     return true;
   }
 
+  /** Render one camera still to a PNG Blob without changing saved scene data. */
+  async renderStill(camera, { width, height } = {}) {
+    if (this.renderCaptureActive) throw new Error('A camera render is already in progress.');
+    if (!camera?.isPerspectiveCamera || camera.parent !== this.scene) {
+      throw new Error('Choose an available scene camera before rendering.');
+    }
+    const outputWidth = Number(width), outputHeight = Number(height);
+    const outputPixels = outputWidth * outputHeight;
+    if (!Number.isInteger(outputWidth) || !Number.isInteger(outputHeight) ||
+        outputWidth < 320 || outputHeight < 180 || outputWidth > 2560 || outputHeight > 1440 ||
+        outputPixels > 2560 * 1440) {
+      throw new Error('The requested camera render size is outside the supported output budget.');
+    }
+    const canvas = this.renderer?.domElement;
+    if (!canvas || typeof canvas.toBlob !== 'function') {
+      throw new Error('This browser cannot export the active renderer canvas as a PNG image.');
+    }
+
+    const renderer = this.renderer;
+    const previousSize = renderer.getSize(new THREE.Vector2());
+    const previousPixelRatio = renderer.getPixelRatio?.() || 1;
+    const previousAspect = camera.aspect;
+    const hiddenObjects = [];
+    const localViewMasks = [];
+    const previousGroundCoverWindPause = this.groundCoverWindExportPaused;
+    const hide = object => {
+      if (!object || object.visible !== true) return;
+      hiddenObjects.push(object);
+      object.visible = false;
+    };
+    const restoreAnimations = this.pauseWaterAnimationsForExport();
+    this.groundCoverWindExportPaused = true;
+    this.groundCoverWindLastUpdate = -Infinity;
+    this.updateAnimatedGroundCoverWind();
+    this.renderCaptureActive = true;
+
+    try {
+      // Local View is a temporary editor filter, not a scene-render setting.
+      // Restore each tracked mesh's original render layers for this capture,
+      // then put its exact temporary mask back in the finally block.
+      if (this.localViewState?.active) {
+        for (const [object, originalMask] of this.localViewState.originalMasks) {
+          if (!object?.layers || !Number.isInteger(originalMask)) continue;
+          localViewMasks.push({ object, mask: object.layers.mask });
+          object.layers.mask = originalMask;
+        }
+        if (localViewMasks.length) {
+          this.invalidateGroundCoverRegistry();
+          this.refreshGroundCoverRegistry();
+        }
+      }
+
+      // Editor-only guides never appear in the camera output. The actual mesh,
+      // material, scene-light, studio-environment and Ground objects remain.
+      hide(this.gridFine);
+      hide(this.gridCoarse);
+      hide(this.axes);
+      for (const overlay of this.editOverlays.values()) hide(overlay?.group);
+      this.scene.traverse(object => {
+        const data = object?.userData || {};
+        if (data.bl3ndSelectionOutline || data.bl3ndCameraHelper === true || data.bl3ndLightHelper === true) hide(object);
+      });
+
+      camera.aspect = outputWidth / outputHeight;
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(1);
+      renderer.setSize(outputWidth, outputHeight, false);
+      if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
+      this.scene.updateMatrixWorld(true);
+      camera.updateMatrixWorld(true);
+      if (typeof renderer.renderAsync === 'function') await renderer.renderAsync(this.scene, camera);
+      else renderer.render(this.scene, camera);
+
+      const blob = await new Promise((resolve, reject) => {
+        try {
+          canvas.toBlob(value => value ? resolve(value) : reject(new Error('The browser could not encode the camera render as PNG.')), 'image/png');
+        } catch (error) {
+          reject(error);
+        }
+      });
+      if (!(blob instanceof Blob) || blob.type !== 'image/png' || blob.size <= 0) {
+        throw new Error('The camera render did not produce a valid PNG image.');
+      }
+      return blob;
+    } finally {
+      camera.aspect = previousAspect;
+      camera.updateProjectionMatrix();
+      hiddenObjects.forEach(object => { object.visible = true; });
+      localViewMasks.forEach(({ object, mask }) => { object.layers.mask = mask; });
+      if (localViewMasks.length) {
+        this.invalidateGroundCoverRegistry();
+        try { this.refreshGroundCoverRegistry(); } catch { /* Keep the viewport's Local View state even if a render-only preview cannot rebuild. */ }
+      }
+      this.groundCoverWindExportPaused = previousGroundCoverWindPause;
+      this.groundCoverWindLastUpdate = -Infinity;
+      this.renderCaptureActive = false;
+      try { restoreAnimations?.(); } catch { /* Preserve the capture result while recovering the animation clocks best-effort. */ }
+      if (this.renderCaptureResizePending) {
+        this.renderCaptureResizePending = false;
+        this.resize();
+      } else {
+        renderer.setPixelRatio(previousPixelRatio);
+        renderer.setSize(previousSize.x, previousSize.y, false);
+      }
+      if (this.running) renderer.render(this.scene, this.camera);
+    }
+  }
+
   animate = () => {
     if (!this.running) return;
     requestAnimationFrame(this.animate);
+    // Freeze viewport navigation, generated cover, wind and water while a
+    // still image is being captured or encoded. The next frame resumes normally.
+    if (this.renderCaptureActive) return;
+    const now = performance.now();
     this.controls.update();
     this.updateGroundGridDetail();
-    this.refreshGroundCoverRegistry(performance.now());
-    this.updateAnimatedGroundCoverWind(performance.now());
-    this.updateAnimatedWaterSurfaces(performance.now());
-    this.updateAnimatedVegetationWind(performance.now());
+    this.refreshGroundCoverRegistry(now);
+    this.updateAnimatedGroundCoverWind(now);
+    this.updateAnimatedWaterSurfaces(now);
+    this.updateAnimatedVegetationWind(now);
     if (this.selectionOutlinesDirty) this.updateSelectionOutlines();
     this.renderer.render(this.scene,this.camera);
   };

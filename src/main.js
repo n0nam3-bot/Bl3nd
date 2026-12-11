@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { detectCapabilities } from './core/DeviceCapabilities.js';
 import { materialColorInputValue } from './core/MaterialSettings.js';
+import { getDefaultRenderOutputPreset, getRenderOutputPresets, resolveRenderOutputPreset, buildRenderOutputFilename } from './core/RenderOutput.js';
 import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
 import { buildUVPreviewSegments, buildUVIslands, analyzeUVOverlaps, findUVIslandAtPoint, readUVCornerCoordinates, translateUVIslandCorners, transformUVIslandCorners, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
 import { getPinnedUVIslandIds, packUVIslandsWithPins } from './core/UVIslandPins.js';
@@ -278,6 +279,17 @@ function syncProportionalFalloffControls() {
 
 loadingProgress(6, 'Checking device and graphics capabilities…');
 const capabilities = await detectCapabilities();
+const renderOutputSelect = $('#render-output-resolution');
+const renderOutputPresets = getRenderOutputPresets(capabilities.tier);
+if (renderOutputSelect) {
+  renderOutputSelect.replaceChildren(...renderOutputPresets.map(preset => {
+    const option = document.createElement('option');
+    option.value = preset.id;
+    option.textContent = preset.label;
+    return option;
+  }));
+  renderOutputSelect.value = getDefaultRenderOutputPreset(capabilities.tier);
+}
 loadingProgress(22, 'Device profile ready · initializing the 3D renderer…');
 
 function status(message) { if (statusEl) statusEl.textContent = message; }
@@ -580,6 +592,10 @@ const commandBus = new CommandBus({
   undoManager,
   status,
   onBeforeCommand: async ({ name, payload, branchSensitive }) => {
+    if (viewport.renderCaptureActive) {
+      status('Camera render in progress · wait for PNG capture to finish before changing the scene.');
+      return false;
+    }
     if (undoManager.restoring) throw new Error('Wait for History to finish restoring the scene.');
     // A new undoable edit after time-traveling would delete the saved Redo path.
     // Confirm before touching any transient preview or session state. Selection,
@@ -4649,6 +4665,13 @@ function refresh() {
     cameraViewButton.textContent = viewport.cameraView === activeCamera ? 'In Camera View' : 'Camera View';
   }
   if (cameraDeleteButton) cameraDeleteButton.disabled = !cameraSettings;
+  const renderOutputButton = $('#render-output-create');
+  const renderOutputBusy = Boolean(viewport.renderCaptureActive || modifierStack.busy || modifierStack.isPreviewing || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive || viewport.sculptModeEnabled || viewport.groundPaintModeEnabled);
+  if (renderOutputButton) renderOutputButton.disabled = !cameraSettings || sceneDocument.mode !== 'object' || renderOutputBusy;
+  if (renderOutputSelect) renderOutputSelect.disabled = !cameraSettings || renderOutputBusy;
+  const renderOutputStatus = $('#render-output-status');
+  if (renderOutputStatus && !cameraSettings) renderOutputStatus.textContent = 'Add or select a scene camera in List before creating a still render.';
+  else if (renderOutputStatus && sceneDocument.mode !== 'object') renderOutputStatus.textContent = 'Return to Object Mode to render the complete scene without edit overlays.';
   const cameraExitButton = $('#camera-exit-view');
   if (cameraExitButton) cameraExitButton.hidden = !viewport.cameraView;
   const activeLight = sceneDocument.activeLight;
@@ -5896,6 +5919,38 @@ $('#camera-delete').addEventListener('click', async () => {
   try { accepted = typeof globalThis.confirm !== 'function' || globalThis.confirm(`Delete scene camera “${camera.name}”?`); }
   catch { accepted = false; }
   if (accepted) await run('scene.camera.remove', { camera });
+});
+$('#render-output-create').addEventListener('click', async () => {
+  const camera = sceneDocument.activeCamera;
+  if (!camera) { notify('Add or select a scene camera before rendering.', 'error'); return; }
+  if (sceneDocument.mode !== 'object') { notify('Return to Object Mode before rendering.', 'error'); return; }
+  const output = resolveRenderOutputPreset(renderOutputSelect?.value, capabilities.tier);
+  if (!output.ok) { notify(output.reason, 'error'); return; }
+  const button = $('#render-output-create');
+  const statusLine = $('#render-output-status');
+  if (button) button.disabled = true;
+  if (renderOutputSelect) renderOutputSelect.disabled = true;
+  if (statusLine) statusLine.textContent = `Rendering ${output.width} × ${output.height} from ${camera.name || 'Camera'}…`;
+  try {
+    const blob = await viewport.renderStill(camera, output);
+    const url = URL.createObjectURL(blob);
+    const download = document.createElement('a');
+    download.href = url;
+    download.download = buildRenderOutputFilename(camera.name);
+    download.hidden = true;
+    document.body.append(download);
+    download.click();
+    download.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    if (statusLine) statusLine.textContent = `PNG ready · ${output.width} × ${output.height} · ${Math.max(1, Math.round(blob.size / 1024))} KB`;
+    notify(`Camera render exported · ${output.width} × ${output.height} PNG.`, 'success');
+  } catch (error) {
+    const message = error?.message || 'The camera render could not be created.';
+    if (statusLine) statusLine.textContent = `Render failed · ${message}`;
+    notify(message, 'error');
+  } finally {
+    refresh();
+  }
 });
 $('#camera-name').addEventListener('change', event => {
   if (!sceneDocument.activeCamera) { refresh(); return; }

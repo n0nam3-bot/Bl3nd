@@ -271,7 +271,7 @@ test('Scene UI and CommandBus use one group transaction, re-evaluate all split m
   assert.match(handoffSource, /v0\.1\.270 — Multi-object Separate Faces/);
   assert.match(browserSource, /v0\.1\.270 — Multi-object Separate Faces/);
   assert.match(workerSource, /\.\/src\/core\/MultiObjectSeparation\.js/);
-  assert.match(workerSource, /0\.1\.277/);
-  assert.match(indexSource, /APP_RELEASE = '0\.1\.277'/);
-  assert.equal(JSON.parse(versionSource).version, '0.1.277');
+  assert.match(workerSource, /0\.1\.278/);
+  assert.match(indexSource, /APP_RELEASE = '0\.1\.278'/);
+  assert.equal(JSON.parse(versionSource).version, '0.1.278');
 });

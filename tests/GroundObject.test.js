@@ -707,5 +707,5 @@ test('Surface submenu remains reachable by mouse, touch and its Add-menu Back ac
   assert.match(mainSource, /'surface-types': \{ title: 'SURFACE'/);
   assert.match(mainSource, /\['Ground','add_ground',4\]/);
   assert.match(workerSource, /\.\/src\/core\/GroundObject\.js/);
-  assert.match(workerSource, /0\.1\.277/);
+  assert.match(workerSource, /0\.1\.278/);
 });

@@ -153,7 +153,7 @@ test('hidden ancestors suspend child Water/Wind preview, Local View inclusion an
 test('Object parenting and release markers are present in the 0.1.273 handoff', () => {
   assert.match(handoff, /Parent selected objects to the active object/);
   assert.match(handoff, /parentIndex/);
-  assert.match(html, /APP_RELEASE = '0\.1\.277'/);
-  assert.match(worker, /'0\.1\.277'/);
+  assert.match(html, /APP_RELEASE = '0\.1\.278'/);
+  assert.match(worker, /'0\.1\.278'/);
   assert.match(main, /object\.parent_to_active/);
 });

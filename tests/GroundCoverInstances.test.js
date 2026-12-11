@@ -208,13 +208,13 @@ test('Ground cover is per-Ground persisted, duplicated, undoable, viewport-only 
   );
   assert.match(groundCoverResourcesSource, /vertexColors: true/);
   assert.match(viewportSource, /instances\.raycast = \(\) => \{\}/);
-  assert.match(viewportSource, /refreshGroundCoverRegistry\(performance\.now\(\)\)/);
+  assert.match(viewportSource, /refreshGroundCoverRegistry\((?:performance\.now\(\)|now)\)/);
   assert.match(viewportSource, /terrainHash/);
   assert.match(viewportSource, /maxTotalInstances - totalInstances/);
   assert.match(viewportSource, /record\.mesh\.dispose\?\.\(\)/);
   assert.match(viewportSource, /this\.scene\.add\(instances\)/);
   assert.match(viewportSource, /Float32Array\.from\(instances\.instanceMatrix\.array\)/);
-  assert.match(viewportSource, /updateAnimatedGroundCoverWind\(performance\.now\(\)\)/);
+  assert.match(viewportSource, /updateAnimatedGroundCoverWind\((?:performance\.now\(\)|now)\)/);
   assert.match(viewportSource, /mesh\.instanceMatrix\.array\.set\(record\.baseMatrices\)/);
   assert.match(mainSource, /ground-cover-wind/);
   assert.match(htmlSource, /id="ground-cover-wind"/);
@@ -231,6 +231,6 @@ test('Ground cover is per-Ground persisted, duplicated, undoable, viewport-only 
   assert.match(regressionSource, /v0\.1\.261 — Ground Cover Blade Color Variation/);
   assert.match(handoffSource, /v0\.1\.262 — Natural Ground Cover Growth Patches/);
   assert.match(regressionSource, /v0\.1\.262 — Natural Ground Cover Growth Patches/);
-  assert.match(htmlSource, /APP_RELEASE = '0\.1\.277'/);
-  assert.match(workerSource, /0\.1\.277/);
+  assert.match(htmlSource, /APP_RELEASE = '0\.1\.278'/);
+  assert.match(workerSource, /0\.1\.278/);
 });
