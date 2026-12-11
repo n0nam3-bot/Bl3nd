@@ -48,16 +48,16 @@ test('Graph Editor help documents supported channels, handle editing and quatern
   assert.match(html, /Reset restores automatic Bezier handles/);
 });
 
-test('Graph Editor helper is in the offline app shell and all v0.1.286 release markers agree', () => {
+test('Graph Editor helper is in the offline app shell and all v0.1.287 release markers agree', () => {
   const worker = read('sw.js');
   const html = read('index.html');
   const version = JSON.parse(read('version.json')).version;
   assert.match(worker, /\.\/src\/core\/AnimationGraphEditor\.js/);
-  assert.match(worker, /0\.1\.286/);
-  assert.match(html, /app-release" content="0\.1\.286"/);
-  assert.match(html, /APP v0\.1\.286/);
-  assert.match(html, /APP_RELEASE = '0\.1\.286'/);
-  assert.equal(version, '0.1.286');
+  assert.match(worker, /0\.1\.287/);
+  assert.match(html, /app-release" content="0\.1\.287"/);
+  assert.match(html, /APP v0\.1\.287/);
+  assert.match(html, /APP_RELEASE = '0\.1\.287'/);
+  assert.equal(version, '0.1.287');
 });
 
 
@@ -76,4 +76,25 @@ test('Graph Editor exposes grouped multi-channel overlays while keeping handle e
   assert.match(graph, /export function getAnimationGraphOverlayValueRange/);
   assert.match(css, /animation-graph-curve\.channel-location-x/);
   assert.match(css, /animation-graph-curve\.channel-color-r/);
+});
+
+test('Graph Editor exposes transient time/value navigation, anchored wheel zoom and direct touch controls', () => {
+  const html = read('index.html');
+  const main = read('src/main.js');
+  const css = read('src/styles.css');
+  const browser = read('tests/BROWSER_REGRESSION.md');
+  assert.match(html, /id="animation-graph-navigation"/);
+  for (const action of ['fit', 'reset', 'time-in', 'time-out', 'value-in', 'value-out']) {
+    assert.match(html, new RegExp(`data-graph-view-action="${action}"`));
+  }
+  assert.match(main, /panAnimationGraphView\(navigation\.startView/);
+  assert.match(main, /zoomAnimationGraphView\(svg\._graphViewState, anchor, factors/);
+  assert.match(main, /fitAnimationGraphView\(keyframes, visibleChannels, bounds\)/);
+  assert.match(main, /addEventListener\('wheel',[\s\S]*?passive: false/);
+  assert.match(main, /event\.shiftKey \? \{ timeFactor: 1, valueFactor: factor \}/);
+  assert.match(main, /event\.ctrlKey[\s\S]*?valueFactor: factor/);
+  assert.match(main, /if \(cancel && svg\) svg\._graphViewState = navigation\.startView/);
+  assert.match(css, /\.animation-graph-navigation button\{min-height:30px/);
+  assert.match(css, /\.animation-graph-navigation button\{min-height:38px/);
+  assert.match(browser, /v0\.1\.287 — Graph Navigation/);
 });

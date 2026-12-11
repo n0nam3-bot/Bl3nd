@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import {
   ANIMATION_GRAPH_CHANNELS,
   evaluateAnimationGraphChannel,
+  fitAnimationGraphView,
+  normalizeAnimationGraphView,
+  panAnimationGraphView,
+  zoomAnimationGraphView,
   getAnimationGraphChannelDefinitions,
   getAnimationGraphChannelGroup,
   getAnimationGraphChannelsInGroup,
@@ -144,4 +148,59 @@ test('first and last keys have only their available adjacent handles', () => {
   assert.equal(getAnimationGraphSegmentHandles(keys, 1, 'location.x'), null);
   assert.equal(setAnimationGraphCurveHandle(keys, 1, 'location.x', 'in', { time: 0.2, value: 0 }).ok, false);
   assert.equal(setAnimationGraphCurveHandle(keys, 13, 'location.x', 'out', { time: 0.2, value: 12 }).ok, false);
+});
+
+
+test('Graph view normalization bounds time to the animation range and values to finite graph limits', () => {
+  assert.deepEqual(normalizeAnimationGraphView({
+    frameMin: -50, frameMax: 5000, valueMin: Number.NaN, valueMax: Infinity
+  }, { startFrame: 10, endFrame: 90 }), {
+    frameMin: 10, frameMax: 90, valueMin: 0, valueMax: 1
+  });
+  const normalized = normalizeAnimationGraphView({
+    frameMin: 40, frameMax: 40.001, valueMin: 5, valueMax: 5
+  }, { startFrame: 1, endFrame: 100 });
+  assert.ok(normalized.frameMax - normalized.frameMin >= 0.25 - 1e-9);
+  assert.ok(normalized.valueMax > normalized.valueMin);
+});
+
+test('Graph view panning moves both axes and clamps time at project boundaries', () => {
+  const view = { frameMin: 20, frameMax: 60, valueMin: -5, valueMax: 15 };
+  assert.deepEqual(panAnimationGraphView(view, { frames: 10, values: 4 }, { startFrame: 1, endFrame: 100 }), {
+    frameMin: 30, frameMax: 70, valueMin: -1, valueMax: 19
+  });
+  assert.deepEqual(panAnimationGraphView(view, { frames: 1000 }, { startFrame: 1, endFrame: 100 }), {
+    frameMin: 60, frameMax: 100, valueMin: -5, valueMax: 15
+  });
+});
+
+test('Graph view zoom preserves the frame/value beneath its pointer anchor', () => {
+  const source = { frameMin: 0, frameMax: 100, valueMin: 0, valueMax: 100 };
+  const zoomed = zoomAnimationGraphView(source, { frame: 25, value: 75 }, {
+    timeFactor: 0.5, valueFactor: 0.25
+  }, { startFrame: 0, endFrame: 100 });
+  assert.equal(zoomed.frameMax - zoomed.frameMin, 50);
+  assert.equal((25 - zoomed.frameMin) / (zoomed.frameMax - zoomed.frameMin), 0.25);
+  assert.equal(zoomed.valueMax - zoomed.valueMin, 25);
+  assert.equal((75 - zoomed.valueMin) / (zoomed.valueMax - zoomed.valueMin), 0.75);
+  const atBoundary = zoomAnimationGraphView(source, { frame: 100, value: 0 }, {
+    timeFactor: 0.01, valueFactor: 100
+  }, { startFrame: 0, endFrame: 100 });
+  assert.ok(atBoundary.frameMin >= 0 && atBoundary.frameMax <= 100);
+  assert.ok(atBoundary.valueMax - atBoundary.valueMin > 0);
+});
+
+test('Graph Fit frames only visible channels and includes authored handle positions', () => {
+  const keys = transformKeys();
+  keys[0].curveHandles = { 'location.x': { out: { time: 0.5, value: 30 } } };
+  keys[1].curveHandles = { 'location.x': { in: { time: 0.5, value: -10 } } };
+  const fit = fitAnimationGraphView(keys, ['location.x'], { startFrame: 1, endFrame: 250 });
+  assert.equal(fit.frameMin, 1);
+  assert.equal(fit.frameMax, 14);
+  assert.ok(fit.valueMin < -10);
+  assert.ok(fit.valueMax > 30);
+  const narrowFit = fitAnimationGraphView(transformKeys().map(key => ({ ...key, position: [0.001, 0.001, 0.001] })), ['location.x'], { startFrame: 1, endFrame: 250 });
+  assert.ok(narrowFit.valueMax - narrowFit.valueMin < 0.01);
+  const empty = fitAnimationGraphView(keys, ['not-a-channel'], { startFrame: 10, endFrame: 40 });
+  assert.deepEqual(empty, { frameMin: 10, frameMax: 40, valueMin: 0, valueMax: 1 });
 });

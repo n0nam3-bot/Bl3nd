@@ -111,6 +111,154 @@ export function getAnimationGraphOverlayValueRange(keyframes, channels = []) {
   return { minValue, maxValue };
 }
 
+const GRAPH_VIEW_VALUE_LIMIT = 1e7;
+const GRAPH_VIEW_MIN_TIME_SPAN = 0.25;
+const GRAPH_VIEW_MIN_VALUE_SPAN = 1e-5;
+
+function graphFrameBounds(input = {}) {
+  let min = Number(input.startFrame ?? input.minFrame ?? input.min ?? 1);
+  let max = Number(input.endFrame ?? input.maxFrame ?? input.max ?? 1000);
+  if (!Number.isFinite(min)) min = 1;
+  if (!Number.isFinite(max)) max = 1000;
+  if (max < min) [min, max] = [max, min];
+  if (max - min < GRAPH_VIEW_MIN_TIME_SPAN) max = min + GRAPH_VIEW_MIN_TIME_SPAN;
+  return { min, max };
+}
+
+function clampGraphNumber(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+/** Normalize the transient Graph Editor range without touching animation key data. */
+export function normalizeAnimationGraphView(view, frameBounds = {}) {
+  const bounds = graphFrameBounds(frameBounds);
+  const maxFrameSpan = bounds.max - bounds.min;
+  const minFrameSpan = Math.min(GRAPH_VIEW_MIN_TIME_SPAN, maxFrameSpan);
+  let frameMin = Number(view?.frameMin);
+  let frameMax = Number(view?.frameMax);
+  if (!Number.isFinite(frameMin) || !Number.isFinite(frameMax) || frameMax <= frameMin) {
+    frameMin = bounds.min;
+    frameMax = bounds.max;
+  }
+  const frameSpan = clampGraphNumber(frameMax - frameMin, minFrameSpan, maxFrameSpan);
+  frameMin = clampGraphNumber(frameMin, bounds.min, bounds.max - frameSpan);
+  frameMax = frameMin + frameSpan;
+
+  let valueMin = Number(view?.valueMin);
+  let valueMax = Number(view?.valueMax);
+  if (!Number.isFinite(valueMin) || !Number.isFinite(valueMax)) {
+    valueMin = 0;
+    valueMax = 1;
+  }
+  if (valueMax < valueMin) [valueMin, valueMax] = [valueMax, valueMin];
+  const center = clampGraphNumber((valueMin + valueMax) / 2, -GRAPH_VIEW_VALUE_LIMIT, GRAPH_VIEW_VALUE_LIMIT);
+  let valueSpan = valueMax - valueMin;
+  if (valueSpan < GRAPH_VIEW_MIN_VALUE_SPAN) valueSpan = GRAPH_VIEW_MIN_VALUE_SPAN;
+  valueSpan = Math.min(valueSpan, GRAPH_VIEW_VALUE_LIMIT * 2);
+  valueMin = clampGraphNumber(center - valueSpan / 2, -GRAPH_VIEW_VALUE_LIMIT, GRAPH_VIEW_VALUE_LIMIT - valueSpan);
+  valueMax = valueMin + valueSpan;
+  return { frameMin, frameMax, valueMin, valueMax };
+}
+
+/** Translate the visible time/value window. Time movement stays inside project frame bounds. */
+export function panAnimationGraphView(view, offset = {}, frameBounds = {}) {
+  const current = normalizeAnimationGraphView(view, frameBounds);
+  const bounds = graphFrameBounds(frameBounds);
+  const frameSpan = current.frameMax - current.frameMin;
+  const valueSpan = current.valueMax - current.valueMin;
+  const frameOffset = Number.isFinite(Number(offset.frames)) ? Number(offset.frames) : 0;
+  const valueOffset = Number.isFinite(Number(offset.values)) ? Number(offset.values) : 0;
+  const frameMin = clampGraphNumber(current.frameMin + frameOffset, bounds.min, bounds.max - frameSpan);
+  const valueMin = clampGraphNumber(current.valueMin + valueOffset, -GRAPH_VIEW_VALUE_LIMIT, GRAPH_VIEW_VALUE_LIMIT - valueSpan);
+  return normalizeAnimationGraphView({
+    frameMin, frameMax: frameMin + frameSpan,
+    valueMin, valueMax: valueMin + valueSpan
+  }, bounds);
+}
+
+/** Zoom around a graph-space anchor so the point under the pointer stays stationary. */
+export function zoomAnimationGraphView(view, anchor = {}, factors = {}, frameBounds = {}) {
+  const current = normalizeAnimationGraphView(view, frameBounds);
+  const bounds = graphFrameBounds(frameBounds);
+  const frameSpan = current.frameMax - current.frameMin;
+  const valueSpan = current.valueMax - current.valueMin;
+  const frameAnchor = Number.isFinite(Number(anchor.frame))
+    ? Number(anchor.frame) : (current.frameMin + current.frameMax) / 2;
+  const valueAnchor = Number.isFinite(Number(anchor.value))
+    ? Number(anchor.value) : (current.valueMin + current.valueMax) / 2;
+  const timeFactor = clampGraphNumber(Number(factors.timeFactor) || 1, 0.05, 20);
+  const valueFactor = clampGraphNumber(Number(factors.valueFactor) || 1, 0.05, 20);
+  const zoomRange = (min, max, focus, factor, minSpan, maxSpan, lower, upper) => {
+    const span = max - min;
+    const nextSpan = clampGraphNumber(span * factor, minSpan, maxSpan);
+    const focusRatio = clampGraphNumber((focus - min) / span, 0, 1);
+    const nextMin = focus - focusRatio * nextSpan;
+    const boundedMin = clampGraphNumber(nextMin, lower, upper - nextSpan);
+    return [boundedMin, boundedMin + nextSpan];
+  };
+  const nextTime = zoomRange(
+    current.frameMin, current.frameMax, frameAnchor, timeFactor,
+    Math.min(GRAPH_VIEW_MIN_TIME_SPAN, bounds.max - bounds.min), bounds.max - bounds.min,
+    bounds.min, bounds.max
+  );
+  const nextValues = zoomRange(
+    current.valueMin, current.valueMax, valueAnchor, valueFactor,
+    GRAPH_VIEW_MIN_VALUE_SPAN, GRAPH_VIEW_VALUE_LIMIT * 2,
+    -GRAPH_VIEW_VALUE_LIMIT, GRAPH_VIEW_VALUE_LIMIT
+  );
+  return normalizeAnimationGraphView({
+    frameMin: nextTime[0], frameMax: nextTime[1],
+    valueMin: nextValues[0], valueMax: nextValues[1]
+  }, bounds);
+}
+
+/** Fit visible curves and authored tangent handles into the graph with bounded padding. */
+export function fitAnimationGraphView(keyframes, channels = [], frameBounds = {}) {
+  const bounds = graphFrameBounds(frameBounds);
+  const selectedChannels = [...new Set((Array.isArray(channels) ? channels : []).filter(channel => CHANNEL_IDS.has(channel)))];
+  const frames = [];
+  const values = [];
+  for (const channel of selectedChannels) {
+    const keys = getAnimationGraphChannelKeys(keyframes, channel);
+    for (const key of keys) {
+      frames.push(key.frame);
+      values.push(key.value);
+    }
+    for (let index = 0; index < keys.length - 1; index++) {
+      const segment = getAnimationGraphSegmentHandles(keyframes, index, channel);
+      if (!segment) continue;
+      const span = segment.end.frame - segment.start.frame;
+      frames.push(segment.start.frame + span * segment.out.time);
+      frames.push(segment.end.frame - span * segment.in.time);
+      values.push(segment.out.value, segment.in.value);
+    }
+  }
+  if (!frames.length || !values.length) {
+    return normalizeAnimationGraphView({
+      frameMin: bounds.min, frameMax: bounds.max, valueMin: 0, valueMax: 1
+    }, bounds);
+  }
+  let frameMin = Math.min(...frames);
+  let frameMax = Math.max(...frames);
+  const framePadding = Math.max(1, (frameMax - frameMin) * 0.08);
+  frameMin = Math.max(bounds.min, frameMin - framePadding);
+  frameMax = Math.min(bounds.max, frameMax + framePadding);
+  if (frameMax - frameMin < Math.min(GRAPH_VIEW_MIN_TIME_SPAN, bounds.max - bounds.min)) {
+    const midpoint = (frameMin + frameMax) / 2;
+    const half = Math.min(GRAPH_VIEW_MIN_TIME_SPAN, bounds.max - bounds.min) / 2;
+    frameMin = Math.max(bounds.min, midpoint - half);
+    frameMax = Math.min(bounds.max, frameMin + half * 2);
+    frameMin = Math.max(bounds.min, frameMax - half * 2);
+  }
+  let valueMin = Math.min(...values);
+  let valueMax = Math.max(...values);
+  const valueSpan = valueMax - valueMin;
+  const valuePadding = Math.max(0.001, valueSpan * 0.12, Math.abs((valueMin + valueMax) / 2) * 0.02);
+  valueMin -= valuePadding;
+  valueMax += valuePadding;
+  return normalizeAnimationGraphView({ frameMin, frameMax, valueMin, valueMax }, bounds);
+}
+
 export function normalizeAnimationGraphCurveHandles(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
   const result = {};

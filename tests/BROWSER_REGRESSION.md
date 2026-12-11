@@ -3319,3 +3319,21 @@ Search while the list is expanded, clear the search, refresh the scene, switch t
 - Multi-channel overlays are limited to compatible families (Location XYZ, Scale XYZ, Base Color RGB, and the three PBR scalar channels). They share one value axis per family; the active channel alone exposes editable handles.
 - Overlay visibility is a transient Graph Editor preference. It is not serialized into the scene and does not affect playback, keyframe data, animation tracks or GLB export.
 - This increment does not add pan/zoom, multiple graph panes, channel grouping beyond these families, scalar rotation curves, graph range navigation, or animation export.
+
+
+## v0.1.287 — Graph Navigation
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create at least two transform keys on a mesh, camera or light, then open the selected track in the Graph Editor. Tap/click **Fit Curves**. Confirm the visible keyframes and authored incoming/outgoing Bezier handles are framed with padding, and the time axis remains inside the project's start/end frame range. Change visible overlay channels and verify Fit Curves includes every visible curve without mixing Location, Scale, Base Color or PBR units.
+2. Use **Time + / Time −** and **Value + / Value −** independently. Confirm each axis zooms around its center and the other axis range remains unchanged. Use **Reset View** and confirm the full animation frame range and default compatible value range return. Verify the status line and axis labels show the updated ranges.
+3. On desktop, place the pointer over a non-central curve point and scroll the mouse wheel. Confirm time zoom is anchored under the pointer. Hold Shift while scrolling to zoom values around the pointer; hold Ctrl to zoom both axes. Confirm the pointer anchor remains stationary until a frame-range boundary is reached.
+4. Drag an empty part of the graph with mouse, pen and touch. Confirm curves/keys move with the pan gesture and time panning clamps at the configured project start/end frames. Drag a Bezier handle instead and verify the original handle-edit path still works. Cancel/lost capture during graph pan and confirm it restores the pre-drag view without changing keyframes or scene Undo history.
+5. Switch active channels within a family and verify the current navigation range is retained. Switch track or channel family and confirm the view initializes safely for that context. Toggle additional sibling curves and verify the value window expands when needed to keep newly visible data in view. Re-open the Graph Editor and confirm view state is transient (no scene serialization or undo entry).
+6. Repeat on a material slot with Base Color RGB and PBR overlays. Verify Fit Curves includes custom handle values, wheel/drag navigation does not edit material keys, handles remain clamped to their legal value domain, and playback uses the unchanged shared evaluator. Test with up to 120 keys and three visible channels; record device, browser/backend, fit range, pan/zoom gestures, pointer capture and performance.
+
+### Scope boundaries
+
+- Graph navigation is editor-only state: it is not saved in the scene, does not create Undo entries and does not change animation keyframe records, playback evaluation or GLB export.
+- Time panning/zooming is clamped to the configured animation frame range. Value panning/zooming is bounded to finite graph coordinates. Fit Curves includes the visible channel keys and tangent-handle positions; Reset View returns the full project frame range and the default unit-family value range.
+- Navigation does not add multiple graph panes, rotation component curves, direct key range selection/copy/paste, animation actions/NLA, drivers, constraints, rigging, motion paths, audio sync or animation export.

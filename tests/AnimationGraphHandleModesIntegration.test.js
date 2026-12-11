@@ -39,6 +39,6 @@ test('Handle policies affect actual channel playback and retain per-key mode met
 
 test('Handle types appear in the existing Animation Help and offline shell release', () => {
   assert.match(html, /Auto Clamped · prevent local overshoot/);
-  assert.match(worker, /0\.1\.286/);
-  assert.match(html, /APP_RELEASE = '0\.1\.286'/);
+  assert.match(worker, /0\.1\.287/);
+  assert.match(html, /APP_RELEASE = '0\.1\.287'/);
 });

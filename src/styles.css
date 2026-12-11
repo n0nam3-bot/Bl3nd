@@ -561,6 +561,10 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 .animation-graph-editor{margin-top:10px;padding:8px 0 0;border-top:1px solid var(--line)}
 .animation-graph-editor>summary{cursor:pointer;color:var(--text);font-size:11px;font-weight:800;letter-spacing:.2px;padding:7px 2px;min-height:34px}
 .animation-graph-channel-label{display:block;margin:7px 0 4px;color:var(--muted);font-size:9px}
+.animation-graph-navigation{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:6px 0 8px}
+.animation-graph-navigation button{min-height:30px;padding:4px 8px;border:1px solid var(--line);border-radius:5px;background:#20242c;color:var(--text);font-size:10px;font-weight:700;cursor:pointer}
+.animation-graph-navigation button:disabled{opacity:.42;cursor:default}
+.animation-graph-nav-divider{width:1px;height:22px;background:var(--line);margin:0 2px}
 .animation-graph-overlays{display:flex;flex-wrap:wrap;gap:5px;margin:5px 0 8px}
 .animation-graph-overlay-toggle{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:3px 7px;border:1px solid var(--line);border-radius:5px;background:#20242c;color:var(--text);font-size:10px;cursor:pointer}
 .animation-graph-overlay-toggle input{width:13px;height:13px;margin:0;accent-color:var(--accent)}
@@ -615,4 +619,4 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 .animation-graph-key-selected{fill:#f5d3a5;stroke:#fff4e5;stroke-width:2;vector-effect:non-scaling-stroke}
 .animation-graph-playhead{stroke:#9dcafa;stroke-width:1.5;stroke-dasharray:5 3;pointer-events:none;vector-effect:non-scaling-stroke}
 #animation-graph-reset-handles{width:100%;min-height:36px;font-size:10px;font-weight:750}
-@media(max-width:650px){.animation-graph-editor>summary{min-height:40px;font-size:12px}.animation-graph-overlay-toggle{min-height:36px;font-size:11px}#animation-graph-channel,#animation-graph-handle-mode{height:38px}.animation-graph-canvas{height:240px}#animation-graph-reset-handles{min-height:42px;font-size:11px}}
+@media(max-width:650px){.animation-graph-editor>summary{min-height:40px;font-size:12px}.animation-graph-overlay-toggle{min-height:36px;font-size:11px}.animation-graph-navigation{gap:6px}.animation-graph-navigation button{min-height:38px;padding:5px 9px;font-size:11px}#animation-graph-channel,#animation-graph-handle-mode{height:38px}.animation-graph-canvas{height:240px}#animation-graph-reset-handles{min-height:42px;font-size:11px}}
