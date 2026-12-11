@@ -1,5 +1,5 @@
 import { DEFAULT_ANIMATION_INTERPOLATION, normalizeAnimationInterpolation } from './AnimationCurves.js';
-import { evaluateAnimationGraphChannel, normalizeAnimationGraphCurveHandles } from './AnimationGraphEditor.js';
+import { evaluateAnimationGraphChannel, normalizeAnimationGraphCurveHandles, normalizeAnimationGraphHandleModes } from './AnimationGraphEditor.js';
 
 export const MATERIAL_ANIMATION_MAX_KEYFRAMES = 120;
 export const MATERIAL_ANIMATION_MAX_SLOTS = 128;
@@ -37,6 +37,8 @@ function normalizeMaterialKeyframe(input) {
   };
   const curveHandles = normalizeAnimationGraphCurveHandles(input.curveHandles);
   if (Object.keys(curveHandles).length) keyframe.curveHandles = curveHandles;
+  const handleModes = normalizeAnimationGraphHandleModes(input.handleModes);
+  if (Object.keys(handleModes).length) keyframe.handleModes = handleModes;
   return keyframe;
 }
 
@@ -89,7 +91,10 @@ export function insertMaterialKeyframe(input, slotIndex, frame, settings = {}) {
   const existing = trackIndex >= 0 ? current[trackIndex].keyframes : [];
   const existingKeyIndex = existing.findIndex(item => item.frame === keyframe.frame);
   keyframe.interpolation = existingKeyIndex >= 0 ? existing[existingKeyIndex].interpolation : DEFAULT_ANIMATION_INTERPOLATION;
-  if (existingKeyIndex >= 0) keyframe.curveHandles = existing[existingKeyIndex].curveHandles;
+  if (existingKeyIndex >= 0) {
+    if (existing[existingKeyIndex].curveHandles) keyframe.curveHandles = existing[existingKeyIndex].curveHandles;
+    if (existing[existingKeyIndex].handleModes) keyframe.handleModes = existing[existingKeyIndex].handleModes;
+  }
   if (existingKeyIndex < 0 && existing.length >= MATERIAL_ANIMATION_MAX_KEYFRAMES) {
     return { ok: false, reason: `A material slot can have at most ${MATERIAL_ANIMATION_MAX_KEYFRAMES} material keyframes.` };
   }

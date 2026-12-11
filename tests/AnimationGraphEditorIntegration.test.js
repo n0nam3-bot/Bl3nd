@@ -48,14 +48,14 @@ test('Graph Editor help documents supported channels, handle editing and quatern
   assert.match(html, /Reset restores automatic Bezier handles/);
 });
 
-test('Graph Editor helper is in the offline app shell and all v0.1.284 release markers agree', () => {
+test('Graph Editor helper is in the offline app shell and all v0.1.285 release markers agree', () => {
   const worker = read('sw.js');
   const html = read('index.html');
   const version = JSON.parse(read('version.json')).version;
   assert.match(worker, /\.\/src\/core\/AnimationGraphEditor\.js/);
-  assert.match(worker, /0\.1\.284/);
-  assert.match(html, /app-release" content="0\.1\.284"/);
-  assert.match(html, /APP v0\.1\.284/);
-  assert.match(html, /APP_RELEASE = '0\.1\.284'/);
-  assert.equal(version, '0.1.284');
+  assert.match(worker, /0\.1\.285/);
+  assert.match(html, /app-release" content="0\.1\.285"/);
+  assert.match(html, /APP v0\.1\.285/);
+  assert.match(html, /APP_RELEASE = '0\.1\.285'/);
+  assert.equal(version, '0.1.285');
 });

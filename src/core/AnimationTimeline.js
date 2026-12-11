@@ -1,5 +1,5 @@
 import { DEFAULT_ANIMATION_INTERPOLATION, evaluateAnimationInterpolation, normalizeAnimationInterpolation } from './AnimationCurves.js';
-import { evaluateAnimationGraphChannel, normalizeAnimationGraphCurveHandles } from './AnimationGraphEditor.js';
+import { evaluateAnimationGraphChannel, normalizeAnimationGraphCurveHandles, normalizeAnimationGraphHandleModes } from './AnimationGraphEditor.js';
 
 export const ANIMATION_FRAME_MIN = 1;
 export const ANIMATION_FRAME_MAX = 1000;
@@ -54,6 +54,8 @@ function normalizeKeyframe(input) {
   const keyframe = { frame, position, quaternion: normalizeQuaternion(input.quaternion), scale, interpolation: normalizeAnimationInterpolation(input.interpolation) };
   const curveHandles = normalizeAnimationGraphCurveHandles(input.curveHandles);
   if (Object.keys(curveHandles).length) keyframe.curveHandles = curveHandles;
+  const handleModes = normalizeAnimationGraphHandleModes(input.handleModes);
+  if (Object.keys(handleModes).length) keyframe.handleModes = handleModes;
   return keyframe;
 }
 
@@ -77,7 +79,10 @@ export function insertTransformKeyframe(input, frame, transform = {}) {
   if (!next) return { ok: false, reason: 'The keyframe requires a valid frame and finite position, rotation and scale.' };
   const existingIndex = current.findIndex(keyframe => keyframe.frame === next.frame);
   next.interpolation = existingIndex >= 0 ? current[existingIndex].interpolation : DEFAULT_ANIMATION_INTERPOLATION;
-  if (existingIndex >= 0) next.curveHandles = current[existingIndex].curveHandles;
+  if (existingIndex >= 0) {
+    if (current[existingIndex].curveHandles) next.curveHandles = current[existingIndex].curveHandles;
+    if (current[existingIndex].handleModes) next.handleModes = current[existingIndex].handleModes;
+  }
   if (existingIndex < 0 && current.length >= ANIMATION_MAX_KEYFRAMES_PER_OBJECT) {
     return { ok: false, reason: `An object can have at most ${ANIMATION_MAX_KEYFRAMES_PER_OBJECT} transform keyframes.` };
   }
@@ -167,7 +172,9 @@ function cloneTransform(transform) {
     scale: transform.scale.slice(),
     interpolation: normalizeAnimationInterpolation(transform.interpolation),
     ...(Object.keys(normalizeAnimationGraphCurveHandles(transform.curveHandles)).length
-      ? { curveHandles: normalizeAnimationGraphCurveHandles(transform.curveHandles) } : {})
+      ? { curveHandles: normalizeAnimationGraphCurveHandles(transform.curveHandles) } : {}),
+    ...(Object.keys(normalizeAnimationGraphHandleModes(transform.handleModes)).length
+      ? { handleModes: normalizeAnimationGraphHandleModes(transform.handleModes) } : {})
   };
 }
 

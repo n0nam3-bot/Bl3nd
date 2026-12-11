@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17191e">
   <meta name="application-name" content="Bl3nd">
-  <meta name="app-release" content="0.1.284">
+  <meta name="app-release" content="0.1.285">
   <meta name="apple-mobile-web-app-title" content="Bl3nd">
   <meta name="description" content="Bl3nd is a mobile-first, browser-native 3D modeling workspace.">
   <title>Bl3nd — 3D Workspace</title>
@@ -26,7 +26,7 @@
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
-              <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.284</small></div>
+              <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.285</small></div>
       <div class="top-actions">
         <button class="mode-pill active" id="object-mode-btn" title="Object Mode (Tab)">Object</button>
         <button class="mode-pill" id="edit-mode-btn" title="Edit Mode (Tab)">Edit</button>
@@ -654,10 +654,19 @@
               <summary>Graph Editor · Editable Bezier Curves</summary>
               <label class="animation-graph-channel-label" for="animation-graph-channel">Animated Channel</label>
               <select id="animation-graph-channel"><option value="location.x">Location X</option></select>
+              <label class="animation-graph-channel-label" for="animation-graph-handle-mode">Selected Key · Handle Type (Incoming &amp; Outgoing)</label>
+              <select id="animation-graph-handle-mode">
+                <option value="MIXED" disabled>Mixed incoming / outgoing</option>
+                <option value="FREE">Free · independent handles</option>
+                <option value="ALIGNED">Aligned · linked tangent direction</option>
+                <option value="VECTOR">Vector · straight into adjacent key</option>
+                <option value="AUTO">Auto · smooth tangent</option>
+                <option value="AUTO_CLAMPED">Auto Clamped · prevent local overshoot</option>
+              </select>
               <p id="animation-graph-status" class="panel-note" aria-live="polite">Select a key in the Dope Sheet to inspect its animation curve.</p>
               <svg id="animation-graph-canvas" class="animation-graph-canvas" viewBox="0 0 720 300" preserveAspectRatio="none" role="img" aria-label="Animation graph. Select a key in the Dope Sheet to show its curve."></svg>
               <button id="animation-graph-reset-handles" type="button" disabled>Reset Selected Channel Handles to Auto</button>
-              <p class="panel-note">Choose Location/Scale or material PBR/color channels, then drag the incoming or outgoing circular handle around the selected key. The handle's horizontal position changes timing and its vertical position changes the channel value. Handles are stored per key/channel and edit the actual evaluated curve. Reset restores automatic Bezier handles. Rotation remains quaternion SLERP and has no independent graph handles yet.</p>
+              <p class="panel-note">Choose Location/Scale or material PBR/color channels, then set a handle type for the selected key or drag either handle. Free handles move independently; Aligned keeps the incoming/outgoing tangent collinear while retaining independent lengths; Vector points directly toward the adjacent key; Auto uses a time-aware smooth tangent; Auto Clamped limits local overshoot. Dragging an automatic/vector handle converts that side to Free. Handle types are per key and channel and follow Undo/Redo and local recovery. Reset restores automatic handles. Rotation remains quaternion SLERP and has no independent graph handles yet.</p>
             </details>
           </section>
 
@@ -899,7 +908,7 @@
   </div>
   <script>
     (() => {
-      const APP_RELEASE = '0.1.284';
+      const APP_RELEASE = '0.1.285';
       let recoveryStarted = false;
       const overlay = () => document.getElementById('loading-overlay');
       const title = () => document.getElementById('loading-title');

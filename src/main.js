@@ -814,6 +814,7 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
   const channelSelect = $('#animation-graph-channel');
   const statusLine = $('#animation-graph-status');
   const resetButton = $('#animation-graph-reset-handles');
+  const handleModeSelect = $('#animation-graph-handle-mode');
   if (!svg || !channelSelect) return;
   const track = getSelectedAnimationGraphTrack();
   const materialTrack = Boolean(track && track.slotIndex !== null);
@@ -830,13 +831,24 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
   if (channel) channelSelect.value = channel;
   const keyframes = track ? (draft?.keyframes || getAnimationGraphKeyframes(track)) : [];
   const graphKeys = getAnimationGraphChannelKeys(keyframes, channel);
+  const selectedIndex = graphKeys.findIndex(key => key.frame === selectedAnimationDopeKey?.frame);
   const settings = sceneDocument.getAnimationSettings();
   const view = ANIMATION_GRAPH_VIEW;
   const blocked = !track || sceneDocument.mode !== 'object' || animationPlaybackActive || Boolean(viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive);
+  if (handleModeSelect) {
+    const selected = selectedIndex >= 0 ? graphKeys[selectedIndex] : null;
+    const hasIn = selectedIndex > 0;
+    const hasOut = selectedIndex >= 0 && selectedIndex < graphKeys.length - 1;
+    const inMode = hasIn ? selected.handleModes.in || 'FREE' : null;
+    const outMode = hasOut ? selected.handleModes.out || 'FREE' : null;
+    handleModeSelect.value = hasIn && hasOut && inMode !== outMode ? 'MIXED' : (outMode || inMode || 'FREE');
+    handleModeSelect.disabled = blocked || !selected || (!hasIn && !hasOut);
+  }
   svg.replaceChildren();
   if (!track || graphKeys.length < 2) {
     if (statusLine) statusLine.textContent = track ? 'Add at least two keys to this track to edit a curve.' : 'Select a key in the Dope Sheet to edit its animation curves.';
     if (resetButton) resetButton.disabled = true;
+    if (handleModeSelect) handleModeSelect.disabled = true;
     svg.setAttribute('aria-label', 'Animation curve graph. Select a keyed track and key to display its channels.');
     return;
   }
@@ -888,7 +900,6 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
     }
     svg.append(createAnimationGraphElement('path', { d: points.join(' '), class: `animation-graph-curve mode-${start.interpolation.toLowerCase()}` }));
   }
-  const selectedIndex = graphKeys.findIndex(key => key.frame === selectedAnimationDopeKey?.frame);
   if (selectedIndex >= 0) {
     const selected = graphKeys[selectedIndex];
     const keyX = xForFrame(selected.frame), keyY = yForValue(selected.value);
@@ -902,7 +913,8 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
       const frame = side === 'out' ? anchorFrame + span * handle.time : anchorFrame - span * handle.time;
       const x = xForFrame(frame), y = yForValue(handle.value);
       svg.append(createAnimationGraphElement('line', { x1: xForFrame(anchorFrame), y1: yForValue(anchorValue), x2: x, y2: y, class: `animation-graph-handle-line handle-${side}` }));
-      const circle = createAnimationGraphElement('circle', { cx: x, cy: y, r: 7, class: `animation-graph-handle handle-${side}`, 'data-graph-handle': side, 'data-anchor-frame': selected.frame, 'data-channel': channel, tabindex: blocked ? -1 : 0, role: 'slider', 'aria-label': `${definition.label} ${side} Bezier handle` });
+      const handleMode = segment[side === 'out' ? 'outMode' : 'inMode'] || 'FREE';
+      const circle = createAnimationGraphElement('circle', { cx: x, cy: y, r: 7, class: `animation-graph-handle handle-${side} handle-mode-${handleMode.toLowerCase()}`, 'data-graph-handle': side, 'data-anchor-frame': selected.frame, 'data-channel': channel, tabindex: blocked ? -1 : 0, role: 'slider', 'aria-label': `${definition.label} ${side} ${handleMode.toLowerCase().replace('_', ' ')} handle` });
       circle.dataset.handleFrame = String(frame);
       circle.dataset.handleValue = String(handle.value);
       circle.dataset.handleTime = String(handle.time);
@@ -921,7 +933,12 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
   const playhead = createAnimationGraphElement('line', { id: 'animation-graph-playhead', x1: playheadX, y1: view.top, x2: playheadX, y2: view.bottom, class: 'animation-graph-playhead' });
   playhead._xForFrame = xForFrame;
   svg.append(playhead);
-  if (statusLine) statusLine.textContent = `${track.name} · ${track.label} · ${definition.label} · ${graphKeys.length} keys · drag a handle to edit the selected curve`;
+  if (statusLine) {
+    const selected = selectedIndex >= 0 ? graphKeys[selectedIndex] : null;
+    const modes = selected ? [selected.handleModes.in, selected.handleModes.out].filter(Boolean) : [];
+    const modeLabel = modes.length ? [...new Set(modes)].join(' / ').toLowerCase().replaceAll('_', ' ') : 'free';
+    statusLine.textContent = `${track.name} · ${track.label} · ${definition.label} · ${graphKeys.length} keys · ${selected ? `${modeLabel} handles` : 'select a key in the Dope Sheet'}`;
+  }
   if (resetButton) resetButton.disabled = blocked || selectedIndex < 0;
   svg.setAttribute('aria-label', `${track.name} ${definition.label} animation curve with ${graphKeys.length} keys`);
   svg._graphScale = { xForFrame, yForValue, frameForX, valueForY, view, settings, minValue, maxValue };
@@ -2140,6 +2157,20 @@ function registerCommands() {
     refreshAnimatedMaterialControls();
     refreshAnimationTimelineUI();
     notify(`Updated ${channel} ${side} Bezier handle · frame ${frame}.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.graph.handle_mode.set', ({ mode } = {}) => {
+    const track = getSelectedAnimationGraphTrack();
+    const selected = selectedAnimationDopeKey;
+    if (!track || !selected) { notify('Select an animated key in the Dope Sheet first.', 'error'); return false; }
+    const result = sceneDocument.setAnimationGraphHandleMode(track.object, {
+      slotIndex: track.slotIndex, frame: selected.frame, channel: $('#animation-graph-channel')?.value, mode
+    });
+    if (!result.changed) { notify(result.reason || 'The selected key handle mode could not be changed.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimatedMaterialControls();
+    refreshAnimationTimelineUI();
+    notify(`Set ${result.channel} ${String(result.mode).toLowerCase().replaceAll('_', ' ')} handle mode.`, 'success');
     return true;
   });
   commandBus.register('animation.graph.handles.reset', ({ object, slotIndex = null, frame, channel, side = 'both' } = {}) => {
@@ -6645,6 +6676,7 @@ $('#animation-keyframe-strip').addEventListener('click', event => {
 });
 $('#animation-dope-sheet-search').addEventListener('input', () => refreshAnimationDopeSheet());
 $('#animation-graph-channel').addEventListener('change', () => refreshAnimationGraphEditor());
+$('#animation-graph-handle-mode').addEventListener('change', event => run('animation.graph.handle_mode.set', { mode: event.target.value }));
 $('#animation-graph-reset-handles').addEventListener('click', () => {
   const track = getSelectedAnimationGraphTrack();
   if (!track || !selectedAnimationDopeKey) return;
