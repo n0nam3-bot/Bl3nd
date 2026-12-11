@@ -4,7 +4,7 @@ import { materialColorInputValue } from './core/MaterialSettings.js';
 import { getDefaultRenderOutputPreset, getRenderOutputPresets, resolveRenderOutputPreset, buildRenderOutputFilename } from './core/RenderOutput.js';
 import { normalizeTransformKeyframes } from './core/AnimationTimeline.js';
 import { buildAnimationDopeSheetTracks, filterAnimationDopeSheetTracks, getAnimationDopeSheetMarkerPosition, ANIMATION_DOPE_SHEET_MAX_VISIBLE_TRACKS } from './core/AnimationDopeSheet.js';
-import { evaluateAnimationGraphChannel, getAnimationGraphChannelDefinitions, getAnimationGraphChannelKeys, getAnimationGraphSegmentHandles, setAnimationGraphCurveHandle as buildAnimationGraphCurveHandle } from './core/AnimationGraphEditor.js';
+import { evaluateAnimationGraphChannel, getAnimationGraphChannelDefinitions, getAnimationGraphChannelGroup, getAnimationGraphChannelsInGroup, getAnimationGraphChannelKeys, getAnimationGraphOverlayValueRange, getAnimationGraphSegmentHandles, setAnimationGraphCurveHandle as buildAnimationGraphCurveHandle } from './core/AnimationGraphEditor.js';
 import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
 import { buildUVPreviewSegments, buildUVIslands, analyzeUVOverlaps, findUVIslandAtPoint, readUVCornerCoordinates, translateUVIslandCorners, transformUVIslandCorners, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
 import { getPinnedUVIslandIds, packUVIslandsWithPins } from './core/UVIslandPins.js';
@@ -815,6 +815,7 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
   const statusLine = $('#animation-graph-status');
   const resetButton = $('#animation-graph-reset-handles');
   const handleModeSelect = $('#animation-graph-handle-mode');
+  const overlayContainer = $('#animation-graph-overlays');
   if (!svg || !channelSelect) return;
   const track = getSelectedAnimationGraphTrack();
   const materialTrack = Boolean(track && track.slotIndex !== null);
@@ -829,6 +830,32 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
   }));
   const channel = definitions.some(item => item.id === priorChannel) ? priorChannel : definitions[0]?.id;
   if (channel) channelSelect.value = channel;
+  const overlayGroup = getAnimationGraphChannelGroup(channelType, channel);
+  const overlayDefinitions = getAnimationGraphChannelsInGroup(channelType, channel);
+  const groupChanged = svg._overlayGroup !== overlayGroup;
+  const priorVisible = Array.isArray(svg._visibleChannels) ? svg._visibleChannels : [];
+  const allowedChannels = new Set(overlayDefinitions.map(item => item.id));
+  const visibleChannels = groupChanged || !priorVisible.length
+    ? new Set(allowedChannels)
+    : new Set(priorVisible.filter(id => allowedChannels.has(id)));
+  if (channel) visibleChannels.add(channel);
+  svg._overlayGroup = overlayGroup;
+  svg._visibleChannels = [...visibleChannels];
+  if (overlayContainer) {
+    overlayContainer.replaceChildren(...overlayDefinitions.map(item => {
+      const label = document.createElement('label');
+      label.className = `animation-graph-overlay-toggle channel-${item.id.replaceAll('.', '-')}`;
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = visibleChannels.has(item.id);
+      input.dataset.graphOverlay = item.id;
+      input.disabled = item.id === channel;
+      const text = document.createElement('span');
+      text.textContent = item.label.replace('Location ', 'Loc ').replace('Scale ', 'Scale ').replace('Base Color · ', 'Color ');
+      label.append(input, text);
+      return label;
+    }));
+  }
   const keyframes = track ? (draft?.keyframes || getAnimationGraphKeyframes(track)) : [];
   const graphKeys = getAnimationGraphChannelKeys(keyframes, channel);
   const selectedIndex = graphKeys.findIndex(key => key.frame === selectedAnimationDopeKey?.frame);
@@ -853,17 +880,9 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
     return;
   }
   const definition = definitions.find(item => item.id === channel);
-  const segmentHandles = graphKeys.slice(0, -1).map((_, index) => getAnimationGraphSegmentHandles(keyframes, index, channel)).filter(Boolean);
-  const samples = graphKeys.map(key => key.value);
-  for (const segment of segmentHandles) samples.push(segment.out.value, segment.in.value);
-  let minValue = Number.isFinite(definition.min) ? definition.min : Math.min(...samples);
-  let maxValue = Number.isFinite(definition.max) ? definition.max : Math.max(...samples);
-  if (!Number.isFinite(minValue) || !Number.isFinite(maxValue)) { minValue = 0; maxValue = 1; }
-  if (maxValue - minValue < 1e-5) { const pad = Math.max(0.5, Math.abs(maxValue) * 0.1); minValue -= pad; maxValue += pad; }
-  else if (!Number.isFinite(definition.min) || !Number.isFinite(definition.max)) {
-    const pad = Math.max((maxValue - minValue) * 0.12, 0.001);
-    minValue -= pad; maxValue += pad;
-  }
+  const range = getAnimationGraphOverlayValueRange(keyframes, [...visibleChannels]);
+  let minValue = range.minValue;
+  let maxValue = range.maxValue;
   if (draft && existingGraphScale) {
     minValue = existingGraphScale.minValue;
     maxValue = existingGraphScale.maxValue;
@@ -888,17 +907,29 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
   }
   svg.append(createAnimationGraphElement('line', { x1: view.left, y1: view.bottom, x2: view.right, y2: view.bottom, class: 'animation-graph-axis' }));
   svg.append(createAnimationGraphElement('line', { x1: view.left, y1: view.top, x2: view.left, y2: view.bottom, class: 'animation-graph-axis' }));
-  // Draw each keyed segment using the same evaluator as scene playback.
-  for (let index = 0; index < graphKeys.length - 1; index++) {
-    const start = graphKeys[index], end = graphKeys[index + 1];
-    const points = [];
-    const count = 32;
-    for (let sample = 0; sample <= count; sample++) {
-      const frame = start.frame + ((end.frame - start.frame) * sample / count);
-      const value = evaluateAnimationGraphChannel(keyframes, frame, channel);
-      points.push(`${sample ? 'L' : 'M'}${xForFrame(frame).toFixed(2)},${yForValue(value).toFixed(2)}`);
+  // Draw every visible channel in the active unit family. Handle editing remains scoped to the active channel.
+  for (const visibleChannel of visibleChannels) {
+    const visibleKeys = getAnimationGraphChannelKeys(keyframes, visibleChannel);
+    for (let index = 0; index < visibleKeys.length - 1; index++) {
+      const start = visibleKeys[index], end = visibleKeys[index + 1];
+      const points = [];
+      const count = 40;
+      for (let sample = 0; sample <= count; sample++) {
+        const frame = start.frame + ((end.frame - start.frame) * sample / count);
+        const value = evaluateAnimationGraphChannel(keyframes, frame, visibleChannel);
+        points.push(`${sample ? 'L' : 'M'}${xForFrame(frame).toFixed(2)},${yForValue(value).toFixed(2)}`);
+      }
+      const channelClass = visibleChannel.replaceAll('.', '-');
+      const activeClass = visibleChannel === channel ? ' is-active' : '';
+      svg.append(createAnimationGraphElement('path', { d: points.join(' '), class: `animation-graph-curve channel-${channelClass} mode-${start.interpolation.toLowerCase()}${activeClass}` }));
     }
-    svg.append(createAnimationGraphElement('path', { d: points.join(' '), class: `animation-graph-curve mode-${start.interpolation.toLowerCase()}` }));
+    for (const key of visibleKeys) {
+      const selected = visibleChannel === channel && key.frame === selectedAnimationDopeKey?.frame;
+      svg.append(createAnimationGraphElement('circle', {
+        cx: xForFrame(key.frame), cy: yForValue(key.value), r: selected ? 4.8 : 3.1,
+        class: `animation-graph-key-marker channel-${visibleChannel.replaceAll('.', '-')}${selected ? ' is-selected' : ''}`
+      }));
+    }
   }
   if (selectedIndex >= 0) {
     const selected = graphKeys[selectedIndex];
@@ -937,10 +968,11 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
     const selected = selectedIndex >= 0 ? graphKeys[selectedIndex] : null;
     const modes = selected ? [selected.handleModes.in, selected.handleModes.out].filter(Boolean) : [];
     const modeLabel = modes.length ? [...new Set(modes)].join(' / ').toLowerCase().replaceAll('_', ' ') : 'free';
-    statusLine.textContent = `${track.name} · ${track.label} · ${definition.label} · ${graphKeys.length} keys · ${selected ? `${modeLabel} handles` : 'select a key in the Dope Sheet'}`;
+    const overlayLabels = overlayDefinitions.filter(item => visibleChannels.has(item.id)).map(item => item.label.replace('Location ', 'Loc ')).join(', ');
+    statusLine.textContent = `${track.name} · ${track.label} · active ${definition.label} · showing ${visibleChannels.size}: ${overlayLabels} · ${graphKeys.length} keys · ${selected ? `${modeLabel} handles` : 'select a key in the Dope Sheet'}`;
   }
   if (resetButton) resetButton.disabled = blocked || selectedIndex < 0;
-  svg.setAttribute('aria-label', `${track.name} ${definition.label} animation curve with ${graphKeys.length} keys`);
+  svg.setAttribute('aria-label', `${track.name} ${visibleChannels.size} overlaid ${overlayGroup} animation curves. Handle editing is active for ${definition.label}.`);
   svg._graphScale = { xForFrame, yForValue, frameForX, valueForY, view, settings, minValue, maxValue };
 }
 
@@ -6676,6 +6708,18 @@ $('#animation-keyframe-strip').addEventListener('click', event => {
 });
 $('#animation-dope-sheet-search').addEventListener('input', () => refreshAnimationDopeSheet());
 $('#animation-graph-channel').addEventListener('change', () => refreshAnimationGraphEditor());
+$('#animation-graph-overlays').addEventListener('change', event => {
+  const toggle = event.target.closest?.('[data-graph-overlay]');
+  const svg = $('#animation-graph-canvas');
+  if (!toggle || !svg) return;
+  const channels = new Set(Array.isArray(svg._visibleChannels) ? svg._visibleChannels : []);
+  if (toggle.checked) channels.add(toggle.dataset.graphOverlay);
+  else channels.delete(toggle.dataset.graphOverlay);
+  const activeChannel = $('#animation-graph-channel')?.value;
+  if (activeChannel) channels.add(activeChannel);
+  svg._visibleChannels = [...channels];
+  refreshAnimationGraphEditor();
+});
 $('#animation-graph-handle-mode').addEventListener('change', event => run('animation.graph.handle_mode.set', { mode: event.target.value }));
 $('#animation-graph-reset-handles').addEventListener('click', () => {
   const track = getSelectedAnimationGraphTrack();

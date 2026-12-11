@@ -48,14 +48,32 @@ test('Graph Editor help documents supported channels, handle editing and quatern
   assert.match(html, /Reset restores automatic Bezier handles/);
 });
 
-test('Graph Editor helper is in the offline app shell and all v0.1.285 release markers agree', () => {
+test('Graph Editor helper is in the offline app shell and all v0.1.286 release markers agree', () => {
   const worker = read('sw.js');
   const html = read('index.html');
   const version = JSON.parse(read('version.json')).version;
   assert.match(worker, /\.\/src\/core\/AnimationGraphEditor\.js/);
-  assert.match(worker, /0\.1\.285/);
-  assert.match(html, /app-release" content="0\.1\.285"/);
-  assert.match(html, /APP v0\.1\.285/);
-  assert.match(html, /APP_RELEASE = '0\.1\.285'/);
-  assert.equal(version, '0.1.285');
+  assert.match(worker, /0\.1\.286/);
+  assert.match(html, /app-release" content="0\.1\.286"/);
+  assert.match(html, /APP v0\.1\.286/);
+  assert.match(html, /APP_RELEASE = '0\.1\.286'/);
+  assert.equal(version, '0.1.286');
+});
+
+
+test('Graph Editor exposes grouped multi-channel overlays while keeping handle edits scoped to the active channel', () => {
+  const html = read('index.html');
+  const main = read('src/main.js');
+  const graph = read('src/core/AnimationGraphEditor.js');
+  const css = read('src/styles.css');
+  assert.match(html, /id="animation-graph-overlays"/);
+  assert.match(main, /getAnimationGraphChannelsInGroup\(channelType, channel\)/);
+  assert.match(main, /data-graph-overlay/);
+  assert.match(main, /visibleChannels/);
+  assert.match(main, /class: `animation-graph-curve channel-\$\{channelClass\}/);
+  assert.match(main, /'data-channel': channel/);
+  assert.match(graph, /export function getAnimationGraphChannelGroup/);
+  assert.match(graph, /export function getAnimationGraphOverlayValueRange/);
+  assert.match(css, /animation-graph-curve\.channel-location-x/);
+  assert.match(css, /animation-graph-curve\.channel-color-r/);
 });

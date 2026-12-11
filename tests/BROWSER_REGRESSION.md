@@ -3301,3 +3301,21 @@ Search while the list is expanded, clear the search, refresh the scene, switch t
 
 - Handle modes are per key and channel: Free, Aligned, Vector, Auto and Auto Clamped. The current selector applies the selected type to both available sides. Aligned has one common tangent direction at an interior key with independently retained handle lengths. Auto Clamped is a monotone local tangent limiter, not a full global Bezier shape-preserving solver.
 - There is still one displayed scalar channel at a time, no multi-curve graph overlay, range-select/copy/paste key editor, animation actions/NLA, drivers, constraints, rotation component curves, bones, shape keys, motion paths, audio sync or animation export.
+
+
+## v0.1.286 — Multi-channel Graph Overlays
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create at least two transform keys on a mesh or scene camera/light. Open the Graph Editor from the selected Dope Sheet key. Choose Location X and verify Location X/Y/Z overlay toggles appear; choose Scale X and verify the three Scale axes appear instead. The selected channel is always visible and marked active.
+2. Turn Y and Z overlays on/off while X remains active. Confirm the matching colored curves and key markers appear/disappear, the active X curve remains emphasized, handle controls remain only on X, and the common value range fits all visible channel values and custom handle values. Change the active channel to Y and confirm handle editing switches to Y without changing the other curves.
+3. Verify channel families do not mix: Location and Scale are separate; Base Color R/G/B are one overlay family; Roughness/Metalness/Normal Detail Strength are one PBR family. Base Color uses its 0–255 range; PBR uses a shared 0–2 range; transform families fit their visible data/handles with padding. The graph status and accessible label identify the active channel and visible overlay count.
+4. Repeat with material tracks. Toggle RGB curves and PBR curves, change the active channel, drag incoming/outgoing handles and scrub/play. Confirm only the active channel's stored handles/curve change, the other visible curves remain identical, and material channel bounds remain valid.
+5. Switch a track/slot and return; confirm channel visibility resets to its compatible family default when the group changes and remains stable while switching channels within one group. Verify overlay choices are transient UI state and do not create scene Undo entries or modify keyframe records.
+6. Test with 120 keys and at least three visible curves. Confirm the graph stays responsive, curves use the same evaluator as playback, selected-key markers align at the exact frame, and overlay toggles work on touch targets. Record device, browser/backend, channel family, visible channels, value range and playback result.
+
+### Scope boundaries
+
+- Multi-channel overlays are limited to compatible families (Location XYZ, Scale XYZ, Base Color RGB, and the three PBR scalar channels). They share one value axis per family; the active channel alone exposes editable handles.
+- Overlay visibility is a transient Graph Editor preference. It is not serialized into the scene and does not affect playback, keyframe data, animation tracks or GLB export.
+- This increment does not add pan/zoom, multiple graph panes, channel grouping beyond these families, scalar rotation curves, graph range navigation, or animation export.

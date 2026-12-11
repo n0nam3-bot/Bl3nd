@@ -32,7 +32,7 @@ test('face material controls are explained only in the existing Help hub and hel
   assert.match(helpTopic, /Assign Material/);
   assert.match(helpTopic, /Select by Material/);
   assert.match(worker, /\.\/src\/core\/FaceMaterialAssignment\.js/);
-  assert.match(html, /app-release" content="0\.1\.285"/);
+  assert.match(html, /app-release" content="0\.1\.286"/);
 });
 
 test('assignment stages the complete group before changing maps and restores every render/map reference on failure', () => {

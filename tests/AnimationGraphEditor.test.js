@@ -4,6 +4,9 @@ import {
   ANIMATION_GRAPH_CHANNELS,
   evaluateAnimationGraphChannel,
   getAnimationGraphChannelDefinitions,
+  getAnimationGraphChannelGroup,
+  getAnimationGraphChannelsInGroup,
+  getAnimationGraphOverlayValueRange,
   getAnimationGraphChannelKeys,
   getAnimationGraphSegmentHandles,
   normalizeAnimationGraphCurveHandles,
@@ -28,6 +31,39 @@ test('Graph Editor exposes independent transform and material channel definition
     'color.r', 'color.g', 'color.b', 'roughness', 'metalness', 'detailStrength'
   ]);
   assert.equal(ANIMATION_GRAPH_CHANNELS.material.find(item => item.id === 'roughness').max, 1);
+});
+
+test('Graph Editor groups only channels that share compatible units', () => {
+  assert.equal(getAnimationGraphChannelGroup('transform', 'location.y'), 'Location');
+  assert.deepEqual(getAnimationGraphChannelsInGroup('transform', 'location.x').map(item => item.id), [
+    'location.x', 'location.y', 'location.z'
+  ]);
+  assert.deepEqual(getAnimationGraphChannelsInGroup('transform', 'scale.z').map(item => item.id), [
+    'scale.x', 'scale.y', 'scale.z'
+  ]);
+  assert.deepEqual(getAnimationGraphChannelsInGroup('material', 'color.g').map(item => item.id), [
+    'color.r', 'color.g', 'color.b'
+  ]);
+  assert.deepEqual(getAnimationGraphChannelsInGroup('material', 'roughness').map(item => item.id), [
+    'roughness', 'metalness', 'detailStrength'
+  ]);
+  assert.equal(getAnimationGraphChannelGroup('material', 'missing'), null);
+  assert.deepEqual(getAnimationGraphChannelsInGroup('material', 'missing'), []);
+});
+
+test('Graph Editor computes one value range across visible channel keys and authored handles', () => {
+  const transforms = transformKeys();
+  transforms[0].curveHandles = { 'location.y': { out: { time: 0.3, value: 50 } } };
+  const location = getAnimationGraphOverlayValueRange(transforms, ['location.x', 'location.y']);
+  assert.equal(location.minValue, -6);
+  assert.equal(location.maxValue, 56);
+  assert.deepEqual(getAnimationGraphOverlayValueRange(materialKeys(), ['roughness', 'metalness', 'detailStrength']), {
+    minValue: 0, maxValue: 2
+  });
+  assert.deepEqual(getAnimationGraphOverlayValueRange(materialKeys(), ['color.r', 'color.g', 'color.b']), {
+    minValue: 0, maxValue: 255
+  });
+  assert.deepEqual(getAnimationGraphOverlayValueRange(transforms, []), { minValue: 0, maxValue: 1 });
 });
 
 test('Graph Editor reads channel samples and computes linear automatic handles', () => {

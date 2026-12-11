@@ -65,6 +65,52 @@ export function getAnimationGraphChannelDefinitions(trackType = 'transform') {
   return ANIMATION_GRAPH_CHANNELS[trackType === 'material' ? 'material' : 'transform'].map(item => ({ ...item }));
 }
 
+/** Return the semantic channel family used for compatible graph overlays. */
+export function getAnimationGraphChannelGroup(trackType = 'transform', channel) {
+  return ANIMATION_GRAPH_CHANNELS[trackType === 'material' ? 'material' : 'transform']
+    .find(item => item.id === channel)?.group || null;
+}
+
+/** Resolve the channels that share the selected channel's unit family. */
+export function getAnimationGraphChannelsInGroup(trackType = 'transform', channel) {
+  const definitions = getAnimationGraphChannelDefinitions(trackType);
+  const group = getAnimationGraphChannelGroup(trackType, channel);
+  return group ? definitions.filter(item => item.group === group) : [];
+}
+
+/** Build one shared value range for every visible channel, including authored handles. */
+export function getAnimationGraphOverlayValueRange(keyframes, channels = []) {
+  const selected = [...new Set((Array.isArray(channels) ? channels : []).filter(channel => CHANNEL_IDS.has(channel)))];
+  if (!selected.length) return { minValue: 0, maxValue: 1 };
+  const definitions = [...ANIMATION_GRAPH_CHANNELS.transform, ...ANIMATION_GRAPH_CHANNELS.material]
+    .filter(item => selected.includes(item.id));
+  const samples = [];
+  for (const channel of selected) {
+    for (const key of getAnimationGraphChannelKeys(keyframes, channel)) samples.push(key.value);
+    const channelKeys = getAnimationGraphChannelKeys(keyframes, channel);
+    for (let index = 0; index < channelKeys.length - 1; index++) {
+      const segment = getAnimationGraphSegmentHandles(keyframes, index, channel);
+      if (segment) samples.push(segment.out.value, segment.in.value);
+    }
+  }
+  const hasDynamicBounds = definitions.some(item => !Number.isFinite(item.min) || !Number.isFinite(item.max));
+  let minValue = hasDynamicBounds ? Math.min(...samples) : Math.min(...definitions.map(item => item.min));
+  let maxValue = hasDynamicBounds ? Math.max(...samples) : Math.max(...definitions.map(item => item.max));
+  if (definitions.some(item => Number.isFinite(item.min))) minValue = Math.min(minValue, ...definitions.filter(item => Number.isFinite(item.min)).map(item => item.min));
+  if (definitions.some(item => Number.isFinite(item.max))) maxValue = Math.max(maxValue, ...definitions.filter(item => Number.isFinite(item.max)).map(item => item.max));
+  if (!Number.isFinite(minValue) || !Number.isFinite(maxValue)) { minValue = 0; maxValue = 1; }
+  if (maxValue - minValue < 1e-5) {
+    const pad = Math.max(0.5, Math.abs(maxValue) * 0.1);
+    minValue -= pad;
+    maxValue += pad;
+  } else if (hasDynamicBounds) {
+    const pad = Math.max((maxValue - minValue) * 0.12, 0.001);
+    minValue -= pad;
+    maxValue += pad;
+  }
+  return { minValue, maxValue };
+}
+
 export function normalizeAnimationGraphCurveHandles(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
   const result = {};
