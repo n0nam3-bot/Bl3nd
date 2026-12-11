@@ -710,6 +710,33 @@ syncModifierBusyControls();
 const modelIO = new ModelIO(sceneDocument, notify, viewport);
 loadingProgress(50, 'Scene document, undo history and model I/O are initialized…');
 
+function syncAnimationInterpolationControls() {
+  const interactionBlocked = sceneDocument.mode !== 'object' || Boolean(viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive);
+  const transformControl = $('#animation-interpolation');
+  const materialControl = $('#material-animation-interpolation');
+  if (animationPlaybackActive) {
+    if (transformControl) transformControl.disabled = true;
+    if (materialControl) materialControl.disabled = true;
+    return;
+  }
+  const frame = Math.round(animationCurrentFrame);
+  const targets = sceneDocument.getSelectedAnimationTargets();
+  const transformKeys = targets.map(object => sceneDocument.getTransformKeyframes(object).find(keyframe => keyframe.frame === frame)).filter(Boolean);
+  const modes = [...new Set(transformKeys.map(keyframe => keyframe.interpolation || 'LINEAR'))];
+  if (transformControl) {
+    if (document.activeElement !== transformControl) transformControl.value = modes.length > 1 ? 'mixed' : modes[0] || 'LINEAR';
+    transformControl.disabled = !transformKeys.length || interactionBlocked || animationPlaybackActive;
+  }
+  const materialMesh = sceneDocument.activeSelectionKind === 'mesh' ? sceneDocument.activeObject : null;
+  const materialTrack = materialMesh && sceneDocument.objects.includes(materialMesh)
+    ? sceneDocument.getMaterialAnimationTracks(materialMesh).find(track => track.slotIndex === activeMaterialSlotIndex) : null;
+  const materialKey = materialTrack?.keyframes.find(keyframe => keyframe.frame === frame) || null;
+  if (materialControl) {
+    if (document.activeElement !== materialControl) materialControl.value = materialKey?.interpolation || 'LINEAR';
+    materialControl.disabled = !materialKey || interactionBlocked || animationPlaybackActive;
+  }
+}
+
 function syncAnimationPlayheadUI() {
   const settings = sceneDocument.getAnimationSettings();
   const slider = $('#animation-frame');
@@ -724,6 +751,7 @@ function syncAnimationPlayheadUI() {
     playButton.textContent = animationPlaybackActive ? 'Pause' : 'Play';
     playButton.setAttribute('aria-pressed', String(animationPlaybackActive));
   }
+  syncAnimationInterpolationControls();
 }
 
 function refreshAnimatedMaterialControls() {
@@ -1695,6 +1723,14 @@ function registerCommands() {
     notify(`Removed frame ${result.frame} keyframe from ${result.objectCount} scene item${result.objectCount === 1 ? '' : 's'}.`, 'success');
     return true;
   });
+  commandBus.register('animation.keyframe.interpolation.set', ({ interpolation } = {}) => {
+    const result = sceneDocument.setSelectedTransformKeyframeInterpolation(animationCurrentFrame, interpolation);
+    if (!result.changed) { notify(result.reason || 'The transform key interpolation could not be changed.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationTimelineUI();
+    notify(`Set ${result.interpolation.toLowerCase()} interpolation · frame ${result.frame} · ${result.objectCount} scene item${result.objectCount === 1 ? '' : 's'}.`, 'success');
+    return true;
+  });
   commandBus.register('animation.material_keyframe.insert', () => {
     const result = sceneDocument.setSelectedMaterialKeyframe(animationCurrentFrame, activeMaterialSlotIndex);
     if (!result.changed) { notify(result.reason || 'The material keyframe could not be inserted.', 'error'); return false; }
@@ -1709,6 +1745,15 @@ function registerCommands() {
     refreshAnimatedMaterialControls();
     refreshAnimationTimelineUI();
     notify(`Removed material keyframe · frame ${result.frame} · slot ${result.slotIndex + 1}.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.material_keyframe.interpolation.set', ({ interpolation } = {}) => {
+    const result = sceneDocument.setSelectedMaterialKeyframeInterpolation(animationCurrentFrame, activeMaterialSlotIndex, interpolation);
+    if (!result.changed) { notify(result.reason || 'The material key interpolation could not be changed.', 'error'); return false; }
+    sceneDocument.applyMaterialAnimation(animationCurrentFrame);
+    refreshAnimatedMaterialControls();
+    refreshAnimationTimelineUI();
+    notify(`Set material ${result.interpolation.toLowerCase()} interpolation · frame ${result.frame} · slot ${result.slotIndex + 1}.`, 'success');
     return true;
   });
   commandBus.register('sculpt.stroke', async ({ mesh, samples, settings, symmetryPlanes } = {}) => {
@@ -6195,6 +6240,8 @@ $('#animation-fps').addEventListener('change', event => run('animation.settings.
 $('#animation-end-frame').addEventListener('change', event => run('animation.settings.set', { settings: { endFrame: Number(event.target.value) } }));
 $('#animation-keyframe-insert').addEventListener('click', () => run('animation.keyframe.insert'));
 $('#animation-keyframe-remove').addEventListener('click', () => run('animation.keyframe.remove'));
+$('#animation-interpolation').addEventListener('change', event => run('animation.keyframe.interpolation.set', { interpolation: event.target.value }));
+$('#material-animation-interpolation').addEventListener('change', event => run('animation.material_keyframe.interpolation.set', { interpolation: event.target.value }));
 $('#material-animation-key-insert').addEventListener('click', () => run('animation.material_keyframe.insert'));
 $('#material-animation-key-remove').addEventListener('click', () => run('animation.material_keyframe.remove'));
 $('#animation-keyframe-strip').addEventListener('click', event => {

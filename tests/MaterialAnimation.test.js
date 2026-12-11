@@ -8,11 +8,12 @@ import {
   insertMaterialKeyframe,
   normalizeMaterialAnimationTracks,
   normalizeMaterialKeyframes,
-  removeMaterialKeyframe
+  removeMaterialKeyframe,
+  setMaterialKeyframeInterpolation
 } from '../src/core/MaterialAnimation.js';
 
-const key = (frame, color, roughness, metalness, detailStrength = 1) => ({
-  frame, color, roughness, metalness, detailStrength
+const key = (frame, color, roughness, metalness, detailStrength = 1, interpolation = 'LINEAR') => ({
+  frame, color, roughness, metalness, detailStrength, interpolation
 });
 
 test('material tracks normalize, sort, deduplicate and reject unsupported slot/frame values', () => {
@@ -65,4 +66,28 @@ test('material key deletion removes an empty slot track and preserves other slot
   assert.equal(removed.changed, true);
   assert.deepEqual(removed.tracks.map(track => track.slotIndex), [0]);
   assert.equal(removeMaterialKeyframe(removed.tracks, 1, 12).changed, false);
+});
+
+
+test('material interpolation can be changed per key and same-frame updates preserve its outgoing mode', () => {
+  const inserted = insertMaterialKeyframe([], 0, 1, key(1, 0x000000, 0, 0)).tracks;
+  const changed = setMaterialKeyframeInterpolation(inserted, 0, 1, 'BEZIER');
+  assert.equal(changed.changed, true);
+  assert.equal(changed.tracks[0].keyframes[0].interpolation, 'BEZIER');
+  const updated = insertMaterialKeyframe(changed.tracks, 0, 1, key(1, 0xffffff, 1, 1));
+  assert.equal(updated.tracks[0].keyframes[0].interpolation, 'BEZIER');
+  assert.equal(setMaterialKeyframeInterpolation(updated.tracks, 0, 24, 'CONSTANT').changed, false);
+});
+
+test('material Constant and Bezier segments apply to every PBR channel and Base Color', () => {
+  const constant = [key(1, 0x000000, 0, 0, 0, 'CONSTANT'), key(11, 0xffffff, 1, 1, 2)];
+  assert.equal(evaluateMaterialKeyframes(constant, 9).roughness, 0);
+  assert.equal(evaluateMaterialKeyframes(constant, 10).color, 0x000000);
+  assert.deepEqual(evaluateMaterialKeyframes(constant, 11), key(11, 0xffffff, 1, 1, 2));
+  const bezier = [key(1, 0x000000, 0, 0, 0, 'BEZIER'), key(11, 0xffffff, 1, 1, 2)];
+  const quarter = evaluateMaterialKeyframes(bezier, 3.5);
+  assert.equal(quarter.roughness, 0.15625);
+  assert.equal(quarter.metalness, 0.15625);
+  assert.equal(quarter.detailStrength, 0.3125);
+  assert.equal(quarter.color, 0x282828);
 });

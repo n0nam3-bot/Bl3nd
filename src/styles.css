@@ -516,6 +516,8 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 .animation-timeline-panel{margin-top:22px;padding-top:2px;border-top:1px solid var(--line)}
 .animation-timeline-settings{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
 .animation-timeline-settings label{display:grid;gap:4px;color:var(--muted);font-size:9px}
+.animation-timeline-settings .animation-interpolation-setting{grid-column:1/-1}
+.material-animation-interpolation{margin:8px 0}
 .animation-timeline-settings input,.animation-timeline-settings select{width:100%;min-width:0;height:30px;padding:4px 7px;background:#171a20;border:1px solid #3b414c;border-radius:5px;color:var(--text);font-size:11px}
 .animation-transport{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin:9px 0}
 .animation-transport button{min-height:34px;padding:5px 2px;font-size:10px;font-weight:750}

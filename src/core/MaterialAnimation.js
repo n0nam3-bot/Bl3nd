@@ -1,3 +1,5 @@
+import { DEFAULT_ANIMATION_INTERPOLATION, evaluateAnimationInterpolation, normalizeAnimationInterpolation } from './AnimationCurves.js';
+
 export const MATERIAL_ANIMATION_MAX_KEYFRAMES = 120;
 export const MATERIAL_ANIMATION_MAX_SLOTS = 128;
 const FRAME_MIN = 1;
@@ -32,7 +34,8 @@ function normalizeMaterialKeyframe(input) {
     color,
     roughness: Math.min(1, Math.max(0, roughness)),
     metalness: Math.min(1, Math.max(0, metalness)),
-    detailStrength: Math.min(2, Math.max(0, detailStrength))
+    detailStrength: Math.min(2, Math.max(0, detailStrength)),
+    interpolation: normalizeAnimationInterpolation(input.interpolation)
   };
 }
 
@@ -84,6 +87,7 @@ export function insertMaterialKeyframe(input, slotIndex, frame, settings = {}) {
   const trackIndex = current.findIndex(track => track.slotIndex === slot);
   const existing = trackIndex >= 0 ? current[trackIndex].keyframes : [];
   const existingKeyIndex = existing.findIndex(item => item.frame === keyframe.frame);
+  keyframe.interpolation = existingKeyIndex >= 0 ? existing[existingKeyIndex].interpolation : DEFAULT_ANIMATION_INTERPOLATION;
   if (existingKeyIndex < 0 && existing.length >= MATERIAL_ANIMATION_MAX_KEYFRAMES) {
     return { ok: false, reason: `A material slot can have at most ${MATERIAL_ANIMATION_MAX_KEYFRAMES} material keyframes.` };
   }
@@ -136,7 +140,8 @@ export function evaluateMaterialKeyframes(input, frame) {
   const lower = keyframes[upperIndex - 1];
   const upper = keyframes[upperIndex];
   const span = upper.frame - lower.frame;
-  const t = span > 0 ? (value - lower.frame) / span : 0;
+  const rawT = span > 0 ? (value - lower.frame) / span : 0;
+  const t = evaluateAnimationInterpolation(lower.interpolation, rawT);
   return {
     frame: value,
     color: interpolateColor(lower.color, upper.color, t),
@@ -144,6 +149,24 @@ export function evaluateMaterialKeyframes(input, frame) {
     metalness: lower.metalness + (upper.metalness - lower.metalness) * t,
     detailStrength: lower.detailStrength + (upper.detailStrength - lower.detailStrength) * t
   };
+}
+
+export function setMaterialKeyframeInterpolation(input, slotIndex, frame, interpolation) {
+  const slot = Number(slotIndex);
+  const targetFrame = Math.round(Number(frame));
+  const mode = normalizeAnimationInterpolation(interpolation, null);
+  const tracks = normalizeMaterialAnimationTracks(input);
+  if (!Number.isInteger(slot) || slot < 0 || !Number.isInteger(targetFrame) || !mode) return { changed: false, tracks };
+  const trackIndex = tracks.findIndex(item => item.slotIndex === slot);
+  if (trackIndex < 0) return { changed: false, tracks };
+  const keyframes = tracks[trackIndex].keyframes;
+  const keyIndex = keyframes.findIndex(keyframe => keyframe.frame === targetFrame);
+  if (keyIndex < 0 || keyframes[keyIndex].interpolation === mode) return { changed: false, tracks };
+  const nextTracks = tracks.slice();
+  const nextKeyframes = keyframes.slice();
+  nextKeyframes[keyIndex] = { ...nextKeyframes[keyIndex], interpolation: mode };
+  nextTracks[trackIndex] = { ...nextTracks[trackIndex], keyframes: nextKeyframes };
+  return { changed: true, tracks: nextTracks, slotIndex: slot, frame: targetFrame, interpolation: mode };
 }
 
 export function getMaterialKeyframeAt(input, slotIndex, frame, tolerance = 0.001) {

@@ -10,7 +10,8 @@ import {
   insertTransformKeyframe,
   normalizeAnimationSettings,
   normalizeTransformKeyframes,
-  removeTransformKeyframe
+  removeTransformKeyframe,
+  setTransformKeyframeInterpolation
 } from '../src/core/AnimationTimeline.js';
 
 const pose = (frame, position, quaternion = [0, 0, 0, 1], scale = [1, 1, 1]) => ({ frame, position, quaternion, scale });
@@ -87,3 +88,27 @@ test('current-frame key lookup matches only the requested frame', () => {
   assert.equal(hasTransformKeyframe(keys, 19.8), false);
 });
 
+
+
+test('transform interpolation modes persist per key and same-frame pose updates keep the mode', () => {
+  const first = insertTransformKeyframe([], 1, pose(1, [0, 0, 0])).keyframes;
+  const second = insertTransformKeyframe(first, 11, pose(11, [10, 0, 0])).keyframes;
+  const changed = setTransformKeyframeInterpolation(second, 1, 'BEZIER');
+  assert.equal(changed.changed, true);
+  assert.equal(changed.keyframes[0].interpolation, 'BEZIER');
+  const updated = insertTransformKeyframe(changed.keyframes, 1, pose(1, [2, 0, 0]));
+  assert.equal(updated.keyframes[0].interpolation, 'BEZIER');
+  assert.equal(setTransformKeyframeInterpolation(updated.keyframes, 5, 'CONSTANT').changed, false);
+});
+
+test('Constant and Bezier outgoing modes affect translation, scale and quaternion progress', () => {
+  const constant = [pose(1, [0, 0, 0], [0, 0, 0, 1], [1, 1, 1]), { ...pose(11, [10, 0, 0], [0, 0, 1, 0], [3, 3, 3]), interpolation: 'LINEAR' }];
+  constant[0].interpolation = 'CONSTANT';
+  assert.deepEqual(evaluateTransformKeyframes(constant, 9).position, [0, 0, 0]);
+  assert.deepEqual(evaluateTransformKeyframes(constant, 11).position, [10, 0, 0]);
+  const bezier = [{ ...pose(1, [0, 0, 0], [0, 0, 0, 1], [1, 1, 1]), interpolation: 'BEZIER' }, pose(11, [10, 0, 0], [0, 0, 1, 0], [3, 3, 3])];
+  const quarter = evaluateTransformKeyframes(bezier, 3.5);
+  assert.ok(Math.abs(quarter.position[0] - 1.5625) < 1e-9);
+  assert.ok(Math.abs(quarter.scale[0] - 1.3125) < 1e-9);
+  assert.ok(Math.abs(quarter.quaternion[2] - Math.sin(Math.PI * 0.15625 / 2)) < 1e-8);
+});

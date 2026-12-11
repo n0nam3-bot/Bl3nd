@@ -13,7 +13,7 @@ import { MAX_MATERIAL_SLOTS, resolveMaterialSlotMutation, remapFaceMaterialSlotA
 import { yieldToMainThread } from './SnapshotStream.js';
 import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperatively } from './CooperativeRestore.js';
 import { applyMaterialSettings, applyMaterialSlotSettings, inspectMaterialCapabilities, materialTargets, normalizeMaterialSettings, readMaterialSlotSettings, readMaterialSlotSettingsList } from './MaterialSettings.js';
-import { evaluateMaterialKeyframes, getMaterialKeyframeAt, insertMaterialKeyframe, normalizeMaterialAnimationTracks, removeMaterialKeyframe } from './MaterialAnimation.js';
+import { evaluateMaterialKeyframes, getMaterialKeyframeAt, insertMaterialKeyframe, normalizeMaterialAnimationTracks, removeMaterialKeyframe, setMaterialKeyframeInterpolation } from './MaterialAnimation.js';
 import { applyMaterialImageTexture, getMaterialImageTextureRecords, materialImageRecordBytes, normalizeMaterialImageRecord, normalizeMaterialImageChannel, MATERIAL_IMAGE_CHANNELS, MATERIAL_IMAGE_LIMITS } from './MaterialImageTexture.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } from './SceneLighting.js';
 import { GROUND_COVER_DEFAULTS, normalizeGroundCoverSettings } from './GroundCoverInstances.js';
@@ -39,7 +39,7 @@ import { normalizeUVVertexPins, updateUVVertexPins } from './UVVertexPins.js';
 import { addOriginOffsets, addTextureSpaceOffset, getObjectOriginOffset, hasValidOriginPositions, normalizeTextureSpaceOffset } from './ObjectOrigin.js';
 import { averageSelectionPoints, getEditSelectionLocalCenters } from './SelectionCenter.js';
 import { resolveEditModeMeshes } from './MultiObjectEditMode.js';
-import { ANIMATION_MAX_TRACKS, DEFAULT_ANIMATION_SETTINGS, evaluateTransformKeyframes, getTransformKeyframeAt, insertTransformKeyframe, normalizeAnimationSettings, normalizeTransformKeyframes, removeTransformKeyframe } from './AnimationTimeline.js';
+import { ANIMATION_MAX_TRACKS, DEFAULT_ANIMATION_SETTINGS, evaluateTransformKeyframes, getTransformKeyframeAt, insertTransformKeyframe, normalizeAnimationSettings, normalizeTransformKeyframes, removeTransformKeyframe, setTransformKeyframeInterpolation } from './AnimationTimeline.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -2438,6 +2438,17 @@ export class SceneDocument {
     return { changed: true, frame: result.keyframe.frame, slotIndex: result.slotIndex, updated: result.updated, mesh, trackCount: result.tracks.length };
   }
 
+  setSelectedMaterialKeyframeInterpolation(frame, slotIndex = 0, interpolation = 'LINEAR') {
+    if (this.mode !== 'object' || this.activeSelectionKind !== 'mesh' || !this.activeObject || !this.objects.includes(this.activeObject)) {
+      return { changed: false, reason: 'Select a mesh in Object Mode before changing material key interpolation.' };
+    }
+    const mesh = this.activeObject;
+    const result = setMaterialKeyframeInterpolation(this.getMaterialAnimationTracks(mesh), slotIndex, frame, interpolation);
+    if (!result.changed) return { changed: false, reason: 'Select an existing material key at the current frame before changing its outgoing interpolation.' };
+    this.setMaterialAnimationTracks(mesh, result.tracks);
+    return { changed: true, frame: result.frame, slotIndex: result.slotIndex, interpolation: result.interpolation, mesh };
+  }
+
   removeSelectedMaterialKeyframe(frame, slotIndex = 0) {
     if (this.mode !== 'object' || this.activeSelectionKind !== 'mesh' || !this.activeObject || !this.objects.includes(this.activeObject)) {
       return { changed: false, reason: 'Select a mesh in Object Mode before removing a material keyframe.' };
@@ -2505,6 +2516,16 @@ export class SceneDocument {
     }
     for (const plan of plans) this.setTransformKeyframes(plan.object, plan.keyframes);
     return { changed: true, frame: Math.round(Number(frame)), objectCount: plans.length, updatedCount: plans.filter(plan => plan.updated).length };
+  }
+
+  setSelectedTransformKeyframeInterpolation(frame, interpolation = 'LINEAR') {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before changing transform key interpolation.' };
+    const targets = this.getSelectedAnimationTargets();
+    const plans = targets.map(object => ({ object, result: setTransformKeyframeInterpolation(this.getTransformKeyframes(object), frame, interpolation) }))
+      .filter(plan => plan.result.changed);
+    if (!plans.length) return { changed: false, reason: 'Select an existing transform key at the current frame before changing its outgoing interpolation.' };
+    for (const plan of plans) this.setTransformKeyframes(plan.object, plan.result.keyframes);
+    return { changed: true, frame: Math.round(Number(frame)), interpolation: plans[0].result.interpolation, objectCount: plans.length };
   }
 
   removeSelectedTransformKeyframe(frame) {

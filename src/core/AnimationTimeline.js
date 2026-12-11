@@ -1,3 +1,5 @@
+import { DEFAULT_ANIMATION_INTERPOLATION, evaluateAnimationInterpolation, normalizeAnimationInterpolation } from './AnimationCurves.js';
+
 export const ANIMATION_FRAME_MIN = 1;
 export const ANIMATION_FRAME_MAX = 1000;
 export const ANIMATION_MAX_KEYFRAMES_PER_OBJECT = 120;
@@ -52,7 +54,8 @@ function normalizeKeyframe(input) {
     frame,
     position,
     quaternion: normalizeQuaternion(input.quaternion),
-    scale
+    scale,
+    interpolation: normalizeAnimationInterpolation(input.interpolation)
   };
 }
 
@@ -75,6 +78,7 @@ export function insertTransformKeyframe(input, frame, transform = {}) {
   const next = normalizeKeyframe({ frame, ...transform });
   if (!next) return { ok: false, reason: 'The keyframe requires a valid frame and finite position, rotation and scale.' };
   const existingIndex = current.findIndex(keyframe => keyframe.frame === next.frame);
+  next.interpolation = existingIndex >= 0 ? current[existingIndex].interpolation : DEFAULT_ANIMATION_INTERPOLATION;
   if (existingIndex < 0 && current.length >= ANIMATION_MAX_KEYFRAMES_PER_OBJECT) {
     return { ok: false, reason: `An object can have at most ${ANIMATION_MAX_KEYFRAMES_PER_OBJECT} transform keyframes.` };
   }
@@ -91,6 +95,18 @@ export function removeTransformKeyframe(input, frame) {
   if (!Number.isInteger(targetFrame)) return { changed: false, keyframes: current };
   const keyframes = current.filter(keyframe => keyframe.frame !== targetFrame);
   return { changed: keyframes.length !== current.length, keyframes };
+}
+
+export function setTransformKeyframeInterpolation(input, frame, interpolation) {
+  const targetFrame = Math.round(Number(frame));
+  const mode = normalizeAnimationInterpolation(interpolation, null);
+  const keyframes = normalizeTransformKeyframes(input);
+  if (!Number.isInteger(targetFrame) || !mode) return { changed: false, keyframes };
+  const index = keyframes.findIndex(keyframe => keyframe.frame === targetFrame);
+  if (index < 0 || keyframes[index].interpolation === mode) return { changed: false, keyframes };
+  const next = keyframes.slice();
+  next[index] = { ...next[index], interpolation: mode };
+  return { changed: true, keyframes: next, frame: targetFrame, interpolation: mode };
 }
 
 export function getTransformKeyframeAt(input, frame, tolerance = 0.001) {
@@ -134,7 +150,8 @@ export function evaluateTransformKeyframes(input, frame) {
   const lower = keyframes[upperIndex - 1];
   const upper = keyframes[upperIndex];
   const span = upper.frame - lower.frame;
-  const t = span > 0 ? (value - lower.frame) / span : 0;
+  const rawT = span > 0 ? (value - lower.frame) / span : 0;
+  const t = evaluateAnimationInterpolation(lower.interpolation, rawT);
   return {
     frame: value,
     position: interpolateVector(lower.position, upper.position, t),
