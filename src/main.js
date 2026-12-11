@@ -743,7 +743,7 @@ function refreshAnimationTimelineUI() {
   const keyframesByFrame = new Map();
   let trackCount = 0;
   for (const object of targets) {
-    const keys = normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes);
+    const keys = sceneDocument.getTransformKeyframes(object);
     if (keys.length) trackCount++;
     for (const keyframe of keys) keyframesByFrame.set(keyframe.frame, (keyframesByFrame.get(keyframe.frame) || 0) + 1);
   }
@@ -765,19 +765,23 @@ function refreshAnimationTimelineUI() {
   }
   const statusLine = $('#animation-track-status');
   if (statusLine) {
-    const names = targets.slice(0, 2).map(object => object.name || 'Mesh');
+    const names = targets.slice(0, 2).map(object => object.name || 'Scene object');
     const targetLabel = targets.length > 2 ? `${names.join(', ')} + ${targets.length - 2} more` : names.join(', ');
     const markerCount = keyframesByFrame.size;
+    const targetKinds = new Set(targets.map(object => sceneDocument.getAnimationTargetKind(object)));
+    const kindLabel = targetKinds.size === 1
+      ? ({ mesh: 'mesh object', camera: 'camera', light: 'light' }[targetKinds.values().next().value] || 'scene object')
+      : 'scene object';
     statusLine.textContent = targets.length
-      ? `${targets.length} selected object${targets.length === 1 ? '' : 's'} · ${trackCount} keyed track${trackCount === 1 ? '' : 's'}${targetLabel ? ` · ${targetLabel}` : ''}`
-      : 'Select one or more mesh objects to create transform keyframes.';
+      ? `${targets.length} selected ${kindLabel}${targets.length === 1 ? '' : 's'} · ${trackCount} keyed track${trackCount === 1 ? '' : 's'}${targetLabel ? ` · ${targetLabel}` : ''}`
+      : 'Select mesh objects, a scene camera or a light to create transform keyframes.';
     statusLine.dataset.keyCount = String(markerCount);
   }
   const insertButton = $('#animation-keyframe-insert');
   if (insertButton) insertButton.disabled = !targets.length || interactionBlocked || animationPlaybackActive;
   const removeButton = $('#animation-keyframe-remove');
   if (removeButton) removeButton.disabled = !targets.length || interactionBlocked || animationPlaybackActive || !sceneDocument.hasSelectedTransformKeyframe(Math.round(animationCurrentFrame));
-  const hasAnyTracks = sceneDocument.objects.some(object => normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes).length);
+  const hasAnyTracks = sceneDocument.hasAnyAnimationTracks();
   const playButton = $('#animation-play-toggle');
   if (playButton) playButton.disabled = !hasAnyTracks || interactionBlocked;
   for (const id of ['animation-fps', 'animation-end-frame', 'animation-frame', 'animation-first-frame', 'animation-previous-frame', 'animation-next-frame', 'animation-last-frame']) {
@@ -812,7 +816,7 @@ function pauseAnimationPlayback() {
 function startAnimationPlayback() {
   if (sceneDocument.mode !== 'object' || viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive) { notify('Finish the active operation and return to Object Mode before playing the animation.', 'error'); return false; }
   const settings = sceneDocument.getAnimationSettings();
-  if (!sceneDocument.objects.some(object => normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes).length)) {
+  if (!sceneDocument.hasAnyAnimationTracks()) {
     notify('Insert at least one transform keyframe before playback.', 'error');
     return false;
   }
@@ -1636,7 +1640,7 @@ function registerCommands() {
     const result = sceneDocument.setSelectedTransformKeyframe(animationCurrentFrame);
     if (!result.changed) { notify(result.reason || 'The transform keyframe could not be inserted.', 'error'); return false; }
     refreshAnimationTimelineUI();
-    notify(`${result.updatedCount ? 'Updated' : 'Inserted'} keyframe · frame ${result.frame} · ${result.objectCount} object${result.objectCount === 1 ? '' : 's'}.`, 'success');
+    notify(`${result.updatedCount ? 'Updated' : 'Inserted'} keyframe · frame ${result.frame} · ${result.objectCount} scene item${result.objectCount === 1 ? '' : 's'}.`, 'success');
     return true;
   });
   commandBus.register('animation.keyframe.remove', () => {
@@ -1644,7 +1648,7 @@ function registerCommands() {
     if (!result.changed) { notify(result.reason || 'No keyframe exists at the current frame.', 'error'); return false; }
     sceneDocument.applyTransformAnimation(animationCurrentFrame);
     refreshAnimationTimelineUI();
-    notify(`Removed frame ${result.frame} keyframe from ${result.objectCount} object${result.objectCount === 1 ? '' : 's'}.`, 'success');
+    notify(`Removed frame ${result.frame} keyframe from ${result.objectCount} scene item${result.objectCount === 1 ? '' : 's'}.`, 'success');
     return true;
   });
   commandBus.register('sculpt.stroke', async ({ mesh, samples, settings, symmetryPlanes } = {}) => {

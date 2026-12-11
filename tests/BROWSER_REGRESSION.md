@@ -3207,3 +3207,22 @@ On Android Chrome/WebGPU and desktop Chrome/Edge WebGL2, select each of at least
 - Confirm playback is disabled in Edit Mode, no mesh vertices/topology/materials are changed by playback, current-frame transform edits require explicit Insert/Update Key, and still PNG rendering pauses playback. Camera/light/material animation and GLB animation export are not implemented in this first pass.
 - With keyed objects, confirm Object Origin and Parent/Clear Parent reject affected hierarchy changes, Join Objects rejects keyed source/child tracks when it would remove or change their local coordinate space, and deleting a parent that would detach an animated descendant shows an explanatory rejection without changing the scene.
 - Record device, browser/backend, selected object count, keyframe count, frame range/FPS, Undo/Redo/recovery results and any visible playback hitching.
+
+
+## v0.1.280 — Camera and light transform keyframes
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Add two cameras. Select Camera A in Scene Explorer List, insert a frame-1 key, change its Scene-panel Location/Rotation, set frame 24 and insert a second key. Enter Camera View for Camera A, play and scrub intermediate frames. Confirm the viewport follows Camera A and its frustum guide tracks its evaluated transform. Switch to Camera B and confirm its pose and track are independent.
+2. With Camera A active, confirm timeline status and key markers refer only to that camera even when mesh objects remain selected in the background. Insert/update/delete at the current frame; verify one Undo/Redo restores the complete camera track and scene transform. Refresh and recover the scene; confirm camera track and selected camera identity persist. Camera FOV, near/far clipping and guide visibility must not change during transform playback.
+3. Repeat frame-1/frame-24 keys for Point, Spot and Area lights. Confirm each light's position/rotation follows the timeline and its own guide remains aligned. For Spot, verify target position and direction follow both translation and rotation. For Area, resize Width/Height between keyed frames and confirm those dimensions are not animated. Color, intensity, distance, angle, penumbra, decay and shadow settings must remain unchanged by transform playback.
+4. Switch between mesh, camera and light selection. Confirm only the currently active scene-item type is keyed; a stale mesh multi-selection must never receive keys while a camera or light is active, and a selected light must not key an active camera. The existing multi-selected mesh keying path must still create one track per selected mesh.
+5. Build a mixed scene with mesh, camera and light tracks and verify the shared cap counts all of them: at most 120 keyframes per scene item and 256 animated tracks total. Confirm insert at the cap rejects before writing any additional track. Load/restore an over-limit scene fixture and verify the complete preflight rejection happens before any staged mesh/resource allocation or scene replacement.
+6. Play, pause, loop and jump to key markers at 12/24/30/60 FPS. Trigger a scene command, background the tab and capture a camera still PNG; confirm playback pauses and the camera/light pose remains stable for capture. Return to the timeline and confirm it resumes only after an explicit Play action.
+7. Verify one-step Undo/Redo, refresh, IndexedDB local recovery, scene restore and older snapshots that lack camera/light `transformKeyframes`. Camera and light tracks must be independent of material settings, mesh topology and GLB geometry; export should remain the stable scene transform, not an arbitrary sampled animation frame.
+
+### Scope boundaries
+
+- This increment animates only scene-root camera/light Location, Rotation and Scale. PerspectiveCamera lens/clipping/guide settings and light appearance, photometry, dimensions and shadow settings are not keyed.
+- Camera and light tracks share the existing 1–1000 frame range, 120-keys-per-item and 256-scene-track caps. Camera/light animation export, animation rendering, Bezier/easing, constraints, drivers and NLA are not included.
+- Record device, browser/backend, number/type of animated items, keys per item, mixed track count, Undo/Redo/recovery results and any playback/helper lag.

@@ -10,6 +10,8 @@ const read = relative => fs.readFileSync(path.join(root, relative), 'utf8');
 test('SceneDocument stores bounded transform tracks and scene timing in snapshots', () => {
   const source = read('src/core/SceneDocument.js');
   assert.match(source, /transformKeyframes: normalizeTransformKeyframes\(mesh\.userData\?\.bl3ndTransformKeyframes\)/);
+  assert.match(source, /transformKeyframes: this\.getTransformKeyframes\(camera\)/);
+  assert.match(source, /transformKeyframes: this\.getTransformKeyframes\(light\)/);
   assert.match(source, /animationSettings: this\.getAnimationSettings\(\)/);
   assert.match(source, /restoredTransformKeyframes = normalizeTransformKeyframes\(item\.transformKeyframes\)/);
   assert.match(source, /this\.animationSettings = nextAnimationSettings/);
@@ -20,7 +22,9 @@ test('keyframe insertion/removal are selected-object scene commands with explici
   const source = read('src/core/SceneDocument.js');
   const main = read('src/main.js');
   assert.match(source, /setSelectedTransformKeyframe\(frame\)/);
-  assert.match(source, /activeSelectionKind && this\.activeSelectionKind !== 'mesh'/);
+  assert.match(source, /if \(this\.activeSelectionKind === 'camera'\)/);
+  assert.match(source, /if \(this\.activeSelectionKind === 'light'\)/);
+  assert.match(source, /getSelectedAnimationTargets\(\)/);
   assert.match(source, /isObjectHierarchyVisible\(object\)/);
   assert.match(source, /Clear transform keyframes before changing this parent hierarchy/);
   assert.match(source, /removeSelectedTransformKeyframe\(frame\)/);
@@ -71,8 +75,8 @@ test('animation helper is included in the offline shell and current release mark
   const html = read('index.html');
   const version = JSON.parse(read('version.json'));
   assert.match(worker, /\.\/src\/core\/AnimationTimeline\.js/);
-  assert.match(worker, /0\.1\.279/);
-  assert.match(html, /app-release" content="0\.1\.279"/);
-  assert.match(html, /APP_RELEASE = '0\.1\.279'/);
-  assert.equal(version.version, '0.1.279');
+  assert.match(worker, /0\.1\.280/);
+  assert.match(html, /app-release" content="0\.1\.280"/);
+  assert.match(html, /APP_RELEASE = '0\.1\.280'/);
+  assert.equal(version.version, '0.1.280');
 });

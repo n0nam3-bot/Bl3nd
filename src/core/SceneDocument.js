@@ -1779,6 +1779,8 @@ export class SceneDocument {
     const requestedName = record.name || 'Camera';
     const name = makeUniqueObjectName(requestedName, [...this.objects, ...this.cameras]);
     const pair = this.createCameraPair({ ...record, id, name });
+    const cameraKeyframes = normalizeTransformKeyframes(record.transformKeyframes);
+    if (cameraKeyframes.length) pair.camera.userData.bl3ndCameraTransformKeyframes = cameraKeyframes;
     this.scene.add(pair.camera, pair.helper);
     this.cameras.push(pair.camera);
     this.cameraHelpers.set(pair.camera, pair.helper);
@@ -1878,6 +1880,8 @@ export class SceneDocument {
     const normalized = normalizeSceneLightSettings({ ...record, id, type });
     const name = makeUniqueObjectName(normalized.name, [...this.objects, ...this.cameras, ...this.lights]);
     const pair = this.createLightPair({ ...normalized, name });
+    const lightKeyframes = normalizeTransformKeyframes(record.transformKeyframes);
+    if (lightKeyframes.length) pair.light.userData.bl3ndLightTransformKeyframes = lightKeyframes;
     this.scene.add(pair.light, pair.helper);
     if (pair.target) this.scene.add(pair.target);
     this.lights.push(pair.light);
@@ -2370,18 +2374,46 @@ export class SceneDocument {
     return { ...next };
   }
 
+  getAnimationTargetKind(object) {
+    if (this.objects.includes(object)) return 'mesh';
+    if (this.cameras.includes(object)) return 'camera';
+    if (this.lights.includes(object)) return 'light';
+    return null;
+  }
+
   getTransformKeyframes(object = this.activeObject) {
-    if (!this.objects.includes(object)) return [];
-    return normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes);
+    const kind = this.getAnimationTargetKind(object);
+    if (!kind) return [];
+    const property = kind === 'camera' ? 'bl3ndCameraTransformKeyframes'
+      : kind === 'light' ? 'bl3ndLightTransformKeyframes' : 'bl3ndTransformKeyframes';
+    return normalizeTransformKeyframes(object.userData?.[property]);
+  }
+
+  setTransformKeyframes(object, keyframes) {
+    const kind = this.getAnimationTargetKind(object);
+    if (!kind) return false;
+    const property = kind === 'camera' ? 'bl3ndCameraTransformKeyframes'
+      : kind === 'light' ? 'bl3ndLightTransformKeyframes' : 'bl3ndTransformKeyframes';
+    const normalized = normalizeTransformKeyframes(keyframes);
+    if (normalized.length) object.userData[property] = normalized;
+    else delete object.userData[property];
+    return true;
   }
 
   getAnimationTrackCount() {
-    return this.objects.reduce((count, object) => count + (normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes).length ? 1 : 0), 0);
+    return [...this.objects, ...this.cameras, ...this.lights]
+      .reduce((count, object) => count + (this.getTransformKeyframes(object).length ? 1 : 0), 0);
+  }
+
+  hasAnyAnimationTracks() {
+    return this.getAnimationTrackCount() > 0;
   }
 
   getSelectedAnimationTargets() {
-    // Cameras and lights have independent selection state; never key a stale mesh
-    // selection while one of those scene objects is active.
+    // Scene cameras and lights have their own single-item selection state.
+    // Never key an unrelated mesh selection while either is active.
+    if (this.activeSelectionKind === 'camera') return this.activeCamera && this.cameras.includes(this.activeCamera) ? [this.activeCamera] : [];
+    if (this.activeSelectionKind === 'light') return this.activeLight && this.lights.includes(this.activeLight) ? [this.activeLight] : [];
     if (this.activeSelectionKind && this.activeSelectionKind !== 'mesh') return [];
     const selected = this.getSelectedObjects().filter(object =>
       this.objects.includes(object) && isObjectHierarchyVisible(object) && object.userData?.selectionLocked !== true
@@ -2395,37 +2427,34 @@ export class SceneDocument {
   setSelectedTransformKeyframe(frame) {
     if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before inserting transform keyframes.' };
     const targets = this.getSelectedAnimationTargets();
-    if (!targets.length) return { changed: false, reason: 'Select at least one mesh object to keyframe.' };
+    if (!targets.length) return { changed: false, reason: 'Select one or more mesh objects, a scene camera or a light to keyframe.' };
     const plans = [];
     let animatedTrackCount = this.getAnimationTrackCount();
     for (const object of targets) {
-      const source = normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes);
+      const source = this.getTransformKeyframes(object);
       const result = insertTransformKeyframe(source, frame, {
         position: object.position.toArray(),
         quaternion: object.quaternion.toArray(),
         scale: object.scale.toArray()
       });
-      if (!result.ok) return { changed: false, reason: `${object.name || 'Object'}: ${result.reason}` };
+      if (!result.ok) return { changed: false, reason: `${object.name || 'Scene object'}: ${result.reason}` };
       if (!source.length && result.keyframes.length) animatedTrackCount++;
       plans.push({ object, keyframes: result.keyframes, updated: result.updated });
     }
     if (animatedTrackCount > ANIMATION_MAX_TRACKS) {
-      return { changed: false, reason: `A scene can contain at most ${ANIMATION_MAX_TRACKS} animated mesh tracks.` };
+      return { changed: false, reason: `A scene can contain at most ${ANIMATION_MAX_TRACKS} animated scene-object tracks.` };
     }
-    for (const plan of plans) plan.object.userData.bl3ndTransformKeyframes = plan.keyframes;
+    for (const plan of plans) this.setTransformKeyframes(plan.object, plan.keyframes);
     return { changed: true, frame: Math.round(Number(frame)), objectCount: plans.length, updatedCount: plans.filter(plan => plan.updated).length };
   }
 
   removeSelectedTransformKeyframe(frame) {
     if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before removing transform keyframes.' };
     const targets = this.getSelectedAnimationTargets();
-    const plans = targets.map(object => ({ object, result: removeTransformKeyframe(object.userData?.bl3ndTransformKeyframes, frame) }))
+    const plans = targets.map(object => ({ object, result: removeTransformKeyframe(this.getTransformKeyframes(object), frame) }))
       .filter(plan => plan.result.changed);
-    if (!plans.length) return { changed: false, reason: 'No keyframe exists at the current frame for the selected objects.' };
-    for (const plan of plans) {
-      if (plan.result.keyframes.length) plan.object.userData.bl3ndTransformKeyframes = plan.result.keyframes;
-      else delete plan.object.userData.bl3ndTransformKeyframes;
-    }
+    if (!plans.length) return { changed: false, reason: 'No keyframe exists at the current frame for the selected scene objects.' };
+    for (const plan of plans) this.setTransformKeyframes(plan.object, plan.result.keyframes);
     return { changed: true, frame: Math.round(Number(frame)), objectCount: plans.length };
   }
 
@@ -2433,8 +2462,8 @@ export class SceneDocument {
     const value = Number(frame);
     if (!Number.isFinite(value)) return 0;
     let applied = 0;
-    for (const object of this.objects) {
-      const keyframes = normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes);
+    for (const object of [...this.objects, ...this.cameras, ...this.lights]) {
+      const keyframes = this.getTransformKeyframes(object);
       if (!keyframes.length) continue;
       const transform = evaluateTransformKeyframes(keyframes, value);
       if (!transform) continue;
@@ -2442,6 +2471,12 @@ export class SceneDocument {
       object.quaternion.fromArray(transform.quaternion);
       object.scale.fromArray(transform.scale);
       object.updateMatrix();
+      if (this.cameras.includes(object)) {
+        object.updateMatrixWorld(true);
+        this.cameraHelpers.get(object)?.update?.();
+      } else if (this.lights.includes(object)) {
+        this.syncLightTransform(object);
+      }
       applied++;
     }
     if (applied) this.scene.updateMatrixWorld(true);
@@ -2449,7 +2484,7 @@ export class SceneDocument {
   }
 
   hasSelectedTransformKeyframe(frame) {
-    return this.getSelectedAnimationTargets().some(object => getTransformKeyframeAt(object.userData?.bl3ndTransformKeyframes, frame));
+    return this.getSelectedAnimationTargets().some(object => getTransformKeyframeAt(this.getTransformKeyframes(object), frame));
   }
 
   getMaterialSlotManagementStatus(mesh = this.activeObject) {
@@ -3619,10 +3654,16 @@ export class SceneDocument {
       activeCollectionId: resolveSceneCollectionId(this.collections, this.activeCollectionId),
       lightingSettings: this.getLightingSettings(),
       animationSettings: this.getAnimationSettings(),
-      cameras: this.cameras.map(camera => serializeCameraObject(camera)),
+      cameras: this.cameras.map(camera => ({
+        ...serializeCameraObject(camera),
+        transformKeyframes: this.getTransformKeyframes(camera)
+      })),
       activeCameraIndex: this.cameras.indexOf(this.activeCamera),
       cameraCounter: this.cameraCounter,
-      lights: this.lights.map(light => serializeSceneLight(light)),
+      lights: this.lights.map(light => ({
+        ...serializeSceneLight(light),
+        transformKeyframes: this.getTransformKeyframes(light)
+      })),
       activeLightIndex: this.lights.indexOf(this.activeLight),
       lightCounter: this.lightCounter,
       objects
@@ -3663,7 +3704,12 @@ export class SceneDocument {
 
     try {
       checkAbort();
-      const restoredAnimationTrackCount = (Array.isArray(data.objects) ? data.objects : []).reduce(
+      const restoredAnimationRecords = [
+        ...(Array.isArray(data.objects) ? data.objects : []),
+        ...(Array.isArray(data.cameras) ? data.cameras : []),
+        ...(Array.isArray(data.lights) ? data.lights : [])
+      ];
+      const restoredAnimationTrackCount = restoredAnimationRecords.reduce(
         (count, item) => count + (normalizeTransformKeyframes(item?.transformKeyframes).length ? 1 : 0), 0
       );
       if (restoredAnimationTrackCount > ANIMATION_MAX_TRACKS) {
@@ -3985,6 +4031,8 @@ export class SceneDocument {
       for (const cameraRecord of Array.isArray(data.cameras) ? data.cameras : []) {
         checkAbort();
         const pair = this.createCameraPair(cameraRecord || {});
+        const keyframes = normalizeTransformKeyframes(cameraRecord?.transformKeyframes);
+        if (keyframes.length) pair.camera.userData.bl3ndCameraTransformKeyframes = keyframes;
         stagedCameras.push(pair);
         await yieldControl();
       }
@@ -3992,6 +4040,8 @@ export class SceneDocument {
       for (const lightRecord of Array.isArray(data.lights) ? data.lights : []) {
         checkAbort();
         const pair = this.createLightPair(lightRecord || {});
+        const keyframes = normalizeTransformKeyframes(lightRecord?.transformKeyframes);
+        if (keyframes.length) pair.light.userData.bl3ndLightTransformKeyframes = keyframes;
         stagedLights.push(pair);
         await yieldControl();
       }
