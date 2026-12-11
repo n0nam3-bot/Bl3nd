@@ -6,6 +6,7 @@ import { separateSelectedFaceGroup } from './MeshSeparation.js';
 import { commitSeparatedFaceGroup } from './MultiObjectSeparation.js';
 import { makeUniqueObjectName } from './ObjectRename.js';
 import { DEFAULT_SCENE_COLLECTION_ID, DEFAULT_SCENE_COLLECTION_NAME, MAX_SCENE_COLLECTIONS, MAX_SCENE_COLLECTION_DEPTH, normalizeSceneCollections, makeUniqueSceneCollectionName, resolveSceneCollectionId, getSceneCollectionDepth, setSceneCollectionParent, deleteSceneCollectionRecord } from './SceneCollections.js';
+import { setAnimationGraphCurveHandle as buildAnimationGraphCurveHandle, resetAnimationGraphCurveHandles as buildAnimationGraphCurveHandleReset } from './AnimationGraphEditor.js';
 import { getWorldPreservingLocalTransform, getSceneObjectDepth, isObjectAncestor, isObjectHierarchyVisible, normalizeObjectParentIndices } from './ObjectParenting.js';
 import { buildJoinObjectsCandidate, faceMaterialTopologySignature } from './JoinObjects.js';
 import { assignSelectedFacesToMaterialSlot as buildFaceMaterialAssignment, resolveFacesForMaterialSlot } from './FaceMaterialAssignment.js';
@@ -2559,6 +2560,63 @@ export class SceneDocument {
     if (!result.ok) return { changed: false, reason: result.reason };
     this.setMaterialAnimationTracks(mesh, result.tracks);
     return { changed: true, kind: 'material', object: mesh, slotIndex: result.slotIndex, sourceFrame: result.sourceFrame, frame: result.frame };
+  }
+
+  setAnimationGraphHandle(object, { slotIndex = null, frame, channel, side, handle } = {}) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before editing animation curves.' };
+    const kind = this.getAnimationTargetKind(object);
+    if (!kind) return { changed: false, reason: 'The selected animation target is no longer in this scene.' };
+    if (kind === 'mesh' && (!isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true)) {
+      return { changed: false, reason: 'Reveal and unlock the animated mesh before editing its curves.' };
+    }
+    let current, result;
+    if (slotIndex !== null && slotIndex !== undefined) {
+      if (kind !== 'mesh') return { changed: false, reason: 'Material curves belong to mesh material slots.' };
+      if (!['color.r', 'color.g', 'color.b', 'roughness', 'metalness', 'detailStrength'].includes(channel)) {
+        return { changed: false, reason: 'Choose a supported material channel.' };
+      }
+      const track = this.getMaterialAnimationTracks(object).find(item => item.slotIndex === Number(slotIndex));
+      if (!track) return { changed: false, reason: 'The selected material slot has no animation keys.' };
+      current = track.keyframes;
+      result = buildAnimationGraphCurveHandle(current, frame, channel, side, handle);
+      if (!result.ok) return { changed: false, reason: result.reason };
+      const tracks = this.getMaterialAnimationTracks(object).map(item => item.slotIndex === Number(slotIndex)
+        ? { ...item, keyframes: result.keyframes } : item);
+      this.setMaterialAnimationTracks(object, tracks);
+    } else {
+      if (!channel.startsWith('location.') && !channel.startsWith('scale.')) {
+        return { changed: false, reason: 'Transform curves support Location and Scale channels; Rotation remains quaternion SLERP.' };
+      }
+      current = this.getTransformKeyframes(object);
+      result = buildAnimationGraphCurveHandle(current, frame, channel, side, handle);
+      if (!result.ok) return { changed: false, reason: result.reason };
+      this.setTransformKeyframes(object, result.keyframes);
+    }
+    return { changed: true, kind: slotIndex === null || slotIndex === undefined ? kind : 'material', object, slotIndex, frame: Number(frame), channel, side };
+  }
+
+  resetAnimationGraphHandles(object, { slotIndex = null, frame, channel, side = 'both' } = {}) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before resetting animation curves.' };
+    const kind = this.getAnimationTargetKind(object);
+    if (!kind) return { changed: false, reason: 'The selected animation target is no longer in this scene.' };
+    if (kind === 'mesh' && (!isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true)) {
+      return { changed: false, reason: 'Reveal and unlock the animated mesh before editing its curves.' };
+    }
+    let result;
+    if (slotIndex !== null && slotIndex !== undefined) {
+      const tracks = this.getMaterialAnimationTracks(object);
+      const track = tracks.find(item => item.slotIndex === Number(slotIndex));
+      if (!track) return { changed: false, reason: 'The selected material slot has no animation keys.' };
+      result = buildAnimationGraphCurveHandleReset(track.keyframes, frame, channel, side);
+      if (!result.changed) return { changed: false, reason: 'The selected key has no custom handles on that channel.' };
+      this.setMaterialAnimationTracks(object, tracks.map(item => item.slotIndex === Number(slotIndex)
+        ? { ...item, keyframes: result.keyframes } : item));
+    } else {
+      result = buildAnimationGraphCurveHandleReset(this.getTransformKeyframes(object), frame, channel, side);
+      if (!result.changed) return { changed: false, reason: 'The selected key has no custom handles on that channel.' };
+      this.setTransformKeyframes(object, result.keyframes);
+    }
+    return { changed: true, kind: slotIndex === null || slotIndex === undefined ? kind : 'material', object, slotIndex, frame: Number(frame), channel, side };
   }
 
   applyTransformAnimation(frame) {

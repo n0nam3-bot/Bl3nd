@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+
+test('Graph Editor exposes per-channel curves and draggable incoming/outgoing handles', () => {
+  const html = read('index.html');
+  const main = read('src/main.js');
+  for (const id of ['animation-graph-editor-panel', 'animation-graph-channel', 'animation-graph-status', 'animation-graph-canvas', 'animation-graph-reset-handles']) {
+    assert.ok(html.includes(`id="${id}"`), `missing ${id}`);
+  }
+  assert.match(html, /Graph Editor · Editable Bezier Curves/);
+  assert.match(main, /beginAnimationGraphHandleDrag/);
+  assert.match(main, /updateAnimationGraphHandleDrag/);
+  assert.match(main, /finishAnimationGraphHandleDrag/);
+  assert.match(main, /animation\.graph\.handle\.set/);
+  assert.match(main, /animation\.graph\.handles\.reset/);
+});
+
+test('SceneDocument persists graph edits on transform or material key records through normal setters', () => {
+  const source = read('src/core/SceneDocument.js');
+  assert.match(source, /setAnimationGraphHandle\(object,/);
+  assert.match(source, /buildAnimationGraphCurveHandle\(current, frame, channel, side, handle\)/);
+  assert.match(source, /this\.setTransformKeyframes\(object, result\.keyframes\)/);
+  assert.match(source, /this\.setMaterialAnimationTracks\(object, tracks\)/);
+  assert.match(source, /resetAnimationGraphHandles\(object,/);
+});
+
+test('graph handle data is included in transform and material key normalization and evaluation', () => {
+  const graph = read('src/core/AnimationGraphEditor.js');
+  const transforms = read('src/core/AnimationTimeline.js');
+  const materials = read('src/core/MaterialAnimation.js');
+  assert.match(transforms, /normalizeAnimationGraphCurveHandles\(input\.curveHandles\)/);
+  assert.match(materials, /normalizeAnimationGraphCurveHandles\(input\.curveHandles\)/);
+  assert.match(transforms, /evaluateAnimationGraphChannel\(keyframes, value, `location\.\$\{axis\}`\)/);
+  assert.match(materials, /evaluateAnimationGraphChannel\(keyframes, value, 'roughness'\)/);
+  assert.match(graph, /curveHandles/);
+});
+
+test('Graph Editor help documents supported channels, handle editing and quaternion limitation', () => {
+  const html = read('index.html');
+  assert.match(html, /drag its incoming\/outgoing circular handles/);
+  assert.match(html, /Rotation remains shortest-path quaternion SLERP/);
+  assert.match(html, /Reset restores automatic Bezier handles/);
+});
+
+test('Graph Editor helper is in the offline app shell and all v0.1.284 release markers agree', () => {
+  const worker = read('sw.js');
+  const html = read('index.html');
+  const version = JSON.parse(read('version.json')).version;
+  assert.match(worker, /\.\/src\/core\/AnimationGraphEditor\.js/);
+  assert.match(worker, /0\.1\.284/);
+  assert.match(html, /app-release" content="0\.1\.284"/);
+  assert.match(html, /APP v0\.1\.284/);
+  assert.match(html, /APP_RELEASE = '0\.1\.284'/);
+  assert.equal(version, '0.1.284');
+});

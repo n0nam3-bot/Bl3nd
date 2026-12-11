@@ -136,3 +136,16 @@ test('Dope Sheet refuses transform key collisions, missing keys and out-of-range
   assert.match(moveTransformKeyframe(source, 8, 1001).reason, /within frames/);
   assert.match(moveTransformKeyframe(source, 8, 8).reason, /already at the playhead/);
 });
+
+test('custom Graph Editor handles survive transform normalization, same-frame updates and key retiming', () => {
+  const source = [
+    { ...pose(1, [0, 0, 0]), interpolation: 'BEZIER', curveHandles: { 'location.x': { out: { time: 0.25, value: 2 } } } },
+    pose(12, [12, 0, 0])
+  ];
+  const normalized = normalizeTransformKeyframes(source);
+  assert.deepEqual(normalized[0].curveHandles['location.x'].out, { time: 0.25, value: 2 });
+  const updated = insertTransformKeyframe(normalized, 1, pose(1, [3, 0, 0]));
+  assert.deepEqual(updated.keyframes[0].curveHandles['location.x'].out, { time: 0.25, value: 2 });
+  const moved = moveTransformKeyframe(updated.keyframes, 1, 3);
+  assert.deepEqual(moved.keyframes.find(item => item.frame === 3).curveHandles['location.x'].out, { time: 0.25, value: 2 });
+});

@@ -75,8 +75,8 @@ test('animation helper is included in the offline shell and current release mark
   const html = read('index.html');
   const version = JSON.parse(read('version.json'));
   assert.match(worker, /\.\/src\/core\/AnimationTimeline\.js/);
-  assert.match(worker, /0\.1\.283/);
-  assert.match(html, /app-release" content="0\.1\.283"/);
-  assert.match(html, /APP_RELEASE = '0\.1\.283'/);
-  assert.equal(version.version, '0.1.283');
+  assert.match(worker, /0\.1\.284/);
+  assert.match(html, /app-release" content="0\.1\.284"/);
+  assert.match(html, /APP_RELEASE = '0\.1\.284'/);
+  assert.equal(version.version, '0.1.284');
 });

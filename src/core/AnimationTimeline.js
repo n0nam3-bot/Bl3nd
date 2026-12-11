@@ -1,4 +1,5 @@
 import { DEFAULT_ANIMATION_INTERPOLATION, evaluateAnimationInterpolation, normalizeAnimationInterpolation } from './AnimationCurves.js';
+import { evaluateAnimationGraphChannel, normalizeAnimationGraphCurveHandles } from './AnimationGraphEditor.js';
 
 export const ANIMATION_FRAME_MIN = 1;
 export const ANIMATION_FRAME_MAX = 1000;
@@ -50,13 +51,10 @@ function normalizeKeyframe(input) {
   const position = finiteArray(input.position, 3, null);
   const scale = finiteArray(input.scale, 3, null);
   if (!position || !scale) return null;
-  return {
-    frame,
-    position,
-    quaternion: normalizeQuaternion(input.quaternion),
-    scale,
-    interpolation: normalizeAnimationInterpolation(input.interpolation)
-  };
+  const keyframe = { frame, position, quaternion: normalizeQuaternion(input.quaternion), scale, interpolation: normalizeAnimationInterpolation(input.interpolation) };
+  const curveHandles = normalizeAnimationGraphCurveHandles(input.curveHandles);
+  if (Object.keys(curveHandles).length) keyframe.curveHandles = curveHandles;
+  return keyframe;
 }
 
 /** Normalize and sort transform keyframes, keeping the last valid key at each frame. */
@@ -79,6 +77,7 @@ export function insertTransformKeyframe(input, frame, transform = {}) {
   if (!next) return { ok: false, reason: 'The keyframe requires a valid frame and finite position, rotation and scale.' };
   const existingIndex = current.findIndex(keyframe => keyframe.frame === next.frame);
   next.interpolation = existingIndex >= 0 ? current[existingIndex].interpolation : DEFAULT_ANIMATION_INTERPOLATION;
+  if (existingIndex >= 0) next.curveHandles = current[existingIndex].curveHandles;
   if (existingIndex < 0 && current.length >= ANIMATION_MAX_KEYFRAMES_PER_OBJECT) {
     return { ok: false, reason: `An object can have at most ${ANIMATION_MAX_KEYFRAMES_PER_OBJECT} transform keyframes.` };
   }
@@ -137,7 +136,7 @@ function slerpQuaternion(aInput, bInput, t) {
   return normalizeQuaternion(a.map((value, index) => value * weightA + b[index] * weightB));
 }
 
-/** Linear position/scale interpolation and shortest-path quaternion SLERP. */
+/** Per-channel Location/Scale curves and shortest-path quaternion SLERP. */
 export function evaluateTransformKeyframes(input, frame) {
   const keyframes = normalizeTransformKeyframes(input);
   const value = Number(frame);
@@ -154,9 +153,9 @@ export function evaluateTransformKeyframes(input, frame) {
   const t = evaluateAnimationInterpolation(lower.interpolation, rawT);
   return {
     frame: value,
-    position: interpolateVector(lower.position, upper.position, t),
+    position: ['x', 'y', 'z'].map(axis => evaluateAnimationGraphChannel(keyframes, value, `location.${axis}`)),
     quaternion: slerpQuaternion(lower.quaternion, upper.quaternion, t),
-    scale: interpolateVector(lower.scale, upper.scale, t)
+    scale: ['x', 'y', 'z'].map(axis => evaluateAnimationGraphChannel(keyframes, value, `scale.${axis}`))
   };
 }
 
@@ -166,7 +165,9 @@ function cloneTransform(transform) {
     position: transform.position.slice(),
     quaternion: transform.quaternion.slice(),
     scale: transform.scale.slice(),
-    interpolation: normalizeAnimationInterpolation(transform.interpolation)
+    interpolation: normalizeAnimationInterpolation(transform.interpolation),
+    ...(Object.keys(normalizeAnimationGraphCurveHandles(transform.curveHandles)).length
+      ? { curveHandles: normalizeAnimationGraphCurveHandles(transform.curveHandles) } : {})
   };
 }
 

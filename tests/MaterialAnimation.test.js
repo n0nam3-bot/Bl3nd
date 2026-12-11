@@ -115,3 +115,16 @@ test('Dope Sheet refuses material key collisions and invalid destinations withou
   assert.match(moveMaterialKeyframe(tracks, 0, 3, 4).reason, /No material key/);
   assert.equal(tracks[0].keyframes[0].frame, 1);
 });
+
+test('custom Graph Editor handles survive material normalization, same-frame updates and retiming', () => {
+  const source = [{
+    ...key(1, 0x112233, 0.2, 0.1, 0.5, 'BEZIER'),
+    curveHandles: { roughness: { out: { time: 0.2, value: 0.05 } }, 'color.r': { out: { time: 0.3, value: 12 } } }
+  }, key(12, 0xabcdef, 0.8, 0.7, 1.5)];
+  const normalized = normalizeMaterialKeyframes(source);
+  assert.deepEqual(normalized[0].curveHandles.roughness.out, { time: 0.2, value: 0.05 });
+  const updated = insertMaterialKeyframe([{ slotIndex: 0, keyframes: normalized }], 0, 1, key(1, 0x445566, 0.4, 0.3, 1));
+  assert.deepEqual(updated.tracks[0].keyframes[0].curveHandles['color.r'].out, { time: 0.3, value: 12 });
+  const moved = moveMaterialKeyframe(updated.tracks, 0, 1, 3);
+  assert.deepEqual(moved.tracks[0].keyframes.find(item => item.frame === 3).curveHandles.roughness.out, { time: 0.2, value: 0.05 });
+});

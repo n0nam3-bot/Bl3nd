@@ -13,7 +13,7 @@ test('transform and material keyframe models share the same bounded interpolatio
   const materials = read('src/core/MaterialAnimation.js');
   assert.match(curves, /ANIMATION_INTERPOLATION_MODES = Object\.freeze\(\['CONSTANT', 'LINEAR', 'BEZIER'\]\)/);
   assert.match(transforms, /evaluateAnimationInterpolation\(lower\.interpolation, rawT\)/);
-  assert.match(materials, /evaluateAnimationInterpolation\(lower\.interpolation, rawT\)/);
+  assert.match(materials, /evaluateAnimationGraphChannel\(keyframes, value, 'roughness'\)/);
   assert.match(transforms, /setTransformKeyframeInterpolation/);
   assert.match(materials, /setMaterialKeyframeInterpolation/);
 });
@@ -38,14 +38,14 @@ test('timeline and Material panel expose separate outgoing interpolation control
   assert.match(main, /setSelectedMaterialKeyframeInterpolation\(animationCurrentFrame, activeMaterialSlotIndex, interpolation\)/);
 });
 
-test('AnimationCurves is available offline and release markers agree on v0.1.283', () => {
+test('AnimationCurves is available offline and release markers agree on v0.1.284', () => {
   const worker = read('sw.js');
   const html = read('index.html');
   const version = JSON.parse(read('version.json')).version;
   assert.match(worker, /\.\/src\/core\/AnimationCurves\.js/);
-  assert.match(worker, /0\.1\.283/);
-  assert.match(html, /app-release" content="0\.1\.283"/);
-  assert.match(html, /APP v0\.1\.283/);
-  assert.match(html, /APP_RELEASE = '0\.1\.283'/);
-  assert.equal(version, '0.1.283');
+  assert.match(worker, /0\.1\.284/);
+  assert.match(html, /app-release" content="0\.1\.284"/);
+  assert.match(html, /APP v0\.1\.284/);
+  assert.match(html, /APP_RELEASE = '0\.1\.284'/);
+  assert.equal(version, '0.1.284');
 });

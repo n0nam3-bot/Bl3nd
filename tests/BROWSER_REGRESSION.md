@@ -3257,6 +3257,25 @@ On Android Chrome/WebGPU and desktop Chrome/Edge WebGL2, select each of at least
 6. Confirm interpolation controls disable when no key exists at the current frame, during playback, in Edit Mode, during camera render, while modifiers are busy and during modal operations. Confirm choosing a mode never creates a key and the outgoing mode stored on a key only affects the segment up to the next key. Record device, browser/backend, target type, key frames, mode, midpoint values and Undo/recovery result.
 
 
+## v0.1.284 — Animation Graph Editor and Editable Bezier Handles
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create two transform keys on a mesh and two keys on a scene camera or light. Create two material keys on one supported material slot. Select a key in the Dope Sheet and confirm the Graph Editor opens on the correct target/key. Verify the channel selector offers Location X/Y/Z and Scale X/Y/Z for transform tracks, plus Base Color R/G/B, Roughness, Metalness and Normal Detail Strength for material tracks. Rotation is intentionally not a scalar graph channel.
+2. For Location X, Location Y, Scale X and Roughness, drag the outgoing handle of the earlier key and incoming handle of the later key independently. Confirm the handle stays within the adjacent segment, its time fraction cannot cross the midpoint, and material value handles remain inside their property's legal range. Verify only the chosen channel changes and the viewport updates during scrubbing/playback.
+3. Confirm the edited outgoing segment switches to Bezier. Set the segment to Linear and Constant/Step; verify both bypass the custom handles without deleting them. Switch back to Bezier and verify the edited shape returns. Use **Reset Selected Channel Handles** and confirm the selected channel returns to automatic handles without changing the key's other channels or values.
+4. Focus each handle and use arrow keys to nudge it. Confirm keyboard nudging obeys the same time/value limits as pointer dragging. Test touch pointer capture and drag cancellation/lost pointer capture; cancel must not commit a partial edit, and ordinary viewport gestures must work immediately afterward.
+5. Verify custom incoming/outgoing handles remain attached to their key when inserting/updating values at the same frame, retiming a key to a free frame, duplicating and separating meshes, and restoring the scene. Undo/Redo the handle drag and reset; refresh and recover from IndexedDB. Confirm interpolation modes, handle coordinates and evaluated channel values return together.
+6. Test endpoint holds and a segment with more than two keys. The earlier key owns the outgoing segment, while the later key's incoming handle controls that segment's end. Confirm exact key values remain exact, a later segment is unaffected, and constant/linear segments ignore but retain any custom controls for future Bezier use.
+7. For a camera/light transform track, verify Location/Scale handles update the animated pose and camera frustum or light guide. For material tracks, verify color/PBR channels update independently and no image texture, UV, topology, modifier, unrelated material slot or light photometry is changed. Rotation must continue to use shortest-path quaternion SLERP.
+8. Record device, browser/backend, target type, channel, key frames, incoming/outgoing handle values, evaluated midpoint, pointer/keyboard method, Undo/Redo and recovery result.
+
+### Scope boundaries
+
+- This first graph view displays and edits one scalar channel at a time. It supports mesh/camera/light Location and Scale components and material Base Color RGB, Roughness, Metalness and Normal Detail Strength.
+- Quaternion Rotation remains shortest-path SLERP; no Euler/quaternion component curves are exposed. There are no weighted tangent modes, graph overlays, time/value grid editing, drivers, constraints, rigging, bones, shape keys, NLA, motion paths, audio sync or animation export.
+- Bezier handles are stored on existing keyframe records as optional bounded per-channel `curveHandles`; old keys and scenes without those fields remain compatible. Linear and Constant/Step segments bypass authored handles without deleting them. GLB/GLTF export remains static.
+
 ## v0.1.283 — Animation Dope Sheet and Key Retiming
 
 On Android Chrome/WebGPU and desktop Chrome/Edge WebGL2, create transform tracks on two meshes, one camera and one light, plus a material-slot track. Expand Scene → Animation Timeline → Animation Dope Sheet. Verify each object/slot appears as a separate row, labels/counts are correct, the active row is highlighted, and search finds a track by object name, kind or slot label. Confirm the row list remains bounded to 64 visible rows and search can reach additional tracks.

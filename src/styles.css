@@ -556,3 +556,26 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 #animation-dope-move-key{width:100%;min-height:36px;margin-top:4px;font-size:10px;font-weight:750}
 #animation-dope-move-key:disabled{opacity:.52}
 @media(max-width:650px){.animation-dope-sheet>summary{min-height:40px;font-size:12px}#animation-dope-sheet-search{height:38px}.animation-dope-sheet-tracks{max-height:360px}.animation-dope-track{grid-template-columns:minmax(110px,43%) minmax(64px,1fr);gap:4px;padding:4px 3px}.animation-dope-target{padding:2px;gap:1px 3px}.animation-dope-kind{font-size:7px}.animation-dope-name{font-size:9px}.animation-dope-channel{font-size:7px}.animation-dope-keys{height:30px}.animation-dope-key{top:10px}#animation-dope-move-key{min-height:40px;font-size:11px}}
+
+/* First-pass editable per-channel animation graph. */
+.animation-graph-editor{margin-top:10px;padding:8px 0 0;border-top:1px solid var(--line)}
+.animation-graph-editor>summary{cursor:pointer;color:var(--text);font-size:11px;font-weight:800;letter-spacing:.2px;padding:7px 2px;min-height:34px}
+.animation-graph-channel-label{display:block;margin:7px 0 4px;color:var(--muted);font-size:9px}
+#animation-graph-channel{width:100%;height:34px;padding:5px 8px;background:#171a20;border:1px solid #3b414c;border-radius:5px;color:var(--text);font-size:11px}
+.animation-graph-canvas{display:block;width:100%;height:280px;margin:8px 0 6px;border:1px solid #343b46;border-radius:6px;background:#171a20;overflow:visible;touch-action:none;user-select:none}
+.animation-graph-background{fill:#171a20}
+.animation-graph-grid{stroke:#343c47;stroke-width:1;vector-effect:non-scaling-stroke}
+.animation-graph-axis{stroke:#687383;stroke-width:1.2;vector-effect:non-scaling-stroke}
+.animation-graph-axis-label{fill:#9ba7b6;font-size:10px}
+.animation-graph-curve{fill:none;stroke:#edaa70;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.animation-graph-curve.mode-constant{stroke-dasharray:3 2}
+.animation-graph-handle-line{stroke:#84b8e5;stroke-width:1.4;stroke-dasharray:4 3;vector-effect:non-scaling-stroke}
+.animation-graph-handle-line.handle-in{stroke:#9bcbb2}
+.animation-graph-handle{fill:#2c5f86;stroke:#d4eaff;stroke-width:2;cursor:grab;vector-effect:non-scaling-stroke;touch-action:none}
+.animation-graph-handle.handle-in{fill:#356e52;stroke:#d4f3df}
+.animation-graph-handle:active{cursor:grabbing}
+.animation-graph-handle.is-disabled{opacity:.45;pointer-events:none}
+.animation-graph-key-selected{fill:#f5d3a5;stroke:#fff4e5;stroke-width:2;vector-effect:non-scaling-stroke}
+.animation-graph-playhead{stroke:#9dcafa;stroke-width:1.5;stroke-dasharray:5 3;pointer-events:none;vector-effect:non-scaling-stroke}
+#animation-graph-reset-handles{width:100%;min-height:36px;font-size:10px;font-weight:750}
+@media(max-width:650px){.animation-graph-editor>summary{min-height:40px;font-size:12px}#animation-graph-channel{height:38px}.animation-graph-canvas{height:240px}#animation-graph-reset-handles{min-height:42px;font-size:11px}}

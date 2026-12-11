@@ -1,4 +1,5 @@
-import { DEFAULT_ANIMATION_INTERPOLATION, evaluateAnimationInterpolation, normalizeAnimationInterpolation } from './AnimationCurves.js';
+import { DEFAULT_ANIMATION_INTERPOLATION, normalizeAnimationInterpolation } from './AnimationCurves.js';
+import { evaluateAnimationGraphChannel, normalizeAnimationGraphCurveHandles } from './AnimationGraphEditor.js';
 
 export const MATERIAL_ANIMATION_MAX_KEYFRAMES = 120;
 export const MATERIAL_ANIMATION_MAX_SLOTS = 128;
@@ -29,14 +30,14 @@ function normalizeMaterialKeyframe(input) {
   const metalness = Number(input.metalness);
   const detailStrength = Number(input.detailStrength);
   if (![roughness, metalness, detailStrength].every(Number.isFinite)) return null;
-  return {
-    frame,
-    color,
-    roughness: Math.min(1, Math.max(0, roughness)),
-    metalness: Math.min(1, Math.max(0, metalness)),
-    detailStrength: Math.min(2, Math.max(0, detailStrength)),
+  const keyframe = {
+    frame, color, roughness: Math.min(1, Math.max(0, roughness)),
+    metalness: Math.min(1, Math.max(0, metalness)), detailStrength: Math.min(2, Math.max(0, detailStrength)),
     interpolation: normalizeAnimationInterpolation(input.interpolation)
   };
+  const curveHandles = normalizeAnimationGraphCurveHandles(input.curveHandles);
+  if (Object.keys(curveHandles).length) keyframe.curveHandles = curveHandles;
+  return keyframe;
 }
 
 /** Normalize one material-slot animation track, keeping the last valid key at each frame. */
@@ -88,6 +89,7 @@ export function insertMaterialKeyframe(input, slotIndex, frame, settings = {}) {
   const existing = trackIndex >= 0 ? current[trackIndex].keyframes : [];
   const existingKeyIndex = existing.findIndex(item => item.frame === keyframe.frame);
   keyframe.interpolation = existingKeyIndex >= 0 ? existing[existingKeyIndex].interpolation : DEFAULT_ANIMATION_INTERPOLATION;
+  if (existingKeyIndex >= 0) keyframe.curveHandles = existing[existingKeyIndex].curveHandles;
   if (existingKeyIndex < 0 && existing.length >= MATERIAL_ANIMATION_MAX_KEYFRAMES) {
     return { ok: false, reason: `A material slot can have at most ${MATERIAL_ANIMATION_MAX_KEYFRAMES} material keyframes.` };
   }
@@ -117,16 +119,8 @@ export function removeMaterialKeyframe(input, slotIndex, frame) {
   return { changed: true, tracks, slotIndex: slot, frame: targetFrame };
 }
 
-function interpolateColor(a, b, t) {
-  const channels = [16, 8, 0].map(shift => {
-    const start = (a >> shift) & 255;
-    const end = (b >> shift) & 255;
-    return Math.round(start + (end - start) * t);
-  });
-  return (channels[0] << 16) | (channels[1] << 8) | channels[2];
-}
 
-/** Linear PBR interpolation; Base Color channels are interpolated independently in sRGB. */
+/** Evaluate each PBR/color channel independently, retaining sRGB channel interpolation. */
 export function evaluateMaterialKeyframes(input, frame) {
   const keyframes = normalizeMaterialKeyframes(input);
   const value = Number(frame);
@@ -139,15 +133,15 @@ export function evaluateMaterialKeyframes(input, frame) {
   if (upperIndex <= 0) return clone(keyframes[0]);
   const lower = keyframes[upperIndex - 1];
   const upper = keyframes[upperIndex];
-  const span = upper.frame - lower.frame;
-  const rawT = span > 0 ? (value - lower.frame) / span : 0;
-  const t = evaluateAnimationInterpolation(lower.interpolation, rawT);
+  const red = Math.round(evaluateAnimationGraphChannel(keyframes, value, 'color.r'));
+  const green = Math.round(evaluateAnimationGraphChannel(keyframes, value, 'color.g'));
+  const blue = Math.round(evaluateAnimationGraphChannel(keyframes, value, 'color.b'));
   return {
     frame: value,
-    color: interpolateColor(lower.color, upper.color, t),
-    roughness: lower.roughness + (upper.roughness - lower.roughness) * t,
-    metalness: lower.metalness + (upper.metalness - lower.metalness) * t,
-    detailStrength: lower.detailStrength + (upper.detailStrength - lower.detailStrength) * t
+    color: (red << 16) | (green << 8) | blue,
+    roughness: evaluateAnimationGraphChannel(keyframes, value, 'roughness'),
+    metalness: evaluateAnimationGraphChannel(keyframes, value, 'metalness'),
+    detailStrength: evaluateAnimationGraphChannel(keyframes, value, 'detailStrength')
   };
 }
 

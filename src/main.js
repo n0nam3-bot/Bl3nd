@@ -4,6 +4,7 @@ import { materialColorInputValue } from './core/MaterialSettings.js';
 import { getDefaultRenderOutputPreset, getRenderOutputPresets, resolveRenderOutputPreset, buildRenderOutputFilename } from './core/RenderOutput.js';
 import { normalizeTransformKeyframes } from './core/AnimationTimeline.js';
 import { buildAnimationDopeSheetTracks, filterAnimationDopeSheetTracks, getAnimationDopeSheetMarkerPosition, ANIMATION_DOPE_SHEET_MAX_VISIBLE_TRACKS } from './core/AnimationDopeSheet.js';
+import { evaluateAnimationGraphChannel, getAnimationGraphChannelDefinitions, getAnimationGraphChannelKeys, getAnimationGraphSegmentHandles, setAnimationGraphCurveHandle as buildAnimationGraphCurveHandle } from './core/AnimationGraphEditor.js';
 import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
 import { buildUVPreviewSegments, buildUVIslands, analyzeUVOverlaps, findUVIslandAtPoint, readUVCornerCoordinates, translateUVIslandCorners, transformUVIslandCorners, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
 import { getPinnedUVIslandIds, packUVIslandsWithPins } from './core/UVIslandPins.js';
@@ -394,6 +395,7 @@ let activeMaterialObject = null;
 let activeMaterialSlotIndex = 0;
 let activeMaterialImageChannel = 'color';
 let selectedAnimationDopeKey = null;
+let animationGraphDrag = null;
 let uvPreviewOwner = null;
 let uvPreviewSelectedIsland = -1;
 let uvPreviewSelectedVertex = null;
@@ -783,6 +785,233 @@ function getAnimationDopeSheetTracks() {
   });
 }
 
+const ANIMATION_GRAPH_SVG_NS = 'http://www.w3.org/2000/svg';
+const ANIMATION_GRAPH_VIEW = Object.freeze({ width: 720, height: 300, left: 48, right: 704, top: 18, bottom: 258 });
+
+function createAnimationGraphElement(name, attributes = {}, text = null) {
+  const element = document.createElementNS(ANIMATION_GRAPH_SVG_NS, name);
+  for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, String(value));
+  if (text !== null) element.textContent = String(text);
+  return element;
+}
+
+function getSelectedAnimationGraphTrack() {
+  if (!selectedAnimationDopeKey) return null;
+  return getAnimationDopeSheetTracks().find(track => track.id === selectedAnimationDopeKey.trackId) || null;
+}
+
+function getAnimationGraphKeyframes(track) {
+  if (!track) return [];
+  if (track.slotIndex !== null) {
+    return sceneDocument.getMaterialAnimationTracks(track.object).find(item => item.slotIndex === track.slotIndex)?.keyframes || [];
+  }
+  return sceneDocument.getTransformKeyframes(track.object);
+}
+
+function refreshAnimationGraphEditor({ draft = null } = {}) {
+  const svg = $('#animation-graph-canvas');
+  const existingGraphScale = svg?._graphScale || null;
+  const channelSelect = $('#animation-graph-channel');
+  const statusLine = $('#animation-graph-status');
+  const resetButton = $('#animation-graph-reset-handles');
+  if (!svg || !channelSelect) return;
+  const track = getSelectedAnimationGraphTrack();
+  const materialTrack = Boolean(track && track.slotIndex !== null);
+  const channelType = materialTrack ? 'material' : 'transform';
+  const definitions = getAnimationGraphChannelDefinitions(channelType);
+  const priorChannel = channelSelect.value;
+  channelSelect.replaceChildren(...definitions.map(definition => {
+    const option = document.createElement('option');
+    option.value = definition.id;
+    option.textContent = definition.label;
+    return option;
+  }));
+  const channel = definitions.some(item => item.id === priorChannel) ? priorChannel : definitions[0]?.id;
+  if (channel) channelSelect.value = channel;
+  const keyframes = track ? (draft?.keyframes || getAnimationGraphKeyframes(track)) : [];
+  const graphKeys = getAnimationGraphChannelKeys(keyframes, channel);
+  const settings = sceneDocument.getAnimationSettings();
+  const view = ANIMATION_GRAPH_VIEW;
+  const blocked = !track || sceneDocument.mode !== 'object' || animationPlaybackActive || Boolean(viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive);
+  svg.replaceChildren();
+  if (!track || graphKeys.length < 2) {
+    if (statusLine) statusLine.textContent = track ? 'Add at least two keys to this track to edit a curve.' : 'Select a key in the Dope Sheet to edit its animation curves.';
+    if (resetButton) resetButton.disabled = true;
+    svg.setAttribute('aria-label', 'Animation curve graph. Select a keyed track and key to display its channels.');
+    return;
+  }
+  const definition = definitions.find(item => item.id === channel);
+  const segmentHandles = graphKeys.slice(0, -1).map((_, index) => getAnimationGraphSegmentHandles(keyframes, index, channel)).filter(Boolean);
+  const samples = graphKeys.map(key => key.value);
+  for (const segment of segmentHandles) samples.push(segment.out.value, segment.in.value);
+  let minValue = Number.isFinite(definition.min) ? definition.min : Math.min(...samples);
+  let maxValue = Number.isFinite(definition.max) ? definition.max : Math.max(...samples);
+  if (!Number.isFinite(minValue) || !Number.isFinite(maxValue)) { minValue = 0; maxValue = 1; }
+  if (maxValue - minValue < 1e-5) { const pad = Math.max(0.5, Math.abs(maxValue) * 0.1); minValue -= pad; maxValue += pad; }
+  else if (!Number.isFinite(definition.min) || !Number.isFinite(definition.max)) {
+    const pad = Math.max((maxValue - minValue) * 0.12, 0.001);
+    minValue -= pad; maxValue += pad;
+  }
+  if (draft && existingGraphScale) {
+    minValue = existingGraphScale.minValue;
+    maxValue = existingGraphScale.maxValue;
+  }
+  const xForFrame = frame => view.left + ((frame - settings.startFrame) / Math.max(1, settings.endFrame - settings.startFrame)) * (view.right - view.left);
+  const yForValue = value => view.bottom - ((value - minValue) / (maxValue - minValue)) * (view.bottom - view.top);
+  const frameForX = x => settings.startFrame + ((x - view.left) / (view.right - view.left)) * (settings.endFrame - settings.startFrame);
+  const valueForY = y => minValue + ((view.bottom - y) / (view.bottom - view.top)) * (maxValue - minValue);
+  const background = createAnimationGraphElement('rect', { x: 0, y: 0, width: view.width, height: view.height, class: 'animation-graph-background' });
+  svg.append(background);
+  for (let index = 0; index <= 6; index++) {
+    const y = view.top + (index / 6) * (view.bottom - view.top);
+    const value = maxValue - (index / 6) * (maxValue - minValue);
+    svg.append(createAnimationGraphElement('line', { x1: view.left, y1: y, x2: view.right, y2: y, class: 'animation-graph-grid' }));
+    svg.append(createAnimationGraphElement('text', { x: view.left - 7, y: y + 3, 'text-anchor': 'end', class: 'animation-graph-axis-label' }, Number(value.toPrecision(4))));
+  }
+  for (let index = 0; index <= 8; index++) {
+    const frame = settings.startFrame + (index / 8) * (settings.endFrame - settings.startFrame);
+    const x = xForFrame(frame);
+    svg.append(createAnimationGraphElement('line', { x1: x, y1: view.top, x2: x, y2: view.bottom, class: 'animation-graph-grid' }));
+    svg.append(createAnimationGraphElement('text', { x, y: view.bottom + 18, 'text-anchor': 'middle', class: 'animation-graph-axis-label' }, Math.round(frame)));
+  }
+  svg.append(createAnimationGraphElement('line', { x1: view.left, y1: view.bottom, x2: view.right, y2: view.bottom, class: 'animation-graph-axis' }));
+  svg.append(createAnimationGraphElement('line', { x1: view.left, y1: view.top, x2: view.left, y2: view.bottom, class: 'animation-graph-axis' }));
+  // Draw each keyed segment using the same evaluator as scene playback.
+  for (let index = 0; index < graphKeys.length - 1; index++) {
+    const start = graphKeys[index], end = graphKeys[index + 1];
+    const points = [];
+    const count = 32;
+    for (let sample = 0; sample <= count; sample++) {
+      const frame = start.frame + ((end.frame - start.frame) * sample / count);
+      const value = evaluateAnimationGraphChannel(keyframes, frame, channel);
+      points.push(`${sample ? 'L' : 'M'}${xForFrame(frame).toFixed(2)},${yForValue(value).toFixed(2)}`);
+    }
+    svg.append(createAnimationGraphElement('path', { d: points.join(' '), class: `animation-graph-curve mode-${start.interpolation.toLowerCase()}` }));
+  }
+  const selectedIndex = graphKeys.findIndex(key => key.frame === selectedAnimationDopeKey?.frame);
+  if (selectedIndex >= 0) {
+    const selected = graphKeys[selectedIndex];
+    const keyX = xForFrame(selected.frame), keyY = yForValue(selected.value);
+    const drawHandle = (side, segmentIndex) => {
+      const segment = getAnimationGraphSegmentHandles(keyframes, segmentIndex, channel);
+      if (!segment || segment.interpolation !== 'BEZIER') return;
+      const handle = side === 'out' ? segment.out : segment.in;
+      const anchorFrame = side === 'out' ? segment.start.frame : segment.end.frame;
+      const anchorValue = side === 'out' ? segment.start.value : segment.end.value;
+      const span = segment.end.frame - segment.start.frame;
+      const frame = side === 'out' ? anchorFrame + span * handle.time : anchorFrame - span * handle.time;
+      const x = xForFrame(frame), y = yForValue(handle.value);
+      svg.append(createAnimationGraphElement('line', { x1: xForFrame(anchorFrame), y1: yForValue(anchorValue), x2: x, y2: y, class: `animation-graph-handle-line handle-${side}` }));
+      const circle = createAnimationGraphElement('circle', { cx: x, cy: y, r: 7, class: `animation-graph-handle handle-${side}`, 'data-graph-handle': side, 'data-anchor-frame': selected.frame, 'data-channel': channel, tabindex: blocked ? -1 : 0, role: 'slider', 'aria-label': `${definition.label} ${side} Bezier handle` });
+      circle.dataset.handleFrame = String(frame);
+      circle.dataset.handleValue = String(handle.value);
+      circle.dataset.handleTime = String(handle.time);
+      circle.setAttribute('aria-valuemin', String(side === 'out' ? selected.frame + span * 0.02 : selected.frame - span * 0.5));
+      circle.setAttribute('aria-valuemax', String(side === 'out' ? selected.frame + span * 0.5 : selected.frame - span * 0.02));
+      circle.setAttribute('aria-valuenow', String(frame));
+      circle.setAttribute('aria-valuetext', `${frame.toFixed(2)} frames, ${handle.value.toFixed(3)} value`);
+      if (blocked) circle.classList.add('is-disabled');
+      svg.append(circle);
+    };
+    if (selectedIndex > 0) drawHandle('in', selectedIndex - 1);
+    if (selectedIndex < graphKeys.length - 1) drawHandle('out', selectedIndex);
+    svg.append(createAnimationGraphElement('circle', { cx: keyX, cy: keyY, r: 5, class: 'animation-graph-key-selected' }));
+  }
+  const playheadX = xForFrame(Math.max(settings.startFrame, Math.min(settings.endFrame, animationCurrentFrame)));
+  const playhead = createAnimationGraphElement('line', { id: 'animation-graph-playhead', x1: playheadX, y1: view.top, x2: playheadX, y2: view.bottom, class: 'animation-graph-playhead' });
+  playhead._xForFrame = xForFrame;
+  svg.append(playhead);
+  if (statusLine) statusLine.textContent = `${track.name} · ${track.label} · ${definition.label} · ${graphKeys.length} keys · drag a handle to edit the selected curve`;
+  if (resetButton) resetButton.disabled = blocked || selectedIndex < 0;
+  svg.setAttribute('aria-label', `${track.name} ${definition.label} animation curve with ${graphKeys.length} keys`);
+  svg._graphScale = { xForFrame, yForValue, frameForX, valueForY, view, settings, minValue, maxValue };
+}
+
+function beginAnimationGraphHandleDrag(event) {
+  const svg = $('#animation-graph-canvas');
+  const handleElement = event.target.closest?.('[data-graph-handle]');
+  if (!svg || !handleElement || sceneDocument.mode !== 'object' || animationPlaybackActive || viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive) return;
+  const track = getSelectedAnimationGraphTrack();
+  const scale = svg._graphScale;
+  if (!track || !scale || !selectedAnimationDopeKey) return;
+  const side = handleElement.dataset.graphHandle;
+  const channel = $('#animation-graph-channel')?.value;
+  const keyframes = getAnimationGraphKeyframes(track);
+  const index = keyframes.findIndex(key => key.frame === selectedAnimationDopeKey.frame);
+  const neighbor = keyframes[index + (side === 'out' ? 1 : -1)];
+  if (index < 0 || !neighbor) return;
+  const bounds = svg.getBoundingClientRect();
+  const pointerToGraph = pointer => ({ x: ((pointer.clientX - bounds.left) / Math.max(1, bounds.width)) * scale.view.width, y: ((pointer.clientY - bounds.top) / Math.max(1, bounds.height)) * scale.view.height });
+  const point = pointerToGraph(event);
+  const frameAtPointer = scale.frameForX(point.x);
+  const span = Math.abs(neighbor.frame - selectedAnimationDopeKey.frame);
+  const time = Math.abs(frameAtPointer - selectedAnimationDopeKey.frame) / span;
+  const value = scale.valueForY(point.y);
+  const draft = buildAnimationGraphCurveHandle(keyframes, selectedAnimationDopeKey.frame, channel, side, { time, value });
+  if (!draft.ok) return;
+  animationGraphDrag = {
+    pointerId: event.pointerId, trackId: track.id, targetUuid: track.targetUuid,
+    targetKind: track.targetKind, slotIndex: track.slotIndex, frame: selectedAnimationDopeKey.frame,
+    channel, side, bounds, pointerToGraph, scale, keyframes, draft: { time: draft.handle.time, value: draft.handle.value }
+  };
+  svg.setPointerCapture?.(event.pointerId);
+  event.preventDefault();
+  refreshAnimationGraphEditor({ draft });
+}
+
+function updateAnimationGraphHandleDrag(event) {
+  const drag = animationGraphDrag;
+  if (!drag || drag.pointerId !== event.pointerId) return;
+  const point = drag.pointerToGraph(event);
+  const graphFrame = drag.scale.frameForX(point.x);
+  const keyIndex = drag.keyframes.findIndex(key => key.frame === drag.frame);
+  const neighbor = drag.keyframes[keyIndex + (drag.side === 'out' ? 1 : -1)];
+  const time = Math.abs(graphFrame - drag.frame) / Math.max(1, Math.abs(neighbor.frame - drag.frame));
+  drag.draft = { time, value: drag.scale.valueForY(point.y) };
+  const draft = buildAnimationGraphCurveHandle(drag.keyframes, drag.frame, drag.channel, drag.side, drag.draft);
+  if (draft.ok) refreshAnimationGraphEditor({ draft });
+}
+
+async function finishAnimationGraphHandleDrag(event, cancel = false) {
+  const drag = animationGraphDrag;
+  if (!drag || drag.pointerId !== event.pointerId) return;
+  animationGraphDrag = null;
+  if (!cancel) {
+    const object = drag.targetKind === 'camera' ? sceneDocument.cameras.find(item => item.uuid === drag.targetUuid)
+      : drag.targetKind === 'light' ? sceneDocument.lights.find(item => item.uuid === drag.targetUuid)
+        : sceneDocument.objects.find(item => item.uuid === drag.targetUuid);
+    if (object) await run('animation.graph.handle.set', {
+      object, slotIndex: drag.slotIndex, frame: drag.frame, channel: drag.channel,
+      side: drag.side, handle: drag.draft
+    });
+  }
+  refreshAnimationGraphEditor();
+}
+
+async function nudgeAnimationGraphHandle(event) {
+  const control = event.target.closest?.('[data-graph-handle]');
+  if (!control || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+  const svg = $('#animation-graph-canvas');
+  const scale = svg?._graphScale;
+  const track = getSelectedAnimationGraphTrack();
+  if (!scale || !track || sceneDocument.mode !== 'object' || animationPlaybackActive || viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive) return;
+  const side = control.dataset.graphHandle;
+  const frame = Number(control.dataset.anchorFrame);
+  const channel = control.dataset.channel;
+  const currentTime = Number(control.dataset.handleTime);
+  const currentValue = Number(control.dataset.handleValue);
+  if (![frame, currentTime, currentValue].every(Number.isFinite)) return;
+  event.preventDefault();
+  const time = event.key === 'Home' ? 0.02 : event.key === 'End' ? 0.5
+    : Math.max(0.02, Math.min(0.5, currentTime + (event.key === 'ArrowRight' ? 0.02 : event.key === 'ArrowLeft' ? -0.02 : 0)));
+  const valueStep = (scale.maxValue - scale.minValue) / 100;
+  const value = Math.max(scale.minValue, Math.min(scale.maxValue,
+    currentValue + (event.key === 'ArrowUp' ? valueStep : event.key === 'ArrowDown' ? -valueStep : 0)));
+  await run('animation.graph.handle.set', {
+    object: track.object, slotIndex: track.slotIndex, frame, channel, side, handle: { time, value }
+  });
+}
+
 function refreshAnimationDopeSheet() {
   const container = $('#animation-dope-sheet-tracks');
   if (!container) return;
@@ -865,6 +1094,7 @@ function refreshAnimationDopeSheet() {
       : 'No animation keys yet. Insert a transform or material key to create a track.';
   }
   syncAnimationDopeSheetPlayhead();
+  refreshAnimationGraphEditor();
 }
 
 function syncAnimationDopeSheetPlayhead() {
@@ -877,6 +1107,12 @@ function syncAnimationDopeSheetPlayhead() {
     for (const marker of rail.querySelectorAll('[data-frame]')) {
       marker.classList.toggle('at-playhead', Number(marker.dataset.frame) === frame);
     }
+  }
+  const graphPlayhead = $('#animation-graph-playhead');
+  if (graphPlayhead?._xForFrame) {
+    const x = graphPlayhead._xForFrame(animationCurrentFrame);
+    graphPlayhead.setAttribute('x1', x);
+    graphPlayhead.setAttribute('x2', x);
   }
   const moveButton = $('#animation-dope-move-key');
   const selected = selectedAnimationDopeKey;
@@ -1895,6 +2131,24 @@ function registerCommands() {
     refresh();
     refreshAnimatedMaterialControls();
     notify(`Moved material key · slot ${slotIndex + 1} · frame ${result.sourceFrame} → ${result.frame}.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.graph.handle.set', ({ object, slotIndex = null, frame, channel, side, handle } = {}) => {
+    const result = sceneDocument.setAnimationGraphHandle(object, { slotIndex, frame, channel, side, handle });
+    if (!result.changed) { notify(result.reason || 'The animation graph handle could not be changed.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimatedMaterialControls();
+    refreshAnimationTimelineUI();
+    notify(`Updated ${channel} ${side} Bezier handle · frame ${frame}.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.graph.handles.reset', ({ object, slotIndex = null, frame, channel, side = 'both' } = {}) => {
+    const result = sceneDocument.resetAnimationGraphHandles(object, { slotIndex, frame, channel, side });
+    if (!result.changed) { notify(result.reason || 'The selected curve handles could not be reset.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimatedMaterialControls();
+    refreshAnimationTimelineUI();
+    notify(`Reset ${channel} curve handles to automatic Bezier positions.`, 'success');
     return true;
   });
   commandBus.register('sculpt.stroke', async ({ mesh, samples, settings, symmetryPlanes } = {}) => {
@@ -6390,6 +6644,20 @@ $('#animation-keyframe-strip').addEventListener('click', event => {
   if (marker) setAnimationFrame(Number(marker.dataset.frame));
 });
 $('#animation-dope-sheet-search').addEventListener('input', () => refreshAnimationDopeSheet());
+$('#animation-graph-channel').addEventListener('change', () => refreshAnimationGraphEditor());
+$('#animation-graph-reset-handles').addEventListener('click', () => {
+  const track = getSelectedAnimationGraphTrack();
+  if (!track || !selectedAnimationDopeKey) return;
+  const object = track.object;
+  const channel = $('#animation-graph-channel').value;
+  run('animation.graph.handles.reset', { object, slotIndex: track.slotIndex, frame: selectedAnimationDopeKey.frame, channel, side: 'both' });
+});
+$('#animation-graph-canvas').addEventListener('pointerdown', beginAnimationGraphHandleDrag);
+$('#animation-graph-canvas').addEventListener('keydown', event => { void nudgeAnimationGraphHandle(event); });
+$('#animation-graph-canvas').addEventListener('pointermove', updateAnimationGraphHandleDrag);
+$('#animation-graph-canvas').addEventListener('pointerup', event => { void finishAnimationGraphHandleDrag(event); });
+$('#animation-graph-canvas').addEventListener('pointercancel', event => { void finishAnimationGraphHandleDrag(event, true); });
+$('#animation-graph-canvas').addEventListener('lostpointercapture', event => { void finishAnimationGraphHandleDrag(event, true); });
 $('#animation-dope-sheet-tracks').addEventListener('click', async event => {
   const control = event.target.closest('[data-do-operation][data-track-id]');
   if (!control || control.disabled) return;
@@ -6408,7 +6676,11 @@ $('#animation-dope-sheet-tracks').addEventListener('click', async event => {
   else if (track.targetKind === 'light') selected = await run('scene.light.select', { light: track.object });
   if (!selected) { selectedAnimationDopeKey = null; refreshAnimationDopeSheet(); return; }
   if (track.slotIndex !== null) { activeMaterialSlotIndex = track.slotIndex; refresh(); }
-  if (keyFrame !== null) setAnimationFrame(keyFrame);
+  if (keyFrame !== null) {
+    setAnimationFrame(keyFrame);
+    const graphPanel = $('#animation-graph-editor-panel');
+    if (graphPanel) graphPanel.open = true;
+  }
   refreshAnimationTimelineUI();
 });
 $('#animation-dope-move-key').addEventListener('click', () => {
