@@ -165,10 +165,33 @@ function cloneTransform(transform) {
     frame: transform.frame,
     position: transform.position.slice(),
     quaternion: transform.quaternion.slice(),
-    scale: transform.scale.slice()
+    scale: transform.scale.slice(),
+    interpolation: normalizeAnimationInterpolation(transform.interpolation)
   };
 }
 
 export function hasTransformKeyframe(input, frame) {
   return Boolean(getTransformKeyframeAt(input, frame));
+}
+
+/** Move one transform key without changing its value or outgoing interpolation. */
+export function moveTransformKeyframe(input, sourceFrame, destinationFrame) {
+  const source = Math.round(Number(sourceFrame));
+  const destination = Math.round(Number(destinationFrame));
+  const current = normalizeTransformKeyframes(input);
+  if (!Number.isInteger(source) || !Number.isInteger(destination) ||
+      source < ANIMATION_FRAME_MIN || source > ANIMATION_FRAME_MAX ||
+      destination < ANIMATION_FRAME_MIN || destination > ANIMATION_FRAME_MAX) {
+    return { ok: false, reason: `Keyframes must stay within frames ${ANIMATION_FRAME_MIN}–${ANIMATION_FRAME_MAX}.` };
+  }
+  const index = current.findIndex(keyframe => keyframe.frame === source);
+  if (index < 0) return { ok: false, reason: `No transform key exists at frame ${source}.` };
+  if (source === destination) return { ok: false, reason: 'The selected key is already at the playhead.' };
+  if (current.some(keyframe => keyframe.frame === destination)) {
+    return { ok: false, reason: `A transform key already exists at frame ${destination}; move it first to avoid overwriting animation.` };
+  }
+  const keyframes = current.map((keyframe, keyIndex) => keyIndex === index
+    ? { ...cloneTransform(keyframe), frame: destination } : cloneTransform(keyframe))
+    .sort((a, b) => a.frame - b.frame);
+  return { ok: true, keyframes, sourceFrame: source, frame: destination, keyframe: keyframes.find(key => key.frame === destination) };
 }

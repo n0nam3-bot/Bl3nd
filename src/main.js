@@ -3,6 +3,7 @@ import { detectCapabilities } from './core/DeviceCapabilities.js';
 import { materialColorInputValue } from './core/MaterialSettings.js';
 import { getDefaultRenderOutputPreset, getRenderOutputPresets, resolveRenderOutputPreset, buildRenderOutputFilename } from './core/RenderOutput.js';
 import { normalizeTransformKeyframes } from './core/AnimationTimeline.js';
+import { buildAnimationDopeSheetTracks, filterAnimationDopeSheetTracks, getAnimationDopeSheetMarkerPosition, ANIMATION_DOPE_SHEET_MAX_VISIBLE_TRACKS } from './core/AnimationDopeSheet.js';
 import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
 import { buildUVPreviewSegments, buildUVIslands, analyzeUVOverlaps, findUVIslandAtPoint, readUVCornerCoordinates, translateUVIslandCorners, transformUVIslandCorners, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
 import { getPinnedUVIslandIds, packUVIslandsWithPins } from './core/UVIslandPins.js';
@@ -392,6 +393,7 @@ viewport.setContent(sceneDocument.content);
 let activeMaterialObject = null;
 let activeMaterialSlotIndex = 0;
 let activeMaterialImageChannel = 'color';
+let selectedAnimationDopeKey = null;
 let uvPreviewOwner = null;
 let uvPreviewSelectedIsland = -1;
 let uvPreviewSelectedVertex = null;
@@ -752,6 +754,7 @@ function syncAnimationPlayheadUI() {
     playButton.setAttribute('aria-pressed', String(animationPlaybackActive));
   }
   syncAnimationInterpolationControls();
+  syncAnimationDopeSheetPlayhead();
 }
 
 function refreshAnimatedMaterialControls() {
@@ -769,6 +772,123 @@ function refreshAnimatedMaterialControls() {
   if ($('#material-roughness-value')) $('#material-roughness-value').textContent = settings.roughness.toFixed(2);
   if ($('#material-metalness-value')) $('#material-metalness-value').textContent = settings.metalness.toFixed(2);
   if ($('#material-detail-strength-value')) $('#material-detail-strength-value').textContent = settings.detailStrength.toFixed(2);
+}
+
+function getAnimationDopeSheetTracks() {
+  return buildAnimationDopeSheetTracks({
+    meshes: sceneDocument.objects, cameras: sceneDocument.cameras, lights: sceneDocument.lights,
+    getTransformKeyframes: object => sceneDocument.getTransformKeyframes(object),
+    getMaterialAnimationTracks: mesh => sceneDocument.getMaterialAnimationTracks(mesh),
+    getMaterialSlotLabels: mesh => sceneDocument.getMaterialSlotLabels(mesh)
+  });
+}
+
+function refreshAnimationDopeSheet() {
+  const container = $('#animation-dope-sheet-tracks');
+  if (!container) return;
+  const tracks = getAnimationDopeSheetTracks();
+  const query = $('#animation-dope-sheet-search')?.value || '';
+  const matching = filterAnimationDopeSheetTracks(tracks, query);
+  const visible = matching.slice(0, ANIMATION_DOPE_SHEET_MAX_VISIBLE_TRACKS);
+  const settings = sceneDocument.getAnimationSettings();
+  const currentFrame = Math.round(animationCurrentFrame);
+  const activeKind = sceneDocument.activeSelectionKind || 'mesh';
+  const activeObject = activeKind === 'camera' ? sceneDocument.activeCamera
+    : activeKind === 'light' ? sceneDocument.activeLight : sceneDocument.activeObject;
+  container.replaceChildren();
+  for (const track of visible) {
+    const row = document.createElement('div');
+    row.className = 'animation-dope-track';
+    row.dataset.trackId = track.id;
+    const selectedTarget = activeObject === track.object && activeKind === track.targetKind &&
+      (track.slotIndex === null || track.slotIndex === activeMaterialSlotIndex);
+    if (selectedTarget) row.classList.add('is-active');
+    const target = document.createElement('button');
+    target.type = 'button';
+    target.className = 'animation-dope-target';
+    target.dataset.doOperation = 'select-track';
+    target.dataset.trackId = track.id;
+    target.disabled = sceneDocument.mode !== 'object' || animationPlaybackActive || viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive;
+    const kind = document.createElement('span');
+    kind.className = 'animation-dope-kind';
+    kind.textContent = track.targetKind === 'mesh' ? (track.slotIndex === null ? 'OBJ' : 'MAT') : track.targetKind.toUpperCase();
+    const name = document.createElement('span');
+    name.className = 'animation-dope-name';
+    name.textContent = track.name;
+    const channel = document.createElement('span');
+    channel.className = 'animation-dope-channel';
+    channel.textContent = track.label;
+    const count = document.createElement('span');
+    count.className = 'animation-dope-count';
+    count.textContent = String(track.keyCount);
+    target.append(kind, name, channel, count);
+    row.append(target);
+    const rail = document.createElement('div');
+    rail.className = 'animation-dope-keys';
+    rail.setAttribute('role', 'group');
+    rail.setAttribute('aria-label', `${track.name} ${track.label} keyframes`);
+    const playheadPosition = getAnimationDopeSheetMarkerPosition(currentFrame, settings.startFrame, settings.endFrame);
+    if (playheadPosition !== null) rail.style.setProperty('--dope-playhead-position', `${playheadPosition}%`);
+    let visibleKeys = 0;
+    for (const key of track.keyframes) {
+      const position = getAnimationDopeSheetMarkerPosition(key.frame, settings.startFrame, settings.endFrame);
+      if (position === null) continue;
+      visibleKeys++;
+      const marker = document.createElement('button');
+      marker.type = 'button';
+      marker.className = 'animation-dope-key';
+      marker.dataset.doOperation = 'select-key';
+      marker.dataset.trackId = track.id;
+      marker.dataset.frame = String(key.frame);
+      marker.style.left = `${position}%`;
+      marker.title = `${track.name} · ${track.label} · frame ${key.frame} · ${key.interpolation}`;
+      marker.setAttribute('aria-label', `Select ${track.name} ${track.label} key at frame ${key.frame}`);
+      if (selectedAnimationDopeKey?.trackId === track.id && selectedAnimationDopeKey.frame === key.frame) marker.classList.add('is-selected');
+      if (key.frame === currentFrame) marker.classList.add('at-playhead');
+      marker.disabled = sceneDocument.mode !== 'object' || animationPlaybackActive || viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive;
+      rail.append(marker);
+    }
+    if (visibleKeys < track.keyCount) {
+      const outside = document.createElement('span');
+      outside.className = 'animation-dope-outside-count';
+      outside.textContent = `+${track.keyCount - visibleKeys}`;
+      outside.title = 'Keys outside the current frame range';
+      rail.append(outside);
+    }
+    row.append(rail);
+    container.append(row);
+  }
+  const statusLine = $('#animation-dope-sheet-status');
+  if (statusLine) {
+    statusLine.textContent = tracks.length
+      ? `${tracks.length} animated track${tracks.length === 1 ? '' : 's'} · ${matching.length} match${matching.length === 1 ? '' : 'es'}${matching.length > visible.length ? ` · showing ${visible.length}; refine Search to find more` : ''}`
+      : 'No animation keys yet. Insert a transform or material key to create a track.';
+  }
+  syncAnimationDopeSheetPlayhead();
+}
+
+function syncAnimationDopeSheetPlayhead() {
+  const settings = sceneDocument.getAnimationSettings();
+  const frame = Math.round(animationCurrentFrame);
+  const position = getAnimationDopeSheetMarkerPosition(frame, settings.startFrame, settings.endFrame);
+  for (const rail of ($('#animation-dope-sheet-tracks')?.querySelectorAll('.animation-dope-keys') || [])) {
+    if (position === null) rail.style.removeProperty('--dope-playhead-position');
+    else rail.style.setProperty('--dope-playhead-position', `${position}%`);
+    for (const marker of rail.querySelectorAll('[data-frame]')) {
+      marker.classList.toggle('at-playhead', Number(marker.dataset.frame) === frame);
+    }
+  }
+  const moveButton = $('#animation-dope-move-key');
+  const selected = selectedAnimationDopeKey;
+  const destination = frame;
+  const blocked = sceneDocument.mode !== 'object' || animationPlaybackActive || Boolean(viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive);
+  const hasSelection = Boolean(selected && selected.frame !== destination);
+  if (moveButton) {
+    moveButton.disabled = !hasSelection || blocked;
+    moveButton.textContent = selected ? `Move Selected Key · ${selected.frame} → ${destination}` : 'Move Selected Key to Playhead';
+  }
+  const selectedLabel = $('#animation-dope-selected-key');
+  if (selectedLabel) selectedLabel.textContent = selected ? `Selected key · frame ${selected.frame}${selected.frame === destination ? ' · choose a new playhead frame' : ` · destination ${destination}`}` : 'Tap a key marker to select it, then move the playhead and retime that key.';
 }
 
 function refreshAnimationTimelineUI() {
@@ -860,6 +980,7 @@ function refreshAnimationTimelineUI() {
     if (control) control.disabled = interactionBlocked || animationPlaybackActive && id !== 'animation-play-toggle';
   }
   syncAnimationPlayheadUI();
+  refreshAnimationDopeSheet();
 }
 
 function setAnimationFrame(frame) {
@@ -1754,6 +1875,26 @@ function registerCommands() {
     refreshAnimatedMaterialControls();
     refreshAnimationTimelineUI();
     notify(`Set material ${result.interpolation.toLowerCase()} interpolation · frame ${result.frame} · slot ${result.slotIndex + 1}.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.dope_key.move_transform', ({ object, sourceFrame, destinationFrame } = {}) => {
+    const result = sceneDocument.moveAnimationKeyframe(object, sourceFrame, destinationFrame);
+    if (!result.changed) { notify(result.reason || 'The animation key could not be moved.', 'error'); return false; }
+    if (selectedAnimationDopeKey?.trackId === `${result.kind}:${object.uuid}:transform`) selectedAnimationDopeKey.frame = result.frame;
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refresh();
+    notify(`Moved ${result.kind} key · frame ${result.sourceFrame} → ${result.frame}.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.dope_key.move_material', ({ mesh, slotIndex, sourceFrame, destinationFrame } = {}) => {
+    const result = sceneDocument.moveMaterialAnimationKeyframe(mesh, slotIndex, sourceFrame, destinationFrame);
+    if (!result.changed) { notify(result.reason || 'The material key could not be moved.', 'error'); return false; }
+    const trackId = `mesh:${mesh.uuid}:material:${slotIndex}`;
+    if (selectedAnimationDopeKey?.trackId === trackId) selectedAnimationDopeKey.frame = result.frame;
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refresh();
+    refreshAnimatedMaterialControls();
+    notify(`Moved material key · slot ${slotIndex + 1} · frame ${result.sourceFrame} → ${result.frame}.`, 'success');
     return true;
   });
   commandBus.register('sculpt.stroke', async ({ mesh, samples, settings, symmetryPlanes } = {}) => {
@@ -6247,6 +6388,39 @@ $('#material-animation-key-remove').addEventListener('click', () => run('animati
 $('#animation-keyframe-strip').addEventListener('click', event => {
   const marker = event.target.closest('[data-frame]');
   if (marker) setAnimationFrame(Number(marker.dataset.frame));
+});
+$('#animation-dope-sheet-search').addEventListener('input', () => refreshAnimationDopeSheet());
+$('#animation-dope-sheet-tracks').addEventListener('click', async event => {
+  const control = event.target.closest('[data-do-operation][data-track-id]');
+  if (!control || control.disabled) return;
+  const track = getAnimationDopeSheetTracks().find(item => item.id === control.dataset.trackId);
+  if (!track) { refreshAnimationDopeSheet(); return; }
+  const operation = control.dataset.doOperation;
+  const keyFrame = operation === 'select-key' ? Number(control.dataset.frame) : null;
+  if (operation === 'select-key' && (!Number.isInteger(keyFrame) || !track.keyframes.some(key => key.frame === keyFrame))) return;
+  if (animationPlaybackActive) pauseAnimationPlayback();
+  selectedAnimationDopeKey = operation === 'select-key'
+    ? { trackId: track.id, targetKind: track.targetKind, targetUuid: track.targetUuid, slotIndex: track.slotIndex, frame: keyFrame }
+    : null;
+  let selected = false;
+  if (track.targetKind === 'mesh') selected = await run('explorer.select_object', { object: track.object });
+  else if (track.targetKind === 'camera') selected = await run('scene.camera.select', { camera: track.object });
+  else if (track.targetKind === 'light') selected = await run('scene.light.select', { light: track.object });
+  if (!selected) { selectedAnimationDopeKey = null; refreshAnimationDopeSheet(); return; }
+  if (track.slotIndex !== null) { activeMaterialSlotIndex = track.slotIndex; refresh(); }
+  if (keyFrame !== null) setAnimationFrame(keyFrame);
+  refreshAnimationTimelineUI();
+});
+$('#animation-dope-move-key').addEventListener('click', () => {
+  const selection = selectedAnimationDopeKey;
+  if (!selection || selection.frame === Math.round(animationCurrentFrame)) return;
+  const object = selection.targetKind === 'camera' ? sceneDocument.cameras.find(item => item.uuid === selection.targetUuid)
+    : selection.targetKind === 'light' ? sceneDocument.lights.find(item => item.uuid === selection.targetUuid)
+      : sceneDocument.objects.find(item => item.uuid === selection.targetUuid);
+  if (!object) { selectedAnimationDopeKey = null; refreshAnimationTimelineUI(); return; }
+  const payload = { sourceFrame: selection.frame, destinationFrame: Math.round(animationCurrentFrame) };
+  if (selection.slotIndex !== null) run('animation.dope_key.move_material', { mesh: object, slotIndex: selection.slotIndex, ...payload });
+  else run('animation.dope_key.move_transform', { object, ...payload });
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) pauseAnimationPlayback(); });
 $('#camera-name').addEventListener('change', event => {

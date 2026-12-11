@@ -6,6 +6,7 @@ import {
   evaluateMaterialKeyframes,
   getMaterialKeyframeAt,
   insertMaterialKeyframe,
+  moveMaterialKeyframe,
   normalizeMaterialAnimationTracks,
   normalizeMaterialKeyframes,
   removeMaterialKeyframe,
@@ -90,4 +91,27 @@ test('material Constant and Bezier segments apply to every PBR channel and Base 
   assert.equal(quarter.metalness, 0.15625);
   assert.equal(quarter.detailStrength, 0.3125);
   assert.equal(quarter.color, 0x282828);
+});
+
+
+test('Dope Sheet material retiming preserves slot, PBR values and interpolation', () => {
+  const keys = [key(1, 0x000000, 0.1, 0.2, 0.3, 'BEZIER'), key(12, 0xffffff, 0.9, 0.8, 1.7, 'CONSTANT')];
+  const tracks = [{ slotIndex: 2, keyframes: keys }];
+  const moved = moveMaterialKeyframe(tracks, 2, 12, 18);
+  assert.equal(moved.ok, true);
+  assert.deepEqual(moved.tracks[0].keyframes.map(item => item.frame), [1, 18]);
+  assert.equal(moved.tracks[0].keyframes[1].color, 0xffffff);
+  assert.equal(moved.tracks[0].keyframes[1].roughness, 0.9);
+  assert.equal(moved.tracks[0].keyframes[1].metalness, 0.8);
+  assert.equal(moved.tracks[0].keyframes[1].detailStrength, 1.7);
+  assert.equal(moved.tracks[0].keyframes[1].interpolation, 'CONSTANT');
+  assert.equal(tracks[0].keyframes[1].frame, 12);
+});
+
+test('Dope Sheet refuses material key collisions and invalid destinations without changing the track', () => {
+  const tracks = [{ slotIndex: 0, keyframes: [key(1, 0, 0.2, 0.2), key(10, 0xffffff, 0.8, 0.8)] }];
+  assert.match(moveMaterialKeyframe(tracks, 0, 1, 10).reason, /already exists/);
+  assert.match(moveMaterialKeyframe(tracks, 0, 1, 0).reason, /frames 1–1000/);
+  assert.match(moveMaterialKeyframe(tracks, 0, 3, 4).reason, /No material key/);
+  assert.equal(tracks[0].keyframes[0].frame, 1);
 });

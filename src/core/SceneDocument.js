@@ -13,7 +13,7 @@ import { MAX_MATERIAL_SLOTS, resolveMaterialSlotMutation, remapFaceMaterialSlotA
 import { yieldToMainThread } from './SnapshotStream.js';
 import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperatively } from './CooperativeRestore.js';
 import { applyMaterialSettings, applyMaterialSlotSettings, inspectMaterialCapabilities, materialTargets, normalizeMaterialSettings, readMaterialSlotSettings, readMaterialSlotSettingsList } from './MaterialSettings.js';
-import { evaluateMaterialKeyframes, getMaterialKeyframeAt, insertMaterialKeyframe, normalizeMaterialAnimationTracks, removeMaterialKeyframe, setMaterialKeyframeInterpolation } from './MaterialAnimation.js';
+import { evaluateMaterialKeyframes, getMaterialKeyframeAt, insertMaterialKeyframe, moveMaterialKeyframe, normalizeMaterialAnimationTracks, removeMaterialKeyframe, setMaterialKeyframeInterpolation } from './MaterialAnimation.js';
 import { applyMaterialImageTexture, getMaterialImageTextureRecords, materialImageRecordBytes, normalizeMaterialImageRecord, normalizeMaterialImageChannel, MATERIAL_IMAGE_CHANNELS, MATERIAL_IMAGE_LIMITS } from './MaterialImageTexture.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } from './SceneLighting.js';
 import { GROUND_COVER_DEFAULTS, normalizeGroundCoverSettings } from './GroundCoverInstances.js';
@@ -39,7 +39,7 @@ import { normalizeUVVertexPins, updateUVVertexPins } from './UVVertexPins.js';
 import { addOriginOffsets, addTextureSpaceOffset, getObjectOriginOffset, hasValidOriginPositions, normalizeTextureSpaceOffset } from './ObjectOrigin.js';
 import { averageSelectionPoints, getEditSelectionLocalCenters } from './SelectionCenter.js';
 import { resolveEditModeMeshes } from './MultiObjectEditMode.js';
-import { ANIMATION_MAX_TRACKS, DEFAULT_ANIMATION_SETTINGS, evaluateTransformKeyframes, getTransformKeyframeAt, insertTransformKeyframe, normalizeAnimationSettings, normalizeTransformKeyframes, removeTransformKeyframe, setTransformKeyframeInterpolation } from './AnimationTimeline.js';
+import { ANIMATION_MAX_TRACKS, DEFAULT_ANIMATION_SETTINGS, evaluateTransformKeyframes, getTransformKeyframeAt, insertTransformKeyframe, moveTransformKeyframe, normalizeAnimationSettings, normalizeTransformKeyframes, removeTransformKeyframe, setTransformKeyframeInterpolation } from './AnimationTimeline.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -2536,6 +2536,29 @@ export class SceneDocument {
     if (!plans.length) return { changed: false, reason: 'No keyframe exists at the current frame for the selected scene objects.' };
     for (const plan of plans) this.setTransformKeyframes(plan.object, plan.result.keyframes);
     return { changed: true, frame: Math.round(Number(frame)), objectCount: plans.length };
+  }
+
+  moveAnimationKeyframe(object, sourceFrame, destinationFrame) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before retiming animation keys.' };
+    const kind = this.getAnimationTargetKind(object);
+    if (!kind) return { changed: false, reason: 'The selected animation target is no longer in this scene.' };
+    if (kind === 'mesh' && (!isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true)) {
+      return { changed: false, reason: 'Reveal and unlock the animated mesh before retiming its keys.' };
+    }
+    const result = moveTransformKeyframe(this.getTransformKeyframes(object), sourceFrame, destinationFrame);
+    if (!result.ok) return { changed: false, reason: result.reason };
+    this.setTransformKeyframes(object, result.keyframes);
+    return { changed: true, kind, object, sourceFrame: result.sourceFrame, frame: result.frame };
+  }
+
+  moveMaterialAnimationKeyframe(mesh, slotIndex, sourceFrame, destinationFrame) {
+    if (this.mode !== 'object' || !mesh || !this.objects.includes(mesh) || !isObjectHierarchyVisible(mesh) || mesh.userData?.selectionLocked === true) {
+      return { changed: false, reason: 'Select a visible, unlocked mesh in Object Mode before retiming material keys.' };
+    }
+    const result = moveMaterialKeyframe(this.getMaterialAnimationTracks(mesh), slotIndex, sourceFrame, destinationFrame);
+    if (!result.ok) return { changed: false, reason: result.reason };
+    this.setMaterialAnimationTracks(mesh, result.tracks);
+    return { changed: true, kind: 'material', object: mesh, slotIndex: result.slotIndex, sourceFrame: result.sourceFrame, frame: result.frame };
   }
 
   applyTransformAnimation(frame) {

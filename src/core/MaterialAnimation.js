@@ -176,3 +176,29 @@ export function getMaterialKeyframeAt(input, slotIndex, frame, tolerance = 0.001
   const track = normalizeMaterialAnimationTracks(input).find(item => item.slotIndex === slot);
   return track?.keyframes.find(key => Math.abs(key.frame - value) <= tolerance) || null;
 }
+
+/** Move one material-slot key without changing values or outgoing interpolation. */
+export function moveMaterialKeyframe(input, slotIndex, sourceFrame, destinationFrame) {
+  const slot = Number(slotIndex);
+  const source = Math.round(Number(sourceFrame));
+  const destination = Math.round(Number(destinationFrame));
+  const current = normalizeMaterialAnimationTracks(input);
+  if (!Number.isInteger(slot) || slot < 0 || slot >= MATERIAL_ANIMATION_MAX_SLOTS ||
+      !Number.isInteger(source) || !Number.isInteger(destination) ||
+      source < FRAME_MIN || source > FRAME_MAX || destination < FRAME_MIN || destination > FRAME_MAX) {
+    return { ok: false, reason: `Choose a valid material slot and frames ${FRAME_MIN}–${FRAME_MAX}.` };
+  }
+  const trackIndex = current.findIndex(track => track.slotIndex === slot);
+  if (trackIndex < 0) return { ok: false, reason: 'The selected material slot has no animation track.' };
+  const keys = current[trackIndex].keyframes;
+  const keyIndex = keys.findIndex(key => key.frame === source);
+  if (keyIndex < 0) return { ok: false, reason: `No material key exists at frame ${source}.` };
+  if (source === destination) return { ok: false, reason: 'The selected key is already at the playhead.' };
+  if (keys.some(key => key.frame === destination)) {
+    return { ok: false, reason: `A material key already exists at frame ${destination}; move it first to avoid overwriting animation.` };
+  }
+  const keyframes = keys.map((key, index) => index === keyIndex ? { ...key, frame: destination } : { ...key })
+    .sort((a, b) => a.frame - b.frame);
+  const tracks = current.map((track, index) => index === trackIndex ? { slotIndex: slot, keyframes } : track);
+  return { ok: true, tracks, slotIndex: slot, sourceFrame: source, frame: destination, keyframe: keyframes.find(key => key.frame === destination) };
+}

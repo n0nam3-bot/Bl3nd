@@ -8,6 +8,7 @@ import {
   getTransformKeyframeAt,
   hasTransformKeyframe,
   insertTransformKeyframe,
+  moveTransformKeyframe,
   normalizeAnimationSettings,
   normalizeTransformKeyframes,
   removeTransformKeyframe,
@@ -111,4 +112,27 @@ test('Constant and Bezier outgoing modes affect translation, scale and quaternio
   assert.ok(Math.abs(quarter.position[0] - 1.5625) < 1e-9);
   assert.ok(Math.abs(quarter.scale[0] - 1.3125) < 1e-9);
   assert.ok(Math.abs(quarter.quaternion[2] - Math.sin(Math.PI * 0.15625 / 2)) < 1e-8);
+});
+
+
+test('Dope Sheet transform retiming preserves values and outgoing interpolation', () => {
+  const source = [
+    { ...pose(1, [0, 0, 0]), interpolation: 'BEZIER' },
+    { ...pose(12, [12, 0, 0]), interpolation: 'CONSTANT' },
+    { ...pose(24, [24, 0, 0]), interpolation: 'LINEAR' }
+  ];
+  const moved = moveTransformKeyframe(source, 12, 18);
+  assert.equal(moved.ok, true);
+  assert.deepEqual(moved.keyframes.map(key => key.frame), [1, 18, 24]);
+  assert.deepEqual(moved.keyframes[1].position, [12, 0, 0]);
+  assert.equal(moved.keyframes[1].interpolation, 'CONSTANT');
+  assert.equal(source[1].frame, 12, 'the input list is immutable');
+});
+
+test('Dope Sheet refuses transform key collisions, missing keys and out-of-range retimes', () => {
+  const source = [pose(1, [0, 0, 0]), pose(8, [8, 0, 0]), pose(16, [16, 0, 0])];
+  assert.match(moveTransformKeyframe(source, 8, 16).reason, /already exists/);
+  assert.match(moveTransformKeyframe(source, 9, 10).reason, /No transform key/);
+  assert.match(moveTransformKeyframe(source, 8, 1001).reason, /within frames/);
+  assert.match(moveTransformKeyframe(source, 8, 8).reason, /already at the playhead/);
 });
