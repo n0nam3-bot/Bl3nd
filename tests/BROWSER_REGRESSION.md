@@ -1,4 +1,12 @@
-## v0.1.275 — Join Objects
+## v0.1.276 — Per-face material assignment on joined meshes
+
+- Join two ordinary meshes with at least two supported material slots. Enter Edit Mode, switch to Face Select, select faces on both sides of the join, choose a material slot and use Assign Material. Confirm only selected faces change and the other assignments remain unchanged.
+- Use Select by Material to replace the face selection with exactly the faces assigned to the current slot; use Deselect by Material to remove only those faces. Repeat with additive selection and across multi-object Edit Mode meshes that expose the requested slot index.
+- Change slot Base Color/Roughness/Metalness after assignment and confirm all faces assigned to that slot update together. Test Undo/Redo, face assignment no-op, invalid slot, one-slot target, participant missing slot, invalid/stale face maps, and a later mesh render-rebuild failure. Rollback must restore every prior material map and geometry reference.
+- Duplicate and Separate Selection after assigning multiple slots; confirm face assignments survive. Save/refresh/recover and export GLB; inspect the exported joined mesh for preserved material groups. Confirm topology-changing operations invalidate stale face IDs and the rebuilt mesh returns to slot zero.
+- Procedural Tree/Flower material regions and evaluated/modifier meshes must reject assignment without changing material groups. Android Chrome/WebGPU and desktop Chrome/Edge WebGL2 remain required.
+
+## v0.1.276 — Join Objects
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
 

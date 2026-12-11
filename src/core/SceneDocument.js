@@ -8,6 +8,7 @@ import { makeUniqueObjectName } from './ObjectRename.js';
 import { DEFAULT_SCENE_COLLECTION_ID, DEFAULT_SCENE_COLLECTION_NAME, MAX_SCENE_COLLECTIONS, MAX_SCENE_COLLECTION_DEPTH, normalizeSceneCollections, makeUniqueSceneCollectionName, resolveSceneCollectionId, getSceneCollectionDepth, setSceneCollectionParent, deleteSceneCollectionRecord } from './SceneCollections.js';
 import { getWorldPreservingLocalTransform, getSceneObjectDepth, isObjectAncestor, isObjectHierarchyVisible, normalizeObjectParentIndices } from './ObjectParenting.js';
 import { buildJoinObjectsCandidate, faceMaterialTopologySignature } from './JoinObjects.js';
+import { assignSelectedFacesToMaterialSlot as buildFaceMaterialAssignment, resolveFacesForMaterialSlot } from './FaceMaterialAssignment.js';
 import { yieldToMainThread } from './SnapshotStream.js';
 import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperatively } from './CooperativeRestore.js';
 import { applyMaterialSettings, applyMaterialSlotSettings, inspectMaterialCapabilities, materialTargets, normalizeMaterialSettings, readMaterialSlotSettings, readMaterialSlotSettingsList } from './MaterialSettings.js';
@@ -2194,6 +2195,126 @@ export class SceneDocument {
       delete mesh.userData.bl3ndUVSeamSignature;
     }
     return this.getUVEditorSettings(mesh);
+  }
+
+  assignSelectedFacesToMaterialSlot(slotIndex = 0) {
+    if (this.mode !== 'edit' || this.selectionMode !== 'face') {
+      return { changed: false, reason: 'Assign Material requires Face Select in Edit Mode.' };
+    }
+    const targets = this.getEditModeMeshes();
+    const plans = [];
+    for (const mesh of targets) {
+      const hem = mesh?.userData?.hem;
+      if (!hem || !hem.faceSelection?.size) continue;
+      if (mesh.userData?.bl3ndColdMeshRef || mesh.userData?.evaluatedGeometry || (mesh.userData?.modifiers || []).length) {
+        return { changed: false, reason: `${mesh.name || 'A selected mesh'} has cold or evaluated geometry that cannot accept face-material assignment safely.` };
+      }
+      if (isTreeObject(mesh) || isFlowerObject(mesh)) {
+        return { changed: false, reason: `${mesh.name || 'A selected mesh'} uses procedural material regions; assign its Bark/Foliage or Stem/Petal/Center colors in Object Mode instead.` };
+      }
+      const materialCount = materialTargets(mesh.material).length;
+      const signature = faceMaterialTopologySignature(hem);
+      if (!hem.validateTopology({ allowSafeWarpedQuads: true }).valid || hem.faces.some((_, faceId) => !hem.triangulateFace(faceId).length)) {
+        return { changed: false, reason: `${mesh.name || 'A selected mesh'} has invalid or untriangulatable topology.` };
+      }
+      const result = buildFaceMaterialAssignment({
+        faceCount: hem.faces.length,
+        selectedFaceIds: [...hem.faceSelection].sort((a, b) => a - b),
+        faceMaterialIndices: mesh.userData.bl3ndFaceMaterialIndices,
+        signatureMatches: mesh.userData.bl3ndFaceMaterialSignature === signature,
+        materialCount,
+        slotIndex
+      });
+      if (!result.changed) {
+        if (result.assignments && result.reason === 'The selected faces already use this material slot.') continue;
+        return { changed: false, reason: result.reason || 'A selected mesh could not assign the requested material slot.' };
+      }
+      plans.push({ mesh, assignments: result.assignments, signature, faceCount: result.changedFaceCount });
+    }
+    if (!plans.length) return { changed: false, reason: 'Select faces that do not already use this material slot.' };
+
+    const originals = plans.map(({ mesh }) => ({
+      mesh,
+      geometry: mesh.geometry,
+      hadIndices: Object.prototype.hasOwnProperty.call(mesh.userData, 'bl3ndFaceMaterialIndices'),
+      indices: mesh.userData.bl3ndFaceMaterialIndices,
+      hadSignature: Object.prototype.hasOwnProperty.call(mesh.userData, 'bl3ndFaceMaterialSignature'),
+      signature: mesh.userData.bl3ndFaceMaterialSignature
+    }));
+    try {
+      for (const plan of plans) {
+        plan.mesh.userData.bl3ndFaceMaterialIndices = plan.assignments.slice();
+        plan.mesh.userData.bl3ndFaceMaterialSignature = plan.signature;
+      }
+      // Defer disposal until every object's material-group geometry has rebuilt.
+      for (const plan of plans) this.updateMesh(plan.mesh, { disposePrevious: false });
+    } catch (error) {
+      for (const original of originals) {
+        const generated = original.mesh.geometry !== original.geometry ? original.mesh.geometry : null;
+        original.mesh.geometry = original.geometry;
+        if (original.hadIndices) original.mesh.userData.bl3ndFaceMaterialIndices = original.indices;
+        else delete original.mesh.userData.bl3ndFaceMaterialIndices;
+        if (original.hadSignature) original.mesh.userData.bl3ndFaceMaterialSignature = original.signature;
+        else delete original.mesh.userData.bl3ndFaceMaterialSignature;
+        if (generated && !this.objects.some(mesh => mesh !== original.mesh && mesh.geometry === generated)) generated.dispose?.();
+      }
+      return { changed: false, reason: error?.message || 'A render rebuild failed; face materials were restored.' };
+    }
+    for (const original of originals) {
+      if (original.geometry && !this.objects.some(mesh => mesh.geometry === original.geometry)) original.geometry.dispose?.();
+    }
+    return {
+      changed: true,
+      meshes: plans.map(plan => plan.mesh),
+      meshCount: plans.length,
+      faceCount: plans.reduce((sum, plan) => sum + plan.faceCount, 0),
+      slotIndex
+    };
+  }
+
+  selectFacesByMaterialSlot(slotIndex = 0, { deselect = false, additive = false } = {}) {
+    if (this.mode !== 'edit') return { changed: false, reason: 'Select by Material requires Edit Mode.' };
+    const targets = this.getEditModeMeshes();
+    if (!targets.length) return { changed: false, reason: 'Select one or more editable mesh objects.' };
+    const plans = [];
+    for (const mesh of targets) {
+      const hem = mesh?.userData?.hem;
+      if (!hem) continue;
+      const materialCount = materialTargets(mesh.material).length;
+      // Objects without the requested slot simply contribute no matching faces.
+      if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= materialCount) continue;
+      const signature = faceMaterialTopologySignature(hem);
+      const faceIds = resolveFacesForMaterialSlot({
+        faceCount: hem.faces.length,
+        faceMaterialIndices: mesh.userData.bl3ndFaceMaterialIndices,
+        signatureMatches: mesh.userData.bl3ndFaceMaterialSignature === signature,
+        materialCount,
+        slotIndex
+      });
+      if (!faceIds) return { changed: false, reason: `${mesh.name || 'A selected mesh'} has malformed face-material assignments.` };
+      plans.push({ hem, faceIds: new Set(faceIds) });
+    }
+    if (!plans.length) return { changed: false, reason: 'No selected Edit Mode mesh contains that material slot.' };
+    let changed = this.selectionMode !== 'face' || plans.some(({ hem }) => hem.selectionMode !== 'face');
+    this.selectionMode = 'face';
+    let faceCount = 0;
+    for (const { hem, faceIds } of plans) {
+      if (hem.selectionMode !== 'face') hem.setSelectionMode('face');
+      if (!additive && !deselect) {
+        if (hem.faceSelection.size) changed = true;
+        hem.clearSelection();
+      }
+      for (const faceId of faceIds) {
+        faceCount++;
+        if (deselect) {
+          if (hem.faceSelection.delete(faceId)) changed = true;
+        } else if (!hem.faceSelection.has(faceId)) {
+          hem.faceSelection.add(faceId);
+          changed = true;
+        }
+      }
+    }
+    return { changed, faceCount, meshCount: plans.length, slotIndex, deselect };
   }
 
   getMaterialSlotLabels(mesh = this.activeObject) {

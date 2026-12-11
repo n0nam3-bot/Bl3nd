@@ -2953,6 +2953,39 @@ function registerCommands() {
     refresh();
     return result;
   });
+  commandBus.register('mesh.assign_material_slot', async ({ slotIndex = activeMaterialSlotIndex } = {}) => {
+    if (sceneDocument.mode !== 'edit') return false;
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active modeling operation before assigning face materials.', 'error');
+      return false;
+    }
+    const result = sceneDocument.assignSelectedFacesToMaterialSlot(slotIndex);
+    if (!result?.changed) {
+      notify(result?.reason || 'Select faces before assigning a material slot.', result?.reason?.includes('already use') ? 'info' : 'error');
+      refresh();
+      return false;
+    }
+    await reapplyModifiersForMeshes(result.meshes);
+    refresh();
+    notify(`Assigned ${result.faceCount} face${result.faceCount === 1 ? '' : 's'} across ${result.meshCount} mesh${result.meshCount === 1 ? '' : 'es'} to ${sceneDocument.getMaterialSlotLabels(sceneDocument.activeObject)[slotIndex] || `Material ${slotIndex + 1}`}.`, 'success');
+    return true;
+  });
+  commandBus.register('mesh.select_material_slot', ({ slotIndex = activeMaterialSlotIndex } = {}) => {
+    const result = sceneDocument.selectFacesByMaterialSlot(slotIndex);
+    if (result?.changed) {
+      refresh();
+      notify(`Selected ${result.faceCount} face${result.faceCount === 1 ? '' : 's'} using the active material slot.`);
+    }
+    return Boolean(result?.changed);
+  }, { recordUndo: false });
+  commandBus.register('mesh.deselect_material_slot', ({ slotIndex = activeMaterialSlotIndex } = {}) => {
+    const result = sceneDocument.selectFacesByMaterialSlot(slotIndex, { deselect: true });
+    if (result?.changed) {
+      refresh();
+      notify(`Deselected ${result.faceCount} face${result.faceCount === 1 ? '' : 's'} using the active material slot.`);
+    }
+    return Boolean(result?.changed);
+  }, { recordUndo: false });
   commandBus.register('mesh.dissolve', async () => {
     if (sceneDocument.mode !== 'edit') return false;
     const targets = sceneDocument.getEditModeMeshes();
@@ -5065,6 +5098,23 @@ function refresh() {
   if (mergeByDistanceButton) mergeByDistanceButton.disabled = !canMergeByDistance;
   const mobileMergeByDistanceButton = $('#mobile-merge-by-distance');
   if (mobileMergeByDistanceButton) mobileMergeByDistanceButton.hidden = !canMergeByDistance;
+  const activeMaterialSlotCount = sceneDocument.getMaterialSlotLabels(sceneDocument.activeObject).length;
+  const selectedFaceMeshes = editing && sceneDocument.selectionMode === 'face'
+    ? sceneDocument.getEditModeMeshes().filter(mesh => mesh?.userData?.hem?.faceSelection?.size)
+    : [];
+  const canAssignFaceMaterial = selectedFaceMeshes.length > 0 && activeMaterialSlotCount > 1 &&
+    selectedFaceMeshes.every(mesh => activeMaterialSlotIndex < sceneDocument.getMaterialSlotLabels(mesh).length &&
+      !mesh.userData?.bl3ndColdMeshRef && !mesh.userData?.evaluatedGeometry && !(mesh.userData?.modifiers || []).length &&
+      !mesh.userData?.bl3ndTreeKind && !mesh.userData?.bl3ndFlowerKind);
+  const hasFaceMaterialTools = editing && activeMaterialSlotCount > 1 && !sceneDocument.activeObject?.userData?.bl3ndTreeKind && !sceneDocument.activeObject?.userData?.bl3ndFlowerKind;
+  const assignMaterialButton = $('#assign-material-slot-btn');
+  if (assignMaterialButton) { assignMaterialButton.hidden = !hasFaceMaterialTools; assignMaterialButton.disabled = !canAssignFaceMaterial; }
+  const selectMaterialButton = $('#select-material-slot-btn');
+  if (selectMaterialButton) { selectMaterialButton.hidden = !hasFaceMaterialTools; selectMaterialButton.disabled = !hasFaceMaterialTools; }
+  const deselectMaterialButton = $('#deselect-material-slot-btn');
+  if (deselectMaterialButton) { deselectMaterialButton.hidden = !hasFaceMaterialTools; deselectMaterialButton.disabled = !hasFaceMaterialTools; }
+  const mobileAssignMaterialButton = $('#mobile-assign-face-material');
+  if (mobileAssignMaterialButton) mobileAssignMaterialButton.hidden = !canAssignFaceMaterial;
   const separateFacesPanelButton = $('#separate-faces-panel-btn');
   if (separateFacesPanelButton) {
     separateFacesPanelButton.disabled = !canSeparateFaces;
@@ -5762,6 +5812,10 @@ $('#selection-menu-btn').addEventListener('click',()=>ui.togglePie('selection'))
 $('#dissolve-panel-btn').addEventListener('click',()=>run('mesh.dissolve'));
 $('#merge-by-distance-btn').addEventListener('click',()=>run('mesh.merge_by_distance'));
 $('#mobile-merge-by-distance').addEventListener('click',()=>run('mesh.merge_by_distance'));
+$('#assign-material-slot-btn').addEventListener('click',()=>run('mesh.assign_material_slot'));
+$('#mobile-assign-face-material').addEventListener('click',()=>run('mesh.assign_material_slot'));
+$('#select-material-slot-btn').addEventListener('click',()=>run('mesh.select_material_slot'));
+$('#deselect-material-slot-btn').addEventListener('click',()=>run('mesh.deselect_material_slot'));
 $('#bevel-panel-btn').addEventListener('click',()=>run('mesh.bevel'));
 $('#validate-topology-btn').addEventListener('click',()=>run('mesh.validate_topology'));
 $('#topology-diagnostics-close-btn').addEventListener('click',()=>{ $('#topology-diagnostics-panel').hidden = true; });
