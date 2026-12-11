@@ -1,3 +1,23 @@
+## v0.1.275 — Join Objects
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create three ordinary static editable meshes. Give each a different world translation, rotation and non-uniform scale. Select all, then make a chosen target active last. Choose **Join** in Scene Explorer List. Compare every source vertex in world space before/after; geometry must not jump, the active object keeps its name/origin/world transform, and all source shells remain disconnected.
+2. Include a mirrored source with one negative scale axis. Confirm its joined face winding remains outward/consistent and all faces still render and validate. Inspect scene object list: only the active joined object remains for the selected group, with unrelated meshes and collection membership unchanged.
+3. Assign two material slots to one source with different per-face material indices. Join it with another differently colored source. Confirm combined material slots are independent, geometry groups render the correct source face colors, and the active Base Color panel begins at slot zero. Save/reload, Undo/Redo, Duplicate the joined object, and Separate Selection from a joined source face; verify every surviving face retains its mapped slot. A later topology-changing operation currently invalidates the per-face map and defaults rebuilt faces to slot zero; record that limitation rather than treating it as a renderer failure.
+4. Parent an unselected child mesh under a source object that will be removed by Join. Confirm the child is reparented under the active result with its world transform unchanged. Test a nested grandchild, a child whose relative matrix requires shear and singular child/active transforms. Unsafe child preservation must reject the entire join without changing source parents, HEM refs, transforms, geometry, materials or selection.
+5. Confirm safe rejection for selected parent+descendant pairs, selected meshes under different parents, hidden/selection-locked objects, modifiers/evaluated geometry, UV/custom vertex data, morph/skinned geometry, texture maps, Ground/Water/structures/vegetation and unsupported material classes. Confirm no source is removed and no Undo entry is added.
+6. Test 128 and 129 selected mesh boundaries, 1,000,000 aggregate vertices/faces and the 128-slot material budget using bounded fixtures. Verify mirrored/rotated/scaled matrix handling, normal orientation, child count and material-group indexing in a larger scene. Confirm failure is non-destructive.
+7. Undo and Redo; refresh/recover locally; switch modes; test collection move/rename and object parenting after Join; Duplicate and Separate Selection; export GLB and re-import it. Record object count before/after, active source, vertex/face counts, material slots/groups, child count, browser/backend, GLB material results and visual transform drift.
+
+### Safety / implementation limits
+
+- This first pass joins up to 128 loaded ordinary static editable mesh objects with 1,000,000 aggregate vertices, 1,000,000 faces and 128 combined material slots. Sources must share the same current Object3D parent; active mesh identity, transform, name, origin and collection remain.
+- Each source mesh is transformed into active-local coordinates; negative-determinant transforms reverse polygon winding. Source topology stays disconnected and coincident points are not welded. Use Merge by Distance afterward when welding is intended.
+- Only supported non-textured material slots and per-face assignments are preserved. Textured/custom-data/UV/deforming meshes, generated environments and modifier/evaluated meshes are rejected. Topology-changing edits invalidate the current face-material map and currently fall back to slot zero; material reassignment UI is future work.
+- Surviving direct children of removed sources are transferred only if their exact world matrix can be represented by position/quaternion/scale under the active object without shear. Selected ancestors plus descendants are rejected rather than double-counted.
+- CommandBus supplies one complete Undo/autosave snapshot. Candidate geometry/materials are prepared before mutation; render/source/child/object-list failures must restore original resources and hierarchy. Automated tests do not constitute Android/desktop or GLB-export acceptance.
+
 ## v0.1.274 — Multi-object Merge by Distance
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

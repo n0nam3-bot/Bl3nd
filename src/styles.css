@@ -115,9 +115,9 @@ body.transform-modal-active .topbar,body.transform-modal-active .tool-rail,body.
 .scene-explorer-search{width:100%;height:34px;padding:0 10px;background:#171b21;border:1px solid #444e5c;border-radius:7px;color:#eef2f7;font-size:11px;outline:none}
 .scene-explorer-search::placeholder{color:#707c8b}
 .scene-explorer-search:focus{border-color:#a8754d;box-shadow:0 0 0 2px #ed9b5220}
-.scene-explorer-object-actions{display:flex;gap:6px}
+.scene-explorer-object-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .scene-explorer-object-actions[hidden]{display:none}
-.scene-explorer-object-actions button{flex:1;min-width:0;min-height:29px;padding:0 8px;border:1px solid #3d4856;border-radius:6px;background:#222a34;color:#d5dce5;font-size:9px;font-weight:750;touch-action:manipulation}
+.scene-explorer-object-actions button{min-width:0;min-height:29px;padding:0 8px;border:1px solid #3d4856;border-radius:6px;background:#222a34;color:#d5dce5;font-size:9px;font-weight:750;touch-action:manipulation}
 .scene-explorer-object-actions button:hover:not(:disabled){background:#303b48;border-color:#64758a}
 .scene-explorer-object-actions button:disabled{opacity:.4;cursor:not-allowed}
 .scene-explorer-tree{display:flex;flex-direction:column;gap:2px;min-height:100px;max-height:clamp(190px,42vh,420px);overflow:auto;overscroll-behavior:contain;padding:4px;background:#191d24;border:1px solid #343d49;border-radius:8px;scrollbar-width:thin;scrollbar-color:#515c6b transparent}

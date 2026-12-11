@@ -2470,6 +2470,26 @@ function registerCommands() {
     notify(`Cleared ${result.count} object parent link${result.count === 1 ? '' : 's'} · world transforms preserved.`, 'success');
     return true;
   });
+  commandBus.register('object.join', () => {
+    if (sceneDocument.mode !== 'object') {
+      notify('Switch to Object Mode before joining objects.', 'error');
+      return false;
+    }
+    const blocked = modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive;
+    if (blocked) {
+      notify('Finish or cancel the active operation before joining objects.', 'error');
+      return false;
+    }
+    const result = sceneDocument.joinSelectedObjects();
+    if (!result.changed) {
+      notify(result.reason || 'Join Objects was rejected. No source object was changed.', 'error');
+      return false;
+    }
+    refresh();
+    const childDetail = result.childCount ? ` · preserved ${result.childCount} child object${result.childCount === 1 ? '' : 's'}` : '';
+    notify(`Joined ${result.objectCount} objects into “${result.object.name || 'Mesh'}” · ${result.vertexCount.toLocaleString()} vertices · ${result.faceCount.toLocaleString()} faces · ${result.materialSlotCount} material slots${childDetail}.`, 'success');
+    return true;
+  });
 
   commandBus.register('scene.collection.create', ({ name = null, parentId = null } = {}) => {
     if (sceneDocument.mode !== 'object') {

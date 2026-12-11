@@ -33,6 +33,7 @@ export class SceneExplorer {
     this.deselectObjectsButton = root?.querySelector('#scene-explorer-deselect-objects');
     this.parentObjectsButton = root?.querySelector('#scene-explorer-parent-objects');
     this.clearParentButton = root?.querySelector('#scene-explorer-clear-parent');
+    this.joinObjectsButton = root?.querySelector('#scene-explorer-join-objects');
     this.addCollectionButton = root?.querySelector('#scene-explorer-add-collection');
 
     this.searchInput?.addEventListener('input', () => {
@@ -49,6 +50,7 @@ export class SceneExplorer {
     this.deselectObjectsButton?.addEventListener('click', () => this.dispatch?.('object.deselect_all', {}));
     this.parentObjectsButton?.addEventListener('click', () => this.dispatch?.('object.parent_to_active', {}));
     this.clearParentButton?.addEventListener('click', () => this.dispatch?.('object.clear_parent', {}));
+    this.joinObjectsButton?.addEventListener('click', () => this.dispatch?.('object.join', {}));
     this.addCollectionButton?.addEventListener('click', () => this.dispatch?.('scene.collection.create', {}));
   }
 
@@ -265,6 +267,7 @@ export class SceneExplorer {
     const selected = scene.objects.filter(object => scene.selectedObjects?.has?.(object));
     if (this.parentObjectsButton) this.parentObjectsButton.disabled = scene.mode !== 'object' || selected.length < 2 || !scene.activeObject || !selected.includes(scene.activeObject);
     if (this.clearParentButton) this.clearParentButton.disabled = scene.mode !== 'object' || !selected.some(object => scene.objects.includes(object?.parent));
+    if (this.joinObjectsButton) this.joinObjectsButton.disabled = scene.mode !== 'object' || selected.length < 2 || !scene.activeObject || !selected.includes(scene.activeObject);
   }
 
   refresh() {

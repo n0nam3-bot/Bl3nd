@@ -61,9 +61,9 @@ test('Scene Explorer renders collapsible collection groups and direct Object Mod
 
 test('the app shell includes collection persistence code and all release markers agree', () => {
   assert.match(worker, /'\.\/src\/core\/SceneCollections\.js'/);
-  assert.match(worker, /0\.1\.274/);
-  assert.match(index, /app-release" content="0\.1\.274"/);
-  assert.match(index, /APP v0\.1\.274/);
-  assert.match(index, /APP_RELEASE = '0\.1\.274'/);
-  assert.equal(JSON.parse(version).version, '0.1.274');
+  assert.match(worker, /0\.1\.275/);
+  assert.match(index, /app-release" content="0\.1\.275"/);
+  assert.match(index, /APP v0\.1\.275/);
+  assert.match(index, /APP_RELEASE = '0\.1\.275'/);
+  assert.equal(JSON.parse(version).version, '0.1.275');
 });

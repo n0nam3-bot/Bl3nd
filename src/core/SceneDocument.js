@@ -7,6 +7,7 @@ import { commitSeparatedFaceGroup } from './MultiObjectSeparation.js';
 import { makeUniqueObjectName } from './ObjectRename.js';
 import { DEFAULT_SCENE_COLLECTION_ID, DEFAULT_SCENE_COLLECTION_NAME, MAX_SCENE_COLLECTIONS, MAX_SCENE_COLLECTION_DEPTH, normalizeSceneCollections, makeUniqueSceneCollectionName, resolveSceneCollectionId, getSceneCollectionDepth, setSceneCollectionParent, deleteSceneCollectionRecord } from './SceneCollections.js';
 import { getWorldPreservingLocalTransform, getSceneObjectDepth, isObjectAncestor, isObjectHierarchyVisible, normalizeObjectParentIndices } from './ObjectParenting.js';
+import { buildJoinObjectsCandidate, faceMaterialTopologySignature } from './JoinObjects.js';
 import { yieldToMainThread } from './SnapshotStream.js';
 import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperatively } from './CooperativeRestore.js';
 import { applyMaterialSettings, applyMaterialSlotSettings, inspectMaterialCapabilities, materialTargets, normalizeMaterialSettings, readMaterialSlotSettings, readMaterialSlotSettingsList } from './MaterialSettings.js';
@@ -54,6 +55,31 @@ function getUVCornerTopologySignature(hem) {
   if (!hem?.toBufferGeometry) return null;
   const buffers = hem.toBufferGeometry();
   return uvCornerTopologySignature(buffers.positions, buffers.indices);
+}
+
+function applyFaceMaterialGroups(geometry, hem, faceMaterialIndices, materialCount) {
+  if (!geometry?.addGroup || !Array.isArray(faceMaterialIndices) || faceMaterialIndices.length !== hem?.faces?.length || materialCount < 1) return false;
+  const groups = [];
+  let cursor = 0;
+  let activeMaterial = null;
+  let runStart = 0;
+  for (let faceId = 0; faceId < hem.faces.length; faceId++) {
+    const materialIndex = faceMaterialIndices[faceId];
+    if (!Number.isInteger(materialIndex) || materialIndex < 0 || materialIndex >= materialCount) return false;
+    const indexCount = hem.triangulateFace(faceId).length * 3;
+    if (indexCount < 3) return false;
+    if (activeMaterial === null) { activeMaterial = materialIndex; runStart = cursor; }
+    else if (materialIndex !== activeMaterial) {
+      groups.push({ start: runStart, count: cursor - runStart, materialIndex: activeMaterial });
+      activeMaterial = materialIndex; runStart = cursor;
+    }
+    cursor += indexCount;
+  }
+  if (cursor !== geometry.index?.count) return false;
+  if (activeMaterial !== null) groups.push({ start: runStart, count: cursor - runStart, materialIndex: activeMaterial });
+  geometry.clearGroups();
+  for (const group of groups) geometry.addGroup(group.start, group.count, group.materialIndex);
+  return true;
 }
 
 function uvSeamEdgeKey(a, b) {
@@ -1348,7 +1374,7 @@ export class SceneDocument {
     return mesh;
   }
 
-  geometryFromHem(hem, { treeKind = null, flowerKind = null, surfacePattern = null, textureScale = 1, uvMapping = null, uvBounds = null, uvTransform = null, uvCornerOverrides = null, groundSurfaceLayers = null, textureSpaceOffset = null, inheritActive = true } = {}) {
+  geometryFromHem(hem, { treeKind = null, flowerKind = null, surfacePattern = null, textureScale = 1, uvMapping = null, uvBounds = null, uvTransform = null, uvCornerOverrides = null, groundSurfaceLayers = null, textureSpaceOffset = null, faceMaterialIndices = null, materialCount = 1, inheritActive = true } = {}) {
     if (inheritActive && !treeKind && isTreeObject(this.activeObject)) treeKind = this.activeObject.userData.bl3ndTreeKind;
     if (inheritActive && !surfacePattern && this.activeObject?.userData?.bl3ndSurfacePattern) surfacePattern = this.activeObject.userData.bl3ndSurfacePattern;
     const data = hem.toBufferGeometry(); let geometry = new THREE.BufferGeometry();
@@ -1380,6 +1406,8 @@ export class SceneDocument {
       const expanded = applyUVCornerOverrides(THREE, geometry, uvCornerOverrides);
       if (expanded) { geometry.dispose(); geometry = expanded; normalsPreservedBySeamSplit = true; }
     }
+    if (Array.isArray(faceMaterialIndices)) applyFaceMaterialGroups(geometry, hem, faceMaterialIndices, materialCount);
+    else if (materialCount > 1) applyFaceMaterialGroups(geometry, hem, new Array(hem.faces.length).fill(0), materialCount);
     if (!normalsPreservedBySeamSplit) geometry.computeVertexNormals();
     if (groundSurfaceLayers) {
       const colors = buildGroundSurfaceLayerColors(
@@ -1417,6 +1445,14 @@ export class SceneDocument {
       delete mesh.userData.bl3ndUVVertexPins;
       delete mesh.userData.bl3ndUVVertexPinSignature;
     }
+    const faceMaterialIndices = mesh.userData.bl3ndFaceMaterialIndices;
+    const materialSlots = Array.isArray(mesh.material) ? mesh.material.length : 1;
+    const validFaceMaterialIndices = Array.isArray(faceMaterialIndices) &&
+      mesh.userData.bl3ndFaceMaterialSignature === faceMaterialTopologySignature(mesh.userData.hem) &&
+      faceMaterialIndices.length === mesh.userData.hem.faces.length &&
+      faceMaterialIndices.every(index => Number.isInteger(index) && index >= 0 && index < materialSlots)
+      ? faceMaterialIndices : null;
+    const invalidateFaceMaterialIndices = faceMaterialIndices != null && !validFaceMaterialIndices;
     const groundSurfaceLayers = isGroundObject(mesh)
       ? { ...normalizeGroundSurfaceLayerSettings(mesh.userData.bl3ndGroundSurfaceLayerProfile, mesh.userData.bl3ndGroundSurfaceLayerStrength), ...normalizeGroundSurfaceLayerControls(mesh.userData.bl3ndGroundSurfaceLayerControls) }
       : null;
@@ -1439,8 +1475,14 @@ export class SceneDocument {
       textureSpaceOffset: mesh.userData.bl3ndTextureSpaceOffset || null,
       groundSurfaceLayers: groundLayersEnabled
         ? { ...groundSurfaceLayers, size: normalizeGroundSize(mesh.userData.bl3ndGroundBaseSize), paintMask: getGroundSurfacePaintMask(normalizeGroundSurfacePaintMasks(mesh.userData.bl3ndGroundSurfaceLayerPaintMasks, mesh.userData.bl3ndGroundSurfaceLayerPaintMask), groundSurfaceLayers.profile) } : null,
+      faceMaterialIndices: validFaceMaterialIndices || (materialSlots > 1 ? new Array(mesh.userData.hem.faces.length).fill(0) : null),
+      materialCount: materialSlots,
       inheritActive: false
     });
+    if (invalidateFaceMaterialIndices) {
+      delete mesh.userData.bl3ndFaceMaterialIndices;
+      delete mesh.userData.bl3ndFaceMaterialSignature;
+    }
     if (isGroundObject(mesh)) {
       const textured = groundLayersEnabled && applyGroundSurfaceLayerMap(THREE, mesh, mesh.geometry, {
         ...groundSurfaceLayers, paintMask: getGroundSurfacePaintMask(normalizeGroundSurfacePaintMasks(mesh.userData.bl3ndGroundSurfaceLayerPaintMasks, mesh.userData.bl3ndGroundSurfaceLayerPaintMask), groundSurfaceLayers.profile)
@@ -2422,7 +2464,7 @@ export class SceneDocument {
       const hem = new HalfEdgeMesh(sourceHem.positions, sourceHem.faces);
       hem.setSelectionMode(this.selectionMode);
       const sourceEvaluated = source.userData.evaluatedGeometry;
-      const geometry = sourceEvaluated?.clone?.() || this.geometryFromHem(hem, { treeKind: isTreeObject(source) ? source.userData.bl3ndTreeKind : null, surfacePattern: source.userData.bl3ndSurfacePattern || null, textureScale: source.userData.bl3ndTextureScale || 1, textureSpaceOffset: source.userData.bl3ndTextureSpaceOffset || null, uvMapping: source.userData.bl3ndUVMapping || null, uvBounds: source.userData.bl3ndUVBounds || null, uvTransform: source.userData.bl3ndUVTransform || null, uvCornerOverrides: source.userData.bl3ndUVCornerOverrides || null, inheritActive: false });
+      const geometry = sourceEvaluated?.clone?.() || this.geometryFromHem(hem, { treeKind: isTreeObject(source) ? source.userData.bl3ndTreeKind : null, surfacePattern: source.userData.bl3ndSurfacePattern || null, textureScale: source.userData.bl3ndTextureScale || 1, textureSpaceOffset: source.userData.bl3ndTextureSpaceOffset || null, uvMapping: source.userData.bl3ndUVMapping || null, uvBounds: source.userData.bl3ndUVBounds || null, uvTransform: source.userData.bl3ndUVTransform || null, uvCornerOverrides: source.userData.bl3ndUVCornerOverrides || null, faceMaterialIndices: source.userData.bl3ndFaceMaterialSignature === faceMaterialTopologySignature(sourceHem) ? source.userData.bl3ndFaceMaterialIndices || null : null, materialCount: Array.isArray(source.material) ? source.material.length : 1, inheritActive: false });
       const sourceMaterial = source.material;
       const material = Array.isArray(sourceMaterial)
         ? sourceMaterial.map(item => item?.clone?.() || item)
@@ -2578,6 +2620,11 @@ export class SceneDocument {
       duplicate.renderOrder = source.renderOrder;
       const modifiers = source.userData.modifiers || [];
       duplicate.userData.hem = hem;
+      if (source.userData.bl3ndFaceMaterialSignature === faceMaterialTopologySignature(sourceHem) &&
+          Array.isArray(source.userData.bl3ndFaceMaterialIndices) && source.userData.bl3ndFaceMaterialIndices.length === hem.faces.length) {
+        duplicate.userData.bl3ndFaceMaterialIndices = source.userData.bl3ndFaceMaterialIndices.slice();
+        duplicate.userData.bl3ndFaceMaterialSignature = faceMaterialTopologySignature(hem);
+      }
       duplicate.userData.modifiers = JSON.parse(JSON.stringify(modifiers));
       duplicate.userData.bl3ndCollectionId = resolveSceneCollectionId(this.collections, source.userData?.bl3ndCollectionId, this.activeCollectionId);
       duplicate.userData.baseMaterialColor = source.userData.baseMaterialColor ?? material?.color?.getHex?.() ?? 0xc8cbd0;
@@ -2615,6 +2662,16 @@ export class SceneDocument {
       const source = record.source;
       const split = record.split;
       const sourceMaterial = source.material;
+      const sourceMaterialCount = Array.isArray(sourceMaterial) ? sourceMaterial.length : 1;
+      const sourceFaceMaterialIndices = source.userData.bl3ndFaceMaterialSignature === faceMaterialTopologySignature(record.sourceHem) &&
+        Array.isArray(source.userData.bl3ndFaceMaterialIndices) && source.userData.bl3ndFaceMaterialIndices.length === record.sourceHem.faces.length
+        ? source.userData.bl3ndFaceMaterialIndices : null;
+      if (sourceFaceMaterialIndices) {
+        split.separatedMaterialIndices = split.selectedFaceIds.map(id => sourceFaceMaterialIndices[id]);
+        split.remainingMaterialIndices = split.remainingFaceIds.map(id => sourceFaceMaterialIndices[id]);
+        source.userData.bl3ndFaceMaterialIndices = split.remainingMaterialIndices.slice();
+        source.userData.bl3ndFaceMaterialSignature = faceMaterialTopologySignature(split.remaining);
+      }
       const material = Array.isArray(sourceMaterial)
         ? sourceMaterial.map(item => item?.clone?.() || item)
         : sourceMaterial?.clone?.() || DEFAULT_MATERIAL();
@@ -2632,6 +2689,8 @@ export class SceneDocument {
           uvMapping: source.userData.bl3ndUVMapping || null,
           uvBounds: source.userData.bl3ndUVBounds || null,
           uvTransform: source.userData.bl3ndUVTransform || null,
+          faceMaterialIndices: split.separatedMaterialIndices || null,
+          materialCount: sourceMaterialCount,
           inheritActive: false
         });
         const separated = new THREE.Mesh(geometry, material);
@@ -2647,6 +2706,10 @@ export class SceneDocument {
         separated.frustumCulled = source.frustumCulled;
         separated.renderOrder = source.renderOrder;
         separated.userData.hem = split.separated;
+        if (split.separatedMaterialIndices) {
+          separated.userData.bl3ndFaceMaterialIndices = split.separatedMaterialIndices.slice();
+          separated.userData.bl3ndFaceMaterialSignature = faceMaterialTopologySignature(split.separated);
+        }
         separated.userData.modifiers = JSON.parse(JSON.stringify(source.userData.modifiers || []));
         separated.userData.baseMaterialColor = source.userData.baseMaterialColor ??
           (Array.isArray(material) ? material[0]?.color?.getHex?.() : material?.color?.getHex?.()) ?? 0xc8cbd0;
@@ -2741,6 +2804,164 @@ export class SceneDocument {
     return true;
   }
 
+  /**
+   * Join selected ordinary editable meshes into the active object. Source
+   * geometry is transformed into active-local coordinates and remains
+   * disconnected; source vertices are never implicitly welded.
+   */
+  joinSelectedObjects() {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before joining objects.' };
+    const plan = buildJoinObjectsCandidate({
+      objects: this.objects,
+      selectedObjects: this.selectedObjects,
+      activeObject: this.activeObject
+    });
+    if (!plan.changed) return plan;
+
+    let joinedGeometry = null;
+    const joinedMaterials = [];
+    try {
+      for (const sourceMaterial of plan.materials) {
+        const clone = sourceMaterial.clone();
+        clone.side = THREE.DoubleSide;
+        clone.needsUpdate = true;
+        joinedMaterials.push(clone);
+      }
+      plan.candidate.setSelectionMode(this.selectionMode || 'face');
+      plan.candidate.clearSelection();
+      joinedGeometry = this.geometryFromHem(plan.candidate, {
+        faceMaterialIndices: plan.faceMaterialIndices,
+        materialCount: joinedMaterials.length,
+        inheritActive: false
+      });
+    } catch (error) {
+      joinedGeometry?.dispose?.();
+      for (const material of joinedMaterials) { try { material.dispose?.(); } catch { /* continue cleanup */ } }
+      return { changed: false, reason: `Could not build the joined mesh: ${error?.message || String(error)}` };
+    }
+
+    const active = plan.activeObject;
+    const originalObjects = this.objects.slice();
+    const originalSelection = this.selectedObjects;
+    const originalActive = this.activeObject;
+    const originalMode = this.mode;
+    const originalSelectionKind = this.activeSelectionKind;
+    const activeOriginal = {
+      hem: active.userData.hem,
+      geometry: active.geometry,
+      material: active.material,
+      faceMaterialIndices: active.userData.bl3ndFaceMaterialIndices,
+      faceMaterialSignature: active.userData.bl3ndFaceMaterialSignature,
+      baseMaterialColor: active.userData.baseMaterialColor,
+      hadBaseMaterialColor: Object.prototype.hasOwnProperty.call(active.userData, 'baseMaterialColor'),
+      hadFaceMaterialIndices: Object.prototype.hasOwnProperty.call(active.userData, 'bl3ndFaceMaterialIndices'),
+      hadFaceMaterialSignature: Object.prototype.hasOwnProperty.call(active.userData, 'bl3ndFaceMaterialSignature')
+    };
+    const childOriginals = plan.childPlans.map(({ child }) => ({
+      child, parent: child.parent,
+      position: child.position.clone(), quaternion: child.quaternion.clone(), scale: child.scale.clone()
+    }));
+    const sourceOriginals = plan.targets.map(source => ({
+      source, parent: source.parent, geometry: source.geometry,
+      material: source.material
+    }));
+    const originalParents = [...new Set([
+      active,
+      ...sourceOriginals.map(snapshot => snapshot.parent).filter(Boolean),
+      ...childOriginals.map(snapshot => snapshot.parent).filter(Boolean)
+    ])].map(parent => ({ parent, children: parent.children.slice() }));
+
+    try {
+      active.userData.hem = plan.candidate;
+      active.userData.bl3ndFaceMaterialIndices = plan.faceMaterialIndices.slice();
+      active.userData.bl3ndFaceMaterialSignature = faceMaterialTopologySignature(plan.candidate);
+      active.userData.baseMaterialColor = joinedMaterials[0]?.color?.getHex?.('srgb') ?? activeOriginal.baseMaterialColor ?? 0xc8cbd0;
+      active.geometry = joinedGeometry;
+      active.material = joinedMaterials.length === 1 ? joinedMaterials[0] : joinedMaterials;
+
+      for (const childPlan of plan.childPlans) {
+        const { child, transform } = childPlan;
+        active.add(child);
+        child.position.copy(transform.position);
+        child.quaternion.copy(transform.quaternion);
+        child.scale.copy(transform.scale);
+        child.updateMatrix();
+        child.updateMatrixWorld(true);
+      }
+
+      for (const source of plan.targets) {
+        if (source === active) continue;
+        this.removeSelectionHelper(source);
+        source.removeFromParent();
+      }
+      const targetSet = new Set(plan.targets);
+      this.objects.splice(0, this.objects.length, ...originalObjects.filter(object => !targetSet.has(object) || object === active));
+      this.selectedObjects = new Set([active]);
+      this.activeObject = active;
+      this.activeSelectionKind = 'mesh';
+      this.mode = 'object';
+      this.syncObjectSelectionAppearance();
+    } catch (error) {
+      for (const snapshot of childOriginals) {
+        try {
+          snapshot.parent?.add(snapshot.child);
+          snapshot.child.position.copy(snapshot.position);
+          snapshot.child.quaternion.copy(snapshot.quaternion);
+          snapshot.child.scale.copy(snapshot.scale);
+          snapshot.child.updateMatrix();
+          snapshot.child.updateMatrixWorld(true);
+        } catch { /* restore all remaining children */ }
+      }
+      for (const snapshot of sourceOriginals) {
+        if (snapshot.source === active) continue;
+        try { (snapshot.parent || this.content).add(snapshot.source); } catch { /* continue restoring peers */ }
+      }
+      // Object3D.add() appends to a parent's child list. Reapply each exact
+      // captured sibling order so a failed join cannot reorder scene objects.
+      for (const snapshot of originalParents) {
+        try {
+          snapshot.parent.children.splice(0, snapshot.parent.children.length, ...snapshot.children);
+          for (const child of snapshot.children) child.parent = snapshot.parent;
+        } catch { /* preserve every other parent's restored order */ }
+      }
+      this.objects.splice(0, this.objects.length, ...originalObjects);
+      active.userData.hem = activeOriginal.hem;
+      if (activeOriginal.hadFaceMaterialIndices) active.userData.bl3ndFaceMaterialIndices = activeOriginal.faceMaterialIndices;
+      else delete active.userData.bl3ndFaceMaterialIndices;
+      if (activeOriginal.hadFaceMaterialSignature) active.userData.bl3ndFaceMaterialSignature = activeOriginal.faceMaterialSignature;
+      else delete active.userData.bl3ndFaceMaterialSignature;
+      if (active.geometry !== activeOriginal.geometry) active.geometry?.dispose?.();
+      active.geometry = activeOriginal.geometry;
+      active.material = activeOriginal.material;
+      if (activeOriginal.hadBaseMaterialColor) active.userData.baseMaterialColor = activeOriginal.baseMaterialColor;
+      else delete active.userData.baseMaterialColor;
+      this.selectedObjects = originalSelection;
+      this.activeObject = originalActive;
+      this.mode = originalMode;
+      this.activeSelectionKind = originalSelectionKind;
+      for (const material of joinedMaterials) { try { material.dispose?.(); } catch { /* continue cleanup */ } }
+      try { this.syncObjectSelectionAppearance(); } catch { /* preserve original state */ }
+      return { changed: false, reason: `Join Objects was rolled back: ${error?.message || String(error)}` };
+    }
+
+    // The scene now points only at the new render resources. Dispose old
+    // geometries/materials only when no surviving object still references them.
+    const survivors = new Set(this.objects);
+    const dispose = resource => { try { resource?.dispose?.(); } catch { /* best-effort GPU cleanup */ } };
+    const oldGeometries = new Set(sourceOriginals.map(snapshot => snapshot.geometry).filter(Boolean));
+    for (const geometry of oldGeometries) {
+      const stillUsed = [...survivors].some(mesh => mesh.geometry === geometry);
+      if (!stillUsed && geometry !== joinedGeometry) dispose(geometry);
+    }
+    const oldMaterials = new Set(sourceOriginals.flatMap(snapshot => Array.isArray(snapshot.material) ? snapshot.material : [snapshot.material]).filter(Boolean));
+    for (const material of oldMaterials) {
+      const stillUsed = [...survivors].some(mesh => (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).includes(material));
+      if (!stillUsed && !joinedMaterials.includes(material)) dispose(material);
+    }
+
+    return { changed: true, ...plan.summary, object: active, objects: plan.targets };
+  }
+
   getEditModeMeshes() {
     return resolveEditModeMeshes({
       objects: this.objects,
@@ -2829,6 +3050,12 @@ export class SceneDocument {
         copySet(selectionSource.edges), copySet(selectionSource.faces)
       ]);
       const materialSettings = this.getMaterialSettings(mesh);
+      const faceMaterialValues = mesh.userData?.bl3ndFaceMaterialIndices;
+      const materialSlotCount = Array.isArray(mesh.material) ? mesh.material.length : 1;
+      const faceMaterialIndices = Array.isArray(faceMaterialValues) && faceMaterialValues.length === faces.length &&
+        faceMaterialValues.every(value => Number.isInteger(value) && value >= 0 && value < materialSlotCount) &&
+        mesh.userData?.bl3ndFaceMaterialSignature === faceMaterialTopologySignature({ faces })
+        ? faceMaterialValues.slice() : null;
       objects[index] = {
         name: mesh.name,
         parentIndex: this.objects.includes(mesh.parent) ? this.objects.indexOf(mesh.parent) : -1,
@@ -2838,6 +3065,7 @@ export class SceneDocument {
         color: materialSettings?.color ?? 0xc8cbd0,
         materialSettings,
         materialSlotSettings: readMaterialSlotSettingsList(mesh.material),
+        faceMaterialIndices,
         materialImageTextures: getMaterialImageTextureRecords(mesh.material, 'color'),
         materialImageTextureChannels: {
           normal: getMaterialImageTextureRecords(mesh.material, 'normal'),
@@ -2984,6 +3212,13 @@ export class SceneDocument {
         checkAbort();
 
         const materialSettings = normalizeMaterialSettings(item.materialSettings || { color: item.color });
+        const serializedMaterialSlots = Array.isArray(item.materialSlotSettings) && item.materialSlotSettings.length
+          ? item.materialSlotSettings : [materialSettings];
+        const restoredFaceMaterialIndices = Array.isArray(item.faceMaterialIndices) &&
+          item.faceMaterialIndices.length === hem.faces.length &&
+          item.faceMaterialIndices.every(index => Number.isInteger(index) && index >= 0 && index < serializedMaterialSlots.length)
+          ? item.faceMaterialIndices.slice() : null;
+        const restoredFaceMaterialSlotCount = restoredFaceMaterialIndices && serializedMaterialSlots.length > 1 ? serializedMaterialSlots.length : 1;
         const restoredGroundPaintMasks = item.environmentType === 'ground'
           ? normalizeGroundSurfacePaintMasks(item.groundSurfaceLayerPaintMasks, item.groundSurfaceLayerPaintMask) : {};
         const groundSurfaceLayers = item.environmentType === 'ground'
@@ -3040,6 +3275,9 @@ export class SceneDocument {
           );
           if (colors) geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
         }
+        if (restoredFaceMaterialIndices) {
+          applyFaceMaterialGroups(geometry, hem, restoredFaceMaterialIndices, restoredFaceMaterialSlotCount);
+        }
         geometry.boundingSphere = new THREE.Sphere(
           new THREE.Vector3(...buffers.boundingSphereCenter),
           buffers.boundingSphereRadius
@@ -3064,6 +3302,14 @@ export class SceneDocument {
           material = createEnvironmentMaterial(THREE, 'foliage', { ...materialSettings, flatShading: true });
         } else if (item.environmentType === 'rock') {
           material = createEnvironmentMaterial(THREE, 'stone', { ...materialSettings, flatShading: true });
+        } else if (restoredFaceMaterialIndices && restoredFaceMaterialSlotCount > 1) {
+          material = serializedMaterialSlots.map(slotSettings => {
+            const slot = normalizeMaterialSettings(slotSettings, materialSettings);
+            return new THREE.MeshStandardMaterial({
+              color: slot.color, roughness: slot.roughness, metalness: slot.metalness,
+              flatShading: true, side: THREE.DoubleSide
+            });
+          });
         } else {
           material = new THREE.MeshStandardMaterial({
             color: materialSettings.color,
@@ -3111,6 +3357,10 @@ export class SceneDocument {
         mesh.castShadow = item.castShadow !== false;
         mesh.receiveShadow = item.receiveShadow !== false;
         mesh.userData.hem = hem;
+        if (restoredFaceMaterialIndices && restoredFaceMaterialSlotCount > 1) {
+          mesh.userData.bl3ndFaceMaterialIndices = restoredFaceMaterialIndices;
+          mesh.userData.bl3ndFaceMaterialSignature = faceMaterialTopologySignature(hem);
+        }
         mesh.userData.bl3ndCollectionId = resolveSceneCollectionId(nextCollectionState.collections, item.collectionId, nextActiveCollectionId);
         if (restoredTextureSpaceOffset.some(value => Math.abs(value) > 1e-12)) mesh.userData.bl3ndTextureSpaceOffset = restoredTextureSpaceOffset;
         if (item.environmentType === 'ground') {

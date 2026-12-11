@@ -158,6 +158,8 @@ export function separateSelectedFaces(hem) {
     separated,
     remaining,
     selectionMode: hem.selectionMode,
+    selectedFaceIds: selectedIds,
+    remainingFaceIds: remainingIds,
     selectedElementCount: resolved.selectedElementCount,
     selectedFaceCount: separated.faces.length,
     remainingFaceCount: remaining.faces.length,

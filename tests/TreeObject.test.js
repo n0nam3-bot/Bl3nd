@@ -319,7 +319,7 @@ test('Add wheel and Command Search expose all tree forms as direct actions', () 
 test('trees have nested Scene help, readable History labels and service-worker precache coverage', () => {
   assert.match(htmlSource, /<summary>Low-poly trees and vegetation scatter<\/summary>/);
   assert.match(htmlSource, /eight geometry-attached detail blades per crown/);
-  assert.match(htmlSource, /APP v0\.1\.274/);
+  assert.match(htmlSource, /APP v0\.1\.275/);
   assert.match(htmlSource, /Tree Appearance/);
   assert.match(htmlSource, /id="material-slot"/);
   assert.match(sceneSource, /return \['Bark', 'Foliage', 'Foliage Accent'\]\.slice/);
@@ -330,7 +330,7 @@ test('trees have nested Scene help, readable History labels and service-worker p
   assert.match(historySource, /Add \$\{kind\} Tree/);
   assert.match(historySource, /Set Tree/);
   assert.match(workerSource, /\.\/src\/core\/TreeObject\.js/);
-  assert.match(workerSource, /0\.1\.274/);
+  assert.match(workerSource, /0\.1\.275/);
   assert.match(handoffSource, /Improve environmental realism in staged increments/);
   assert.match(handoffSource, /owner confirms \(2026-12-03\) this removed the duplicate\/offset silhouette/);
 });
