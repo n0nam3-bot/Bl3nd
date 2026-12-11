@@ -508,3 +508,5 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 
 /* Object parenting controls share the existing compact Outliner action row. */
 #scene-explorer-parent-objects, #scene-explorer-clear-parent { min-width: 0; padding-inline: 7px; font-size: 10px; letter-spacing: 0; }
+
+.material-slot-actions .panel-note{grid-column:1/-1;margin-top:2px}

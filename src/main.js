@@ -2239,6 +2239,42 @@ function registerCommands() {
     refresh();
     return true;
   });
+  commandBus.register('object.add_material_slot', ({ object = sceneDocument.activeObject, slotIndex = activeMaterialSlotIndex } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before changing material slots.', 'error');
+      return false;
+    }
+    const result = sceneDocument.addMaterialSlot(object, slotIndex);
+    if (!result?.changed) { notify(result?.reason || 'The material slot could not be duplicated.', 'error'); refresh(); return false; }
+    activeMaterialSlotIndex = result.slotIndex;
+    notify(`Duplicated ${result.label} on ${object.name || 'Mesh'}. Edit its Base Color or image maps to create a new material variant.`, 'success');
+    refresh();
+    return true;
+  });
+  commandBus.register('object.remove_material_slot', ({ object = sceneDocument.activeObject, slotIndex = activeMaterialSlotIndex } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before changing material slots.', 'error');
+      return false;
+    }
+    const result = sceneDocument.removeMaterialSlot(object, slotIndex);
+    if (!result?.changed) { notify(result?.reason || 'The material slot could not be removed.', 'error'); refresh(); return false; }
+    activeMaterialSlotIndex = result.slotIndex;
+    notify(`Removed material slot ${result.removedSlotIndex + 1}. Faces using it were reassigned to the nearest remaining slot.`, 'success');
+    refresh();
+    return true;
+  });
+  commandBus.register('object.move_material_slot', ({ object = sceneDocument.activeObject, slotIndex = activeMaterialSlotIndex, direction = 0 } = {}) => {
+    if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
+      notify('Finish or cancel the active operation before changing material slots.', 'error');
+      return false;
+    }
+    const result = sceneDocument.moveMaterialSlot(object, slotIndex, direction);
+    if (!result?.changed) { notify(result?.reason || 'The material slot could not be moved.', 'error'); refresh(); return false; }
+    activeMaterialSlotIndex = result.slotIndex;
+    notify(`Moved material slot to position ${result.slotIndex + 1}. Face assignments were preserved.`, 'success');
+    refresh();
+    return true;
+  });
   commandBus.register('object.set_material', ({ settings, object = sceneDocument.activeObject } = {}) => {
     if (modifierStack.busy || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish or cancel the active operation before changing material settings.', 'error');
@@ -5165,6 +5201,17 @@ function refresh() {
     materialSlotSelect.disabled = materialSlotLabels.length <= 1;
     if (document.activeElement !== materialSlotSelect) materialSlotSelect.value = String(activeMaterialSlotIndex);
   }
+  const slotManagement = sceneDocument.getMaterialSlotManagementStatus(materialMesh);
+  const slotManagementRow = $('#material-slot-management');
+  if (slotManagementRow) slotManagementRow.hidden = !slotManagement.enabled;
+  const addMaterialSlotButton = $('#material-slot-add');
+  if (addMaterialSlotButton) addMaterialSlotButton.disabled = !slotManagement.enabled || slotManagement.slotCount >= slotManagement.maxSlots;
+  const removeMaterialSlotButton = $('#material-slot-remove');
+  if (removeMaterialSlotButton) removeMaterialSlotButton.disabled = !slotManagement.enabled || slotManagement.slotCount <= 1;
+  const moveMaterialSlotUpButton = $('#material-slot-up');
+  if (moveMaterialSlotUpButton) moveMaterialSlotUpButton.disabled = !slotManagement.enabled || activeMaterialSlotIndex <= 0;
+  const moveMaterialSlotDownButton = $('#material-slot-down');
+  if (moveMaterialSlotDownButton) moveMaterialSlotDownButton.disabled = !slotManagement.enabled || activeMaterialSlotIndex >= slotManagement.slotCount - 1;
   const materialSettings = sceneDocument.getMaterialSettings(materialMesh, activeMaterialSlotIndex);
   const materialCapabilities = sceneDocument.getMaterialCapabilities(materialMesh, activeMaterialSlotIndex);
   const hasMaterial = Boolean(materialSettings && materialCapabilities.color);
@@ -6233,6 +6280,10 @@ $('#material-slot').addEventListener('change', event => {
   activeMaterialSlotIndex = Number.isInteger(next) && next >= 0 ? next : 0;
   refresh();
 });
+$('#material-slot-add').addEventListener('click', () => run('object.add_material_slot'));
+$('#material-slot-remove').addEventListener('click', () => run('object.remove_material_slot'));
+$('#material-slot-up').addEventListener('click', () => run('object.move_material_slot', { direction: -1 }));
+$('#material-slot-down').addEventListener('click', () => run('object.move_material_slot', { direction: 1 }));
 $('#material-image-channel').addEventListener('change', event => {
   activeMaterialImageChannel = event.target.value || 'color';
   refresh();

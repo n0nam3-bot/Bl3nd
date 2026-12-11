@@ -9,6 +9,7 @@ import { DEFAULT_SCENE_COLLECTION_ID, DEFAULT_SCENE_COLLECTION_NAME, MAX_SCENE_C
 import { getWorldPreservingLocalTransform, getSceneObjectDepth, isObjectAncestor, isObjectHierarchyVisible, normalizeObjectParentIndices } from './ObjectParenting.js';
 import { buildJoinObjectsCandidate, faceMaterialTopologySignature } from './JoinObjects.js';
 import { assignSelectedFacesToMaterialSlot as buildFaceMaterialAssignment, resolveFacesForMaterialSlot } from './FaceMaterialAssignment.js';
+import { MAX_MATERIAL_SLOTS, resolveMaterialSlotMutation, remapFaceMaterialSlotAssignments } from './MaterialSlotManagement.js';
 import { yieldToMainThread } from './SnapshotStream.js';
 import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperatively } from './CooperativeRestore.js';
 import { applyMaterialSettings, applyMaterialSlotSettings, inspectMaterialCapabilities, materialTargets, normalizeMaterialSettings, readMaterialSlotSettings, readMaterialSlotSettingsList } from './MaterialSettings.js';
@@ -41,6 +42,40 @@ import { resolveEditModeMeshes } from './MultiObjectEditMode.js';
 RectAreaLightUniformsLib.init();
 
 const DEFAULT_MATERIAL = () => new THREE.MeshStandardMaterial({ color: 0xc8cbd0, roughness: 0.64, metalness: 0.08, flatShading: true, side: THREE.DoubleSide });
+
+function cloneMaterialForSlot(source, name) {
+  if (!source || typeof source.clone !== 'function') throw new TypeError('The active material cannot be duplicated safely.');
+  const clone = source.clone();
+  try {
+    for (const key of Object.keys(source)) {
+      const value = source[key];
+      if (value?.isTexture && typeof value.clone === 'function') clone[key] = value.clone();
+    }
+    clone.name = name;
+    clone.userData ||= {};
+    return clone;
+  } catch (error) {
+    disposeClonedMaterial(clone);
+    throw error;
+  }
+}
+
+function disposeClonedMaterial(material) {
+  if (!material) return;
+  const seen = new Set();
+  for (const value of Object.values(material)) {
+    if (!value?.isTexture || seen.has(value)) continue;
+    seen.add(value);
+    if (value.userData?.bl3ndImageChannel) value.dispose?.();
+  }
+  material.dispose?.();
+}
+
+function getMaterialSlotTextureSet(material) {
+  const textures = new Set();
+  for (const value of Object.values(material || {})) if (value?.isTexture) textures.add(value);
+  return textures;
+}
 
 function uvCornerTopologySignature(positions, indices) {
   if (!positions || !indices) return null;
@@ -2317,6 +2352,165 @@ export class SceneDocument {
     return { changed, faceCount, meshCount: plans.length, slotIndex, deselect };
   }
 
+  getMaterialSlotManagementStatus(mesh = this.activeObject) {
+    if (this.mode !== 'object') return { enabled: false, reason: 'Switch to Object Mode to manage material slots.' };
+    if (!mesh || !this.objects.includes(mesh) || !mesh.userData?.hem) return { enabled: false, reason: 'Select an ordinary editable mesh.' };
+    const data = mesh.userData || {};
+    if (data.bl3ndColdMeshRef || data.evaluatedGeometry || (data.modifiers || []).length) {
+      return { enabled: false, reason: 'Cold, modifier-bearing or evaluated meshes cannot change material slots safely.' };
+    }
+    if (isTreeObject(mesh) || isFlowerObject(mesh) || isGroundObject(mesh) || isWaterObject(mesh) ||
+        isStructureObject(mesh) || isGrassObject(mesh) || isRockObject(mesh) || data.bl3ndEnvironmentType || data.bl3ndSurfacePattern) {
+      return { enabled: false, reason: 'Procedural environment material regions are managed by their object-specific appearance controls.' };
+    }
+    const materials = materialTargets(mesh.material);
+    if (!materials.length || materials.length > MAX_MATERIAL_SLOTS ||
+        !materials.every(material => typeof material.clone === 'function' && typeof material.color?.setHex === 'function')) {
+      return { enabled: false, reason: 'This object uses an unsupported material type or slot count.' };
+    }
+    if (materials.some(material => Object.values(material).some(value => value?.isTexture && !value.userData?.bl3ndImageChannel))) {
+      return { enabled: false, reason: 'This object contains external or unsupported texture maps that cannot be serialized independently.' };
+    }
+    if (!mesh.geometry?.index || !mesh.geometry?.addGroup || !mesh.geometry?.clearGroups) {
+      return { enabled: false, reason: 'The mesh render geometry cannot store per-face material groups.' };
+    }
+    if (!Array.isArray(data.hem.faces) || !data.hem.faces.length) {
+      return { enabled: false, reason: 'The mesh has no editable faces.' };
+    }
+    return { enabled: true, slotCount: materials.length, maxSlots: MAX_MATERIAL_SLOTS };
+  }
+
+  _readMaterialSlotAssignmentState(mesh, slotCount) {
+    const data = mesh.userData || {};
+    const hasValues = Object.prototype.hasOwnProperty.call(data, 'bl3ndFaceMaterialIndices');
+    const hasSignature = Object.prototype.hasOwnProperty.call(data, 'bl3ndFaceMaterialSignature');
+    if (!hasValues && !hasSignature) {
+      const nonDefaultGroups = (mesh.geometry?.groups || []).some(group => Number(group.materialIndex) !== 0);
+      return nonDefaultGroups
+        ? { ok: false, reason: 'This mesh has render-only material groups without a matching editable face-material map.' }
+        : { ok: true, assignments: null };
+    }
+    const assignments = data.bl3ndFaceMaterialIndices;
+    const signature = faceMaterialTopologySignature(data.hem);
+    if (!Array.isArray(assignments) || assignments.length !== data.hem.faces.length ||
+        data.bl3ndFaceMaterialSignature !== signature ||
+        assignments.some(index => !Number.isInteger(index) || index < 0 || index >= slotCount)) {
+      return { ok: false, reason: 'The existing face-material map is stale or malformed. Rebuild or repair the mesh before changing its slots.' };
+    }
+    return { ok: true, assignments: assignments.slice(), signature };
+  }
+
+  _applyMaterialSlotList(mesh, nextMaterials, assignments, { removedMaterial = null, addedMaterial = null } = {}) {
+    const original = {
+      materials: mesh.material,
+      groups: mesh.geometry.groups.map(group => ({ ...group })),
+      hadAssignments: Object.prototype.hasOwnProperty.call(mesh.userData, 'bl3ndFaceMaterialIndices'),
+      assignments: mesh.userData.bl3ndFaceMaterialIndices,
+      hadSignature: Object.prototype.hasOwnProperty.call(mesh.userData, 'bl3ndFaceMaterialSignature'),
+      signature: mesh.userData.bl3ndFaceMaterialSignature
+    };
+    const signature = faceMaterialTopologySignature(mesh.userData.hem);
+    try {
+      mesh.material = nextMaterials;
+      if (assignments) {
+        mesh.userData.bl3ndFaceMaterialIndices = assignments.slice();
+        mesh.userData.bl3ndFaceMaterialSignature = signature;
+      } else {
+        delete mesh.userData.bl3ndFaceMaterialIndices;
+        delete mesh.userData.bl3ndFaceMaterialSignature;
+      }
+      const effectiveAssignments = assignments || new Array(mesh.userData.hem.faces.length).fill(0);
+      if (!applyFaceMaterialGroups(mesh.geometry, mesh.userData.hem, effectiveAssignments, nextMaterials.length)) {
+        throw new Error('The current render index could not be grouped by the new material-slot order.');
+      }
+    } catch (error) {
+      mesh.material = original.materials;
+      mesh.geometry.clearGroups();
+      for (const group of original.groups) mesh.geometry.addGroup(group.start, group.count, group.materialIndex);
+      if (original.hadAssignments) mesh.userData.bl3ndFaceMaterialIndices = original.assignments;
+      else delete mesh.userData.bl3ndFaceMaterialIndices;
+      if (original.hadSignature) mesh.userData.bl3ndFaceMaterialSignature = original.signature;
+      else delete mesh.userData.bl3ndFaceMaterialSignature;
+      if (addedMaterial) disposeClonedMaterial(addedMaterial);
+      return { changed: false, reason: error?.message || 'Material-slot update failed and was rolled back.' };
+    }
+
+    if (removedMaterial) {
+      const stillUsedMaterials = new Set(this.objects.flatMap(object => materialTargets(object.material)));
+      if (!stillUsedMaterials.has(removedMaterial)) {
+        const stillUsedTextures = new Set();
+        for (const material of stillUsedMaterials) {
+          for (const texture of getMaterialSlotTextureSet(material)) stillUsedTextures.add(texture);
+        }
+        for (const texture of getMaterialSlotTextureSet(removedMaterial)) {
+          if (texture.userData?.bl3ndImageChannel && !stillUsedTextures.has(texture)) texture.dispose?.();
+        }
+        removedMaterial.dispose?.();
+      }
+    }
+    this.syncObjectSelectionAppearance();
+    return { changed: true, mesh, slotCount: nextMaterials.length };
+  }
+
+  addMaterialSlot(mesh = this.activeObject, slotIndex = 0) {
+    const status = this.getMaterialSlotManagementStatus(mesh);
+    if (!status.enabled) return { changed: false, reason: status.reason };
+    const materials = materialTargets(mesh.material);
+    const mutation = resolveMaterialSlotMutation(materials.length, 'add', slotIndex);
+    if (!mutation.ok) return { changed: false, reason: mutation.reason };
+    const state = this._readMaterialSlotAssignmentState(mesh, materials.length);
+    if (!state.ok) return { changed: false, reason: state.reason };
+    const names = new Set(materials.map(material => String(material.name || '').trim()).filter(Boolean));
+    let suffix = materials.length + 1;
+    let name = `Material ${suffix}`;
+    while (names.has(name) && suffix < MAX_MATERIAL_SLOTS + 1000) name = `Material ${++suffix}`;
+    let clone;
+    try { clone = cloneMaterialForSlot(materials[slotIndex], name); }
+    catch (error) { return { changed: false, reason: error?.message || 'The material slot could not be duplicated.' }; }
+    const nextMaterials = [...materials, clone];
+    const assignments = state.assignments || new Array(mesh.userData.hem.faces.length).fill(0);
+    const result = this._applyMaterialSlotList(mesh, nextMaterials, assignments, { addedMaterial: clone });
+    return result.changed ? { ...result, slotIndex: materials.length, label: name } : result;
+  }
+
+  removeMaterialSlot(mesh = this.activeObject, slotIndex = 0) {
+    const status = this.getMaterialSlotManagementStatus(mesh);
+    if (!status.enabled) return { changed: false, reason: status.reason };
+    const materials = materialTargets(mesh.material);
+    const mutation = resolveMaterialSlotMutation(materials.length, 'remove', slotIndex);
+    if (!mutation.ok) return { changed: false, reason: mutation.reason };
+    const state = this._readMaterialSlotAssignmentState(mesh, materials.length);
+    if (!state.ok) return { changed: false, reason: state.reason };
+    const remapped = remapFaceMaterialSlotAssignments(state.assignments, mesh.userData.hem.faces.length, materials.length, mutation.oldToNew);
+    if (!remapped.ok) return { changed: false, reason: remapped.reason };
+    const removedMaterial = materials[slotIndex];
+    const nextMaterials = mutation.order.map(index => materials[index]);
+    const assignments = nextMaterials.length > 1
+      ? remapped.assignments || new Array(mesh.userData.hem.faces.length).fill(0)
+      : null;
+    const result = this._applyMaterialSlotList(mesh, nextMaterials, assignments, { removedMaterial });
+    return result.changed ? { ...result, slotIndex: mutation.slotIndex, removedSlotIndex: slotIndex } : result;
+  }
+
+  moveMaterialSlot(mesh = this.activeObject, slotIndex = 0, direction = 0) {
+    const status = this.getMaterialSlotManagementStatus(mesh);
+    if (!status.enabled) return { changed: false, reason: status.reason };
+    const materials = materialTargets(mesh.material);
+    const targetIndex = slotIndex + (direction < 0 ? -1 : direction > 0 ? 1 : 0);
+    const mutation = resolveMaterialSlotMutation(materials.length, 'move', slotIndex, targetIndex);
+    if (!mutation.ok) return { changed: false, reason: mutation.reason };
+    const state = this._readMaterialSlotAssignmentState(mesh, materials.length);
+    if (!state.ok) return { changed: false, reason: state.reason };
+    const remapped = remapFaceMaterialSlotAssignments(state.assignments, mesh.userData.hem.faces.length, materials.length, mutation.oldToNew);
+    if (!remapped.ok) return { changed: false, reason: remapped.reason };
+    const nextMaterials = mutation.order.map(index => materials[index]);
+    const assignments = nextMaterials.length > 1
+      ? remapped.assignments || new Array(mesh.userData.hem.faces.length).fill(0)
+      : null;
+    const result = this._applyMaterialSlotList(mesh, nextMaterials, assignments);
+    return result.changed ? { ...result, slotIndex: mutation.slotIndex } : result;
+  }
+
   getMaterialSlotLabels(mesh = this.activeObject) {
     if (!mesh || !this.objects.includes(mesh)) return [];
     const targets = materialTargets(mesh.material);
@@ -3186,6 +3380,7 @@ export class SceneDocument {
         color: materialSettings?.color ?? 0xc8cbd0,
         materialSettings,
         materialSlotSettings: readMaterialSlotSettingsList(mesh.material),
+        materialSlotNames: materialTargets(mesh.material).map(material => String(material?.name || '').slice(0, 80)),
         faceMaterialIndices,
         materialImageTextures: getMaterialImageTextureRecords(mesh.material, 'color'),
         materialImageTextureChannels: {
@@ -3443,6 +3638,12 @@ export class SceneDocument {
         if (Array.isArray(item.materialSlotSettings)) {
           item.materialSlotSettings.forEach((slotSettings, slotIndex) => {
             applyMaterialSlotSettings(material, slotIndex, slotSettings, materialSettings);
+          });
+        }
+        if (Array.isArray(item.materialSlotNames)) {
+          const restoredMaterials = materialTargets(material);
+          item.materialSlotNames.slice(0, restoredMaterials.length).forEach((name, slotIndex) => {
+            if (typeof name === 'string') restoredMaterials[slotIndex].name = name.replace(/[\u0000-\u001f]/g, '').slice(0, 80);
           });
         }
         const savedImageChannels = {

@@ -1,3 +1,11 @@
+## v0.1.277 — Material slot management
+
+- On an ordinary static editable mesh in Object Mode, select a slot and choose Duplicate Slot. Confirm a new independent slot is appended and becomes active. Change its Base Color, Roughness/Metalness and image maps; verify the source slot remains unchanged. Confirm the cloned image texture can be replaced/cleared without altering the original slot.
+- Move the duplicated slot up and down. Assign several faces to different slots first, then reorder and confirm each face retains its original material appearance and the face material selector follows the moved slot.
+- Remove a middle, first and last slot. Faces formerly using the removed slot must move to the adjacent remaining slot; higher slot indices must remap correctly. Confirm at least one slot remains and the 128-slot ceiling disables further duplicates.
+- Verify one Undo/Redo per Duplicate/Move/Remove; refresh and local recovery preserve slot names, per-face assignments and image maps. Check duplicate object, Join, Separate Selection and GLB export. Test stale/corrupt face maps and render-group failures reject without changing materials or geometry.
+- Confirm collection membership, object parenting, mesh topology and transforms are unaffected. Tree/Flower/Ground/Water/Structure/Grass/Rock, evaluated/modifier/cold meshes and unsupported material types must keep their specialized controls and reject slot management. Record device, browser/backend, mesh/material/face counts, image channels and any slot-label or export mismatch.
+
 ## v0.1.276 — Per-face material assignment on joined meshes
 
 - Join two ordinary meshes with at least two supported material slots. Enter Edit Mode, switch to Face Select, select faces on both sides of the join, choose a material slot and use Assign Material. Confirm only selected faces change and the other assignments remain unchanged.
