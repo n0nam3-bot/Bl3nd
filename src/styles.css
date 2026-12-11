@@ -510,3 +510,23 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 #scene-explorer-parent-objects, #scene-explorer-clear-parent { min-width: 0; padding-inline: 7px; font-size: 10px; letter-spacing: 0; }
 
 .material-slot-actions .panel-note{grid-column:1/-1;margin-top:2px}
+
+
+/* Bounded Object Mode animation timeline. */
+.animation-timeline-panel{margin-top:22px;padding-top:2px;border-top:1px solid var(--line)}
+.animation-timeline-settings{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.animation-timeline-settings label{display:grid;gap:4px;color:var(--muted);font-size:9px}
+.animation-timeline-settings input,.animation-timeline-settings select{width:100%;min-width:0;height:30px;padding:4px 7px;background:#171a20;border:1px solid #3b414c;border-radius:5px;color:var(--text);font-size:11px}
+.animation-transport{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin:9px 0}
+.animation-transport button{min-height:34px;padding:5px 2px;font-size:10px;font-weight:750}
+#animation-play-toggle{background:#3b3027;border-color:#8a6343;color:#ffd0a7}
+#animation-play-toggle[aria-pressed="true"]{background:#2c4938;border-color:#4d966e;color:#b9f2cc}
+.animation-frame-label{display:flex;justify-content:space-between;align-items:center;margin:8px 0 2px;color:var(--muted);font-size:9px;letter-spacing:.8px}
+.animation-frame-label b{color:var(--text);font-size:10px;letter-spacing:0;font-variant-numeric:tabular-nums}
+.animation-frame-slider{margin:0 0 4px}
+.animation-keyframe-strip{position:relative;height:18px;margin:0 7px 6px;border-bottom:1px solid #59616e;background:linear-gradient(90deg,#ffffff08,#ffffff02)}
+.animation-key-marker{position:absolute;bottom:-4px;width:9px;height:9px;min-height:0;padding:0;transform:translateX(-50%) rotate(45deg);border:1px solid #ffcb9f;border-radius:1px;background:#d98542;box-shadow:0 0 5px #ed9b5266}
+.animation-key-marker[aria-current="true"]{background:#ffe1bf;border-color:#fff2e3;box-shadow:0 0 0 3px #ed9b5233}
+.animation-key-actions{margin-top:7px}
+.animation-key-actions button{min-height:34px;font-size:10px}
+@media(max-width:650px){.animation-transport button{min-height:38px;font-size:11px}.animation-key-actions button{min-height:38px}.animation-timeline-settings input,.animation-timeline-settings select{height:36px}}

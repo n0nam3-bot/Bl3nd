@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17191e">
   <meta name="application-name" content="Bl3nd">
-  <meta name="app-release" content="0.1.278">
+  <meta name="app-release" content="0.1.279">
   <meta name="apple-mobile-web-app-title" content="Bl3nd">
   <meta name="description" content="Bl3nd is a mobile-first, browser-native 3D modeling workspace.">
   <title>Bl3nd — 3D Workspace</title>
@@ -26,7 +26,7 @@
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
-              <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.278</small></div>
+              <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.279</small></div>
       <div class="top-actions">
         <button class="mode-pill active" id="object-mode-btn" title="Object Mode (Tab)">Object</button>
         <button class="mode-pill" id="edit-mode-btn" title="Edit Mode (Tab)">Edit</button>
@@ -235,6 +235,7 @@
               <details class="help-topic"><summary>Bevel</summary><p class="panel-note">In Vertex Select, Ctrl+B starts transactional Vertex Bevel for one to eight disjoint closed corners (fan valence three through eight). The flat cap can be expanded to 1–8 transition segments; 0 / 0.50 / 1 profile values shape concave / rounded / convex cross-sections, with conservative profile reduction on high-valence fans. The original one-segment flat chamfer remains available. Overlapping, open, non-manifold, warped/concave or valence-above-eight corners reject unchanged. In Edge Select, supported single edges, adjacent pairs, one three-to-eight-edge path, or two independent connected paths (three or more edges each, eight selected edges maximum) use transactional edge Bevel. On mobile use Add to Selection to build both paths; desktop uses Shift-click. Two paths run together only when their affected source-face neighborhoods are disjoint, and the modal reports the chain count. Chain-plus-single/pair mixtures remain unsupported. In multi-object Edit Mode, Edge and Vertex Bevel process selected seeds on each participating mesh with one shared amount/segment/profile setting, up to eight seeds total; Face Bevel processes supported per-mesh face regions with shared width/height/segment/profile settings. Every object builds a private candidate, and a failure rejects the entire group. Confirm creates one group Undo step; Esc restores every mesh. No vertices are welded across objects. In Face Select, Ctrl+B starts Face Bevel. One connected planar region uses Region mode; multiple separate planar islands use Multi-Region mode while retaining internal seams. A small smooth connected curved patch may use Continuous Surface; Individual Faces is the separate-panel fallback. Holes, shared-vertex islands, unsafe miters, invalid topology and unsupported non-planar input reject without mutation. Face Bevel supports 1–8 segments and a 0–1 concave/rounded/convex profile. Width and height are independently adjustable from 0.01–0.95; press H to switch the active drag/numeric value, or use the mobile Height controls. Use +/- for segments and [ ] for profile; press I to switch shared/individual mode when available on one mesh. Enter applies and Esc cancels.</p></details>
               <details class="help-topic"><summary>Proportional Editing</summary><p class="panel-note">Selected vertices move fully; connected unselected vertices follow the chosen edge-distance curve. Smooth is the default. Linear, Sharp, Root and Sphere change how quickly influence fades. Disconnected mesh islands remain isolated.</p></details>
               <details class="help-topic"><summary>Sculpt brushes</summary><p class="panel-note">Turn Sculpt on, choose Draw or Smooth, then drag directly over the active mesh. Each completed drag is one Undo step. Brush influence follows connected mesh edges, so it does not jump between nearby disconnected surfaces. Radius is measured in world units. Sculpt changes the existing base-mesh vertices only; it does not add topology. Subdivide the mesh first for finer results. Turn Sculpt off to orbit/pan/zoom again. Active non-destructive modifiers must be disabled before sculpting; WebGPU and WebGL2 use the same brush logic.</p></details>
+              <details class="help-topic"><summary>Animation timeline and transform keyframes</summary><p class="panel-note">In Object Mode, select one or more mesh objects, move to a frame and use Insert / Update Key to save each selected object's local Location, Rotation and Scale. Change the frame, transform the selected objects and insert another key. The timeline interpolates Location and Scale linearly and Rotation with shortest-path quaternion interpolation; before the first key and after the last key it holds the endpoint pose. Play loops through the selected frame range at the chosen 12/24/30/60 FPS. Keyframes are per-object, capped at 120 per object and 256 animated objects per scene, and persist through scene snapshots, Undo/Redo, refresh and local recovery. Duplicate copies keep their source transform animation; Separate Selection carries the source track to both resulting objects. To avoid silently changing keyframe coordinate spaces, origin changes and Parent/Clear Parent are refused for affected keyed hierarchies, Join Objects refuses to absorb a separately animated source or reparent an animated child. Deleting a parent is refused when it would detach an animated descendant from its keyed local space. Duplicate and Separate enforce the 256-track scene limit; restores reject over-limit animation data before staging resources. This first pass animates mesh-object transforms only: scene cameras/lights, material properties, bones, shape keys, constraints, drivers, NLA, motion paths, easing/Bezier handles, audio sync and animation export are not yet supported. Insert a key before scrubbing away from an edited pose, because an unkeyed transform is only a temporary current-frame preview.</p></details>
             </div>
           </details>
           <div class="panel-heading">TRANSFORM</div>
@@ -611,6 +612,29 @@
           <button id="render-output-create" class="tree-scatter-create" type="button" disabled>Render Camera PNG</button>
           <p class="panel-note" id="render-output-status" aria-live="polite">Select a scene camera to create a still render.</p>
 
+          <section id="animation-timeline-panel" class="animation-timeline-panel" aria-label="Animation timeline">
+            <div class="panel-heading section-gap">ANIMATION TIMELINE</div>
+            <div class="animation-timeline-settings">
+              <label for="animation-fps">FPS<select id="animation-fps"><option value="12">12</option><option value="24" selected>24</option><option value="30">30</option><option value="60">60</option></select></label>
+              <label for="animation-end-frame">End Frame<input id="animation-end-frame" type="number" min="2" max="1000" step="1" value="120" inputmode="numeric"></label>
+            </div>
+            <div class="animation-transport" role="group" aria-label="Timeline transport">
+              <button id="animation-first-frame" type="button" title="Go to start frame" aria-label="Go to start frame">|◀</button>
+              <button id="animation-previous-frame" type="button" title="Previous frame" aria-label="Previous frame">◀</button>
+              <button id="animation-play-toggle" type="button" title="Play animation" aria-label="Play animation" aria-pressed="false" disabled>Play</button>
+              <button id="animation-next-frame" type="button" title="Next frame" aria-label="Next frame">▶</button>
+              <button id="animation-last-frame" type="button" title="Go to end frame" aria-label="Go to end frame">▶|</button>
+            </div>
+            <label class="animation-frame-label" for="animation-frame">FRAME <b id="animation-frame-value">1 / 120</b></label>
+            <input id="animation-frame" class="material-range animation-frame-slider" type="range" min="1" max="120" step="1" value="1">
+            <div id="animation-keyframe-strip" class="animation-keyframe-strip" aria-label="Selected object keyframes"></div>
+            <p id="animation-track-status" class="panel-note" aria-live="polite">Select one or more mesh objects to create transform keyframes.</p>
+            <div class="button-grid animation-key-actions">
+              <button id="animation-keyframe-insert" type="button" disabled>Insert / Update Key</button>
+              <button id="animation-keyframe-remove" type="button" disabled>Delete Current Key</button>
+            </div>
+          </section>
+
           <div class="panel-heading section-gap">LIGHT SETTINGS</div>
           <p class="panel-note" id="light-settings-note">Select a Point, Spot or Area light in List to edit it. These lights are separate from the studio lighting controls below.</p>
           <label class="material-color-row" for="light-name">Light Name<input id="light-name" type="text" maxlength="80" value="" disabled></label>
@@ -849,7 +873,7 @@
   </div>
   <script>
     (() => {
-      const APP_RELEASE = '0.1.278';
+      const APP_RELEASE = '0.1.279';
       let recoveryStarted = false;
       const overlay = () => document.getElementById('loading-overlay');
       const title = () => document.getElementById('loading-title');

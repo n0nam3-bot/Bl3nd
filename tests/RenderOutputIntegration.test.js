@@ -57,5 +57,5 @@ test('camera capture hides editor helpers, freezes previews and restores Local V
 test('RenderOutput helper is in the offline app shell and has device-bounded sizes', () => {
   assert.match(worker, /\.\/src\/core\/RenderOutput\.js/);
   assert.match(browser, /v0\.1\.278 — Camera Still PNG Output/);
-  assert.match(html, /APP_RELEASE = '0\.1\.278'/);
+  assert.match(html, /APP_RELEASE = '0\.1\.279'/);
 });

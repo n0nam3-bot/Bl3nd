@@ -38,6 +38,7 @@ import { normalizeUVVertexPins, updateUVVertexPins } from './UVVertexPins.js';
 import { addOriginOffsets, addTextureSpaceOffset, getObjectOriginOffset, hasValidOriginPositions, normalizeTextureSpaceOffset } from './ObjectOrigin.js';
 import { averageSelectionPoints, getEditSelectionLocalCenters } from './SelectionCenter.js';
 import { resolveEditModeMeshes } from './MultiObjectEditMode.js';
+import { ANIMATION_MAX_TRACKS, DEFAULT_ANIMATION_SETTINGS, evaluateTransformKeyframes, getTransformKeyframeAt, insertTransformKeyframe, normalizeAnimationSettings, normalizeTransformKeyframes, removeTransformKeyframe } from './AnimationTimeline.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -381,6 +382,7 @@ export class SceneDocument {
     this.collectionCounter = 2;
     this.activeCollectionId = DEFAULT_SCENE_COLLECTION_ID;
     this.pivot = 'median'; this.selectionMode = 'face'; this.nameCounter = 1; this.lightingSettings = normalizeSceneLighting(DEFAULT_SCENE_LIGHTING);
+    this.animationSettings = normalizeAnimationSettings(DEFAULT_ANIMATION_SETTINGS);
     this.cameras = []; this.activeCamera = null; this.cameraHelpers = new Map(); this.cameraCounter = 1;
     this.lights = []; this.activeLight = null; this.lightHelpers = new Map(); this.lightTargets = new Map(); this.lightCounter = 1;
     this.activeSelectionKind = 'mesh';
@@ -1663,6 +1665,9 @@ export class SceneDocument {
     const selected = this.getSelectedObjects();
     const targets = selected.length ? selected : this.activeObject && this.objects.includes(this.activeObject) ? [this.activeObject] : [];
     if (!targets.length) return { changed: false, reason: 'Select one or more objects in Object Mode.' };
+    if (targets.some(mesh => normalizeTransformKeyframes(mesh.userData?.bl3ndTransformKeyframes).length)) {
+      return { changed: false, reason: 'Change object origins before creating transform keyframes. Origin changes are not yet retargeted through animation tracks.' };
+    }
 
     const plans = [];
     for (const mesh of targets) {
@@ -2352,6 +2357,101 @@ export class SceneDocument {
     return { changed, faceCount, meshCount: plans.length, slotIndex, deselect };
   }
 
+  getAnimationSettings() {
+    this.animationSettings = normalizeAnimationSettings(this.animationSettings || DEFAULT_ANIMATION_SETTINGS);
+    return { ...this.animationSettings };
+  }
+
+  setAnimationSettings(settings = {}) {
+    const current = this.getAnimationSettings();
+    const next = normalizeAnimationSettings({ ...current, ...(settings || {}) }, current);
+    if (next.startFrame === current.startFrame && next.endFrame === current.endFrame && next.fps === current.fps) return false;
+    this.animationSettings = next;
+    return { ...next };
+  }
+
+  getTransformKeyframes(object = this.activeObject) {
+    if (!this.objects.includes(object)) return [];
+    return normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes);
+  }
+
+  getAnimationTrackCount() {
+    return this.objects.reduce((count, object) => count + (normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes).length ? 1 : 0), 0);
+  }
+
+  getSelectedAnimationTargets() {
+    // Cameras and lights have independent selection state; never key a stale mesh
+    // selection while one of those scene objects is active.
+    if (this.activeSelectionKind && this.activeSelectionKind !== 'mesh') return [];
+    const selected = this.getSelectedObjects().filter(object =>
+      this.objects.includes(object) && isObjectHierarchyVisible(object) && object.userData?.selectionLocked !== true
+    );
+    if (selected.length) return selected;
+    return this.activeObject && this.objects.includes(this.activeObject) &&
+      isObjectHierarchyVisible(this.activeObject) && this.activeObject.userData?.selectionLocked !== true
+      ? [this.activeObject] : [];
+  }
+
+  setSelectedTransformKeyframe(frame) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before inserting transform keyframes.' };
+    const targets = this.getSelectedAnimationTargets();
+    if (!targets.length) return { changed: false, reason: 'Select at least one mesh object to keyframe.' };
+    const plans = [];
+    let animatedTrackCount = this.getAnimationTrackCount();
+    for (const object of targets) {
+      const source = normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes);
+      const result = insertTransformKeyframe(source, frame, {
+        position: object.position.toArray(),
+        quaternion: object.quaternion.toArray(),
+        scale: object.scale.toArray()
+      });
+      if (!result.ok) return { changed: false, reason: `${object.name || 'Object'}: ${result.reason}` };
+      if (!source.length && result.keyframes.length) animatedTrackCount++;
+      plans.push({ object, keyframes: result.keyframes, updated: result.updated });
+    }
+    if (animatedTrackCount > ANIMATION_MAX_TRACKS) {
+      return { changed: false, reason: `A scene can contain at most ${ANIMATION_MAX_TRACKS} animated mesh tracks.` };
+    }
+    for (const plan of plans) plan.object.userData.bl3ndTransformKeyframes = plan.keyframes;
+    return { changed: true, frame: Math.round(Number(frame)), objectCount: plans.length, updatedCount: plans.filter(plan => plan.updated).length };
+  }
+
+  removeSelectedTransformKeyframe(frame) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before removing transform keyframes.' };
+    const targets = this.getSelectedAnimationTargets();
+    const plans = targets.map(object => ({ object, result: removeTransformKeyframe(object.userData?.bl3ndTransformKeyframes, frame) }))
+      .filter(plan => plan.result.changed);
+    if (!plans.length) return { changed: false, reason: 'No keyframe exists at the current frame for the selected objects.' };
+    for (const plan of plans) {
+      if (plan.result.keyframes.length) plan.object.userData.bl3ndTransformKeyframes = plan.result.keyframes;
+      else delete plan.object.userData.bl3ndTransformKeyframes;
+    }
+    return { changed: true, frame: Math.round(Number(frame)), objectCount: plans.length };
+  }
+
+  applyTransformAnimation(frame) {
+    const value = Number(frame);
+    if (!Number.isFinite(value)) return 0;
+    let applied = 0;
+    for (const object of this.objects) {
+      const keyframes = normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes);
+      if (!keyframes.length) continue;
+      const transform = evaluateTransformKeyframes(keyframes, value);
+      if (!transform) continue;
+      object.position.fromArray(transform.position);
+      object.quaternion.fromArray(transform.quaternion);
+      object.scale.fromArray(transform.scale);
+      object.updateMatrix();
+      applied++;
+    }
+    if (applied) this.scene.updateMatrixWorld(true);
+    return applied;
+  }
+
+  hasSelectedTransformKeyframe(frame) {
+    return this.getSelectedAnimationTargets().some(object => getTransformKeyframeAt(object.userData?.bl3ndTransformKeyframes, frame));
+  }
+
   getMaterialSlotManagementStatus(mesh = this.activeObject) {
     if (this.mode !== 'object') return { enabled: false, reason: 'Switch to Object Mode to manage material slots.' };
     if (!mesh || !this.objects.includes(mesh) || !mesh.userData?.hem) return { enabled: false, reason: 'Select an ordinary editable mesh.' };
@@ -2699,6 +2799,14 @@ export class SceneDocument {
       return true;
     });
     if (!roots.length) return { changed: false, reason: 'Select at least one other object that is not already inside the active object.' };
+    if ([parent, ...roots].some(object => {
+      for (let current = object; current && this.objects.includes(current); current = current.parent) {
+        if (normalizeTransformKeyframes(current.userData?.bl3ndTransformKeyframes).length) return true;
+      }
+      return false;
+    })) {
+      return { changed: false, reason: 'Clear transform keyframes before changing this parent hierarchy. Per-key world-transform compensation is not implemented yet.' };
+    }
     if (roots.some(object => isObjectAncestor(object, parent))) {
       return { changed: false, reason: 'Parenting would create a hierarchy cycle. Choose an active object outside the selected child hierarchy.' };
     }
@@ -2739,6 +2847,14 @@ export class SceneDocument {
     const selected = this.getSelectedObjects().filter(object => this.objects.includes(object));
     const targets = selected.filter(object => this.objects.includes(object.parent));
     if (!targets.length) return { changed: false, reason: 'The selection has no object parents to clear.' };
+    if (targets.some(object => {
+      for (let current = object; current && this.objects.includes(current); current = current.parent) {
+        if (normalizeTransformKeyframes(current.userData?.bl3ndTransformKeyframes).length) return true;
+      }
+      return false;
+    })) {
+      return { changed: false, reason: 'Clear transform keyframes before clearing this parent hierarchy. Per-key world-transform compensation is not implemented yet.' };
+    }
     this.content.updateMatrixWorld(true);
     const plans = targets.map(object => ({ object, depth: getSceneObjectDepth(object, this.objects), transform: getWorldPreservingLocalTransform(object, this.content) }));
     const invalid = plans.find(plan => !plan.transform || !Number.isInteger(plan.depth));
@@ -2772,6 +2888,8 @@ export class SceneDocument {
     if (this.mode !== 'object') return [];
     const sources = getDuplicableObjects({ objects: this.objects, selectedObjects: this.selectedObjects });
     if (!sources.length) return [];
+    const copiedTrackCount = sources.filter(source => normalizeTransformKeyframes(source.userData?.bl3ndTransformKeyframes).length).length;
+    if (this.getAnimationTrackCount() + copiedTrackCount > ANIMATION_MAX_TRACKS) return [];
 
     const names = new Set(this.objects.map(object => object.name));
     const duplicates = sources.map(source => {
@@ -2935,6 +3053,8 @@ export class SceneDocument {
       duplicate.renderOrder = source.renderOrder;
       const modifiers = source.userData.modifiers || [];
       duplicate.userData.hem = hem;
+      const duplicateKeyframes = normalizeTransformKeyframes(source.userData?.bl3ndTransformKeyframes);
+      if (duplicateKeyframes.length) duplicate.userData.bl3ndTransformKeyframes = duplicateKeyframes;
       if (source.userData.bl3ndFaceMaterialSignature === faceMaterialTopologySignature(sourceHem) &&
           Array.isArray(source.userData.bl3ndFaceMaterialIndices) && source.userData.bl3ndFaceMaterialIndices.length === hem.faces.length) {
         duplicate.userData.bl3ndFaceMaterialIndices = source.userData.bl3ndFaceMaterialIndices.slice();
@@ -2972,6 +3092,10 @@ export class SceneDocument {
 
     const group = separateSelectedFaceGroup(this.getEditModeMeshes(), this.selectionMode);
     if (!group.changed) return group;
+    const copiedTrackCount = group.records.filter(record => normalizeTransformKeyframes(record.source.userData?.bl3ndTransformKeyframes).length).length;
+    if (this.getAnimationTrackCount() + copiedTrackCount > ANIMATION_MAX_TRACKS) {
+      return { changed: false, reason: `Separate Selection would exceed the ${ANIMATION_MAX_TRACKS}-track scene animation limit. Remove unused animation tracks first.` };
+    }
 
     const buildObject = (record, availableObjects) => {
       const source = record.source;
@@ -3021,6 +3145,8 @@ export class SceneDocument {
         separated.frustumCulled = source.frustumCulled;
         separated.renderOrder = source.renderOrder;
         separated.userData.hem = split.separated;
+        const inheritedTransformKeyframes = normalizeTransformKeyframes(source.userData?.bl3ndTransformKeyframes);
+        if (inheritedTransformKeyframes.length) separated.userData.bl3ndTransformKeyframes = inheritedTransformKeyframes;
         if (split.separatedMaterialIndices) {
           separated.userData.bl3ndFaceMaterialIndices = split.separatedMaterialIndices.slice();
           separated.userData.bl3ndFaceMaterialSignature = faceMaterialTopologySignature(split.separated);
@@ -3070,10 +3196,25 @@ export class SceneDocument {
     };
   }
 
+  getDeleteAnimationBlockReason(targets = null) {
+    const selected = Array.isArray(targets) ? targets.slice() : this.getSelectedObjects();
+    if (!selected.length && this.activeObject) selected.push(this.activeObject);
+    if (!selected.length) return null;
+    const targetSet = new Set(selected);
+    const animatedSurvivor = this.objects.find(object => !targetSet.has(object) &&
+      selected.some(parent => isObjectAncestor(parent, object) && (
+        normalizeTransformKeyframes(parent.userData?.bl3ndTransformKeyframes).length ||
+        normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes).length
+      )));
+    return animatedSurvivor
+      ? `Deleting this parent would detach the animated child “${animatedSurvivor.name || 'Object'}” from its keyed local coordinate space. Remove the child track or keep the hierarchy intact.`
+      : null;
+  }
+
   deleteActiveObject() {
     const targets = this.getSelectedObjects();
     if (!targets.length && this.activeObject) targets.push(this.activeObject);
-    if (!targets.length) return false;
+    if (!targets.length || this.getDeleteAnimationBlockReason(targets)) return false;
     const targetSet = new Set(targets);
     const detachPlans = [];
     this.content.updateMatrixWorld(true);
@@ -3132,6 +3273,10 @@ export class SceneDocument {
       activeObject: this.activeObject
     });
     if (!plan.changed) return plan;
+    const animatedSource = plan.targets.find(object => object !== plan.activeObject && normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes).length);
+    if (animatedSource) return { changed: false, reason: `Join Objects cannot merge the independent animation track on “${animatedSource.name || 'Object'}”. Remove that track or keep the object separate.` };
+    const animatedChild = plan.childPlans.find(({ child }) => normalizeTransformKeyframes(child.userData?.bl3ndTransformKeyframes).length);
+    if (animatedChild) return { changed: false, reason: `Join Objects cannot reparent the animated child “${animatedChild.child.name || 'Object'}” into a different local coordinate space. Keep it under its current parent.` };
 
     let joinedGeometry = null;
     const joinedMaterials = [];
@@ -3374,6 +3519,7 @@ export class SceneDocument {
       objects[index] = {
         name: mesh.name,
         parentIndex: this.objects.includes(mesh.parent) ? this.objects.indexOf(mesh.parent) : -1,
+        transformKeyframes: normalizeTransformKeyframes(mesh.userData?.bl3ndTransformKeyframes),
         positions,
         faces,
         position: mesh.position.toArray(), rotation: mesh.rotation.toArray(), scale: mesh.scale.toArray(),
@@ -3472,6 +3618,7 @@ export class SceneDocument {
       collectionCounter: this.collectionCounter,
       activeCollectionId: resolveSceneCollectionId(this.collections, this.activeCollectionId),
       lightingSettings: this.getLightingSettings(),
+      animationSettings: this.getAnimationSettings(),
       cameras: this.cameras.map(camera => serializeCameraObject(camera)),
       activeCameraIndex: this.cameras.indexOf(this.activeCamera),
       cameraCounter: this.cameraCounter,
@@ -3516,6 +3663,12 @@ export class SceneDocument {
 
     try {
       checkAbort();
+      const restoredAnimationTrackCount = (Array.isArray(data.objects) ? data.objects : []).reduce(
+        (count, item) => count + (normalizeTransformKeyframes(item?.transformKeyframes).length ? 1 : 0), 0
+      );
+      if (restoredAnimationTrackCount > ANIMATION_MAX_TRACKS) {
+        throw new Error(`The saved scene exceeds the ${ANIMATION_MAX_TRACKS}-track animation limit.`);
+      }
       const nextSelectionMode = ['vertex', 'edge', 'face'].includes(data.selectionMode) ? data.selectionMode : 'face';
       const nextCollectionState = normalizeSceneCollections(data.collections);
       const nextActiveCollectionId = resolveSceneCollectionId(nextCollectionState.collections, data.activeCollectionId);
@@ -3679,6 +3832,8 @@ export class SceneDocument {
         mesh.castShadow = item.castShadow !== false;
         mesh.receiveShadow = item.receiveShadow !== false;
         mesh.userData.hem = hem;
+        const restoredTransformKeyframes = normalizeTransformKeyframes(item.transformKeyframes);
+        if (restoredTransformKeyframes.length) mesh.userData.bl3ndTransformKeyframes = restoredTransformKeyframes;
         if (restoredFaceMaterialIndices && restoredFaceMaterialSlotCount > 1) {
           mesh.userData.bl3ndFaceMaterialIndices = restoredFaceMaterialIndices;
           mesh.userData.bl3ndFaceMaterialSignature = faceMaterialTopologySignature(hem);
@@ -3852,6 +4007,7 @@ export class SceneDocument {
       const nextPivot = data.pivot || 'median';
       const nextNameCounter = data.nameCounter || 1;
       const nextLightingSettings = normalizeSceneLighting(data.lightingSettings || DEFAULT_SCENE_LIGHTING);
+      const nextAnimationSettings = normalizeAnimationSettings(data.animationSettings || DEFAULT_ANIMATION_SETTINGS);
       previousState = {
         objects: this.objects,
         objectParents: new Map(this.objects.map(object => [object, object.parent])),
@@ -3866,6 +4022,7 @@ export class SceneDocument {
         collectionCounter: this.collectionCounter,
         activeCollectionId: this.activeCollectionId,
         lightingSettings: this.getLightingSettings(),
+        animationSettings: this.getAnimationSettings(),
         cameras: this.cameras,
         activeCamera: this.activeCamera,
         cameraHelpers: this.cameraHelpers,
@@ -3923,6 +4080,7 @@ export class SceneDocument {
       this.selectionMode = nextSelectionMode;
       this.nameCounter = nextNameCounter;
       this.lightingSettings = nextLightingSettings;
+      this.animationSettings = nextAnimationSettings;
       this.selectedObjects = new Set(restored.selectedObjects);
       this.activeObject = restored.activeObject;
       const requestedSelectionKind = ['mesh', 'camera', 'light'].includes(data.activeSelectionKind)
@@ -3991,6 +4149,7 @@ export class SceneDocument {
         this.selectionMode = previousState.selectionMode;
         this.nameCounter = previousState.nameCounter;
         this.lightingSettings = previousState.lightingSettings;
+        this.animationSettings = previousState.animationSettings;
         this.syncObjectSelectionAppearance();
         this.syncLightSelectionAppearance();
       }

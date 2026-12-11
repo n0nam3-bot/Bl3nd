@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { detectCapabilities } from './core/DeviceCapabilities.js';
 import { materialColorInputValue } from './core/MaterialSettings.js';
 import { getDefaultRenderOutputPreset, getRenderOutputPresets, resolveRenderOutputPreset, buildRenderOutputFilename } from './core/RenderOutput.js';
+import { normalizeTransformKeyframes } from './core/AnimationTimeline.js';
 import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
 import { buildUVPreviewSegments, buildUVIslands, analyzeUVOverlaps, findUVIslandAtPoint, readUVCornerCoordinates, translateUVIslandCorners, transformUVIslandCorners, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
 import { getPinnedUVIslandIds, packUVIslandsWithPins } from './core/UVIslandPins.js';
@@ -588,6 +589,10 @@ const bevelModal = new BevelModal({ document: sceneDocument, undoManager, viewpo
 const faceOperationModal = new FaceOperationModal({ document: sceneDocument, undoManager, viewport, status, onChange: () => { refresh(); ui?.refreshModal(); } });
 sceneAutosave = new SceneAutosave({ onState: updateAutosaveIndicator });
 viewport.onModalPointerStart = event => faceOperationModal.setPointerAnchor({ x: event.clientX, y: event.clientY });
+let animationCurrentFrame = 1;
+let animationPlaybackActive = false;
+let animationPlaybackRaf = 0;
+let animationPlaybackTimestamp = 0;
 const commandBus = new CommandBus({
   undoManager,
   status,
@@ -596,6 +601,7 @@ const commandBus = new CommandBus({
       status('Camera render in progress · wait for PNG capture to finish before changing the scene.');
       return false;
     }
+    if (animationPlaybackActive && !name.startsWith('view.')) pauseAnimationPlayback();
     if (undoManager.restoring) throw new Error('Wait for History to finish restoring the scene.');
     // A new undoable edit after time-traveling would delete the saved Redo path.
     // Confirm before touching any transient preview or session state. Selection,
@@ -703,6 +709,133 @@ $('#modifier-cancel-btn').addEventListener('click', () => modifierStack.cancel('
 syncModifierBusyControls();
 const modelIO = new ModelIO(sceneDocument, notify, viewport);
 loadingProgress(50, 'Scene document, undo history and model I/O are initialized…');
+
+function syncAnimationPlayheadUI() {
+  const settings = sceneDocument.getAnimationSettings();
+  const slider = $('#animation-frame');
+  if (slider && document.activeElement !== slider) slider.value = String(Math.max(settings.startFrame, Math.min(settings.endFrame, Math.round(animationCurrentFrame))));
+  for (const marker of ($('#animation-keyframe-strip')?.querySelectorAll('[data-frame]') || [])) {
+    marker.setAttribute('aria-current', String(Number(marker.dataset.frame) === Math.round(animationCurrentFrame)));
+  }
+  const frameLabel = $('#animation-frame-value');
+  if (frameLabel) frameLabel.textContent = `${Math.round(animationCurrentFrame)} / ${settings.endFrame}`;
+  const playButton = $('#animation-play-toggle');
+  if (playButton) {
+    playButton.textContent = animationPlaybackActive ? 'Pause' : 'Play';
+    playButton.setAttribute('aria-pressed', String(animationPlaybackActive));
+  }
+}
+
+function refreshAnimationTimelineUI() {
+  const settings = sceneDocument.getAnimationSettings();
+  const interactionBlocked = sceneDocument.mode !== 'object' || Boolean(viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive);
+  const slider = $('#animation-frame');
+  if (slider) {
+    slider.min = String(settings.startFrame);
+    slider.max = String(settings.endFrame);
+    slider.value = String(Math.max(settings.startFrame, Math.min(settings.endFrame, Math.round(animationCurrentFrame))));
+  }
+  const fps = $('#animation-fps');
+  if (fps && document.activeElement !== fps) fps.value = String(settings.fps);
+  const end = $('#animation-end-frame');
+  if (end && document.activeElement !== end) end.value = String(settings.endFrame);
+  const targets = sceneDocument.getSelectedAnimationTargets();
+  const keyframesByFrame = new Map();
+  let trackCount = 0;
+  for (const object of targets) {
+    const keys = normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes);
+    if (keys.length) trackCount++;
+    for (const keyframe of keys) keyframesByFrame.set(keyframe.frame, (keyframesByFrame.get(keyframe.frame) || 0) + 1);
+  }
+  const strip = $('#animation-keyframe-strip');
+  if (strip) {
+    strip.replaceChildren();
+    for (const [frame, count] of [...keyframesByFrame.entries()].sort((a, b) => a[0] - b[0])) {
+      const marker = document.createElement('button');
+      marker.type = 'button';
+      marker.className = 'animation-key-marker';
+      marker.disabled = interactionBlocked;
+      marker.dataset.frame = String(frame);
+      marker.style.left = `${((frame - settings.startFrame) / Math.max(1, settings.endFrame - settings.startFrame)) * 100}%`;
+      marker.title = `Go to frame ${frame} · ${count} selected track${count === 1 ? '' : 's'}`;
+      marker.setAttribute('aria-label', `Go to keyframe ${frame}`);
+      marker.setAttribute('aria-current', String(frame === Math.round(animationCurrentFrame)));
+      strip.append(marker);
+    }
+  }
+  const statusLine = $('#animation-track-status');
+  if (statusLine) {
+    const names = targets.slice(0, 2).map(object => object.name || 'Mesh');
+    const targetLabel = targets.length > 2 ? `${names.join(', ')} + ${targets.length - 2} more` : names.join(', ');
+    const markerCount = keyframesByFrame.size;
+    statusLine.textContent = targets.length
+      ? `${targets.length} selected object${targets.length === 1 ? '' : 's'} · ${trackCount} keyed track${trackCount === 1 ? '' : 's'}${targetLabel ? ` · ${targetLabel}` : ''}`
+      : 'Select one or more mesh objects to create transform keyframes.';
+    statusLine.dataset.keyCount = String(markerCount);
+  }
+  const insertButton = $('#animation-keyframe-insert');
+  if (insertButton) insertButton.disabled = !targets.length || interactionBlocked || animationPlaybackActive;
+  const removeButton = $('#animation-keyframe-remove');
+  if (removeButton) removeButton.disabled = !targets.length || interactionBlocked || animationPlaybackActive || !sceneDocument.hasSelectedTransformKeyframe(Math.round(animationCurrentFrame));
+  const hasAnyTracks = sceneDocument.objects.some(object => normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes).length);
+  const playButton = $('#animation-play-toggle');
+  if (playButton) playButton.disabled = !hasAnyTracks || interactionBlocked;
+  for (const id of ['animation-fps', 'animation-end-frame', 'animation-frame', 'animation-first-frame', 'animation-previous-frame', 'animation-next-frame', 'animation-last-frame']) {
+    const control = $(`#${id}`);
+    if (control) control.disabled = interactionBlocked || animationPlaybackActive && id !== 'animation-play-toggle';
+  }
+  syncAnimationPlayheadUI();
+}
+
+function setAnimationFrame(frame) {
+  if (sceneDocument.mode !== 'object' || viewport?.renderCaptureActive) return false;
+  const settings = sceneDocument.getAnimationSettings();
+  const next = Number(frame);
+  if (!Number.isFinite(next)) return false;
+  animationCurrentFrame = Math.max(settings.startFrame, Math.min(settings.endFrame, next));
+  sceneDocument.applyTransformAnimation(animationCurrentFrame);
+  viewport?.invalidateSelectionOutlines?.();
+  syncAnimationPlayheadUI();
+  return true;
+}
+
+function pauseAnimationPlayback() {
+  if (!animationPlaybackActive && !animationPlaybackRaf) return false;
+  animationPlaybackActive = false;
+  if (animationPlaybackRaf) window.cancelAnimationFrame(animationPlaybackRaf);
+  animationPlaybackRaf = 0;
+  animationPlaybackTimestamp = 0;
+  refreshAnimationTimelineUI();
+  return true;
+}
+
+function startAnimationPlayback() {
+  if (sceneDocument.mode !== 'object' || viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive) { notify('Finish the active operation and return to Object Mode before playing the animation.', 'error'); return false; }
+  const settings = sceneDocument.getAnimationSettings();
+  if (!sceneDocument.objects.some(object => normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes).length)) {
+    notify('Insert at least one transform keyframe before playback.', 'error');
+    return false;
+  }
+  if (animationCurrentFrame >= settings.endFrame) setAnimationFrame(settings.startFrame);
+  animationPlaybackActive = true;
+  animationPlaybackTimestamp = 0;
+  const tick = timestamp => {
+    if (!animationPlaybackActive) return;
+    if (!animationPlaybackTimestamp) animationPlaybackTimestamp = timestamp;
+    const elapsed = Math.max(0, Math.min(100, timestamp - animationPlaybackTimestamp));
+    animationPlaybackTimestamp = timestamp;
+    const duration = Math.max(1, settings.endFrame - settings.startFrame);
+    const advanced = animationCurrentFrame + elapsed * settings.fps / 1000;
+    const next = advanced > settings.endFrame
+      ? settings.startFrame + ((advanced - settings.startFrame) % duration)
+      : advanced;
+    setAnimationFrame(next);
+    animationPlaybackRaf = window.requestAnimationFrame(tick);
+  };
+  refreshAnimationTimelineUI();
+  animationPlaybackRaf = window.requestAnimationFrame(tick);
+  return true;
+}
 
 async function run(name, payload = {}) {
   if (modifierStack.busy && !name.startsWith('view.')) {
@@ -1491,6 +1624,29 @@ function registerCommands() {
     }
     return true;
   }, { recordUndo: false });
+  commandBus.register('animation.settings.set', ({ settings = {} } = {}) => {
+    const next = sceneDocument.setAnimationSettings(settings);
+    if (!next) return false;
+    animationCurrentFrame = Math.max(next.startFrame, Math.min(next.endFrame, animationCurrentFrame));
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationTimelineUI();
+    return next;
+  });
+  commandBus.register('animation.keyframe.insert', () => {
+    const result = sceneDocument.setSelectedTransformKeyframe(animationCurrentFrame);
+    if (!result.changed) { notify(result.reason || 'The transform keyframe could not be inserted.', 'error'); return false; }
+    refreshAnimationTimelineUI();
+    notify(`${result.updatedCount ? 'Updated' : 'Inserted'} keyframe · frame ${result.frame} · ${result.objectCount} object${result.objectCount === 1 ? '' : 's'}.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.keyframe.remove', () => {
+    const result = sceneDocument.removeSelectedTransformKeyframe(animationCurrentFrame);
+    if (!result.changed) { notify(result.reason || 'No keyframe exists at the current frame.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationTimelineUI();
+    notify(`Removed frame ${result.frame} keyframe from ${result.objectCount} object${result.objectCount === 1 ? '' : 's'}.`, 'success');
+    return true;
+  });
   commandBus.register('sculpt.stroke', async ({ mesh, samples, settings, symmetryPlanes } = {}) => {
     if (sceneDocument.mode !== 'object' || !mesh || mesh !== sceneDocument.activeObject || !mesh.userData?.hem || !isObjectHierarchyVisible(mesh) || mesh.userData.selectionLocked === true || !sceneDocument.selectedObjects.has(mesh)) return false;
     if ((mesh.userData.modifiers || []).some(modifier => modifier?.enabled !== false)) {
@@ -2227,7 +2383,11 @@ function registerCommands() {
     const beforeSnapshot = await sceneDocument.serialize();
     const duplicates = sceneDocument.duplicateSelectedObjects();
     if (!duplicates.length) {
-      notify('Select at least one visible object to duplicate.', 'error');
+      const selectedSources = sceneDocument.getSelectedObjects();
+      const copiedTracks = selectedSources.filter(object => normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes).length).length;
+      if (copiedTracks && sceneDocument.getAnimationTrackCount() + copiedTracks > 256) {
+        notify('Duplication would exceed the 256 animated-object track limit. Remove unused animation tracks first.', 'error');
+      } else notify('Select at least one visible object to duplicate.', 'error');
       return false;
     }
     setActiveTransformTool('move');
@@ -2705,6 +2865,8 @@ function registerCommands() {
   commandBus.register('object.delete', async () => {
     const targets = sceneDocument.getSelectedObjects();
     if (!targets.length && sceneDocument.activeObject) targets.push(sceneDocument.activeObject);
+    const animationGuard = sceneDocument.getDeleteAnimationBlockReason(targets);
+    if (animationGuard) { notify(animationGuard, 'error'); return false; }
     const nextActive = sceneDocument.objects.filter(mesh => !targets.includes(mesh)).at(-1) || null;
     if (nextActive && !await sceneDocument.ensureObjectMeshHot(nextActive)) return false;
     const ok = sceneDocument.deleteActiveObject(); refresh(); return ok;
@@ -4633,6 +4795,7 @@ function uvPreviewPoint(event) {
 
 function refresh() {
   viewport.syncLocalView(sceneDocument.objects, sceneDocument.selectedObjects);
+  refreshAnimationTimelineUI();
   if (viewport.cameraView && !sceneDocument.cameras.includes(viewport.cameraView)) viewport.exitCameraView();
   const activeCamera = sceneDocument.activeCamera;
   const cameraSettings = sceneDocument.getCameraSettings(activeCamera);
@@ -5921,6 +6084,7 @@ $('#camera-delete').addEventListener('click', async () => {
   if (accepted) await run('scene.camera.remove', { camera });
 });
 $('#render-output-create').addEventListener('click', async () => {
+  pauseAnimationPlayback();
   const camera = sceneDocument.activeCamera;
   if (!camera) { notify('Add or select a scene camera before rendering.', 'error'); return; }
   if (sceneDocument.mode !== 'object') { notify('Return to Object Mode before rendering.', 'error'); return; }
@@ -5932,7 +6096,9 @@ $('#render-output-create').addEventListener('click', async () => {
   if (renderOutputSelect) renderOutputSelect.disabled = true;
   if (statusLine) statusLine.textContent = `Rendering ${output.width} × ${output.height} from ${camera.name || 'Camera'}…`;
   try {
-    const blob = await viewport.renderStill(camera, output);
+    const renderPromise = viewport.renderStill(camera, output);
+    refreshAnimationTimelineUI();
+    const blob = await renderPromise;
     const url = URL.createObjectURL(blob);
     const download = document.createElement('a');
     download.href = url;
@@ -5952,6 +6118,24 @@ $('#render-output-create').addEventListener('click', async () => {
     refresh();
   }
 });
+$('#animation-first-frame').addEventListener('click', () => setAnimationFrame(sceneDocument.getAnimationSettings().startFrame));
+$('#animation-previous-frame').addEventListener('click', () => setAnimationFrame(Math.round(animationCurrentFrame) - 1));
+$('#animation-next-frame').addEventListener('click', () => setAnimationFrame(Math.round(animationCurrentFrame) + 1));
+$('#animation-last-frame').addEventListener('click', () => setAnimationFrame(sceneDocument.getAnimationSettings().endFrame));
+$('#animation-play-toggle').addEventListener('click', () => animationPlaybackActive ? pauseAnimationPlayback() : startAnimationPlayback());
+$('#animation-frame').addEventListener('input', event => {
+  if (animationPlaybackActive) pauseAnimationPlayback();
+  setAnimationFrame(Number(event.target.value));
+});
+$('#animation-fps').addEventListener('change', event => run('animation.settings.set', { settings: { fps: Number(event.target.value) } }));
+$('#animation-end-frame').addEventListener('change', event => run('animation.settings.set', { settings: { endFrame: Number(event.target.value) } }));
+$('#animation-keyframe-insert').addEventListener('click', () => run('animation.keyframe.insert'));
+$('#animation-keyframe-remove').addEventListener('click', () => run('animation.keyframe.remove'));
+$('#animation-keyframe-strip').addEventListener('click', event => {
+  const marker = event.target.closest('[data-frame]');
+  if (marker) setAnimationFrame(Number(marker.dataset.frame));
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauseAnimationPlayback(); });
 $('#camera-name').addEventListener('change', event => {
   if (!sceneDocument.activeCamera) { refresh(); return; }
   run('scene.camera.set', { settings: { name: event.target.value } });
