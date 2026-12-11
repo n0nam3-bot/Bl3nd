@@ -13,6 +13,7 @@ import { MAX_MATERIAL_SLOTS, resolveMaterialSlotMutation, remapFaceMaterialSlotA
 import { yieldToMainThread } from './SnapshotStream.js';
 import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperatively } from './CooperativeRestore.js';
 import { applyMaterialSettings, applyMaterialSlotSettings, inspectMaterialCapabilities, materialTargets, normalizeMaterialSettings, readMaterialSlotSettings, readMaterialSlotSettingsList } from './MaterialSettings.js';
+import { evaluateMaterialKeyframes, getMaterialKeyframeAt, insertMaterialKeyframe, normalizeMaterialAnimationTracks, removeMaterialKeyframe } from './MaterialAnimation.js';
 import { applyMaterialImageTexture, getMaterialImageTextureRecords, materialImageRecordBytes, normalizeMaterialImageRecord, normalizeMaterialImageChannel, MATERIAL_IMAGE_CHANNELS, MATERIAL_IMAGE_LIMITS } from './MaterialImageTexture.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } from './SceneLighting.js';
 import { GROUND_COVER_DEFAULTS, normalizeGroundCoverSettings } from './GroundCoverInstances.js';
@@ -2400,9 +2401,67 @@ export class SceneDocument {
     return true;
   }
 
+  getMaterialAnimationTracks(mesh = this.activeObject) {
+    if (!mesh || !this.objects.includes(mesh)) return [];
+    return normalizeMaterialAnimationTracks(mesh.userData?.bl3ndMaterialAnimationTracks, materialTargets(mesh.material).length);
+  }
+
+  setMaterialAnimationTracks(mesh, tracks) {
+    if (!mesh || !this.objects.includes(mesh)) return false;
+    const normalized = normalizeMaterialAnimationTracks(tracks, materialTargets(mesh.material).length);
+    if (normalized.length) mesh.userData.bl3ndMaterialAnimationTracks = normalized;
+    else delete mesh.userData.bl3ndMaterialAnimationTracks;
+    return true;
+  }
+
+  setSelectedMaterialKeyframe(frame, slotIndex = 0) {
+    if (this.mode !== 'object' || this.activeSelectionKind !== 'mesh') {
+      return { changed: false, reason: 'Select a mesh in Object Mode before keyframing a material slot.' };
+    }
+    const mesh = this.activeObject;
+    if (!mesh || !this.objects.includes(mesh) || !isObjectHierarchyVisible(mesh) || mesh.userData?.selectionLocked === true) {
+      return { changed: false, reason: 'Select an editable, visible and unlocked mesh before keyframing its material.' };
+    }
+    const capabilities = this.getMaterialCapabilities(mesh, slotIndex);
+    if (!capabilities.color || !capabilities.pbr) {
+      return { changed: false, reason: 'The selected material slot must support Base Color, Roughness and Metalness keyframes.' };
+    }
+    const settings = this.getMaterialSettings(mesh, slotIndex);
+    const current = this.getMaterialAnimationTracks(mesh);
+    const result = insertMaterialKeyframe(current, slotIndex, frame, settings);
+    if (!result.ok) return { changed: false, reason: result.reason };
+    const addedTrack = !current.some(track => track.slotIndex === Number(slotIndex));
+    if (addedTrack && this.getAnimationTrackCount() + 1 > ANIMATION_MAX_TRACKS) {
+      return { changed: false, reason: `A scene can contain at most ${ANIMATION_MAX_TRACKS} animation tracks across transforms and material slots.` };
+    }
+    this.setMaterialAnimationTracks(mesh, result.tracks);
+    return { changed: true, frame: result.keyframe.frame, slotIndex: result.slotIndex, updated: result.updated, mesh, trackCount: result.tracks.length };
+  }
+
+  removeSelectedMaterialKeyframe(frame, slotIndex = 0) {
+    if (this.mode !== 'object' || this.activeSelectionKind !== 'mesh' || !this.activeObject || !this.objects.includes(this.activeObject)) {
+      return { changed: false, reason: 'Select a mesh in Object Mode before removing a material keyframe.' };
+    }
+    const mesh = this.activeObject;
+    const result = removeMaterialKeyframe(this.getMaterialAnimationTracks(mesh), slotIndex, frame);
+    if (!result.changed) return { changed: false, reason: 'No material keyframe exists for this slot at the current frame.' };
+    this.setMaterialAnimationTracks(mesh, result.tracks);
+    return { changed: true, frame: result.frame, slotIndex: result.slotIndex, mesh };
+  }
+
+  hasSelectedMaterialKeyframe(frame, slotIndex = 0) {
+    return Boolean(this.activeSelectionKind === 'mesh' && this.activeObject &&
+      getMaterialKeyframeAt(this.getMaterialAnimationTracks(this.activeObject), slotIndex, frame));
+  }
+
+  getMaterialAnimationTrackCount() {
+    return this.objects.reduce((count, mesh) => count + this.getMaterialAnimationTracks(mesh).length, 0);
+  }
+
   getAnimationTrackCount() {
-    return [...this.objects, ...this.cameras, ...this.lights]
+    const transformTracks = [...this.objects, ...this.cameras, ...this.lights]
       .reduce((count, object) => count + (this.getTransformKeyframes(object).length ? 1 : 0), 0);
+    return transformTracks + this.getMaterialAnimationTrackCount();
   }
 
   hasAnyAnimationTracks() {
@@ -2480,6 +2539,28 @@ export class SceneDocument {
       applied++;
     }
     if (applied) this.scene.updateMatrixWorld(true);
+    this.applyMaterialAnimation(value);
+    return applied;
+  }
+
+  applyMaterialAnimation(frame) {
+    const value = Number(frame);
+    if (!Number.isFinite(value)) return 0;
+    let applied = 0;
+    for (const mesh of this.objects) {
+      const tracks = this.getMaterialAnimationTracks(mesh);
+      const materials = materialTargets(mesh.material);
+      for (const track of tracks) {
+        const material = materials[track.slotIndex];
+        const settings = evaluateMaterialKeyframes(track.keyframes, value);
+        if (!material || !settings || typeof material.color?.setHex !== 'function') continue;
+        material.color.setHex(settings.color, 'srgb');
+        if (typeof material.roughness === 'number') material.roughness = settings.roughness;
+        if (typeof material.metalness === 'number') material.metalness = settings.metalness;
+        if (material.normalScale?.set) material.normalScale.set(settings.detailStrength, settings.detailStrength);
+        applied++;
+      }
+    }
     return applied;
   }
 
@@ -2588,6 +2669,7 @@ export class SceneDocument {
   }
 
   addMaterialSlot(mesh = this.activeObject, slotIndex = 0) {
+    if (this.getMaterialAnimationTracks(mesh).length) return { changed: false, reason: 'Clear this mesh’s material keyframes before changing its material-slot list.' };
     const status = this.getMaterialSlotManagementStatus(mesh);
     if (!status.enabled) return { changed: false, reason: status.reason };
     const materials = materialTargets(mesh.material);
@@ -2609,6 +2691,7 @@ export class SceneDocument {
   }
 
   removeMaterialSlot(mesh = this.activeObject, slotIndex = 0) {
+    if (this.getMaterialAnimationTracks(mesh).length) return { changed: false, reason: 'Clear this mesh’s material keyframes before changing its material-slot list.' };
     const status = this.getMaterialSlotManagementStatus(mesh);
     if (!status.enabled) return { changed: false, reason: status.reason };
     const materials = materialTargets(mesh.material);
@@ -2628,6 +2711,7 @@ export class SceneDocument {
   }
 
   moveMaterialSlot(mesh = this.activeObject, slotIndex = 0, direction = 0) {
+    if (this.getMaterialAnimationTracks(mesh).length) return { changed: false, reason: 'Clear this mesh’s material keyframes before changing its material-slot order.' };
     const status = this.getMaterialSlotManagementStatus(mesh);
     if (!status.enabled) return { changed: false, reason: status.reason };
     const materials = materialTargets(mesh.material);
@@ -2923,7 +3007,8 @@ export class SceneDocument {
     if (this.mode !== 'object') return [];
     const sources = getDuplicableObjects({ objects: this.objects, selectedObjects: this.selectedObjects });
     if (!sources.length) return [];
-    const copiedTrackCount = sources.filter(source => normalizeTransformKeyframes(source.userData?.bl3ndTransformKeyframes).length).length;
+    const copiedTrackCount = sources.reduce((count, source) => count +
+      (normalizeTransformKeyframes(source.userData?.bl3ndTransformKeyframes).length ? 1 : 0) + this.getMaterialAnimationTracks(source).length, 0);
     if (this.getAnimationTrackCount() + copiedTrackCount > ANIMATION_MAX_TRACKS) return [];
 
     const names = new Set(this.objects.map(object => object.name));
@@ -3090,6 +3175,8 @@ export class SceneDocument {
       duplicate.userData.hem = hem;
       const duplicateKeyframes = normalizeTransformKeyframes(source.userData?.bl3ndTransformKeyframes);
       if (duplicateKeyframes.length) duplicate.userData.bl3ndTransformKeyframes = duplicateKeyframes;
+      const duplicateMaterialTracks = this.getMaterialAnimationTracks(source);
+      if (duplicateMaterialTracks.length) duplicate.userData.bl3ndMaterialAnimationTracks = duplicateMaterialTracks;
       if (source.userData.bl3ndFaceMaterialSignature === faceMaterialTopologySignature(sourceHem) &&
           Array.isArray(source.userData.bl3ndFaceMaterialIndices) && source.userData.bl3ndFaceMaterialIndices.length === hem.faces.length) {
         duplicate.userData.bl3ndFaceMaterialIndices = source.userData.bl3ndFaceMaterialIndices.slice();
@@ -3127,7 +3214,8 @@ export class SceneDocument {
 
     const group = separateSelectedFaceGroup(this.getEditModeMeshes(), this.selectionMode);
     if (!group.changed) return group;
-    const copiedTrackCount = group.records.filter(record => normalizeTransformKeyframes(record.source.userData?.bl3ndTransformKeyframes).length).length;
+    const copiedTrackCount = group.records.reduce((count, record) => count +
+      (normalizeTransformKeyframes(record.source.userData?.bl3ndTransformKeyframes).length ? 1 : 0) + this.getMaterialAnimationTracks(record.source).length, 0);
     if (this.getAnimationTrackCount() + copiedTrackCount > ANIMATION_MAX_TRACKS) {
       return { changed: false, reason: `Separate Selection would exceed the ${ANIMATION_MAX_TRACKS}-track scene animation limit. Remove unused animation tracks first.` };
     }
@@ -3182,6 +3270,8 @@ export class SceneDocument {
         separated.userData.hem = split.separated;
         const inheritedTransformKeyframes = normalizeTransformKeyframes(source.userData?.bl3ndTransformKeyframes);
         if (inheritedTransformKeyframes.length) separated.userData.bl3ndTransformKeyframes = inheritedTransformKeyframes;
+        const inheritedMaterialTracks = this.getMaterialAnimationTracks(source);
+        if (inheritedMaterialTracks.length) separated.userData.bl3ndMaterialAnimationTracks = inheritedMaterialTracks;
         if (split.separatedMaterialIndices) {
           separated.userData.bl3ndFaceMaterialIndices = split.separatedMaterialIndices.slice();
           separated.userData.bl3ndFaceMaterialSignature = faceMaterialTopologySignature(split.separated);
@@ -3308,6 +3398,8 @@ export class SceneDocument {
       activeObject: this.activeObject
     });
     if (!plan.changed) return plan;
+    const animatedMaterialSource = plan.targets.find(object => this.getMaterialAnimationTracks(object).length);
+    if (animatedMaterialSource) return { changed: false, reason: `Join Objects cannot merge material-slot animation from “${animatedMaterialSource.name || 'Object'}”. Remove its material keys or keep the object separate.` };
     const animatedSource = plan.targets.find(object => object !== plan.activeObject && normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes).length);
     if (animatedSource) return { changed: false, reason: `Join Objects cannot merge the independent animation track on “${animatedSource.name || 'Object'}”. Remove that track or keep the object separate.` };
     const animatedChild = plan.childPlans.find(({ child }) => normalizeTransformKeyframes(child.userData?.bl3ndTransformKeyframes).length);
@@ -3555,6 +3647,7 @@ export class SceneDocument {
         name: mesh.name,
         parentIndex: this.objects.includes(mesh.parent) ? this.objects.indexOf(mesh.parent) : -1,
         transformKeyframes: normalizeTransformKeyframes(mesh.userData?.bl3ndTransformKeyframes),
+        materialAnimationTracks: this.getMaterialAnimationTracks(mesh),
         positions,
         faces,
         position: mesh.position.toArray(), rotation: mesh.rotation.toArray(), scale: mesh.scale.toArray(),
@@ -3709,9 +3802,14 @@ export class SceneDocument {
         ...(Array.isArray(data.cameras) ? data.cameras : []),
         ...(Array.isArray(data.lights) ? data.lights : [])
       ];
-      const restoredAnimationTrackCount = restoredAnimationRecords.reduce(
+      const restoredTransformTrackCount = restoredAnimationRecords.reduce(
         (count, item) => count + (normalizeTransformKeyframes(item?.transformKeyframes).length ? 1 : 0), 0
       );
+      const restoredMaterialTrackCount = (Array.isArray(data.objects) ? data.objects : []).reduce((count, item) => {
+        const slotCount = Array.isArray(item?.materialSlotSettings) && item.materialSlotSettings.length ? item.materialSlotSettings.length : 1;
+        return count + normalizeMaterialAnimationTracks(item?.materialAnimationTracks, slotCount).length;
+      }, 0);
+      const restoredAnimationTrackCount = restoredTransformTrackCount + restoredMaterialTrackCount;
       if (restoredAnimationTrackCount > ANIMATION_MAX_TRACKS) {
         throw new Error(`The saved scene exceeds the ${ANIMATION_MAX_TRACKS}-track animation limit.`);
       }
@@ -3880,6 +3978,8 @@ export class SceneDocument {
         mesh.userData.hem = hem;
         const restoredTransformKeyframes = normalizeTransformKeyframes(item.transformKeyframes);
         if (restoredTransformKeyframes.length) mesh.userData.bl3ndTransformKeyframes = restoredTransformKeyframes;
+        const restoredMaterialTracks = normalizeMaterialAnimationTracks(item.materialAnimationTracks, materialTargets(material).length);
+        if (restoredMaterialTracks.length) mesh.userData.bl3ndMaterialAnimationTracks = restoredMaterialTracks;
         if (restoredFaceMaterialIndices && restoredFaceMaterialSlotCount > 1) {
           mesh.userData.bl3ndFaceMaterialIndices = restoredFaceMaterialIndices;
           mesh.userData.bl3ndFaceMaterialSignature = faceMaterialTopologySignature(hem);

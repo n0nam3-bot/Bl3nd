@@ -3226,3 +3226,22 @@ On Android Chrome/WebGPU and desktop Chrome/Edge WebGL2, select each of at least
 - This increment animates only scene-root camera/light Location, Rotation and Scale. PerspectiveCamera lens/clipping/guide settings and light appearance, photometry, dimensions and shadow settings are not keyed.
 - Camera and light tracks share the existing 1–1000 frame range, 120-keys-per-item and 256-scene-track caps. Camera/light animation export, animation rendering, Bezier/easing, constraints, drivers and NLA are not included.
 - Record device, browser/backend, number/type of animated items, keys per item, mixed track count, Undo/Redo/recovery results and any playback/helper lag.
+
+## v0.1.281 — Material PBR Slot Keyframes
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Select an ordinary mesh in Object Mode with a supported MeshStandardMaterial slot. At frame 1 set Base Color, Roughness, Metalness and Detail Strength to one appearance and choose **Insert / Update Material Key**. Change all four values at frame 24 and insert another material key. Scrub frames 1, 6, 12, 18 and 24; confirm color channels and PBR values interpolate smoothly, with endpoint holds before/after the keyed range. Playback should apply the same material animation without changing mesh transforms or geometry.
+2. On a joined multi-material mesh, select different material slots and create distinct keys for each. Confirm the timeline markers/status show the active slot's material keys and switching slots reads that slot's values. Key one slot without affecting adjacent slots or meshes.
+3. Update an existing frame key and verify it replaces rather than duplicates the key. Delete a key and confirm only that frame is removed; delete on a frame with no key and confirm no state/history change. Verify 120 keys per material slot and the shared 256-track cap across mesh/camera/light transform tracks plus material-slot tracks; rejection must leave the scene and track set unchanged.
+4. Duplicate an animated mesh and Separate Selection from an animated mesh. Confirm the material tracks are copied to each expected object and each material is independent after duplication. Undo/Redo each operation; refresh and recover from IndexedDB; confirm all slot tracks and values remain. Confirm old scenes without `materialAnimationTracks` still restore.
+5. While any material keys exist on a mesh, attempt Duplicate/Add, Remove and Reorder Material Slot; each must reject with no material list, face assignment or track mutation. Attempt Join with animated material sources; it must reject before geometry/material mutation. Remove all material keys and confirm slot management/Join return to their previous supported behavior.
+6. Confirm changing image maps, UV mapping/transforms, Texture Scale, material image channels, visibility, object transforms, modifier stack, mesh topology and face-material assignments do not get implicitly keyed. Scrubbing must not rebuild geometry, UVs or image textures. Edit Mode and active modifier/modal/render operations block timeline editing/playback as expected.
+7. Export GLB at frame 12 and verify the exported materials contain the evaluated Base Color/Roughness/Metalness/normal detail appearance for that frame, while exported geometry, material images, UVs and hierarchy remain valid. Animation tracks are intentionally not exported; the GLB material must be static.
+8. Record device, browser/backend, mesh type, slot count, animated slot count, keys per slot, combined transform/material track count, frame range/FPS, playback hitching, Undo/Redo, duplicate/separate behavior, local recovery and GLB material result.
+
+### Scope boundaries
+
+- Material keyframes support Base Color (RGB channels), Roughness, Metalness and Normal Detail Strength per existing material slot. They are explicit keys with linear interpolation and endpoint holding; there is no auto-key, Bezier/easing, node graph, opacity, emission, texture-image, UV, texture-scale or animated shader support.
+- Material slots with tracks cannot be added, duplicated, removed or reordered; Join refuses animated material-slot sources. This avoids remapping animation tracks to a different slot without explicit user intent.
+- Material tracks share the 256 scene animation-track cap with mesh/camera/light transform tracks and have at most 120 keys per slot. GLB/GLTF export retains only the material state sampled at the current frame, not the animation tracks.

@@ -20,7 +20,7 @@ test('camera and light transform tracks are stored on their scene objects and in
 test('scene-wide animation limits count mesh, camera and light tracks before restore allocates scene objects', () => {
   const source = read('src/core/SceneDocument.js');
   assert.match(source, /\[\.\.\.this\.objects, \.\.\.this\.cameras, \.\.\.this\.lights\]/);
-  const preflight = source.indexOf('const restoredAnimationTrackCount = restoredAnimationRecords.reduce');
+  const preflight = source.indexOf('const restoredAnimationTrackCount = restoredTransformTrackCount + restoredMaterialTrackCount;');
   const firstRestoreAllocation = source.indexOf('for (const item of data.objects || [])', preflight);
   assert.ok(preflight >= 0 && firstRestoreAllocation > preflight, 'animation track preflight must precede staged mesh creation');
   assert.match(source, /restoredAnimationTrackCount > ANIMATION_MAX_TRACKS/);

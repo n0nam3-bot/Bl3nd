@@ -726,6 +726,23 @@ function syncAnimationPlayheadUI() {
   }
 }
 
+function refreshAnimatedMaterialControls() {
+  if (sceneDocument.activeSelectionKind !== 'mesh' || !sceneDocument.activeObject || !sceneDocument.objects.includes(sceneDocument.activeObject)) return;
+  const settings = sceneDocument.getMaterialSettings(sceneDocument.activeObject, activeMaterialSlotIndex);
+  if (!settings) return;
+  const color = $('#material-color');
+  const roughness = $('#material-roughness');
+  const metalness = $('#material-metalness');
+  const detail = $('#material-detail-strength');
+  if (color && document.activeElement !== color) color.value = materialColorInputValue(settings.color);
+  if (roughness && document.activeElement !== roughness) roughness.value = String(settings.roughness);
+  if (metalness && document.activeElement !== metalness) metalness.value = String(settings.metalness);
+  if (detail && document.activeElement !== detail) detail.value = String(settings.detailStrength);
+  if ($('#material-roughness-value')) $('#material-roughness-value').textContent = settings.roughness.toFixed(2);
+  if ($('#material-metalness-value')) $('#material-metalness-value').textContent = settings.metalness.toFixed(2);
+  if ($('#material-detail-strength-value')) $('#material-detail-strength-value').textContent = settings.detailStrength.toFixed(2);
+}
+
 function refreshAnimationTimelineUI() {
   const settings = sceneDocument.getAnimationSettings();
   const interactionBlocked = sceneDocument.mode !== 'object' || Boolean(viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive);
@@ -746,6 +763,16 @@ function refreshAnimationTimelineUI() {
     const keys = sceneDocument.getTransformKeyframes(object);
     if (keys.length) trackCount++;
     for (const keyframe of keys) keyframesByFrame.set(keyframe.frame, (keyframesByFrame.get(keyframe.frame) || 0) + 1);
+  }
+  const materialMesh = sceneDocument.activeSelectionKind === 'mesh' ? sceneDocument.activeObject : null;
+  const materialTracks = materialMesh && sceneDocument.objects.includes(materialMesh)
+    ? sceneDocument.getMaterialAnimationTracks(materialMesh) : [];
+  const selectedMaterialTrack = materialTracks.find(track => track.slotIndex === activeMaterialSlotIndex) || null;
+  if (selectedMaterialTrack) {
+    trackCount++;
+    for (const keyframe of selectedMaterialTrack.keyframes) {
+      keyframesByFrame.set(keyframe.frame, (keyframesByFrame.get(keyframe.frame) || 0) + 1);
+    }
   }
   const strip = $('#animation-keyframe-strip');
   if (strip) {
@@ -772,15 +799,31 @@ function refreshAnimationTimelineUI() {
     const kindLabel = targetKinds.size === 1
       ? ({ mesh: 'mesh object', camera: 'camera', light: 'light' }[targetKinds.values().next().value] || 'scene object')
       : 'scene object';
-    statusLine.textContent = targets.length
-      ? `${targets.length} selected ${kindLabel}${targets.length === 1 ? '' : 's'} · ${trackCount} keyed track${trackCount === 1 ? '' : 's'}${targetLabel ? ` · ${targetLabel}` : ''}`
-      : 'Select mesh objects, a scene camera or a light to create transform keyframes.';
+    const materialLabel = selectedMaterialTrack
+      ? ` · ${sceneDocument.getMaterialSlotLabels(materialMesh)[activeMaterialSlotIndex] || `Slot ${activeMaterialSlotIndex + 1}`} material slot` : '';
+    statusLine.textContent = targets.length || selectedMaterialTrack
+      ? `${targets.length ? `${targets.length} selected ${kindLabel}${targets.length === 1 ? '' : 's'}` : 'Material animation'} · ${trackCount} keyed track${trackCount === 1 ? '' : 's'}${targetLabel ? ` · ${targetLabel}` : ''}${materialLabel}`
+      : 'Select mesh objects, a scene camera or a light to create transform keys, or select a mesh material slot to key its PBR appearance.';
     statusLine.dataset.keyCount = String(markerCount);
   }
   const insertButton = $('#animation-keyframe-insert');
   if (insertButton) insertButton.disabled = !targets.length || interactionBlocked || animationPlaybackActive;
   const removeButton = $('#animation-keyframe-remove');
   if (removeButton) removeButton.disabled = !targets.length || interactionBlocked || animationPlaybackActive || !sceneDocument.hasSelectedTransformKeyframe(Math.round(animationCurrentFrame));
+  const materialKeyInsert = $('#material-animation-key-insert');
+  const materialKeyRemove = $('#material-animation-key-remove');
+  const materialCapabilities = materialMesh && sceneDocument.objects.includes(materialMesh)
+    ? sceneDocument.getMaterialCapabilities(materialMesh, activeMaterialSlotIndex) : { color: false, pbr: false };
+  const materialKeyEnabled = Boolean(materialMesh && sceneDocument.objects.includes(materialMesh) && sceneDocument.activeSelectionKind === 'mesh' && materialCapabilities.color && materialCapabilities.pbr);
+  if (materialKeyInsert) materialKeyInsert.disabled = !materialKeyEnabled || interactionBlocked || animationPlaybackActive;
+  if (materialKeyRemove) materialKeyRemove.disabled = !materialKeyEnabled || interactionBlocked || animationPlaybackActive || !sceneDocument.hasSelectedMaterialKeyframe(Math.round(animationCurrentFrame), activeMaterialSlotIndex);
+  const materialStatus = $('#material-animation-status');
+  if (materialStatus) {
+    const keyCount = selectedMaterialTrack?.keyframes.length || 0;
+    materialStatus.textContent = materialKeyEnabled
+      ? `${sceneDocument.getMaterialSlotLabels(materialMesh)[activeMaterialSlotIndex] || `Slot ${activeMaterialSlotIndex + 1}`} · ${keyCount} material key${keyCount === 1 ? '' : 's'} · explicit keys only; changes are not recorded automatically.`
+      : 'Select a mesh with a Base Color / Roughness / Metalness material slot in Object Mode to key its PBR appearance.';
+  }
   const hasAnyTracks = sceneDocument.hasAnyAnimationTracks();
   const playButton = $('#animation-play-toggle');
   if (playButton) playButton.disabled = !hasAnyTracks || interactionBlocked;
@@ -798,6 +841,7 @@ function setAnimationFrame(frame) {
   if (!Number.isFinite(next)) return false;
   animationCurrentFrame = Math.max(settings.startFrame, Math.min(settings.endFrame, next));
   sceneDocument.applyTransformAnimation(animationCurrentFrame);
+  refreshAnimatedMaterialControls();
   viewport?.invalidateSelectionOutlines?.();
   syncAnimationPlayheadUI();
   return true;
@@ -817,7 +861,7 @@ function startAnimationPlayback() {
   if (sceneDocument.mode !== 'object' || viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive) { notify('Finish the active operation and return to Object Mode before playing the animation.', 'error'); return false; }
   const settings = sceneDocument.getAnimationSettings();
   if (!sceneDocument.hasAnyAnimationTracks()) {
-    notify('Insert at least one transform keyframe before playback.', 'error');
+    notify('Insert at least one transform or material keyframe before playback.', 'error');
     return false;
   }
   if (animationCurrentFrame >= settings.endFrame) setAnimationFrame(settings.startFrame);
@@ -1649,6 +1693,22 @@ function registerCommands() {
     sceneDocument.applyTransformAnimation(animationCurrentFrame);
     refreshAnimationTimelineUI();
     notify(`Removed frame ${result.frame} keyframe from ${result.objectCount} scene item${result.objectCount === 1 ? '' : 's'}.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.material_keyframe.insert', () => {
+    const result = sceneDocument.setSelectedMaterialKeyframe(animationCurrentFrame, activeMaterialSlotIndex);
+    if (!result.changed) { notify(result.reason || 'The material keyframe could not be inserted.', 'error'); return false; }
+    refreshAnimationTimelineUI();
+    notify(`${result.updated ? 'Updated' : 'Inserted'} material keyframe · frame ${result.frame} · slot ${result.slotIndex + 1}.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.material_keyframe.remove', () => {
+    const result = sceneDocument.removeSelectedMaterialKeyframe(animationCurrentFrame, activeMaterialSlotIndex);
+    if (!result.changed) { notify(result.reason || 'No material key exists at the current frame.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimatedMaterialControls();
+    refreshAnimationTimelineUI();
+    notify(`Removed material keyframe · frame ${result.frame} · slot ${result.slotIndex + 1}.`, 'success');
     return true;
   });
   commandBus.register('sculpt.stroke', async ({ mesh, samples, settings, symmetryPlanes } = {}) => {
@@ -6135,6 +6195,8 @@ $('#animation-fps').addEventListener('change', event => run('animation.settings.
 $('#animation-end-frame').addEventListener('change', event => run('animation.settings.set', { settings: { endFrame: Number(event.target.value) } }));
 $('#animation-keyframe-insert').addEventListener('click', () => run('animation.keyframe.insert'));
 $('#animation-keyframe-remove').addEventListener('click', () => run('animation.keyframe.remove'));
+$('#material-animation-key-insert').addEventListener('click', () => run('animation.material_keyframe.insert'));
+$('#material-animation-key-remove').addEventListener('click', () => run('animation.material_keyframe.remove'));
 $('#animation-keyframe-strip').addEventListener('click', event => {
   const marker = event.target.closest('[data-frame]');
   if (marker) setAnimationFrame(Number(marker.dataset.frame));
@@ -7332,6 +7394,10 @@ if (!recoveredLocalScene) {
     notify(`Starter cube created, but auto-framing failed: ${error?.message || String(error)}`, 'error');
   }
 }
+// The current frame is deliberately session-transient; always evaluate the restored scene at its range start.
+const startupAnimationSettings = sceneDocument.getAnimationSettings();
+animationCurrentFrame = startupAnimationSettings.startFrame;
+sceneDocument.applyTransformAnimation(animationCurrentFrame);
 try {
   refresh();
 } catch (error) {
