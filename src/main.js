@@ -2006,13 +2006,6 @@ function syncAnimationDopeSheetPlayhead() {
     : 'Tap a key marker to select it. Shift-click keys on compatible tracks to build a multi-track group.';
 }
 
-function getActiveAnimationActionDestination() {
-  if (sceneDocument.activeSelectionKind === 'camera') return sceneDocument.activeCamera && sceneDocument.cameras.includes(sceneDocument.activeCamera) ? sceneDocument.activeCamera : null;
-  if (sceneDocument.activeSelectionKind === 'light') return sceneDocument.activeLight && sceneDocument.lights.includes(sceneDocument.activeLight) ? sceneDocument.activeLight : null;
-  return sceneDocument.activeSelectionKind === 'mesh' && sceneDocument.activeObject && sceneDocument.objects.includes(sceneDocument.activeObject)
-    ? sceneDocument.activeObject : null;
-}
-
 function refreshAnimationActionsUI() {
   const select = $('#animation-action-select');
   if (!select) return;
@@ -2043,19 +2036,21 @@ function refreshAnimationActionsUI() {
   const sourceKind = track?.object ? sceneDocument.getAnimationTargetKind(track.object) : null;
   const sourceEditable = sourceKind !== 'mesh' || (isObjectHierarchyVisible(track.object) && track.object.userData?.selectionLocked !== true);
   const canCreate = Boolean(track && track.keyframes.length && sourceEditable && !groupStats.multiTrack && !blocked);
-  const destination = getActiveAnimationActionDestination();
-  const destinationKind = destination ? sceneDocument.getAnimationTargetKind(destination) : null;
-  const destinationEditable = destinationKind !== 'mesh' || (destination && isObjectHierarchyVisible(destination) && destination.userData?.selectionLocked !== true);
+  const destinations = sceneDocument.getSelectedAnimationTargets();
   const actionSlot = selectedAction?.kind === 'material' ? activeMaterialSlotIndex : null;
-  let canApply = false;
-  if (selectedAction && destination && destinationEditable && !blocked && sceneDocument.getAnimationTrackCount() < 256) {
-    if (selectedAction.kind === 'transform') {
-      canApply = Boolean(destinationKind && sceneDocument.getTransformKeyframes(destination).length === 0);
-    } else if (destinationKind === 'mesh' && Number.isInteger(actionSlot) && actionSlot >= 0) {
+  const tracksAvailable = selectedAction && sceneDocument.getAnimationTrackCount() + destinations.length <= 256;
+  let canApply = Boolean(selectedAction && destinations.length && tracksAvailable && !blocked);
+  if (canApply) {
+    canApply = destinations.every(destination => {
+      const destinationKind = sceneDocument.getAnimationTargetKind(destination);
+      if (!destinationKind) return false;
+      if (destinationKind === 'mesh' && (!isObjectHierarchyVisible(destination) || destination.userData?.selectionLocked === true)) return false;
+      if (selectedAction.kind === 'transform') return sceneDocument.getTransformKeyframes(destination).length === 0;
+      if (destinationKind !== 'mesh' || !Number.isInteger(actionSlot) || actionSlot < 0) return false;
       const capabilities = sceneDocument.getMaterialCapabilities(destination, actionSlot);
-      canApply = Boolean(actionSlot < capabilities.slots && capabilities.color && capabilities.pbr
-        && !sceneDocument.getMaterialAnimationTracks(destination).some(trackItem => trackItem.slotIndex === actionSlot));
-    }
+      return actionSlot < capabilities.slots && capabilities.color && capabilities.pbr
+        && !sceneDocument.getMaterialAnimationTracks(destination).some(trackItem => trackItem.slotIndex === actionSlot);
+    });
   }
   $('#animation-action-create').disabled = !canCreate;
   $('#animation-action-apply').disabled = !canApply;
@@ -2063,22 +2058,49 @@ function refreshAnimationActionsUI() {
   $('#animation-action-duplicate').disabled = !selectedAction || blocked || actions.length >= 64;
   $('#animation-action-delete').disabled = !selectedAction || blocked;
   const status = $('#animation-action-status');
-  if (!status) return;
-  if (!actions.length) {
-    status.textContent = track && !groupStats.multiTrack
-      ? `Ready to capture ${track.name} · ${track.label} as a reusable Action.`
-      : 'Select one animated Dope Sheet track to create a reusable named Action.';
-  } else if (selectedAction) {
-    const first = selectedAction.keyframes[0].frame;
-    const last = selectedAction.keyframes.at(-1).frame;
-    status.textContent = `${actions.length}/64 Actions · ${selectedAction.kind === 'material' ? 'Material slot' : 'Transform'} · ${selectedAction.keyframes.length} keys · frames ${first}–${last} · source ${selectedAction.sourceLabel}. Apply copies this data to an empty compatible destination track.`;
-  } else {
-    status.textContent = `${actions.length}/64 named Actions stored in this scene.`;
+  if (status) {
+    if (!actions.length) {
+      status.textContent = track && !groupStats.multiTrack
+        ? `Ready to capture ${track.name} · ${track.label} as a reusable Action.`
+        : 'Select one animated Dope Sheet track to create a reusable named Action.';
+    } else if (selectedAction) {
+      const first = selectedAction.keyframes[0].frame;
+      const last = selectedAction.keyframes.at(-1).frame;
+      status.textContent = `${actions.length}/64 Actions · ${selectedAction.kind === 'material' ? 'Material slot' : 'Transform'} · ${selectedAction.keyframes.length} keys · frames ${first}–${last} · source ${selectedAction.sourceLabel}. Assign creates independent copies on all ${destinations.length} selected compatible targets; it never overwrites existing keys.`;
+    } else {
+      status.textContent = `${actions.length}/64 named Actions stored in this scene.`;
+    }
   }
   const applyButton = $('#animation-action-apply');
   if (applyButton) applyButton.title = selectedAction?.kind === 'material'
-    ? `Apply this Material Action to active mesh slot ${actionSlot + 1}`
-    : 'Apply this Transform Action to the active mesh, camera or light';
+    ? `Assign this Material Action to ${destinations.length} selected mesh target(s), slot ${actionSlot + 1}`
+    : `Assign this Transform Action to ${destinations.length} selected target(s)`;
+
+  const playback = track ? sceneDocument.getAnimationActionPlayback(track.object, { slotIndex: track.slotIndex }) : null;
+  const playbackEnabled = $('#animation-action-playback-enabled');
+  const playbackSpeed = $('#animation-action-playback-speed');
+  const playbackOffset = $('#animation-action-playback-offset');
+  const playbackLoop = $('#animation-action-playback-loop');
+  const playbackApply = $('#animation-action-playback-apply');
+  const playbackStatus = $('#animation-action-playback-status');
+  const canEditPlayback = Boolean(playback && !blocked);
+  for (const control of [playbackEnabled, playbackSpeed, playbackOffset, playbackLoop, playbackApply]) {
+    if (control) control.disabled = !canEditPlayback;
+  }
+  if (playback) {
+    if (playbackEnabled && activeElement !== playbackEnabled) playbackEnabled.checked = playback.enabled;
+    if (playbackSpeed && activeElement !== playbackSpeed) playbackSpeed.value = String(playback.speed);
+    if (playbackOffset && activeElement !== playbackOffset) playbackOffset.value = String(playback.offsetFrames);
+    if (playbackLoop && activeElement !== playbackLoop) playbackLoop.checked = playback.loop;
+    if (playbackStatus) {
+      const sourceAction = actions.find(action => action.id === playback.actionId);
+      playbackStatus.textContent = `Assigned ${sourceAction ? `“${sourceAction.name}”` : 'a deleted Action asset'} · ${playback.enabled ? 'enabled' : 'muted'} · ${playback.speed}× · offset ${playback.offsetFrames >= 0 ? '+' : ''}${playback.offsetFrames} frames · ${playback.loop ? 'looping locally' : 'clamped to endpoints'}.`;
+    }
+  } else if (playbackStatus) {
+    playbackStatus.textContent = track
+      ? 'The selected track is not an assigned Action instance. Assign a library Action to create independent playback settings.'
+      : 'Select an assigned Action track in the Dope Sheet or Graph Editor to configure its independent playback.';
+  }
 }
 
 function refreshAnimationTimelineUI() {
@@ -3044,12 +3066,14 @@ function registerCommands() {
     notify('Deleted the selected Animation Action. Live scene keyframes were not changed.', 'success');
     return true;
   });
-  commandBus.register('animation.action.apply', ({ actionId, object, slotIndex = null } = {}) => {
-    const result = sceneDocument.applyAnimationAction(actionId, { object, slotIndex });
-    if (!result.changed) { notify(result.reason || 'The Animation Action could not be applied.', 'error'); return false; }
+  commandBus.register('animation.action.apply', ({ actionId, objects = [], object, slotIndex = null } = {}) => {
+    const targets = Array.isArray(objects) && objects.length ? objects : object ? [object] : sceneDocument.getSelectedAnimationTargets();
+    const result = sceneDocument.applyAnimationAction(actionId, { objects: targets, slotIndex });
+    if (!result.changed) { notify(result.reason || 'The Animation Action could not be assigned.', 'error'); return false; }
     if (result.kind === 'material') activeMaterialSlotIndex = result.slotIndex;
-    const targetKind = sceneDocument.getAnimationTargetKind(object);
-    const trackId = result.kind === 'material' ? `mesh:${object.uuid}:material:${result.slotIndex}` : `${targetKind}:${object.uuid}:transform`;
+    const firstObject = result.object;
+    const targetKind = sceneDocument.getAnimationTargetKind(firstObject);
+    const trackId = result.kind === 'material' ? `mesh:${firstObject.uuid}:material:${result.slotIndex}` : `${targetKind}:${firstObject.uuid}:transform`;
     const firstFrame = result.firstFrame;
     setAnimationDopeKeyGroupSelection([{ trackId, frame: firstFrame }], { trackId, frame: firstFrame });
     setAnimationFrame(firstFrame);
@@ -3057,7 +3081,17 @@ function registerCommands() {
     refresh();
     refreshAnimationTimelineUI();
     refreshAnimatedMaterialControls();
-    notify(`Applied “${sceneDocument.getAnimationActions().find(action => action.id === actionId)?.name || 'Animation Action'}” · ${result.keyCount} keys copied to ${result.kind === 'material' ? `material slot ${result.slotIndex + 1}` : (object.name || 'scene target')}.`, 'success');
+    notify(`Assigned “${sceneDocument.getAnimationActions().find(action => action.id === actionId)?.name || 'Animation Action'}” · ${result.keyCount} keys copied independently to ${result.objectCount} target${result.objectCount === 1 ? '' : 's'}.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.action.playback.set', ({ object, slotIndex = null, settings = {} } = {}) => {
+    const result = sceneDocument.setAnimationActionPlayback(object, settings, { slotIndex });
+    if (!result.changed) { notify(result.reason || 'The assigned Action playback settings could not be updated.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationActionsUI();
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    notify(`Updated ${object.name || 'target'} Action playback · ${result.playback.enabled ? 'enabled' : 'muted'} · ${result.playback.speed}×.`, 'success');
     return true;
   });
 
@@ -7869,9 +7903,21 @@ $('#animation-action-create').addEventListener('click', () => {
 $('#animation-action-apply').addEventListener('click', () => {
   const actionId = selectedAnimationActionId;
   const action = sceneDocument.getAnimationActions().find(item => item.id === actionId);
-  const object = getActiveAnimationActionDestination();
-  if (!actionId || !action || !object) return;
-  void run('animation.action.apply', { actionId, object, slotIndex: action.kind === 'material' ? activeMaterialSlotIndex : null });
+  const objects = sceneDocument.getSelectedAnimationTargets();
+  if (!actionId || !action || !objects.length) return;
+  void run('animation.action.apply', { actionId, objects, slotIndex: action.kind === 'material' ? activeMaterialSlotIndex : null });
+});
+$('#animation-action-playback-apply').addEventListener('click', () => {
+  const track = getSelectedAnimationGraphTrack();
+  if (!track || !sceneDocument.getAnimationActionPlayback(track.object, { slotIndex: track.slotIndex })) return;
+  const enabled = $('#animation-action-playback-enabled')?.checked === true;
+  const speed = Number($('#animation-action-playback-speed')?.value);
+  const offsetFrames = Number($('#animation-action-playback-offset')?.value);
+  const loop = $('#animation-action-playback-loop')?.checked === true;
+  void run('animation.action.playback.set', {
+    object: track.object, slotIndex: track.slotIndex,
+    settings: { enabled, speed, offsetFrames, loop }
+  });
 });
 $('#animation-action-rename').addEventListener('click', () => {
   if (!selectedAnimationActionId) return;

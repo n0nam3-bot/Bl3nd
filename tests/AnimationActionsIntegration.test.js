@@ -41,10 +41,10 @@ test('named Action controls are directly accessible from the Scene Animation Dop
     assert.match(main, new RegExp(`commandBus\\.register\\('animation\\.action\\.${operation}'`));
   }
   assert.match(main, /refreshAnimationActionsUI\(\)/);
-  assert.match(main, /getActiveAnimationActionDestination\(\)/);
-  assert.match(main, /sceneDocument\.getAnimationTrackCount\(\) < 256/);
+  assert.match(main, /getSelectedAnimationTargets\(\)/);
+  assert.match(html, /Assign to Selected Targets/);
   assert.match(main, /isObjectHierarchyVisible\(destination\)/);
-  assert.match(main, /destination\.userData\?\.selectionLocked !== true/);
+  assert.match(main, /destination\.userData\?\.selectionLocked === true/);
   assert.match(main, /sceneDocument\.getTransformKeyframes\(destination\)\.length === 0/);
   assert.match(main, /getMaterialAnimationTracks\(destination\)\.some\(trackItem => trackItem\.slotIndex === actionSlot\)/);
 });
@@ -54,8 +54,8 @@ test('new Animation Actions module is available in the offline shell and release
   const html = read('index.html');
   const version = JSON.parse(read('version.json'));
   assert.match(worker, /\.\/src\/core\/AnimationActions\.js/);
-  assert.match(worker, /0\.1\.296/);
-  assert.match(html, /app-release" content="0\.1\.296"/);
-  assert.match(html, /APP_RELEASE = '0\.1\.296'/);
-  assert.equal(version.version, '0.1.296');
+  assert.match(worker, /0\.1\.297/);
+  assert.match(html, /app-release" content="0\.1\.297"/);
+  assert.match(html, /APP_RELEASE = '0\.1\.297'/);
+  assert.equal(version.version, '0.1.297');
 });

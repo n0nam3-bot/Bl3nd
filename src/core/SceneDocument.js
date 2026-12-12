@@ -42,6 +42,7 @@ import { averageSelectionPoints, getEditSelectionLocalCenters } from './Selectio
 import { resolveEditModeMeshes } from './MultiObjectEditMode.js';
 import { ANIMATION_MAX_TRACKS, DEFAULT_ANIMATION_SETTINGS, evaluateTransformKeyframes, getTransformKeyframeAt, insertTransformKeyframe, moveTransformKeyframe, normalizeAnimationSettings, normalizeTransformKeyframes, removeTransformKeyframe, setTransformKeyframeInterpolation } from './AnimationTimeline.js';
 import { ANIMATION_ACTION_LIMITS, createAnimationActionRecord, deleteAnimationActionRecord, duplicateAnimationActionRecord, normalizeAnimationActions, renameAnimationActionRecord } from './AnimationActions.js';
+import { getAnimationActionPlaybackFrame, normalizeAnimationActionPlayback, normalizeMaterialActionPlaybacks } from './AnimationActionPlayback.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -1786,6 +1787,8 @@ export class SceneDocument {
     const pair = this.createCameraPair({ ...record, id, name });
     const cameraKeyframes = normalizeTransformKeyframes(record.transformKeyframes);
     if (cameraKeyframes.length) pair.camera.userData.bl3ndCameraTransformKeyframes = cameraKeyframes;
+    const cameraActionPlayback = cameraKeyframes.length ? normalizeAnimationActionPlayback(record.transformActionPlayback) : null;
+    if (cameraActionPlayback) pair.camera.userData.bl3ndTransformActionPlayback = cameraActionPlayback;
     this.scene.add(pair.camera, pair.helper);
     this.cameras.push(pair.camera);
     this.cameraHelpers.set(pair.camera, pair.helper);
@@ -1887,6 +1890,8 @@ export class SceneDocument {
     const pair = this.createLightPair({ ...normalized, name });
     const lightKeyframes = normalizeTransformKeyframes(record.transformKeyframes);
     if (lightKeyframes.length) pair.light.userData.bl3ndLightTransformKeyframes = lightKeyframes;
+    const lightActionPlayback = lightKeyframes.length ? normalizeAnimationActionPlayback(record.transformActionPlayback) : null;
+    if (lightActionPlayback) pair.light.userData.bl3ndTransformActionPlayback = lightActionPlayback;
     this.scene.add(pair.light, pair.helper);
     if (pair.target) this.scene.add(pair.target);
     this.lights.push(pair.light);
@@ -2438,40 +2443,136 @@ export class SceneDocument {
     return { changed: true, actionCount: this.animationActions.length };
   }
 
-  applyAnimationAction(actionId, { object = this.activeObject, slotIndex = null } = {}) {
-    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before applying an Animation Action.' };
+  applyAnimationAction(actionId, { object = this.activeObject, objects = null, slotIndex = null } = {}) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before assigning an Animation Action.' };
     const action = this.getAnimationActions().find(item => item.id === String(actionId));
     if (!action) return { changed: false, reason: 'Select an existing Animation Action first.' };
-    const kind = this.getAnimationTargetKind(object);
-    if (!kind) return { changed: false, reason: 'Select a valid destination target in this scene.' };
-    if (kind === 'mesh' && (!isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true)) {
-      return { changed: false, reason: 'Reveal and unlock the destination mesh before applying an Action.' };
+    const targets = [...new Set((Array.isArray(objects) ? objects : [object]).filter(Boolean))];
+    if (!targets.length) return { changed: false, reason: 'Select one or more compatible destination targets before assigning this Action.' };
+
+    const keyframes = action.kind === 'transform'
+      ? normalizeTransformKeyframes(action.keyframes)
+      : normalizeMaterialKeyframes(action.keyframes);
+    if (!keyframes.length || keyframes.length > ANIMATION_ACTION_LIMITS.keyframes) {
+      return { changed: false, reason: 'This Action has no valid keyframes within the per-track limit.' };
     }
-    if (action.kind === 'transform') {
-      if (this.getTransformKeyframes(object).length) return { changed: false, reason: 'The destination already has transform keys. Remove that track before applying this Action; existing keys are never overwritten.' };
-      if (this.getAnimationTrackCount() + 1 > ANIMATION_MAX_TRACKS) return { changed: false, reason: `A scene can contain at most ${ANIMATION_MAX_TRACKS} animation tracks.` };
-      const keyframes = normalizeTransformKeyframes(action.keyframes);
-      if (!keyframes.length) return { changed: false, reason: 'This Action has no valid transform keys.' };
-      this.setTransformKeyframes(object, keyframes);
-      const lastFrame = keyframes.at(-1).frame;
-      if (lastFrame > this.getAnimationSettings().endFrame) this.setAnimationSettings({ endFrame: lastFrame });
-      return { changed: true, kind: 'transform', object, keyCount: keyframes.length, firstFrame: keyframes[0].frame, lastFrame };
-    }
-    if (kind !== 'mesh' || !Number.isInteger(Number(slotIndex)) || Number(slotIndex) < 0) {
-      return { changed: false, reason: 'Material Actions can only be applied to a valid mesh material slot.' };
-    }
-    const slot = Number(slotIndex);
-    const capabilities = this.getMaterialCapabilities(object, slot);
-    if (slot >= capabilities.slots || !capabilities?.color || !capabilities?.pbr) return { changed: false, reason: 'The destination material slot must support Base Color, Roughness and Metalness.' };
-    const current = this.getMaterialAnimationTracks(object);
-    if (current.some(track => track.slotIndex === slot)) return { changed: false, reason: 'The destination material slot already has keys. Remove that slot track before applying this Action; existing keys are never overwritten.' };
-    if (this.getAnimationTrackCount() + 1 > ANIMATION_MAX_TRACKS) return { changed: false, reason: `A scene can contain at most ${ANIMATION_MAX_TRACKS} animation tracks.` };
-    const keyframes = normalizeMaterialKeyframes(action.keyframes);
-    if (!keyframes.length) return { changed: false, reason: 'This Action has no valid material keys.' };
-    this.setMaterialAnimationTracks(object, [...current, { slotIndex: slot, keyframes }]);
+    const firstFrame = keyframes[0].frame;
     const lastFrame = keyframes.at(-1).frame;
+    const slot = action.kind === 'material' ? Number(slotIndex) : null;
+    if (action.kind === 'material' && (!Number.isInteger(slot) || slot < 0)) {
+      return { changed: false, reason: 'Material Actions require a valid destination material slot.' };
+    }
+
+    // Preflight every destination before changing any target. Each target receives
+    // its own normalized keyframe and playback records, never a shared mutable array.
+    const plans = [];
+    for (const target of targets) {
+      const kind = this.getAnimationTargetKind(target);
+      if (!kind) return { changed: false, reason: 'Every destination must be a mesh, scene camera or light in this scene.' };
+      if (kind === 'mesh' && (!isObjectHierarchyVisible(target) || target.userData?.selectionLocked === true)) {
+        return { changed: false, reason: `Reveal and unlock “${target.name || 'the destination mesh'}” before assigning an Action.` };
+      }
+      if (action.kind === 'transform') {
+        if (this.getTransformKeyframes(target).length) {
+          return { changed: false, reason: `The destination already has transform keys (“${target.name || 'unnamed target'}”). Remove that track before assigning this Action; existing keys are never overwritten.` };
+        }
+      } else {
+        if (kind !== 'mesh') return { changed: false, reason: 'Material Actions can only be assigned to mesh material slots.' };
+        const capabilities = this.getMaterialCapabilities(target, slot);
+        if (slot >= capabilities.slots || !capabilities?.color || !capabilities?.pbr) {
+          return { changed: false, reason: `Material slot ${slot + 1} on “${target.name || 'a destination'}” must support Base Color, Roughness and Metalness.` };
+        }
+        if (this.getMaterialAnimationTracks(target).some(track => track.slotIndex === slot)) {
+          return { changed: false, reason: `The destination material slot already has keys. Existing keys are never overwritten (slot ${slot + 1} on “${target.name || 'unnamed target'}”).` };
+        }
+      }
+      plans.push({ object: target, kind, keyframes: action.kind === 'transform' ? normalizeTransformKeyframes(keyframes) : normalizeMaterialKeyframes(keyframes) });
+    }
+    if (this.getAnimationTrackCount() + plans.length > ANIMATION_MAX_TRACKS) {
+      return { changed: false, reason: `Assigning this Action would exceed the ${ANIMATION_MAX_TRACKS}-track scene limit.` };
+    }
+
+    const previous = plans.map(plan => ({
+      object: plan.object,
+      transformKeys: action.kind === 'transform' ? this.getTransformKeyframes(plan.object) : null,
+      materialTracks: action.kind === 'material' ? this.getMaterialAnimationTracks(plan.object) : null,
+      transformPlayback: action.kind === 'transform' ? this.getAnimationActionPlayback(plan.object) : null,
+      materialPlayback: action.kind === 'material' ? this.getAnimationActionPlayback(plan.object, { slotIndex: slot }) : null
+    }));
+    try {
+      for (const plan of plans) {
+        if (action.kind === 'transform') {
+          if (!this.setTransformKeyframes(plan.object, plan.keyframes) || !this.setAnimationActionPlayback(plan.object, {
+            actionId: action.id, anchorFrame: firstFrame, enabled: true, speed: 1, offsetFrames: 0, loop: false
+          })) throw new Error(`Could not assign Transform Action to “${plan.object.name || 'a target'}”.`);
+        } else {
+          const current = this.getMaterialAnimationTracks(plan.object);
+          if (!this.setMaterialAnimationTracks(plan.object, [...current, { slotIndex: slot, keyframes: plan.keyframes }]) || !this.setAnimationActionPlayback(plan.object, {
+            actionId: action.id, anchorFrame: firstFrame, enabled: true, speed: 1, offsetFrames: 0, loop: false
+          }, { slotIndex: slot })) throw new Error(`Could not assign Material Action to “${plan.object.name || 'a target'}”.`);
+        }
+      }
+    } catch (error) {
+      for (const state of previous) {
+        if (action.kind === 'transform') {
+          this.setTransformKeyframes(state.object, state.transformKeys);
+          if (state.transformPlayback) this.setAnimationActionPlayback(state.object, state.transformPlayback);
+        } else {
+          this.setMaterialAnimationTracks(state.object, state.materialTracks);
+          if (state.materialPlayback) this.setAnimationActionPlayback(state.object, state.materialPlayback, { slotIndex: slot });
+        }
+      }
+      return { changed: false, reason: error?.message || 'The Action assignment was rolled back.' };
+    }
+
     if (lastFrame > this.getAnimationSettings().endFrame) this.setAnimationSettings({ endFrame: lastFrame });
-    return { changed: true, kind: 'material', object, slotIndex: slot, keyCount: keyframes.length, firstFrame: keyframes[0].frame, lastFrame };
+    return {
+      changed: true, kind: action.kind, object: plans[0].object, objects: plans.map(plan => plan.object),
+      objectCount: plans.length, slotIndex: slot, keyCount: keyframes.length, firstFrame, lastFrame
+    };
+  }
+
+  getAnimationActionPlayback(object, { slotIndex = null } = {}) {
+    const kind = this.getAnimationTargetKind(object);
+    if (!kind) return null;
+    if (slotIndex === null || slotIndex === undefined) {
+      if (!this.getTransformKeyframes(object).length) return null;
+      return normalizeAnimationActionPlayback(object.userData?.bl3ndTransformActionPlayback);
+    }
+    if (kind !== 'mesh') return null;
+    const slot = Number(slotIndex);
+    const tracks = this.getMaterialAnimationTracks(object);
+    if (!Number.isInteger(slot) || !tracks.some(track => track.slotIndex === slot)) return null;
+    const slotCount = materialTargets(object.material).length;
+    const record = normalizeMaterialActionPlaybacks(object.userData?.bl3ndMaterialActionPlayback, slotCount, tracks.map(track => track.slotIndex))
+      .find(item => item.slotIndex === slot);
+    return record?.playback || null;
+  }
+
+  setAnimationActionPlayback(object, settings = {}, { slotIndex = null } = {}) {
+    const kind = this.getAnimationTargetKind(object);
+    if (!kind) return { changed: false, reason: 'Select a valid scene animation target.' };
+    if (slotIndex === null || slotIndex === undefined) {
+      if (!this.getTransformKeyframes(object).length) return { changed: false, reason: 'The selected target has no Transform track to control.' };
+      const current = this.getAnimationActionPlayback(object);
+      if (!current) return { changed: false, reason: 'The selected Transform track was not assigned from a reusable Action.' };
+      const playback = normalizeAnimationActionPlayback({ ...current, ...settings, actionId: current.actionId, anchorFrame: current.anchorFrame });
+      if (!playback) return { changed: false, reason: 'The Transform Action playback settings are invalid.' };
+      object.userData.bl3ndTransformActionPlayback = playback;
+      return { changed: true, playback };
+    }
+    if (kind !== 'mesh') return { changed: false, reason: 'Material Action playback requires a mesh target.' };
+    const slot = Number(slotIndex);
+    const current = this.getAnimationActionPlayback(object, { slotIndex: slot });
+    if (!current) return { changed: false, reason: 'The selected material track was not assigned from a reusable Action.' };
+    const playback = normalizeAnimationActionPlayback({ ...current, ...settings, actionId: current.actionId, anchorFrame: current.anchorFrame });
+    if (!playback) return { changed: false, reason: 'The Material Action playback settings are invalid.' };
+    const tracks = this.getMaterialAnimationTracks(object);
+    const slots = normalizeMaterialActionPlaybacks(object.userData?.bl3ndMaterialActionPlayback, materialTargets(object.material).length, tracks.map(track => track.slotIndex));
+    const next = slots.filter(item => item.slotIndex !== slot);
+    next.push({ slotIndex: slot, playback });
+    object.userData.bl3ndMaterialActionPlayback = normalizeMaterialActionPlaybacks(next, materialTargets(object.material).length, tracks.map(track => track.slotIndex));
+    return { changed: true, playback };
   }
 
   getAnimationTargetKind(object) {
@@ -2495,8 +2596,12 @@ export class SceneDocument {
     const property = kind === 'camera' ? 'bl3ndCameraTransformKeyframes'
       : kind === 'light' ? 'bl3ndLightTransformKeyframes' : 'bl3ndTransformKeyframes';
     const normalized = normalizeTransformKeyframes(keyframes);
+    object.userData ||= {};
     if (normalized.length) object.userData[property] = normalized;
-    else delete object.userData[property];
+    else {
+      delete object.userData[property];
+      delete object.userData.bl3ndTransformActionPlayback;
+    }
     return true;
   }
 
@@ -2508,8 +2613,12 @@ export class SceneDocument {
   setMaterialAnimationTracks(mesh, tracks) {
     if (!mesh || !this.objects.includes(mesh)) return false;
     const normalized = normalizeMaterialAnimationTracks(tracks, materialTargets(mesh.material).length);
+    mesh.userData ||= {};
     if (normalized.length) mesh.userData.bl3ndMaterialAnimationTracks = normalized;
     else delete mesh.userData.bl3ndMaterialAnimationTracks;
+    const playbacks = normalizeMaterialActionPlaybacks(mesh.userData.bl3ndMaterialActionPlayback, materialTargets(mesh.material).length, normalized.map(track => track.slotIndex));
+    if (playbacks.length) mesh.userData.bl3ndMaterialActionPlayback = playbacks;
+    else delete mesh.userData.bl3ndMaterialActionPlayback;
     return true;
   }
 
@@ -3167,7 +3276,10 @@ export class SceneDocument {
     for (const object of [...this.objects, ...this.cameras, ...this.lights]) {
       const keyframes = this.getTransformKeyframes(object);
       if (!keyframes.length) continue;
-      const transform = evaluateTransformKeyframes(keyframes, value);
+      const playback = this.getAnimationActionPlayback(object);
+      const localFrame = playback ? getAnimationActionPlaybackFrame(value, playback, keyframes) : value;
+      if (localFrame === null) continue;
+      const transform = evaluateTransformKeyframes(keyframes, localFrame);
       if (!transform) continue;
       object.position.fromArray(transform.position);
       object.quaternion.fromArray(transform.quaternion);
@@ -3195,7 +3307,10 @@ export class SceneDocument {
       const materials = materialTargets(mesh.material);
       for (const track of tracks) {
         const material = materials[track.slotIndex];
-        const settings = evaluateMaterialKeyframes(track.keyframes, value);
+        const playback = this.getAnimationActionPlayback(mesh, { slotIndex: track.slotIndex });
+        const localFrame = playback ? getAnimationActionPlaybackFrame(value, playback, track.keyframes) : value;
+        if (localFrame === null) continue;
+        const settings = evaluateMaterialKeyframes(track.keyframes, localFrame);
         if (!material || !settings || typeof material.color?.setHex !== 'function') continue;
         material.color.setHex(settings.color, 'srgb');
         if (typeof material.roughness === 'number') material.roughness = settings.roughness;
@@ -3818,8 +3933,12 @@ export class SceneDocument {
       duplicate.userData.hem = hem;
       const duplicateKeyframes = normalizeTransformKeyframes(source.userData?.bl3ndTransformKeyframes);
       if (duplicateKeyframes.length) duplicate.userData.bl3ndTransformKeyframes = duplicateKeyframes;
+      const duplicateTransformActionPlayback = normalizeAnimationActionPlayback(source.userData?.bl3ndTransformActionPlayback);
+      if (duplicateTransformActionPlayback && duplicateKeyframes.length) duplicate.userData.bl3ndTransformActionPlayback = duplicateTransformActionPlayback;
       const duplicateMaterialTracks = this.getMaterialAnimationTracks(source);
       if (duplicateMaterialTracks.length) duplicate.userData.bl3ndMaterialAnimationTracks = duplicateMaterialTracks;
+      const duplicateMaterialActionPlayback = normalizeMaterialActionPlaybacks(source.userData?.bl3ndMaterialActionPlayback, materialTargets(material).length, duplicateMaterialTracks.map(track => track.slotIndex));
+      if (duplicateMaterialActionPlayback.length) duplicate.userData.bl3ndMaterialActionPlayback = duplicateMaterialActionPlayback;
       if (source.userData.bl3ndFaceMaterialSignature === faceMaterialTopologySignature(sourceHem) &&
           Array.isArray(source.userData.bl3ndFaceMaterialIndices) && source.userData.bl3ndFaceMaterialIndices.length === hem.faces.length) {
         duplicate.userData.bl3ndFaceMaterialIndices = source.userData.bl3ndFaceMaterialIndices.slice();
@@ -3913,8 +4032,12 @@ export class SceneDocument {
         separated.userData.hem = split.separated;
         const inheritedTransformKeyframes = normalizeTransformKeyframes(source.userData?.bl3ndTransformKeyframes);
         if (inheritedTransformKeyframes.length) separated.userData.bl3ndTransformKeyframes = inheritedTransformKeyframes;
+        const inheritedTransformActionPlayback = normalizeAnimationActionPlayback(source.userData?.bl3ndTransformActionPlayback);
+        if (inheritedTransformActionPlayback && inheritedTransformKeyframes.length) separated.userData.bl3ndTransformActionPlayback = inheritedTransformActionPlayback;
         const inheritedMaterialTracks = this.getMaterialAnimationTracks(source);
         if (inheritedMaterialTracks.length) separated.userData.bl3ndMaterialAnimationTracks = inheritedMaterialTracks;
+        const inheritedMaterialActionPlayback = normalizeMaterialActionPlaybacks(source.userData?.bl3ndMaterialActionPlayback, materialTargets(material).length, inheritedMaterialTracks.map(track => track.slotIndex));
+        if (inheritedMaterialActionPlayback.length) separated.userData.bl3ndMaterialActionPlayback = inheritedMaterialActionPlayback;
         if (split.separatedMaterialIndices) {
           separated.userData.bl3ndFaceMaterialIndices = split.separatedMaterialIndices.slice();
           separated.userData.bl3ndFaceMaterialSignature = faceMaterialTopologySignature(split.separated);
@@ -4290,7 +4413,9 @@ export class SceneDocument {
         name: mesh.name,
         parentIndex: this.objects.includes(mesh.parent) ? this.objects.indexOf(mesh.parent) : -1,
         transformKeyframes: normalizeTransformKeyframes(mesh.userData?.bl3ndTransformKeyframes),
+        transformActionPlayback: normalizeAnimationActionPlayback(mesh.userData?.bl3ndTransformActionPlayback),
         materialAnimationTracks: this.getMaterialAnimationTracks(mesh),
+        materialActionPlayback: normalizeMaterialActionPlaybacks(mesh.userData?.bl3ndMaterialActionPlayback, materialTargets(mesh.material).length, this.getMaterialAnimationTracks(mesh).map(track => track.slotIndex)),
         positions,
         faces,
         position: mesh.position.toArray(), rotation: mesh.rotation.toArray(), scale: mesh.scale.toArray(),
@@ -4394,13 +4519,15 @@ export class SceneDocument {
       animationActionCounter: this.animationActionCounter,
       cameras: this.cameras.map(camera => ({
         ...serializeCameraObject(camera),
-        transformKeyframes: this.getTransformKeyframes(camera)
+        transformKeyframes: this.getTransformKeyframes(camera),
+        transformActionPlayback: this.getAnimationActionPlayback(camera)
       })),
       activeCameraIndex: this.cameras.indexOf(this.activeCamera),
       cameraCounter: this.cameraCounter,
       lights: this.lights.map(light => ({
         ...serializeSceneLight(light),
-        transformKeyframes: this.getTransformKeyframes(light)
+        transformKeyframes: this.getTransformKeyframes(light),
+        transformActionPlayback: this.getAnimationActionPlayback(light)
       })),
       activeLightIndex: this.lights.indexOf(this.activeLight),
       lightCounter: this.lightCounter,
@@ -4623,8 +4750,12 @@ export class SceneDocument {
         mesh.userData.hem = hem;
         const restoredTransformKeyframes = normalizeTransformKeyframes(item.transformKeyframes);
         if (restoredTransformKeyframes.length) mesh.userData.bl3ndTransformKeyframes = restoredTransformKeyframes;
+        const restoredTransformActionPlayback = restoredTransformKeyframes.length ? normalizeAnimationActionPlayback(item.transformActionPlayback) : null;
+        if (restoredTransformActionPlayback) mesh.userData.bl3ndTransformActionPlayback = restoredTransformActionPlayback;
         const restoredMaterialTracks = normalizeMaterialAnimationTracks(item.materialAnimationTracks, materialTargets(material).length);
         if (restoredMaterialTracks.length) mesh.userData.bl3ndMaterialAnimationTracks = restoredMaterialTracks;
+        const restoredMaterialActionPlayback = normalizeMaterialActionPlaybacks(item.materialActionPlayback, materialTargets(material).length, restoredMaterialTracks.map(track => track.slotIndex));
+        if (restoredMaterialActionPlayback.length) mesh.userData.bl3ndMaterialActionPlayback = restoredMaterialActionPlayback;
         if (restoredFaceMaterialIndices && restoredFaceMaterialSlotCount > 1) {
           mesh.userData.bl3ndFaceMaterialIndices = restoredFaceMaterialIndices;
           mesh.userData.bl3ndFaceMaterialSignature = faceMaterialTopologySignature(hem);
@@ -4778,6 +4909,8 @@ export class SceneDocument {
         const pair = this.createCameraPair(cameraRecord || {});
         const keyframes = normalizeTransformKeyframes(cameraRecord?.transformKeyframes);
         if (keyframes.length) pair.camera.userData.bl3ndCameraTransformKeyframes = keyframes;
+        const actionPlayback = keyframes.length ? normalizeAnimationActionPlayback(cameraRecord?.transformActionPlayback) : null;
+        if (actionPlayback) pair.camera.userData.bl3ndTransformActionPlayback = actionPlayback;
         stagedCameras.push(pair);
         await yieldControl();
       }
@@ -4787,6 +4920,8 @@ export class SceneDocument {
         const pair = this.createLightPair(lightRecord || {});
         const keyframes = normalizeTransformKeyframes(lightRecord?.transformKeyframes);
         if (keyframes.length) pair.light.userData.bl3ndLightTransformKeyframes = keyframes;
+        const actionPlayback = keyframes.length ? normalizeAnimationActionPlayback(lightRecord?.transformActionPlayback) : null;
+        if (actionPlayback) pair.light.userData.bl3ndTransformActionPlayback = actionPlayback;
         stagedLights.push(pair);
         await yieldControl();
       }
