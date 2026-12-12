@@ -648,6 +648,91 @@ function cloneAnimationGraphRecord(value) {
   return value;
 }
 
+/** Copy selected complete key records into a transient clipboard candidate. */
+export function copyAnimationGraphKeyframes(keyframes, selectedFrames = []) {
+  const current = Array.isArray(keyframes) ? keyframes : [];
+  const sources = [...new Set((Array.isArray(selectedFrames) ? selectedFrames : []).map(Number))].sort((a, b) => a - b);
+  if (!sources.length || sources.length > 120 || !sources.every(frame => Number.isInteger(frame) && frame >= GRAPH_KEY_FRAME_MIN && frame <= GRAPH_KEY_FRAME_MAX)) {
+    return { ok: false, reason: 'Select between one and 120 valid graph keys before copying them.' };
+  }
+  if (!current.length || current.length > 120) {
+    return { ok: false, reason: 'The source animation track is empty or exceeds its 120-key limit.' };
+  }
+  const existingFrames = current.map(key => Number(key?.frame));
+  const existingSet = new Set(existingFrames);
+  if (existingFrames.some(frame => !Number.isInteger(frame) || frame < GRAPH_KEY_FRAME_MIN || frame > GRAPH_KEY_FRAME_MAX) || existingSet.size !== current.length) {
+    return { ok: false, reason: 'The source animation track contains duplicate or invalid frame records.' };
+  }
+  if (sources.some(frame => !existingSet.has(frame))) {
+    return { ok: false, reason: 'One or more selected source keys no longer exist in this animation track.' };
+  }
+  const copied = current.filter(key => sources.includes(Number(key.frame)))
+    .map(key => cloneAnimationGraphRecord(key)).sort((a, b) => Number(a.frame) - Number(b.frame));
+  return {
+    ok: true,
+    keyframes: copied,
+    sourceFrames: sources,
+    firstSourceFrame: sources[0],
+    copiedCount: copied.length
+  };
+}
+
+/** Paste complete clipboard records at an anchor frame without overwriting destination keys. */
+export function pasteAnimationGraphKeyframes(destinationKeyframes, clipboardKeyframes, anchorFrame = 1, frameBounds = {}) {
+  const destination = Array.isArray(destinationKeyframes) ? destinationKeyframes : [];
+  const source = Array.isArray(clipboardKeyframes) ? clipboardKeyframes : [];
+  const minimum = Number.isFinite(Number(frameBounds.minFrame)) ? Math.round(Number(frameBounds.minFrame)) : GRAPH_KEY_FRAME_MIN;
+  const maximum = Number.isFinite(Number(frameBounds.maxFrame)) ? Math.round(Number(frameBounds.maxFrame)) : GRAPH_KEY_FRAME_MAX;
+  const anchor = Number(anchorFrame);
+  if (!Number.isInteger(minimum) || !Number.isInteger(maximum) || minimum < GRAPH_KEY_FRAME_MIN || maximum > GRAPH_KEY_FRAME_MAX || maximum < minimum) {
+    return { ok: false, reason: `Choose a valid graph frame range within ${GRAPH_KEY_FRAME_MIN}–${GRAPH_KEY_FRAME_MAX}.` };
+  }
+  if (!Number.isInteger(anchor) || anchor < minimum || anchor > maximum) {
+    return { ok: false, reason: `Choose a paste anchor within frames ${minimum}–${maximum}.` };
+  }
+  if (!source.length || source.length > 120 || source.some(key => !key || typeof key !== 'object')) {
+    return { ok: false, reason: 'The graph clipboard is empty or exceeds its 120-key limit.' };
+  }
+  const sourceFrames = source.map(key => Number(key.frame));
+  const sortedSourceFrames = [...sourceFrames].sort((a, b) => a - b);
+  if (sourceFrames.some(frame => !Number.isInteger(frame) || frame < GRAPH_KEY_FRAME_MIN || frame > GRAPH_KEY_FRAME_MAX) ||
+      new Set(sourceFrames).size !== sourceFrames.length) {
+    return { ok: false, reason: 'The graph clipboard contains duplicate or invalid frame records.' };
+  }
+  if (destination.length > 120) return { ok: false, reason: 'The destination animation track exceeds its 120-key limit.' };
+  const destinationFrames = destination.map(key => Number(key?.frame));
+  const destinationSet = new Set(destinationFrames);
+  if (destinationFrames.some(frame => !Number.isInteger(frame) || frame < minimum || frame > maximum) || destinationSet.size !== destination.length) {
+    return { ok: false, reason: 'The destination animation track contains duplicate or invalid frame records.' };
+  }
+  if (destination.length + source.length > 120) {
+    return { ok: false, reason: 'Pasting these keys would exceed the 120-key limit for the destination animation track.' };
+  }
+  const frameDelta = anchor - sortedSourceFrames[0];
+  const pastedFrames = sortedSourceFrames.map(frame => frame + frameDelta);
+  if (pastedFrames.some(frame => frame < minimum || frame > maximum)) {
+    return { ok: false, reason: `All pasted keys must fit within frames ${minimum}–${maximum}.` };
+  }
+  if (pastedFrames.some(frame => destinationSet.has(frame))) {
+    return { ok: false, reason: 'The paste would overwrite an existing destination key. Choose another playhead frame; no keys were changed.' };
+  }
+  const pasted = source.map(key => {
+    const clone = cloneAnimationGraphRecord(key);
+    clone.frame = Number(key.frame) + frameDelta;
+    return clone;
+  }).sort((a, b) => Number(a.frame) - Number(b.frame));
+  const keyframes = [...destination.map(key => cloneAnimationGraphRecord(key)), ...pasted]
+    .sort((a, b) => Number(a.frame) - Number(b.frame));
+  return {
+    ok: true,
+    keyframes,
+    sourceFrames: sortedSourceFrames,
+    destinationFrames: pasted.map(key => key.frame),
+    frameDelta,
+    pastedCount: pasted.length
+  };
+}
+
 /** Duplicate complete selected key records into the next free adjacent frame block. */
 export function duplicateAnimationGraphKeyframes(keyframes, selectedFrames = [], frameBounds = {}) {
   const current = Array.isArray(keyframes) ? keyframes : [];

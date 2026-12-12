@@ -4,7 +4,7 @@ import { materialColorInputValue } from './core/MaterialSettings.js';
 import { getDefaultRenderOutputPreset, getRenderOutputPresets, resolveRenderOutputPreset, buildRenderOutputFilename } from './core/RenderOutput.js';
 import { normalizeTransformKeyframes } from './core/AnimationTimeline.js';
 import { buildAnimationDopeSheetTracks, filterAnimationDopeSheetTracks, getAnimationDopeSheetMarkerPosition, ANIMATION_DOPE_SHEET_MAX_VISIBLE_TRACKS } from './core/AnimationDopeSheet.js';
-import { evaluateAnimationGraphChannel, fitAnimationGraphView, normalizeAnimationGraphView, panAnimationGraphView, zoomAnimationGraphView, getAnimationGraphChannelDefinitions, getAnimationGraphChannelGroup, getAnimationGraphChannelsInGroup, getAnimationGraphChannelKeys, getAnimationGraphOverlayValueRange, getAnimationGraphSegmentHandles, selectAnimationGraphKeysInBox, transformAnimationGraphKeyframeValues, setAnimationGraphCurveHandle as buildAnimationGraphCurveHandle } from './core/AnimationGraphEditor.js';
+import { evaluateAnimationGraphChannel, fitAnimationGraphView, normalizeAnimationGraphView, panAnimationGraphView, zoomAnimationGraphView, getAnimationGraphChannelDefinitions, getAnimationGraphChannelGroup, getAnimationGraphChannelsInGroup, getAnimationGraphChannelKeys, getAnimationGraphOverlayValueRange, getAnimationGraphSegmentHandles, selectAnimationGraphKeysInBox, copyAnimationGraphKeyframes, transformAnimationGraphKeyframeValues, setAnimationGraphCurveHandle as buildAnimationGraphCurveHandle } from './core/AnimationGraphEditor.js';
 import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
 import { buildUVPreviewSegments, buildUVIslands, analyzeUVOverlaps, findUVIslandAtPoint, readUVCornerCoordinates, translateUVIslandCorners, transformUVIslandCorners, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
 import { getPinnedUVIslandIds, packUVIslandsWithPins } from './core/UVIslandPins.js';
@@ -397,6 +397,7 @@ let activeMaterialImageChannel = 'color';
 let selectedAnimationDopeKey = null;
 let selectedAnimationGraphFrames = new Set();
 let selectedAnimationGraphTrackId = null;
+let animationGraphClipboard = null;
 let animationGraphBoxSelectMode = false;
 let animationGraphKeyDrag = null;
 let animationGraphBoxDrag = null;
@@ -885,6 +886,64 @@ async function nudgeSelectedAnimationGraphKeyValues(direction) {
   await transformSelectedAnimationGraphKeyValues(Math.sign(Number(direction) || 0) * step);
 }
 
+function getAnimationGraphTrackFamily(track) {
+  return track?.slotIndex === null ? 'transform' : track ? 'material' : null;
+}
+
+function syncAnimationGraphClipboardControls(track = getSelectedAnimationGraphTrack(), blocked = graphInteractionBlocked()) {
+  const copyButton = $('#animation-graph-copy');
+  const pasteButton = $('#animation-graph-paste');
+  const status = $('#animation-graph-clipboard-status');
+  const family = getAnimationGraphTrackFamily(track);
+  const compatibleDestination = Boolean(animationGraphClipboard && track &&
+    animationGraphClipboard.sourceTrackId !== track.id && animationGraphClipboard.trackType === family);
+  if (copyButton) copyButton.disabled = blocked || !track || selectedAnimationGraphFrames.size === 0;
+  if (pasteButton) pasteButton.disabled = blocked || !compatibleDestination;
+  if (status) {
+    status.textContent = animationGraphClipboard
+      ? `Clipboard · ${animationGraphClipboard.keyframes.length} ${animationGraphClipboard.trackType} key${animationGraphClipboard.keyframes.length === 1 ? '' : 's'} copied from ${animationGraphClipboard.sourceLabel}. Select a different ${animationGraphClipboard.trackType} track and set the playhead to the first pasted frame.`
+      : 'Graph clipboard is empty. Copy selected keys, then select another compatible track.';
+  }
+}
+
+function copySelectedAnimationGraphKeys() {
+  const track = getSelectedAnimationGraphTrack();
+  const frames = [...selectedAnimationGraphFrames].sort((a, b) => a - b);
+  if (!track || !frames.length || graphInteractionBlocked()) return;
+  const result = copyAnimationGraphKeyframes(getAnimationGraphKeyframes(track), frames);
+  if (!result.ok) { notify(result.reason || 'The selected graph keys could not be copied.', 'error'); return; }
+  animationGraphClipboard = {
+    sourceTrackId: track.id,
+    trackType: getAnimationGraphTrackFamily(track),
+    sourceLabel: `${track.name} · ${track.label}`,
+    keyframes: result.keyframes,
+    firstSourceFrame: result.firstSourceFrame,
+    activeSourceFrame: frames.includes(Number(selectedAnimationDopeKey?.frame))
+      ? Number(selectedAnimationDopeKey.frame) : result.firstSourceFrame
+  };
+  refreshAnimationGraphEditor();
+  notify(`Copied ${result.copiedCount} complete ${animationGraphClipboard.trackType} key${result.copiedCount === 1 ? '' : 's'} to the Graph clipboard.`, 'success');
+}
+
+async function pasteSelectedAnimationGraphKeys() {
+  const track = getSelectedAnimationGraphTrack();
+  const clipboard = animationGraphClipboard;
+  if (!track || !clipboard || graphInteractionBlocked()) return;
+  const family = getAnimationGraphTrackFamily(track);
+  if (track.id === clipboard.sourceTrackId) {
+    notify('Select a different animation track before pasting these copied keys.', 'error');
+    return;
+  }
+  if (family !== clipboard.trackType) {
+    notify('Paste only between compatible Transform tracks or between Material-slot tracks.', 'error');
+    return;
+  }
+  await run('animation.graph.keys.paste', {
+    object: track.object, slotIndex: track.slotIndex,
+    sourceTrackId: clipboard.sourceTrackId, destinationTrackId: track.id
+  });
+}
+
 async function duplicateSelectedAnimationGraphKeys() {
   const track = getSelectedAnimationGraphTrack();
   const frames = [...selectedAnimationGraphFrames].sort((a, b) => a - b);
@@ -1043,6 +1102,7 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
     $('#animation-graph-box-select').disabled = true;
     $('#animation-graph-box-select').setAttribute('aria-pressed', 'false');
     $('#animation-graph-selection-status').textContent = 'Select a key in the Dope Sheet to enable graph key editing.';
+    syncAnimationGraphClipboardControls(track, true);
     svg.setAttribute('aria-label', 'Animation curve graph. Select a keyed track and key to display its channels.');
     return;
   }
@@ -1078,6 +1138,7 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
     keyTools.querySelectorAll('[data-graph-key-step]').forEach(button => { button.disabled = blocked || selectedAnimationGraphFrames.size === 0; });
     keyTools.querySelectorAll('[data-graph-value-step]').forEach(button => { button.disabled = blocked || selectedAnimationGraphFrames.size === 0; });
   }
+  syncAnimationGraphClipboardControls(track, blocked);
   const selectionStatus = $('#animation-graph-selection-status');
   if (selectionStatus) selectionStatus.textContent = `${selectedAnimationGraphFrames.size} key${selectedAnimationGraphFrames.size === 1 ? '' : 's'} selected · drag horizontally to retime or vertically to shift visible compatible channels; use Box Select for a region.`;
   const xForFrame = frame => view.left + ((frame - frameMin) / Math.max(0.25, frameMax - frameMin)) * (view.right - view.left);
@@ -2528,6 +2589,38 @@ function registerCommands() {
     notify(`Moved material key · slot ${slotIndex + 1} · frame ${result.sourceFrame} → ${result.frame}.`, 'success');
     return true;
   });
+  commandBus.register('animation.graph.keys.paste', ({ object, slotIndex = null, sourceTrackId = null, destinationTrackId = null } = {}) => {
+    const clipboard = animationGraphClipboard;
+    const track = getSelectedAnimationGraphTrack();
+    if (!clipboard) { notify('Copy graph keys before using Paste Keys.', 'error'); return false; }
+    if (!track || track.object !== object || track.slotIndex !== slotIndex || track.id !== destinationTrackId) {
+      notify('Select a valid destination animation track before pasting keys.', 'error'); return false;
+    }
+    if (sourceTrackId !== clipboard.sourceTrackId || sourceTrackId === destinationTrackId) {
+      notify('Choose a different destination track from the copied source.', 'error'); return false;
+    }
+    const destinationTrackType = getAnimationGraphTrackFamily(track);
+    if (clipboard.trackType !== destinationTrackType) {
+      notify('Paste only between compatible Transform tracks or between Material-slot tracks.', 'error'); return false;
+    }
+    const anchorFrame = Math.round(animationCurrentFrame);
+    const result = sceneDocument.pasteAnimationGraphKeys(object, {
+      sourceTrackType: clipboard.trackType, slotIndex, keyframes: clipboard.keyframes, anchorFrame
+    });
+    if (!result.changed) { notify(result.reason || 'The copied graph keys could not be pasted.', 'error'); return false; }
+    const activeOffset = clipboard.activeSourceFrame - clipboard.firstSourceFrame;
+    const preferredActive = anchorFrame + activeOffset;
+    const pastedTrackId = result.kind === 'material' ? `mesh:${object.uuid}:material:${slotIndex}`
+      : `${result.kind}:${object.uuid}:transform`;
+    const refreshedTrack = getAnimationDopeSheetTracks().find(item => item.id === pastedTrackId);
+    if (refreshedTrack) setAnimationGraphSelection(refreshedTrack, result.destinationFrames, preferredActive);
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    notify(`Pasted ${result.pastedCount} ${result.kind === 'material' ? 'material ' : ''}key${result.pastedCount === 1 ? '' : 's'} at frame ${anchorFrame} · new keys selected.`, 'success');
+    return true;
+  });
+
   commandBus.register('animation.graph.keys.duplicate', ({ object, slotIndex = null, frames = [] } = {}) => {
     const previousActiveFrame = selectedAnimationDopeKey?.frame;
     const result = sceneDocument.duplicateAnimationGraphKeys(object, { slotIndex, frames });
@@ -7211,6 +7304,10 @@ $('#animation-graph-clear-selection').addEventListener('click', () => {
   refreshAnimationGraphEditor();
 });
 $('#animation-graph-key-tools').addEventListener('click', event => {
+  const copy = event.target.closest?.('#animation-graph-copy');
+  if (copy && !copy.disabled) { copySelectedAnimationGraphKeys(); return; }
+  const paste = event.target.closest?.('#animation-graph-paste');
+  if (paste && !paste.disabled) { void pasteSelectedAnimationGraphKeys(); return; }
   const duplicate = event.target.closest?.('#animation-graph-duplicate');
   if (duplicate && !duplicate.disabled) { void duplicateSelectedAnimationGraphKeys(); return; }
   const remove = event.target.closest?.('#animation-graph-delete');

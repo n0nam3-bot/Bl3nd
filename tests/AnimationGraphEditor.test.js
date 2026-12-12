@@ -6,6 +6,8 @@ import {
   fitAnimationGraphView,
   moveAnimationGraphKeyframes,
   duplicateAnimationGraphKeyframes,
+  copyAnimationGraphKeyframes,
+  pasteAnimationGraphKeyframes,
   deleteAnimationGraphKeyframes,
   transformAnimationGraphKeyframeValues,
   selectAnimationGraphKeysInBox,
@@ -474,3 +476,83 @@ test('multi-key graph value transform rejects stale, invalid, cross-family and m
   assert.match(transformAnimationGraphKeyframeValues(malformedColor, [1], ['color.r'], 1).reason, /invalid packed Base Color/);
   assert.deepEqual(keys.map(key => key.position), [[0, 2, 3], [12, 4, 6]]);
 });
+
+test('multi-key graph copy captures complete transform records without sharing nested Bezier metadata', () => {
+  const keys = transformKeys();
+  keys[0].interpolation = 'BEZIER';
+  keys[0].curveHandles = { 'location.x': { out: { time: 0.31, value: 4 } } };
+  keys[0].handleModes = { 'location.x': { out: 'ALIGNED' } };
+  const original = structuredClone(keys);
+  const copied = copyAnimationGraphKeyframes(keys, [13, 1]);
+  assert.equal(copied.ok, true);
+  assert.deepEqual(copied.sourceFrames, [1, 13]);
+  assert.equal(copied.firstSourceFrame, 1);
+  assert.equal(copied.copiedCount, 2);
+  assert.deepEqual(copied.keyframes[0], original[0]);
+  assert.notEqual(copied.keyframes[0].position, keys[0].position);
+  assert.notEqual(copied.keyframes[0].curveHandles, keys[0].curveHandles);
+  assert.notEqual(copied.keyframes[0].curveHandles['location.x'], keys[0].curveHandles['location.x']);
+  assert.deepEqual(keys, original);
+});
+
+test('multi-key graph copy supports complete material records and rejects stale or malformed selections', () => {
+  const materials = materialKeys();
+  materials[0].curveHandles = { roughness: { out: { time: 0.2, value: 0.1 } } };
+  materials[0].handleModes = { roughness: { out: 'VECTOR' } };
+  const copied = copyAnimationGraphKeyframes(materials, [1]);
+  assert.equal(copied.ok, true);
+  assert.equal(copied.keyframes[0].color, 0x000000);
+  assert.equal(copied.keyframes[0].roughness, 0);
+  assert.deepEqual(copied.keyframes[0].curveHandles, materials[0].curveHandles);
+  assert.deepEqual(copied.keyframes[0].handleModes, materials[0].handleModes);
+  assert.match(copyAnimationGraphKeyframes(materials, []).reason, /between one and 120/);
+  assert.match(copyAnimationGraphKeyframes(materials, [1, 99]).reason, /no longer exist/);
+  assert.match(copyAnimationGraphKeyframes(materials, [1.5]).reason, /valid graph keys/);
+  assert.match(copyAnimationGraphKeyframes([...materials, { ...materials[0], frame: 1 }], [1]).reason, /duplicate or invalid/);
+  assert.deepEqual(materials.map(key => key.frame), [1, 13]);
+});
+
+test('multi-key graph paste anchors the copied range and preserves full records and relative spacing', () => {
+  const source = transformKeys();
+  source[0].interpolation = 'BEZIER';
+  source[0].curveHandles = { 'location.x': { in: { time: 0.22, value: -1 }, out: { time: 0.37, value: 2 } } };
+  source[0].handleModes = { 'location.x': { in: 'FREE', out: 'ALIGNED' } };
+  const copied = copyAnimationGraphKeyframes(source, [1, 13]);
+  const destination = [{ frame: 40, position: [40, 0, 0], quaternion: [0, 0, 0, 1], scale: [1, 1, 1], interpolation: 'CONSTANT' }];
+  const pasted = pasteAnimationGraphKeyframes(destination, copied.keyframes, 100);
+  assert.equal(pasted.ok, true);
+  assert.equal(pasted.frameDelta, 99);
+  assert.deepEqual(pasted.destinationFrames, [100, 112]);
+  assert.deepEqual(pasted.keyframes.map(key => key.frame), [40, 100, 112]);
+  assert.deepEqual(pasted.keyframes[1].position, source[0].position);
+  assert.deepEqual(pasted.keyframes[1].quaternion, source[0].quaternion);
+  assert.deepEqual(pasted.keyframes[1].scale, source[0].scale);
+  assert.deepEqual(pasted.keyframes[1].curveHandles, source[0].curveHandles);
+  assert.deepEqual(pasted.keyframes[1].handleModes, source[0].handleModes);
+  assert.notEqual(pasted.keyframes[1].curveHandles, source[0].curveHandles);
+  assert.deepEqual(destination.map(key => key.frame), [40]);
+  assert.deepEqual(source.map(key => key.frame), [1, 13]);
+});
+
+test('multi-key graph paste supports material records and rejects frame collisions and overflow atomically', () => {
+  const source = materialKeys();
+  source[0].curveHandles = { roughness: { out: { time: 0.2, value: 0.1 } } };
+  const clipboard = copyAnimationGraphKeyframes(source, [1, 13]).keyframes;
+  const destination = [{ frame: 60, color: 0x123456, roughness: 0.3, metalness: 0.2, detailStrength: 1, interpolation: 'LINEAR' }];
+  const pasted = pasteAnimationGraphKeyframes(destination, clipboard, 100);
+  assert.equal(pasted.ok, true);
+  assert.deepEqual(pasted.destinationFrames, [100, 112]);
+  assert.equal(pasted.keyframes[1].color, source[0].color);
+  assert.equal(pasted.keyframes[1].roughness, source[0].roughness);
+  assert.deepEqual(pasted.keyframes[1].curveHandles, source[0].curveHandles);
+  assert.match(pasteAnimationGraphKeyframes(destination, clipboard, 60).reason, /overwrite an existing destination key/);
+  assert.match(pasteAnimationGraphKeyframes(destination, clipboard, 995).reason, /fit within frames/);
+  const full = Array.from({ length: 119 }, (_, index) => ({
+    frame: index + 100, position: [index, 0, 0], quaternion: [0, 0, 0, 1], scale: [1, 1, 1], interpolation: 'LINEAR'
+  }));
+  assert.match(pasteAnimationGraphKeyframes(full, transformKeys(), 1).reason, /120-key limit/);
+  assert.match(pasteAnimationGraphKeyframes(destination, [], 100).reason, /clipboard is empty/);
+  assert.match(pasteAnimationGraphKeyframes(destination, clipboard, 0).reason, /paste anchor/);
+  assert.deepEqual(destination.map(key => key.frame), [60]);
+});
+

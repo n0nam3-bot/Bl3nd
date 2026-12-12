@@ -48,16 +48,16 @@ test('Graph Editor help documents supported channels, handle editing and quatern
   assert.match(html, /Reset restores automatic Bezier handles/);
 });
 
-test('Graph Editor helper is in the offline app shell and all v0.1.291 release markers agree', () => {
+test('Graph Editor helper is in the offline app shell and all v0.1.292 release markers agree', () => {
   const worker = read('sw.js');
   const html = read('index.html');
   const version = JSON.parse(read('version.json')).version;
   assert.match(worker, /\.\/src\/core\/AnimationGraphEditor\.js/);
-  assert.match(worker, /0\.1\.291/);
-  assert.match(html, /app-release" content="0\.1\.291"/);
-  assert.match(html, /APP v0\.1\.291/);
-  assert.match(html, /APP_RELEASE = '0\.1\.291'/);
-  assert.equal(version, '0.1.291');
+  assert.match(worker, /0\.1\.292/);
+  assert.match(html, /app-release" content="0\.1\.292"/);
+  assert.match(html, /APP v0\.1\.292/);
+  assert.match(html, /APP_RELEASE = '0\.1\.292'/);
+  assert.equal(version, '0.1.292');
 });
 
 
@@ -176,7 +176,7 @@ test('Graph Editor exposes transactional multi-key duplication for transform and
   const scene = read('src/core/SceneDocument.js');
   const graph = read('src/core/AnimationGraphEditor.js');
   assert.ok(html.includes('id="animation-graph-duplicate"'));
-  assert.match(html, /Duplicate Keys copies the selected complete records/);
+  assert.match(html, /Duplicate Keys still copies within the current track into the next free adjacent frame block/);
   assert.match(main, /async function duplicateSelectedAnimationGraphKeys/);
   assert.match(main, /run\('animation\.graph\.keys\.duplicate',[\s\S]*?frames/);
   assert.match(main, /commandBus\.register\('animation\.graph\.keys\.duplicate'/);
@@ -218,3 +218,43 @@ test('Graph Editor retains a lone key marker so single-key tracks can still be s
   assert.match(main, /selectedIndex >= graphKeys\.length - 1/);
   assert.match(main, /animation-graph-delete/);
 });
+
+test('Graph Editor exposes transient cross-track copy/paste controls and guidance', () => {
+  const html = read('index.html');
+  const main = read('src/main.js');
+  const graph = read('src/core/AnimationGraphEditor.js');
+  const scene = read('src/core/SceneDocument.js');
+  const browser = read('tests/BROWSER_REGRESSION.md');
+  for (const id of ['animation-graph-copy', 'animation-graph-paste', 'animation-graph-clipboard-status']) {
+    assert.ok(html.includes(`id="${id}"`), `missing ${id}`);
+  }
+  assert.match(html, /another compatible track/);
+  assert.match(main, /let animationGraphClipboard = null/);
+  assert.match(main, /copyAnimationGraphKeyframes\(getAnimationGraphKeyframes\(track\), frames\)/);
+  assert.match(main, /animation\.graph\.keys\.paste/);
+  assert.match(main, /animationGraphClipboard\.sourceTrackId !== track\.id/);
+  assert.match(main, /family !== clipboard\.trackType/);
+  assert.match(main, /anchorFrame = Math\.round\(animationCurrentFrame\)/);
+  assert.match(scene, /pasteAnimationGraphKeys\(object, \{ sourceTrackType = 'transform'/);
+  assert.match(scene, /buildAnimationGraphKeyframesPaste\(current, normalizedSource, anchorFrame, bounds\)/);
+  assert.match(scene, /this\.getAnimationTrackCount\(\) \+ 1 > ANIMATION_MAX_TRACKS/);
+  assert.match(graph, /export function copyAnimationGraphKeyframes/);
+  assert.match(graph, /export function pasteAnimationGraphKeyframes/);
+  assert.match(graph, /overwrite an existing destination key/);
+  assert.match(browser, /v0\.1\.292.*cross-track Graph Editor copy\/paste/i);
+});
+
+test('cross-track paste uses one default Undo/autosave command and never serializes its clipboard', () => {
+  const main = read('src/main.js');
+  const scene = read('src/core/SceneDocument.js');
+  const commandBus = read('src/core/CommandBus.js');
+  assert.match(main, /commandBus\.register\('animation\.graph\.keys\.paste'/);
+  assert.match(main, /sceneDocument\.pasteAnimationGraphKeys\(object, \{[\s\S]*?keyframes: clipboard\.keyframes, anchorFrame/);
+  assert.match(main, /setAnimationGraphSelection\(refreshedTrack, result\.destinationFrames, preferredActive\)/);
+  assert.match(scene, /sourceTrackType !== destinationTrackType/);
+  assert.match(scene, /this\.setTransformKeyframes\(object, result\.keyframes\)/);
+  assert.match(scene, /this\.setMaterialAnimationTracks\(object, nextTracks\)/);
+  assert.match(commandBus, /const recordUndo = options\.recordUndo !== false/);
+  assert.match(main, /let animationGraphClipboard = null/);
+});
+

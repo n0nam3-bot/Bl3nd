@@ -1,3 +1,22 @@
+## v0.1.292 — Cross-track Graph Editor copy/paste
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create two animated mesh objects with transform keys. On the source object's Dope Sheet track, select one key and then Shift-select one or more additional non-adjacent keys. Use **Copy Keys** and confirm the clipboard status reports the source track and selected-key count. Switch to a different mesh Transform track by selecting one of its key markers.
+2. Move the playhead to a free frame and use **Paste Keys**. Confirm the first copied key lands exactly on the playhead and later keys retain their original frame spacing. Confirm all Location, quaternion Rotation and Scale values, interpolation modes, Bezier handles and handle modes are preserved. Pasted keys should become the selected destination group; source keys and other destination keys remain unchanged.
+3. Repeat between a mesh and a camera, then between a camera and a Point/Spot/Area light. Confirm transform keys paste only to Transform tracks and are interpreted in the destination target's existing local/scene-root coordinate space. The clipboard must not transfer object identity, parent references, material settings or target ownership.
+4. Create two animated material slots on different meshes. Copy selected keys from one Material slot track and paste into the other slot at a free playhead frame. Confirm Base Color, Roughness, Metalness, Normal Detail Strength, interpolation, Bezier handles and modes are copied as complete records, with no source-slot or other-slot changes. Material keys must not paste into Transform tracks, nor Transform keys into Material slots.
+5. Verify occupied destination frames reject the whole paste without overwriting or partially adding records. Check frame 1 and 1000 boundaries, the 120-key per-track cap, 256 animated scene-track cap when creating a previously empty destination track, invalid/stale clipboard records, hidden/locked mesh, Edit Mode, playback, render capture, active modal and modifier-busy rejection.
+6. Verify one successful paste is one Undo step and one Redo restores the complete copied group. Confirm branch confirmation and local recovery retain pasted values and metadata. The clipboard is transient editor memory: reload clears it without changing saved scene animation. Copy itself must not change Undo history or scene recovery.
+7. Record device, browser/backend, source/destination target kinds and track families, source frames, paste anchor, copied values/handles, collision/limit checks, Undo/Redo and recovery results. Automated source tests do not substitute for live device acceptance.
+
+### Scope boundaries
+
+- Copy captures selected complete records from one existing Transform or Material-slot track. Paste requires a different destination track in the same family; transforms can cross mesh/camera/light tracks, while material keys can cross mesh material slots.
+- Paste aligns the first copied frame with the current playhead, retains relative spacing, rejects any collision, and never overwrites existing destination keys. Stored frame range remains 1–1000, with 120 keys per track and 256 total scene tracks.
+- The clipboard exists only in current page memory and is cleared on reload. It is not included in scene snapshots, Undo history, local recovery or file export. Copy is non-destructive; each successful paste is one branch-sensitive CommandBus transaction.
+- This does not add copy/paste across Transform/Material families, multiple source tracks, new object creation, Actions/NLA, drivers, constraints, bones, shape keys, audio sync or animation export.
+
 ## v0.1.291 — Multi-key Graph Value Transform
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

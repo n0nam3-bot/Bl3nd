@@ -6,7 +6,7 @@ import { separateSelectedFaceGroup } from './MeshSeparation.js';
 import { commitSeparatedFaceGroup } from './MultiObjectSeparation.js';
 import { makeUniqueObjectName } from './ObjectRename.js';
 import { DEFAULT_SCENE_COLLECTION_ID, DEFAULT_SCENE_COLLECTION_NAME, MAX_SCENE_COLLECTIONS, MAX_SCENE_COLLECTION_DEPTH, normalizeSceneCollections, makeUniqueSceneCollectionName, resolveSceneCollectionId, getSceneCollectionDepth, setSceneCollectionParent, deleteSceneCollectionRecord } from './SceneCollections.js';
-import { deleteAnimationGraphKeyframes as buildAnimationGraphKeyframesDelete, duplicateAnimationGraphKeyframes as buildAnimationGraphKeyframesDuplicate, moveAnimationGraphKeyframes as buildAnimationGraphKeyframesMove, transformAnimationGraphKeyframeValues as buildAnimationGraphKeyframeValues, setAnimationGraphCurveHandle as buildAnimationGraphCurveHandle, resetAnimationGraphCurveHandles as buildAnimationGraphCurveHandleReset, setAnimationGraphHandleMode as buildAnimationGraphHandleMode } from './AnimationGraphEditor.js';
+import { deleteAnimationGraphKeyframes as buildAnimationGraphKeyframesDelete, duplicateAnimationGraphKeyframes as buildAnimationGraphKeyframesDuplicate, moveAnimationGraphKeyframes as buildAnimationGraphKeyframesMove, pasteAnimationGraphKeyframes as buildAnimationGraphKeyframesPaste, transformAnimationGraphKeyframeValues as buildAnimationGraphKeyframeValues, setAnimationGraphCurveHandle as buildAnimationGraphCurveHandle, resetAnimationGraphCurveHandles as buildAnimationGraphCurveHandleReset, setAnimationGraphHandleMode as buildAnimationGraphHandleMode } from './AnimationGraphEditor.js';
 import { getWorldPreservingLocalTransform, getSceneObjectDepth, isObjectAncestor, isObjectHierarchyVisible, normalizeObjectParentIndices } from './ObjectParenting.js';
 import { buildJoinObjectsCandidate, faceMaterialTopologySignature } from './JoinObjects.js';
 import { assignSelectedFacesToMaterialSlot as buildFaceMaterialAssignment, resolveFacesForMaterialSlot } from './FaceMaterialAssignment.js';
@@ -2583,6 +2583,65 @@ export class SceneDocument {
     }
     const result = buildAnimationGraphKeyframesMove(this.getTransformKeyframes(object), frames, deltaFrames, bounds);
     if (!result.ok) return { changed: false, reason: result.reason };
+    this.setTransformKeyframes(object, result.keyframes);
+    return { changed: true, kind, object, slotIndex: null, ...result };
+  }
+
+  pasteAnimationGraphKeys(object, { sourceTrackType = 'transform', slotIndex = null, keyframes = [], anchorFrame = 1 } = {}) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before pasting animation graph keys.' };
+    const kind = this.getAnimationTargetKind(object);
+    if (!kind) return { changed: false, reason: 'The destination animation target is no longer in this scene.' };
+    if (kind === 'mesh' && (!isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true)) {
+      return { changed: false, reason: 'Reveal and unlock the destination mesh before pasting animation keys.' };
+    }
+    const destinationTrackType = slotIndex === null || slotIndex === undefined ? 'transform' : 'material';
+    if (!['transform', 'material'].includes(sourceTrackType) || sourceTrackType !== destinationTrackType) {
+      return { changed: false, reason: 'Copy and paste keys only between compatible Transform tracks or between Material-slot tracks.' };
+    }
+    const bounds = { minFrame: 1, maxFrame: 1000 };
+    if (destinationTrackType === 'material') {
+      if (kind !== 'mesh') return { changed: false, reason: 'Material animation keys can only be pasted to mesh material slots.' };
+      const slot = Number(slotIndex);
+      if (!Number.isInteger(slot) || slot < 0 || slot >= materialTargets(object.material).length) {
+        return { changed: false, reason: 'Choose a valid destination material slot before pasting animation keys.' };
+      }
+      const capabilities = this.getMaterialCapabilities(object, slot);
+      if (!capabilities.color || !capabilities.pbr) {
+        return { changed: false, reason: 'The destination material slot must support Base Color, Roughness and Metalness animation.' };
+      }
+      const normalizedSource = normalizeMaterialAnimationTracks([{ slotIndex: slot, keyframes }], materialTargets(object.material).length)
+        .find(item => item.slotIndex === slot)?.keyframes || [];
+      const sourceFrames = Array.isArray(keyframes) ? keyframes.map(item => Number(item?.frame)).sort((a, b) => a - b) : [];
+      if (!normalizedSource.length || normalizedSource.length !== sourceFrames.length ||
+          normalizedSource.some((item, index) => item.frame !== sourceFrames[index])) {
+        return { changed: false, reason: 'The clipboard does not contain valid material key records.' };
+      }
+      const tracks = this.getMaterialAnimationTracks(object);
+      const current = tracks.find(item => item.slotIndex === slot)?.keyframes || [];
+      const result = buildAnimationGraphKeyframesPaste(current, normalizedSource, anchorFrame, bounds);
+      if (!result.ok) return { changed: false, reason: result.reason };
+      const addedTrack = !tracks.some(item => item.slotIndex === slot);
+      if (addedTrack && this.getAnimationTrackCount() + 1 > ANIMATION_MAX_TRACKS) {
+        return { changed: false, reason: `A scene can contain at most ${ANIMATION_MAX_TRACKS} animation tracks across transforms and material slots.` };
+      }
+      const nextTracks = addedTrack
+        ? [...tracks, { slotIndex: slot, keyframes: result.keyframes }]
+        : tracks.map(item => item.slotIndex === slot ? { ...item, keyframes: result.keyframes } : item);
+      this.setMaterialAnimationTracks(object, nextTracks);
+      return { changed: true, kind: 'material', object, slotIndex: slot, ...result };
+    }
+    const normalizedSource = normalizeTransformKeyframes(keyframes);
+    const sourceFrames = Array.isArray(keyframes) ? keyframes.map(item => Number(item?.frame)).sort((a, b) => a - b) : [];
+    if (!normalizedSource.length || normalizedSource.length !== sourceFrames.length ||
+        normalizedSource.some((item, index) => item.frame !== sourceFrames[index])) {
+      return { changed: false, reason: 'The clipboard does not contain valid transform key records.' };
+    }
+    const current = this.getTransformKeyframes(object);
+    const result = buildAnimationGraphKeyframesPaste(current, normalizedSource, anchorFrame, bounds);
+    if (!result.ok) return { changed: false, reason: result.reason };
+    if (!current.length && this.getAnimationTrackCount() + 1 > ANIMATION_MAX_TRACKS) {
+      return { changed: false, reason: `A scene can contain at most ${ANIMATION_MAX_TRACKS} animation tracks across transforms and material slots.` };
+    }
     this.setTransformKeyframes(object, result.keyframes);
     return { changed: true, kind, object, slotIndex: null, ...result };
   }
