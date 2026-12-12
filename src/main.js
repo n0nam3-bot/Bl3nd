@@ -399,6 +399,7 @@ let selectedAnimationGraphFrames = new Set();
 let selectedAnimationGraphTrackId = null;
 let selectedAnimationGraphGroupSelection = [];
 let animationGraphClipboard = null;
+let selectedAnimationActionId = null;
 let animationGraphBoxSelectMode = false;
 let animationGraphKeyDrag = null;
 let animationGraphBoxDrag = null;
@@ -1693,6 +1694,81 @@ function syncAnimationDopeSheetPlayhead() {
     : 'Tap a key marker to select it. Shift-click keys on compatible tracks to build a multi-track group.';
 }
 
+function getActiveAnimationActionDestination() {
+  if (sceneDocument.activeSelectionKind === 'camera') return sceneDocument.activeCamera && sceneDocument.cameras.includes(sceneDocument.activeCamera) ? sceneDocument.activeCamera : null;
+  if (sceneDocument.activeSelectionKind === 'light') return sceneDocument.activeLight && sceneDocument.lights.includes(sceneDocument.activeLight) ? sceneDocument.activeLight : null;
+  return sceneDocument.activeSelectionKind === 'mesh' && sceneDocument.activeObject && sceneDocument.objects.includes(sceneDocument.activeObject)
+    ? sceneDocument.activeObject : null;
+}
+
+function refreshAnimationActionsUI() {
+  const select = $('#animation-action-select');
+  if (!select) return;
+  const actions = sceneDocument.getAnimationActions();
+  if (!actions.some(action => action.id === selectedAnimationActionId)) selectedAnimationActionId = actions[0]?.id || null;
+  const activeElement = document.activeElement;
+  select.replaceChildren();
+  if (!actions.length) {
+    const option = document.createElement('option');
+    option.value = '';
+    option.textContent = 'No named Actions yet';
+    select.append(option);
+  } else {
+    for (const action of actions) {
+      const option = document.createElement('option');
+      option.value = action.id;
+      option.textContent = `${action.name} · ${action.kind === 'material' ? 'Material' : 'Transform'} · ${action.keyframes.length} keys`;
+      select.append(option);
+    }
+  }
+  select.value = selectedAnimationActionId || '';
+  const selectedAction = actions.find(action => action.id === selectedAnimationActionId) || null;
+  const nameInput = $('#animation-action-name');
+  if (nameInput && activeElement !== nameInput && selectedAction) nameInput.value = selectedAction.name;
+  const track = getSelectedAnimationGraphTrack();
+  const groupStats = getAnimationGraphGroupSelectionStats();
+  const blocked = sceneDocument.mode !== 'object' || animationPlaybackActive || Boolean(viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive);
+  const sourceKind = track?.object ? sceneDocument.getAnimationTargetKind(track.object) : null;
+  const sourceEditable = sourceKind !== 'mesh' || (isObjectHierarchyVisible(track.object) && track.object.userData?.selectionLocked !== true);
+  const canCreate = Boolean(track && track.keyframes.length && sourceEditable && !groupStats.multiTrack && !blocked);
+  const destination = getActiveAnimationActionDestination();
+  const destinationKind = destination ? sceneDocument.getAnimationTargetKind(destination) : null;
+  const destinationEditable = destinationKind !== 'mesh' || (destination && isObjectHierarchyVisible(destination) && destination.userData?.selectionLocked !== true);
+  const actionSlot = selectedAction?.kind === 'material' ? activeMaterialSlotIndex : null;
+  let canApply = false;
+  if (selectedAction && destination && destinationEditable && !blocked && sceneDocument.getAnimationTrackCount() < 256) {
+    if (selectedAction.kind === 'transform') {
+      canApply = Boolean(destinationKind && sceneDocument.getTransformKeyframes(destination).length === 0);
+    } else if (destinationKind === 'mesh' && Number.isInteger(actionSlot) && actionSlot >= 0) {
+      const capabilities = sceneDocument.getMaterialCapabilities(destination, actionSlot);
+      canApply = Boolean(actionSlot < capabilities.slots && capabilities.color && capabilities.pbr
+        && !sceneDocument.getMaterialAnimationTracks(destination).some(trackItem => trackItem.slotIndex === actionSlot));
+    }
+  }
+  $('#animation-action-create').disabled = !canCreate;
+  $('#animation-action-apply').disabled = !canApply;
+  $('#animation-action-rename').disabled = !selectedAction || blocked;
+  $('#animation-action-duplicate').disabled = !selectedAction || blocked || actions.length >= 64;
+  $('#animation-action-delete').disabled = !selectedAction || blocked;
+  const status = $('#animation-action-status');
+  if (!status) return;
+  if (!actions.length) {
+    status.textContent = track && !groupStats.multiTrack
+      ? `Ready to capture ${track.name} · ${track.label} as a reusable Action.`
+      : 'Select one animated Dope Sheet track to create a reusable named Action.';
+  } else if (selectedAction) {
+    const first = selectedAction.keyframes[0].frame;
+    const last = selectedAction.keyframes.at(-1).frame;
+    status.textContent = `${actions.length}/64 Actions · ${selectedAction.kind === 'material' ? 'Material slot' : 'Transform'} · ${selectedAction.keyframes.length} keys · frames ${first}–${last} · source ${selectedAction.sourceLabel}. Apply copies this data to an empty compatible destination track.`;
+  } else {
+    status.textContent = `${actions.length}/64 named Actions stored in this scene.`;
+  }
+  const applyButton = $('#animation-action-apply');
+  if (applyButton) applyButton.title = selectedAction?.kind === 'material'
+    ? `Apply this Material Action to active mesh slot ${actionSlot + 1}`
+    : 'Apply this Transform Action to the active mesh, camera or light';
+}
+
 function refreshAnimationTimelineUI() {
   const settings = sceneDocument.getAnimationSettings();
   const interactionBlocked = sceneDocument.mode !== 'object' || Boolean(viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive);
@@ -1783,6 +1859,7 @@ function refreshAnimationTimelineUI() {
   }
   syncAnimationPlayheadUI();
   refreshAnimationDopeSheet();
+  refreshAnimationActionsUI();
 }
 
 function setAnimationFrame(frame) {
@@ -2623,6 +2700,55 @@ function registerCommands() {
     }
     return true;
   }, { recordUndo: false });
+  commandBus.register('animation.action.create', ({ object, slotIndex = null, name = 'Action' } = {}) => {
+    const result = sceneDocument.createAnimationAction({ object, slotIndex, name });
+    if (!result.changed) { notify(result.reason || 'The named Animation Action could not be created.', 'error'); return false; }
+    selectedAnimationActionId = result.action.id;
+    refreshAnimationActionsUI();
+    notify(`Created Animation Action “${result.action.name}” · ${result.action.keyframes.length} ${result.action.kind} keys.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.action.rename', ({ actionId, name } = {}) => {
+    const result = sceneDocument.renameAnimationAction(actionId, name);
+    if (!result.changed) { notify(result.reason || 'The Animation Action could not be renamed.', 'error'); return false; }
+    selectedAnimationActionId = result.action.id;
+    refreshAnimationActionsUI();
+    notify(`Renamed Animation Action to “${result.action.name}”.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.action.duplicate', ({ actionId } = {}) => {
+    const result = sceneDocument.duplicateAnimationAction(actionId);
+    if (!result.changed) { notify(result.reason || 'The Animation Action could not be duplicated.', 'error'); return false; }
+    selectedAnimationActionId = result.action.id;
+    refreshAnimationActionsUI();
+    notify(`Duplicated Animation Action as “${result.action.name}”.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.action.delete', ({ actionId } = {}) => {
+    const result = sceneDocument.deleteAnimationAction(actionId);
+    if (!result.changed) { notify(result.reason || 'The Animation Action could not be deleted.', 'error'); return false; }
+    if (selectedAnimationActionId === String(actionId)) selectedAnimationActionId = null;
+    refreshAnimationActionsUI();
+    notify('Deleted the selected Animation Action. Live scene keyframes were not changed.', 'success');
+    return true;
+  });
+  commandBus.register('animation.action.apply', ({ actionId, object, slotIndex = null } = {}) => {
+    const result = sceneDocument.applyAnimationAction(actionId, { object, slotIndex });
+    if (!result.changed) { notify(result.reason || 'The Animation Action could not be applied.', 'error'); return false; }
+    if (result.kind === 'material') activeMaterialSlotIndex = result.slotIndex;
+    const targetKind = sceneDocument.getAnimationTargetKind(object);
+    const trackId = result.kind === 'material' ? `mesh:${object.uuid}:material:${result.slotIndex}` : `${targetKind}:${object.uuid}:transform`;
+    const firstFrame = result.firstFrame;
+    setAnimationDopeKeyGroupSelection([{ trackId, frame: firstFrame }], { trackId, frame: firstFrame });
+    setAnimationFrame(firstFrame);
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refresh();
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    notify(`Applied “${sceneDocument.getAnimationActions().find(action => action.id === actionId)?.name || 'Animation Action'}” · ${result.keyCount} keys copied to ${result.kind === 'material' ? `material slot ${result.slotIndex + 1}` : (object.name || 'scene target')}.`, 'success');
+    return true;
+  });
+
   commandBus.register('animation.settings.set', ({ settings = {} } = {}) => {
     const next = sceneDocument.setAnimationSettings(settings);
     if (!next) return false;
@@ -7412,6 +7538,41 @@ $('#animation-keyframe-strip').addEventListener('click', event => {
   if (marker) setAnimationFrame(Number(marker.dataset.frame));
 });
 $('#animation-dope-sheet-search').addEventListener('input', () => refreshAnimationDopeSheet());
+$('#animation-action-select').addEventListener('change', event => {
+  selectedAnimationActionId = event.target.value || null;
+  const action = sceneDocument.getAnimationActions().find(item => item.id === selectedAnimationActionId);
+  const nameInput = $('#animation-action-name');
+  if (nameInput) nameInput.value = action?.name || '';
+  refreshAnimationActionsUI();
+});
+$('#animation-action-create').addEventListener('click', () => {
+  const track = getSelectedAnimationGraphTrack();
+  if (!track || getAnimationGraphGroupSelectionStats().multiTrack) {
+    notify('Select one Dope Sheet track before creating a named Action.', 'error');
+    return;
+  }
+  const requested = $('#animation-action-name')?.value.trim() || `${track.name} Action`;
+  void run('animation.action.create', { object: track.object, slotIndex: track.slotIndex, name: requested });
+});
+$('#animation-action-apply').addEventListener('click', () => {
+  const actionId = selectedAnimationActionId;
+  const action = sceneDocument.getAnimationActions().find(item => item.id === actionId);
+  const object = getActiveAnimationActionDestination();
+  if (!actionId || !action || !object) return;
+  void run('animation.action.apply', { actionId, object, slotIndex: action.kind === 'material' ? activeMaterialSlotIndex : null });
+});
+$('#animation-action-rename').addEventListener('click', () => {
+  if (!selectedAnimationActionId) return;
+  void run('animation.action.rename', { actionId: selectedAnimationActionId, name: $('#animation-action-name')?.value || '' });
+});
+$('#animation-action-duplicate').addEventListener('click', () => {
+  if (!selectedAnimationActionId) return;
+  void run('animation.action.duplicate', { actionId: selectedAnimationActionId });
+});
+$('#animation-action-delete').addEventListener('click', () => {
+  if (!selectedAnimationActionId) return;
+  void run('animation.action.delete', { actionId: selectedAnimationActionId });
+});
 $('#animation-graph-channel').addEventListener('change', () => refreshAnimationGraphEditor());
 $('#animation-graph-overlays').addEventListener('change', event => {
   const toggle = event.target.closest?.('[data-graph-overlay]');

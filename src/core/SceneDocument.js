@@ -14,7 +14,7 @@ import { MAX_MATERIAL_SLOTS, resolveMaterialSlotMutation, remapFaceMaterialSlotA
 import { yieldToMainThread } from './SnapshotStream.js';
 import { buildRestoredGeometryDataCooperatively, hydrateHalfEdgeMeshCooperatively } from './CooperativeRestore.js';
 import { applyMaterialSettings, applyMaterialSlotSettings, inspectMaterialCapabilities, materialTargets, normalizeMaterialSettings, readMaterialSlotSettings, readMaterialSlotSettingsList } from './MaterialSettings.js';
-import { evaluateMaterialKeyframes, getMaterialKeyframeAt, insertMaterialKeyframe, moveMaterialKeyframe, normalizeMaterialAnimationTracks, removeMaterialKeyframe, setMaterialKeyframeInterpolation } from './MaterialAnimation.js';
+import { evaluateMaterialKeyframes, getMaterialKeyframeAt, insertMaterialKeyframe, moveMaterialKeyframe, normalizeMaterialAnimationTracks, normalizeMaterialKeyframes, removeMaterialKeyframe, setMaterialKeyframeInterpolation } from './MaterialAnimation.js';
 import { applyMaterialImageTexture, getMaterialImageTextureRecords, materialImageRecordBytes, normalizeMaterialImageRecord, normalizeMaterialImageChannel, MATERIAL_IMAGE_CHANNELS, MATERIAL_IMAGE_LIMITS } from './MaterialImageTexture.js';
 import { DEFAULT_SCENE_LIGHTING, normalizeSceneLighting, sameSceneLighting } from './SceneLighting.js';
 import { GROUND_COVER_DEFAULTS, normalizeGroundCoverSettings } from './GroundCoverInstances.js';
@@ -41,6 +41,7 @@ import { addOriginOffsets, addTextureSpaceOffset, getObjectOriginOffset, hasVali
 import { averageSelectionPoints, getEditSelectionLocalCenters } from './SelectionCenter.js';
 import { resolveEditModeMeshes } from './MultiObjectEditMode.js';
 import { ANIMATION_MAX_TRACKS, DEFAULT_ANIMATION_SETTINGS, evaluateTransformKeyframes, getTransformKeyframeAt, insertTransformKeyframe, moveTransformKeyframe, normalizeAnimationSettings, normalizeTransformKeyframes, removeTransformKeyframe, setTransformKeyframeInterpolation } from './AnimationTimeline.js';
+import { ANIMATION_ACTION_LIMITS, createAnimationActionRecord, deleteAnimationActionRecord, duplicateAnimationActionRecord, normalizeAnimationActions, renameAnimationActionRecord } from './AnimationActions.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -385,6 +386,8 @@ export class SceneDocument {
     this.activeCollectionId = DEFAULT_SCENE_COLLECTION_ID;
     this.pivot = 'median'; this.selectionMode = 'face'; this.nameCounter = 1; this.lightingSettings = normalizeSceneLighting(DEFAULT_SCENE_LIGHTING);
     this.animationSettings = normalizeAnimationSettings(DEFAULT_ANIMATION_SETTINGS);
+    this.animationActions = [];
+    this.animationActionCounter = 1;
     this.cameras = []; this.activeCamera = null; this.cameraHelpers = new Map(); this.cameraCounter = 1;
     this.lights = []; this.activeLight = null; this.lightHelpers = new Map(); this.lightTargets = new Map(); this.lightCounter = 1;
     this.activeSelectionKind = 'mesh';
@@ -2376,6 +2379,101 @@ export class SceneDocument {
     return { ...next };
   }
 
+  getAnimationActions() {
+    this.animationActions = normalizeAnimationActions(this.animationActions);
+    return normalizeAnimationActions(this.animationActions);
+  }
+
+  createAnimationAction({ object = this.activeObject, slotIndex = null, name = 'Action' } = {}) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before creating an Animation Action.' };
+    const kind = this.getAnimationTargetKind(object);
+    if (!kind) return { changed: false, reason: 'Select an animated scene target before creating an Action.' };
+    if (kind === 'mesh' && (!isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true)) {
+      return { changed: false, reason: 'Reveal and unlock the source mesh before creating an Action.' };
+    }
+    let actionKind = 'transform';
+    let keyframes = this.getTransformKeyframes(object);
+    let sourceLabel = object.name || (kind === 'camera' ? 'Camera' : kind === 'light' ? 'Light' : 'Object');
+    if (slotIndex !== null) {
+      if (kind !== 'mesh' || !Number.isInteger(Number(slotIndex)) || Number(slotIndex) < 0) {
+        return { changed: false, reason: 'Material Actions require a valid mesh material slot.' };
+      }
+      const slot = Number(slotIndex);
+      const capabilities = this.getMaterialCapabilities(object, slot);
+      if (slot >= capabilities.slots || !capabilities?.color || !capabilities?.pbr) return { changed: false, reason: 'The source material slot must support Base Color, Roughness and Metalness.' };
+      keyframes = this.getMaterialAnimationTracks(object).find(track => track.slotIndex === slot)?.keyframes || [];
+      sourceLabel = `${sourceLabel} · Material ${slot + 1}`;
+      actionKind = 'material';
+    }
+    if (!keyframes.length) return { changed: false, reason: 'The selected track has no keyframes to store in an Action.' };
+    if (keyframes.length > ANIMATION_ACTION_LIMITS.keyframes) return { changed: false, reason: `An Action can contain at most ${ANIMATION_ACTION_LIMITS.keyframes} keyframes.` };
+    const id = `action-${this.animationActionCounter}`;
+    const result = createAnimationActionRecord(this.getAnimationActions(), { id, name, kind: actionKind, sourceLabel, keyframes });
+    if (!result.ok) return { changed: false, reason: result.reason };
+    this.animationActions = result.actions;
+    this.animationActionCounter++;
+    return { changed: true, action: result.action, actionCount: this.animationActions.length };
+  }
+
+  renameAnimationAction(actionId, name) {
+    const result = renameAnimationActionRecord(this.getAnimationActions(), actionId, name);
+    if (!result.changed) return result;
+    this.animationActions = result.actions;
+    return { changed: true, action: result.action };
+  }
+
+  duplicateAnimationAction(actionId) {
+    const id = `action-${this.animationActionCounter}`;
+    const result = duplicateAnimationActionRecord(this.getAnimationActions(), actionId, id);
+    if (!result.changed) return result;
+    this.animationActions = result.actions;
+    this.animationActionCounter++;
+    return { changed: true, action: result.action, actionCount: this.animationActions.length };
+  }
+
+  deleteAnimationAction(actionId) {
+    const result = deleteAnimationActionRecord(this.getAnimationActions(), actionId);
+    if (!result.changed) return result;
+    this.animationActions = result.actions;
+    return { changed: true, actionCount: this.animationActions.length };
+  }
+
+  applyAnimationAction(actionId, { object = this.activeObject, slotIndex = null } = {}) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before applying an Animation Action.' };
+    const action = this.getAnimationActions().find(item => item.id === String(actionId));
+    if (!action) return { changed: false, reason: 'Select an existing Animation Action first.' };
+    const kind = this.getAnimationTargetKind(object);
+    if (!kind) return { changed: false, reason: 'Select a valid destination target in this scene.' };
+    if (kind === 'mesh' && (!isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true)) {
+      return { changed: false, reason: 'Reveal and unlock the destination mesh before applying an Action.' };
+    }
+    if (action.kind === 'transform') {
+      if (this.getTransformKeyframes(object).length) return { changed: false, reason: 'The destination already has transform keys. Remove that track before applying this Action; existing keys are never overwritten.' };
+      if (this.getAnimationTrackCount() + 1 > ANIMATION_MAX_TRACKS) return { changed: false, reason: `A scene can contain at most ${ANIMATION_MAX_TRACKS} animation tracks.` };
+      const keyframes = normalizeTransformKeyframes(action.keyframes);
+      if (!keyframes.length) return { changed: false, reason: 'This Action has no valid transform keys.' };
+      this.setTransformKeyframes(object, keyframes);
+      const lastFrame = keyframes.at(-1).frame;
+      if (lastFrame > this.getAnimationSettings().endFrame) this.setAnimationSettings({ endFrame: lastFrame });
+      return { changed: true, kind: 'transform', object, keyCount: keyframes.length, firstFrame: keyframes[0].frame, lastFrame };
+    }
+    if (kind !== 'mesh' || !Number.isInteger(Number(slotIndex)) || Number(slotIndex) < 0) {
+      return { changed: false, reason: 'Material Actions can only be applied to a valid mesh material slot.' };
+    }
+    const slot = Number(slotIndex);
+    const capabilities = this.getMaterialCapabilities(object, slot);
+    if (slot >= capabilities.slots || !capabilities?.color || !capabilities?.pbr) return { changed: false, reason: 'The destination material slot must support Base Color, Roughness and Metalness.' };
+    const current = this.getMaterialAnimationTracks(object);
+    if (current.some(track => track.slotIndex === slot)) return { changed: false, reason: 'The destination material slot already has keys. Remove that slot track before applying this Action; existing keys are never overwritten.' };
+    if (this.getAnimationTrackCount() + 1 > ANIMATION_MAX_TRACKS) return { changed: false, reason: `A scene can contain at most ${ANIMATION_MAX_TRACKS} animation tracks.` };
+    const keyframes = normalizeMaterialKeyframes(action.keyframes);
+    if (!keyframes.length) return { changed: false, reason: 'This Action has no valid material keys.' };
+    this.setMaterialAnimationTracks(object, [...current, { slotIndex: slot, keyframes }]);
+    const lastFrame = keyframes.at(-1).frame;
+    if (lastFrame > this.getAnimationSettings().endFrame) this.setAnimationSettings({ endFrame: lastFrame });
+    return { changed: true, kind: 'material', object, slotIndex: slot, keyCount: keyframes.length, firstFrame: keyframes[0].frame, lastFrame };
+  }
+
   getAnimationTargetKind(object) {
     if (this.objects.includes(object)) return 'mesh';
     if (this.cameras.includes(object)) return 'camera';
@@ -4292,6 +4390,8 @@ export class SceneDocument {
       activeCollectionId: resolveSceneCollectionId(this.collections, this.activeCollectionId),
       lightingSettings: this.getLightingSettings(),
       animationSettings: this.getAnimationSettings(),
+      animationActions: this.getAnimationActions(),
+      animationActionCounter: this.animationActionCounter,
       cameras: this.cameras.map(camera => ({
         ...serializeCameraObject(camera),
         transformKeyframes: this.getTransformKeyframes(camera)
@@ -4703,6 +4803,9 @@ export class SceneDocument {
       const nextNameCounter = data.nameCounter || 1;
       const nextLightingSettings = normalizeSceneLighting(data.lightingSettings || DEFAULT_SCENE_LIGHTING);
       const nextAnimationSettings = normalizeAnimationSettings(data.animationSettings || DEFAULT_ANIMATION_SETTINGS);
+      const nextAnimationActions = normalizeAnimationActions(data.animationActions || []);
+      const nextAnimationActionCounter = Math.max(1, Number.isSafeInteger(data.animationActionCounter) ? data.animationActionCounter : 1,
+        ...nextAnimationActions.map(action => Number(action.id.match(/^action-(\d+)$/)?.[1]) + 1).filter(Number.isSafeInteger));
       previousState = {
         objects: this.objects,
         objectParents: new Map(this.objects.map(object => [object, object.parent])),
@@ -4718,6 +4821,8 @@ export class SceneDocument {
         activeCollectionId: this.activeCollectionId,
         lightingSettings: this.getLightingSettings(),
         animationSettings: this.getAnimationSettings(),
+        animationActions: this.getAnimationActions(),
+        animationActionCounter: this.animationActionCounter,
         cameras: this.cameras,
         activeCamera: this.activeCamera,
         cameraHelpers: this.cameraHelpers,
@@ -4776,6 +4881,8 @@ export class SceneDocument {
       this.nameCounter = nextNameCounter;
       this.lightingSettings = nextLightingSettings;
       this.animationSettings = nextAnimationSettings;
+      this.animationActions = nextAnimationActions;
+      this.animationActionCounter = nextAnimationActionCounter;
       this.selectedObjects = new Set(restored.selectedObjects);
       this.activeObject = restored.activeObject;
       const requestedSelectionKind = ['mesh', 'camera', 'light'].includes(data.activeSelectionKind)
@@ -4845,6 +4952,8 @@ export class SceneDocument {
         this.nameCounter = previousState.nameCounter;
         this.lightingSettings = previousState.lightingSettings;
         this.animationSettings = previousState.animationSettings;
+        this.animationActions = previousState.animationActions;
+        this.animationActionCounter = previousState.animationActionCounter;
         this.syncObjectSelectionAppearance();
         this.syncLightSelectionAppearance();
       }

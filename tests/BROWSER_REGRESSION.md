@@ -1,3 +1,24 @@
+## v0.1.295 — Named Animation Actions (first-stage reusable track library)
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create a mesh Transform track with multiple Location/Rotation/Scale keys and custom interpolation/Bezier handles. Select its Dope Sheet row, enter a name and choose **Create from Track**. Confirm the Action captures the complete track and appears in the library. Repeat for a keyed camera or light Transform track.
+2. Create a keyed PBR Material slot (Base Color, Roughness, Metalness and Normal Detail Strength where supported), select that slot's Dope Sheet row and capture a Material Action. Confirm the stored record retains full PBR key values, interpolation, Bezier handle coordinates and handle modes.
+3. Rename Actions, duplicate one and confirm names remain unique case-insensitively. Confirm duplicated keyframe objects and nested Bezier metadata are independent from the source Action. Delete an Action and confirm live scene tracks remain unchanged. Exercise blank names, long names, duplicate names, missing IDs and the 64-Action scene cap.
+4. Apply a Transform Action to an empty compatible mesh, camera or light target. Confirm the complete key track is copied and the Dope Sheet selects its first key. Apply a Material Action to an empty compatible PBR-capable mesh slot. Confirm only that destination slot gains keys. Existing Transform or Material tracks must reject rather than be overwritten; mismatched Action/target kinds, invalid material slots and unsupported material capabilities must reject before mutation.
+5. Verify Action application respects the 120-key track and 256-track scene limits, frame 1–1000 storage bounds, Object Mode requirement and hidden/locked mesh restrictions. Confirm a timeline end-frame extension is retained when the Action ends beyond the previous range.
+6. Verify one Undo/Redo boundary for create, rename, duplicate, delete and apply. Reload and confirm the named Action library and counter survive scene snapshots/local recovery; a deleted Action stays deleted after recovery, and an applied destination track remains independent when either the Action or source track is later edited.
+7. Confirm the Action library controls remain directly available from the Animation Dope Sheet and help remains nested in the existing Animation Help disclosure. The Action library is a first-stage one-track reusable clip store: it does not provide live multi-object Action assignment, independent Action playback, separate graph panes or NLA layering.
+8. Record device, browser/backend, source/target kinds, Action type/name, key count/frame range, metadata preservation, overwrite rejection, limits, undo/recovery and persistence results. Automated source tests do not substitute for live device acceptance.
+
+### Scope boundaries
+
+- One Action stores one complete Transform track or one Material-slot track, up to 120 keys. A scene stores at most 64 Actions.
+- Applying an Action copies its keys into an empty compatible destination track; it never overwrites existing animation. Action assets persist in scene snapshots and local recovery.
+- Live assignment of one Action to several objects, independent Action playback/ranges, layered blending, multiple graph panes, NLA strips, drivers, constraints, bones, shape keys, motion paths, animation rendering and GLB/GLTF animation export remain future stages.
+
+---
+
 ## v0.1.294 — Cross-track Duplicate Group and Value Group
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
