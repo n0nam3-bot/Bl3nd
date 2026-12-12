@@ -561,6 +561,17 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 .animation-graph-editor{margin-top:10px;padding:8px 0 0;border-top:1px solid var(--line)}
 .animation-graph-editor>summary{cursor:pointer;color:var(--text);font-size:11px;font-weight:800;letter-spacing:.2px;padding:7px 2px;min-height:34px}
 .animation-graph-channel-label{display:block;margin:7px 0 4px;color:var(--muted);font-size:9px}
+.animation-graph-key-tools{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:6px 0 5px}
+.animation-graph-key-tools button{min-height:30px;padding:4px 8px;border:1px solid var(--line);border-radius:5px;background:#20242c;color:var(--text);font-size:10px;font-weight:700;cursor:pointer}
+.animation-graph-key-tools button[aria-pressed="true"]{border-color:var(--accent);background:#313c4b;color:#fff}
+.animation-graph-key-tools button:disabled{opacity:.42;cursor:default}
+.animation-graph-selection-box{fill:rgba(105,166,225,.16);stroke:#8ec5ff;stroke-width:1.4;stroke-dasharray:4 3;pointer-events:none;vector-effect:non-scaling-stroke}
+.animation-graph-key-hit-target{fill:transparent;stroke:transparent;pointer-events:all;cursor:grab;touch-action:none}
+.animation-graph-key-hit-target:focus{outline:none;stroke:#fff;stroke-width:2;stroke-opacity:.95}
+.animation-graph-key-marker{cursor:default;pointer-events:none;touch-action:none}
+.animation-graph-key-marker.is-group-selected{fill:#fff2d9;stroke:#fff;stroke-width:2.6;filter:drop-shadow(0 0 2px #0e1118)}
+.animation-graph-key-marker:focus{outline:none;stroke:#fff;stroke-width:3.2}
+.animation-graph-canvas.is-box-selecting{cursor:crosshair}
 .animation-graph-navigation{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:6px 0 8px}
 .animation-graph-navigation button{min-height:30px;padding:4px 8px;border:1px solid var(--line);border-radius:5px;background:#20242c;color:var(--text);font-size:10px;font-weight:700;cursor:pointer}
 .animation-graph-navigation button:disabled{opacity:.42;cursor:default}
@@ -592,6 +603,8 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 .animation-graph-curve.channel-roughness{stroke:#e2bc6d}
 .animation-graph-curve.channel-metalness{stroke:#b69be9}
 .animation-graph-curve.channel-detailStrength{stroke:#78c9c4}
+.animation-graph-key-hit-target{fill:transparent;stroke:transparent;pointer-events:all;cursor:grab;touch-action:none}
+.animation-graph-key-hit-target:focus{outline:none;stroke:#fff;stroke-width:2;stroke-opacity:.95}
 .animation-graph-key-marker{fill:#171a20;stroke:currentColor;stroke-width:1.8;vector-effect:non-scaling-stroke}
 .animation-graph-key-marker.channel-location-x{color:#edaa70}
 .animation-graph-key-marker.channel-location-y{color:#80c6a7}
@@ -616,7 +629,7 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 .animation-graph-handle.handle-mode-auto{fill:#8b72c4}
 .animation-graph-handle.handle-mode-auto_clamped{fill:#c18b53}
 .animation-graph-handle.is-disabled{opacity:.45;pointer-events:none}
-.animation-graph-key-selected{fill:#f5d3a5;stroke:#fff4e5;stroke-width:2;vector-effect:non-scaling-stroke}
+.animation-graph-key-selected{fill:#f5d3a5;stroke:#fff4e5;stroke-width:2;pointer-events:none;vector-effect:non-scaling-stroke}
 .animation-graph-playhead{stroke:#9dcafa;stroke-width:1.5;stroke-dasharray:5 3;pointer-events:none;vector-effect:non-scaling-stroke}
 #animation-graph-reset-handles{width:100%;min-height:36px;font-size:10px;font-weight:750}
-@media(max-width:650px){.animation-graph-editor>summary{min-height:40px;font-size:12px}.animation-graph-overlay-toggle{min-height:36px;font-size:11px}.animation-graph-navigation{gap:6px}.animation-graph-navigation button{min-height:38px;padding:5px 9px;font-size:11px}#animation-graph-channel,#animation-graph-handle-mode{height:38px}.animation-graph-canvas{height:240px}#animation-graph-reset-handles{min-height:42px;font-size:11px}}
+@media(max-width:650px){.animation-graph-editor>summary{min-height:40px;font-size:12px}.animation-graph-overlay-toggle{min-height:36px;font-size:11px}.animation-graph-key-tools{gap:6px}.animation-graph-key-tools button{min-height:38px;padding:5px 9px;font-size:11px}.animation-graph-navigation{gap:6px}.animation-graph-navigation button{min-height:38px;padding:5px 9px;font-size:11px}#animation-graph-channel,#animation-graph-handle-mode{height:38px}.animation-graph-canvas{height:240px}#animation-graph-reset-handles{min-height:42px;font-size:11px}}

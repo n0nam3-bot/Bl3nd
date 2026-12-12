@@ -1,3 +1,21 @@
+## v0.1.288 — Graph key selection and group retiming
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Select an animated mesh, camera or light in Object Mode, open its transform track and select a key in the Graph Editor. Confirm every visible compatible Location or Scale channel has key markers at the shared frame positions, while only the active channel exposes editable Bezier handles. Repeat with material Base Color RGB and PBR channel groups.
+2. Use **Shift-click** on graph key markers to add and remove complete key records from the selection. Use **Box Select Keys** and drag a rectangle around a subset of visible markers. Confirm the status count, selected marker styling and Dope Sheet active-key highlight update. On touch, verify the box-select control is discoverable and the target area does not conflict with graph pan or handle editing.
+3. Select multiple non-adjacent keys, then drag one selected marker horizontally. Confirm the status preview reports an integer frame delta; on release every selected key record moves by the same delta and the graph/Dope Sheet selection follows the new frame IDs. Use **Move −1 / Move +1** and verify they use the same grouped operation. Values, interpolation modes, custom incoming/outgoing handle coordinates and handle modes must remain byte-for-byte equivalent apart from each key's frame.
+4. Repeat on a material slot. Confirm moving a selected material key retimes its complete color, roughness, metalness and normal-detail record without changing any PBR value or another material slot's track. Test each supported overlay family and switching the active channel after selection.
+5. Create an unselected key at a destination frame that a grouped move would occupy. Confirm the complete move rejects without changing any frame, curve, selection, autosave snapshot or Undo history. Also test moves beyond frames 1 and 1000, missing/stale selected keys and the 120-key per-track limit. One valid grouped move must be exactly one Undo step and one Redo restores every moved key.
+6. Cancel a pointer drag with pointer-cancel/lost-pointer-capture before release. Confirm no key is retimed and the selection remains usable. Repeat key selection with keyboard focus (Tab, Enter/Space and Shift+Enter/Space) and inspect focus visibility. Verify playback/render capture/modifier/modal blocking disables key editing rather than mutating during a blocked state.
+7. Test 120 keys on Android and desktop. Record browser/backend, track kind, overlay family, selected frames, attempted delta, collision/boundary rejection, Undo/Redo, touch/pen/mouse result and any visual/interaction defects. Automated source tests do not substitute for live device acceptance.
+
+### Scope boundaries
+
+- Selection and box/range state are transient Graph Editor state. Selected frame IDs refer to complete transform/material key records shared across the currently visible compatible channel family; selecting one marker does not split one saved key into channel-specific subkeys.
+- Group retiming applies one integer frame delta to 1–120 selected records and rejects missing keys, frame-bound violations and destinations occupied by unselected keys before any track mutation. Values, interpolation, tangent coordinates and tangent modes are preserved; the existing CommandBus path supplies one Undo/autosave transaction.
+- This increment moves keys horizontally in time only. It does not add vertical multi-key value transforms, duplicate/copy/paste, group deletion, direct multi-key graph handles, multi-pane graphs, scalar rotation curves, actions/NLA, drivers, constraints, bones, shape keys, audio sync or animation export.
+
 ## v0.1.278 — Camera Still PNG Output
 
 - Create or select a scene Camera in List, adjust its world Location/Rotation and Field of View, then open Scene → Render Output. Confirm HD (1280 × 720) is available on Android; desktop PC should also offer Full HD (1920 × 1080) and QHD (2560 × 1440). Mobile must not offer larger sizes.

@@ -580,3 +580,62 @@ export function resetAnimationGraphCurveHandles(keyframes, frame, channel, side 
   for (const segmentIndex of affectedSegments) keys[segmentIndex] = { ...keys[segmentIndex], interpolation: 'BEZIER' };
   return { changed: true, keyframes: keys, frame: Number(frame), channel, side };
 }
+
+
+const GRAPH_KEY_FRAME_MIN = 1;
+const GRAPH_KEY_FRAME_MAX = 1000;
+
+/** Select keyframe records whose visible channel markers fall inside a graph-space box. */
+export function selectAnimationGraphKeysInBox(keyframes, channels = [], box = {}) {
+  const selectedChannels = [...new Set((Array.isArray(channels) ? channels : []).filter(channel => CHANNEL_IDS.has(channel)))];
+  const frameA = Number(box.frameMin), frameB = Number(box.frameMax);
+  const valueA = Number(box.valueMin), valueB = Number(box.valueMax);
+  if (!selectedChannels.length || ![frameA, frameB, valueA, valueB].every(Number.isFinite)) return [];
+  const frameMin = Math.min(frameA, frameB), frameMax = Math.max(frameA, frameB);
+  const valueMin = Math.min(valueA, valueB), valueMax = Math.max(valueA, valueB);
+  const selected = new Set();
+  for (const channel of selectedChannels) {
+    for (const key of getAnimationGraphChannelKeys(keyframes, channel)) {
+      if (key.frame >= frameMin && key.frame <= frameMax && key.value >= valueMin && key.value <= valueMax) {
+        selected.add(key.frame);
+      }
+    }
+  }
+  return [...selected].sort((a, b) => a - b);
+}
+
+/** Move a bounded group of complete transform or material key records in time atomically. */
+export function moveAnimationGraphKeyframes(keyframes, selectedFrames = [], frameDelta = 0, frameBounds = {}) {
+  const current = Array.isArray(keyframes) ? keyframes : [];
+  const minimum = Number.isFinite(Number(frameBounds.minFrame)) ? Math.round(Number(frameBounds.minFrame)) : GRAPH_KEY_FRAME_MIN;
+  const maximum = Number.isFinite(Number(frameBounds.maxFrame)) ? Math.round(Number(frameBounds.maxFrame)) : GRAPH_KEY_FRAME_MAX;
+  const delta = Number(frameDelta);
+  const sources = [...new Set((Array.isArray(selectedFrames) ? selectedFrames : []).map(Number))].sort((a, b) => a - b);
+  if (!Number.isInteger(minimum) || !Number.isInteger(maximum) || minimum < GRAPH_KEY_FRAME_MIN || maximum > GRAPH_KEY_FRAME_MAX || maximum < minimum) {
+    return { ok: false, reason: `Choose a valid graph frame range within ${GRAPH_KEY_FRAME_MIN}–${GRAPH_KEY_FRAME_MAX}.` };
+  }
+  if (!sources.length || sources.length > 120 || !sources.every(Number.isInteger)) {
+    return { ok: false, reason: 'Select between one and 120 valid keyframes before moving them.' };
+  }
+  if (!Number.isInteger(delta) || delta === 0) {
+    return { ok: false, reason: 'Move selected keys by a non-zero whole number of frames.' };
+  }
+  const sourceSet = new Set(sources);
+  const existingFrames = new Set(current.map(key => Number(key?.frame)).filter(Number.isInteger));
+  if (sources.some(frame => !existingFrames.has(frame))) {
+    return { ok: false, reason: 'One or more selected keys no longer exist in this animation track.' };
+  }
+  const destinations = sources.map(frame => frame + delta);
+  if (destinations.some(frame => frame < minimum || frame > maximum)) {
+    return { ok: false, reason: `All moved keys must remain within frames ${minimum}–${maximum}.` };
+  }
+  const destinationSet = new Set(destinations);
+  if (destinationSet.size !== destinations.length || destinations.some(frame => existingFrames.has(frame) && !sourceSet.has(frame))) {
+    return { ok: false, reason: 'The move would overlap an unselected key. No keys were changed.' };
+  }
+  const movedKeyframes = current.map(key => sourceSet.has(Number(key.frame))
+    ? { ...key, frame: Number(key.frame) + delta }
+    : { ...key });
+  movedKeyframes.sort((a, b) => Number(a.frame) - Number(b.frame));
+  return { ok: true, keyframes: movedKeyframes, sourceFrames: sources, destinationFrames: destinations, frameDelta: delta };
+}

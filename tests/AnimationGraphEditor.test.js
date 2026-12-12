@@ -4,6 +4,8 @@ import {
   ANIMATION_GRAPH_CHANNELS,
   evaluateAnimationGraphChannel,
   fitAnimationGraphView,
+  moveAnimationGraphKeyframes,
+  selectAnimationGraphKeysInBox,
   normalizeAnimationGraphView,
   panAnimationGraphView,
   zoomAnimationGraphView,
@@ -203,4 +205,72 @@ test('Graph Fit frames only visible channels and includes authored handle positi
   assert.ok(narrowFit.valueMax - narrowFit.valueMin < 0.01);
   const empty = fitAnimationGraphView(keys, ['not-a-channel'], { startFrame: 10, endFrame: 40 });
   assert.deepEqual(empty, { frameMin: 10, frameMax: 40, valueMin: 0, valueMax: 1 });
+});
+
+
+test('Graph box selection collects unique key frames across visible compatible channel overlays', () => {
+  const keys = transformKeys();
+  assert.deepEqual(selectAnimationGraphKeysInBox(keys, ['location.x', 'location.y'], {
+    frameMin: 1, frameMax: 13, valueMin: 1, valueMax: 5
+  }), [1, 13]);
+  assert.deepEqual(selectAnimationGraphKeysInBox(keys, ['location.x'], {
+    frameMin: 2, frameMax: 12, valueMin: -1, valueMax: 20
+  }), []);
+  assert.deepEqual(selectAnimationGraphKeysInBox(keys, ['rotation.x', 'unknown'], {
+    frameMin: 1, frameMax: 20, valueMin: -1, valueMax: 20
+  }), []);
+});
+
+test('multi-key graph move preserves complete transform key data and custom Bezier metadata', () => {
+  const keys = transformKeys();
+  keys[0].interpolation = 'BEZIER';
+  keys[0].curveHandles = { 'location.x': { out: { time: 0.3, value: 4 } } };
+  keys[0].handleModes = { 'location.x': { out: 'FREE' } };
+  const moved = moveAnimationGraphKeyframes(keys, [1, 13], 5);
+  assert.equal(moved.ok, true);
+  assert.deepEqual(moved.sourceFrames, [1, 13]);
+  assert.deepEqual(moved.destinationFrames, [6, 18]);
+  assert.deepEqual(moved.keyframes.map(key => key.frame), [6, 18]);
+  assert.deepEqual(moved.keyframes[0].position, [0, 2, 3]);
+  assert.deepEqual(moved.keyframes[0].curveHandles, keys[0].curveHandles);
+  assert.deepEqual(moved.keyframes[0].handleModes, keys[0].handleModes);
+  assert.equal(keys[0].frame, 1);
+});
+
+test('multi-key graph move rejects collisions, frame overflow, missing keys and invalid deltas atomically', () => {
+  const keys = [...transformKeys(), { frame: 30, position: [4, 0, 0], quaternion: [0, 0, 0, 1], scale: [1, 1, 1], interpolation: 'LINEAR' }];
+  assert.match(moveAnimationGraphKeyframes(keys, [1, 13], 17).reason, /overlap an unselected key/);
+  assert.match(moveAnimationGraphKeyframes(keys, [1, 13], -1).reason, /within frames/);
+  assert.match(moveAnimationGraphKeyframes(keys, [1, 99], 1).reason, /no longer exist/);
+  assert.match(moveAnimationGraphKeyframes(keys, [1], 0).reason, /non-zero whole number/);
+  assert.match(moveAnimationGraphKeyframes(keys, [], 1).reason, /between one and 120/);
+  assert.equal(keys[0].frame, 1);
+  assert.equal(keys[1].frame, 13);
+});
+
+test('multi-key graph move supports material key records without changing PBR values', () => {
+  const keys = materialKeys();
+  keys[0].curveHandles = { roughness: { out: { time: 0.2, value: 0.1 } } };
+  const moved = moveAnimationGraphKeyframes(keys, [1, 13], 2);
+  assert.equal(moved.ok, true);
+  assert.deepEqual(moved.keyframes.map(key => key.frame), [3, 15]);
+  assert.equal(moved.keyframes[0].color, 0x000000);
+  assert.equal(moved.keyframes[0].roughness, 0);
+  assert.deepEqual(moved.keyframes[0].curveHandles, keys[0].curveHandles);
+});
+
+
+test('multi-key graph moves preserve the 120-key cap and enforce valid storage-frame bounds', () => {
+  const keys = Array.from({ length: 120 }, (_, index) => ({
+    frame: index + 1, position: [index, 0, 0], quaternion: [0, 0, 0, 1], scale: [1, 1, 1], interpolation: 'LINEAR'
+  }));
+  const moved = moveAnimationGraphKeyframes(keys, keys.map(key => key.frame), 1);
+  assert.equal(moved.ok, true);
+  assert.equal(moved.keyframes.length, 120);
+  assert.equal(moved.destinationFrames[0], 2);
+  assert.equal(moved.destinationFrames.at(-1), 121);
+  assert.match(moveAnimationGraphKeyframes([...keys, { ...keys[0], frame: 121 }], Array.from({ length: 121 }, (_, index) => index + 1), 1).reason, /one and 120/);
+  assert.match(moveAnimationGraphKeyframes(keys, [1], 1, { minFrame: 0, maxFrame: 1000 }).reason, /valid graph frame range/);
+  assert.equal(keys[0].frame, 1);
+  assert.equal(keys.at(-1).frame, 120);
 });
