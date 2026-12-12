@@ -48,16 +48,16 @@ test('Graph Editor help documents supported channels, handle editing and quatern
   assert.match(html, /Reset restores automatic Bezier handles/);
 });
 
-test('Graph Editor helper is in the offline app shell and all v0.1.293 release markers agree', () => {
+test('Graph Editor helper is in the offline app shell and all v0.1.294 release markers agree', () => {
   const worker = read('sw.js');
   const html = read('index.html');
   const version = JSON.parse(read('version.json')).version;
   assert.match(worker, /\.\/src\/core\/AnimationGraphEditor\.js/);
-  assert.match(worker, /0\.1\.293/);
-  assert.match(html, /app-release" content="0\.1\.293"/);
-  assert.match(html, /APP v0\.1\.293/);
-  assert.match(html, /APP_RELEASE = '0\.1\.293'/);
-  assert.equal(version, '0.1.293');
+  assert.match(worker, /0\.1\.294/);
+  assert.match(html, /app-release" content="0\.1\.294"/);
+  assert.match(html, /APP v0\.1\.294/);
+  assert.match(html, /APP_RELEASE = '0\.1\.294'/);
+  assert.equal(version, '0.1.294');
 });
 
 
@@ -279,4 +279,44 @@ test('Dope Sheet supports compatible cross-track selection and one-command group
   assert.match(graph, /export function moveAnimationGraphKeyGroups/);
   assert.match(graph, /export function deleteAnimationGraphKeyGroups/);
   assert.match(html, /Shift-click Dope Sheet keys on additional tracks to create a cross-track group/);
+});
+
+test('cross-track Duplicate Group and Value Group controls dispatch atomic compatible-family operations', () => {
+  const html = read('index.html');
+  const main = read('src/main.js');
+  const scene = read('src/core/SceneDocument.js');
+  const graph = read('src/core/AnimationGraphEditor.js');
+  assert.match(html, /id="animation-graph-duplicate"/);
+  assert.match(html, /data-graph-value-step="-1"/);
+  assert.match(html, /data-graph-value-step="1"/);
+  assert.match(main, /animation\.graph\.keys\.duplicate_batch/);
+  assert.match(main, /animation\.graph\.keys\.value_transform_batch/);
+  assert.match(main, /await run\('animation\.graph\.keys\.duplicate_batch', \{ groups \}\)/);
+  assert.match(main, /await run\('animation\.graph\.keys\.value_transform_batch', \{ groups, channels, valueDelta \}\)/);
+  assert.match(main, /Duplicate Group · \$\{groupStats\.keyCount\}/);
+  assert.match(main, /Value Group/);
+  assert.match(main, /setAnimationDopeKeyGroupSelection\(nextSelection, preferredActive\)/);
+  assert.match(scene, /duplicateAnimationGraphKeyGroups\(groups = \[\]\)/);
+  assert.match(scene, /transformAnimationGraphKeyValueGroups\(groups = \[\], \{ channels = \[\], valueDelta = 0 \} = \{\}\)/);
+  assert.match(scene, /commitAnimationGraphKeyGroupCandidates/);
+  assert.match(graph, /export function duplicateAnimationGraphKeyGroups/);
+  assert.match(graph, /export function transformAnimationGraphKeyValueGroups/);
+  assert.match(graph, /const appliedDelta = requested > 0[\s\S]*Math\.min/);
+  assert.match(html, /Duplicate Group creates complete copies across all selected tracks at one shared free frame offset/);
+  assert.match(html, /Value Group applies one shared, bounded delta/);
+});
+
+test('cross-track duplicate and value transform keep source selection family, Undo and autosave boundaries', () => {
+  const main = read('src/main.js');
+  const scene = read('src/core/SceneDocument.js');
+  const commandBus = read('src/core/CommandBus.js');
+  assert.match(main, /commandBus\.register\('animation\.graph\.keys\.duplicate_batch'/);
+  assert.match(main, /commandBus\.register\('animation\.graph\.keys\.value_transform_batch'/);
+  assert.match(main, /sceneDocument\.duplicateAnimationGraphKeyGroups\(groups\)/);
+  assert.match(main, /sceneDocument\.transformAnimationGraphKeyValueGroups\(groups, \{ channels, valueDelta \}\)/);
+  assert.match(scene, /prepareAnimationGraphKeyGroupTargets\(groups = \[\], action = 'editing'\)/);
+  assert.match(scene, /Cross-track selection contains a stale or duplicate animation track/);
+  assert.match(scene, /Transform keys and Material keys cannot be combined in one cross-track operation/);
+  assert.match(scene, /for \(const restore of rollback\.reverse\(\)\)/);
+  assert.match(commandBus, /const recordUndo = options\.recordUndo !== false/);
 });

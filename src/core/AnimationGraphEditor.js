@@ -712,6 +712,143 @@ export function deleteAnimationGraphKeyGroups(groups = []) {
   return { ok: true, family: normalized.family, selectedCount: normalized.selectedCount, groups: results };
 }
 
+/** Duplicate complete selected key records on every compatible track with one shared time offset. */
+export function duplicateAnimationGraphKeyGroups(groups = [], frameBounds = {}) {
+  const normalized = normalizeAnimationGraphSelectionGroups(groups);
+  if (!normalized.ok) return normalized;
+  const minimum = Number.isFinite(Number(frameBounds.minFrame)) ? Math.round(Number(frameBounds.minFrame)) : GRAPH_KEY_FRAME_MIN;
+  const maximum = Number.isFinite(Number(frameBounds.maxFrame)) ? Math.round(Number(frameBounds.maxFrame)) : GRAPH_KEY_FRAME_MAX;
+  if (!Number.isInteger(minimum) || !Number.isInteger(maximum) || minimum < GRAPH_KEY_FRAME_MIN || maximum > GRAPH_KEY_FRAME_MAX || maximum < minimum) {
+    return { ok: false, reason: `Choose a valid graph frame range within ${GRAPH_KEY_FRAME_MIN}–${GRAPH_KEY_FRAME_MAX}.` };
+  }
+
+  const prepared = [];
+  const allSelectedFrames = [];
+  for (const group of normalized.groups) {
+    const current = group.keyframes;
+    if (!current.length || current.length > 120 || current.length + group.frames.length > 120) {
+      return { ok: false, reason: `${group.trackId}: duplicating these keys would exceed the 120-key limit for this animation track.` };
+    }
+    const existingFrames = current.map(key => Number(key?.frame));
+    const existingSet = new Set(existingFrames);
+    if (existingFrames.some(frame => !Number.isInteger(frame) || frame < minimum || frame > maximum) || existingSet.size !== current.length) {
+      return { ok: false, reason: `${group.trackId}: the animation track contains duplicate or invalid frame records.` };
+    }
+    if (group.frames.some(frame => !existingSet.has(frame))) {
+      return { ok: false, reason: `${group.trackId}: one or more selected keys no longer exist in this animation track.` };
+    }
+    prepared.push({ ...group, existingSet });
+    allSelectedFrames.push(...group.frames);
+  }
+
+  const first = Math.min(...allSelectedFrames);
+  const last = Math.max(...allSelectedFrames);
+  const adjacentSpan = last - first + 1;
+  const fits = delta => prepared.every(group => {
+    const destinations = group.frames.map(frame => frame + delta);
+    return destinations.every(frame => frame >= minimum && frame <= maximum && !group.existingSet.has(frame)) &&
+      new Set(destinations).size === destinations.length;
+  });
+  let frameDelta = null;
+  for (let delta = Math.max(1, adjacentSpan); delta <= maximum - last; delta++) {
+    if (fits(delta)) { frameDelta = delta; break; }
+  }
+  if (frameDelta === null) {
+    for (let delta = -Math.max(1, adjacentSpan); delta >= minimum - first; delta--) {
+      if (fits(delta)) { frameDelta = delta; break; }
+    }
+  }
+  if (frameDelta === null) {
+    for (let delta = 1; delta < adjacentSpan && delta <= maximum - last; delta++) {
+      if (fits(delta)) { frameDelta = delta; break; }
+    }
+  }
+  if (frameDelta === null) {
+    for (let delta = -1; delta > -adjacentSpan && delta >= minimum - first; delta--) {
+      if (fits(delta)) { frameDelta = delta; break; }
+    }
+  }
+  if (frameDelta === null) return { ok: false, reason: 'No shared free frame block can fit every selected track within frames 1–1000.' };
+
+  const results = prepared.map(group => {
+    const selected = new Set(group.frames);
+    const duplicates = group.keyframes.filter(key => selected.has(Number(key.frame))).map(key => {
+      const clone = cloneAnimationGraphRecord(key);
+      clone.frame = Number(key.frame) + frameDelta;
+      return clone;
+    }).sort((a, b) => Number(a.frame) - Number(b.frame));
+    return {
+      trackId: group.trackId,
+      family: group.family,
+      keyframes: [...group.keyframes.map(key => cloneAnimationGraphRecord(key)), ...duplicates]
+        .sort((a, b) => Number(a.frame) - Number(b.frame)),
+      sourceFrames: [...group.frames],
+      destinationFrames: duplicates.map(key => Number(key.frame)),
+      duplicatedCount: duplicates.length
+    };
+  });
+  return {
+    ok: true,
+    family: normalized.family,
+    selectedCount: normalized.selectedCount,
+    frameDelta,
+    groups: results
+  };
+}
+
+/** Transform compatible channel values across selected tracks using one shared, safely clamped delta. */
+export function transformAnimationGraphKeyValueGroups(groups = [], channels = [], valueDelta = 0) {
+  const normalized = normalizeAnimationGraphSelectionGroups(groups);
+  if (!normalized.ok) return normalized;
+  const selectedChannels = [...new Set((Array.isArray(channels) ? channels : []).map(String))];
+  if (!selectedChannels.length || selectedChannels.length > 3 || selectedChannels.some(channel => !CHANNEL_IDS.has(channel))) {
+    return { ok: false, reason: 'Choose one to three supported graph channels before changing key values.' };
+  }
+  const channelType = selectedChannels[0].startsWith('location.') || selectedChannels[0].startsWith('scale.') ? 'transform' : 'material';
+  if (channelType !== normalized.family) {
+    return { ok: false, reason: 'The selected graph channel family does not match the cross-track selection.' };
+  }
+  const channelGroup = getAnimationGraphChannelGroup(channelType, selectedChannels[0]);
+  if (!channelGroup || selectedChannels.some(channel => getAnimationGraphChannelGroup(channelType, channel) !== channelGroup)) {
+    return { ok: false, reason: 'Selected graph channels must share one compatible unit family.' };
+  }
+  const requested = Number(valueDelta);
+  if (!Number.isFinite(requested) || Math.abs(requested) > GRAPH_VALUE_LIMIT || Math.abs(requested) < 1e-12) {
+    return { ok: false, reason: 'The graph value movement must be finite, non-zero and within the supported numeric range.' };
+  }
+
+  const firstPass = [];
+  for (const group of normalized.groups) {
+    const result = transformAnimationGraphKeyframeValues(group.keyframes, group.frames, selectedChannels, requested);
+    if (!result.ok) return { ok: false, reason: `${group.trackId}: ${result.reason}` };
+    firstPass.push({ group, result });
+  }
+  const appliedDelta = requested > 0
+    ? Math.min(...firstPass.map(item => item.result.valueDelta))
+    : Math.max(...firstPass.map(item => item.result.valueDelta));
+  if (!Number.isFinite(appliedDelta) || Math.abs(appliedDelta) < 1e-12) {
+    return { ok: false, reason: 'The selected cross-track keys are already at the shared value limit for these channels.' };
+  }
+
+  const results = [];
+  for (const { group } of firstPass) {
+    const result = transformAnimationGraphKeyframeValues(group.keyframes, group.frames, selectedChannels, appliedDelta);
+    if (!result.ok || Math.abs(result.valueDelta - appliedDelta) > 1e-10) {
+      return { ok: false, reason: `${group.trackId}: the shared value adjustment cannot be applied consistently across every selected track.` };
+    }
+    results.push({ trackId: group.trackId, family: group.family, ...result });
+  }
+  return {
+    ok: true,
+    family: normalized.family,
+    selectedCount: normalized.selectedCount,
+    channels: selectedChannels,
+    valueDelta: appliedDelta,
+    requestedValueDelta: requested,
+    groups: results
+  };
+}
+
 /** Copy selected complete key records into a transient clipboard candidate. */
 export function copyAnimationGraphKeyframes(keyframes, selectedFrames = []) {
   const current = Array.isArray(keyframes) ? keyframes : [];

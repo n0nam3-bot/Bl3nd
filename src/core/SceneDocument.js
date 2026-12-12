@@ -6,7 +6,7 @@ import { separateSelectedFaceGroup } from './MeshSeparation.js';
 import { commitSeparatedFaceGroup } from './MultiObjectSeparation.js';
 import { makeUniqueObjectName } from './ObjectRename.js';
 import { DEFAULT_SCENE_COLLECTION_ID, DEFAULT_SCENE_COLLECTION_NAME, MAX_SCENE_COLLECTIONS, MAX_SCENE_COLLECTION_DEPTH, normalizeSceneCollections, makeUniqueSceneCollectionName, resolveSceneCollectionId, getSceneCollectionDepth, setSceneCollectionParent, deleteSceneCollectionRecord } from './SceneCollections.js';
-import { deleteAnimationGraphKeyframes as buildAnimationGraphKeyframesDelete, deleteAnimationGraphKeyGroups as buildAnimationGraphKeyGroupsDelete, duplicateAnimationGraphKeyframes as buildAnimationGraphKeyframesDuplicate, moveAnimationGraphKeyframes as buildAnimationGraphKeyframesMove, moveAnimationGraphKeyGroups as buildAnimationGraphKeyGroupsMove, pasteAnimationGraphKeyframes as buildAnimationGraphKeyframesPaste, transformAnimationGraphKeyframeValues as buildAnimationGraphKeyframeValues, setAnimationGraphCurveHandle as buildAnimationGraphCurveHandle, resetAnimationGraphCurveHandles as buildAnimationGraphCurveHandleReset, setAnimationGraphHandleMode as buildAnimationGraphHandleMode } from './AnimationGraphEditor.js';
+import { deleteAnimationGraphKeyframes as buildAnimationGraphKeyframesDelete, deleteAnimationGraphKeyGroups as buildAnimationGraphKeyGroupsDelete, duplicateAnimationGraphKeyframes as buildAnimationGraphKeyframesDuplicate, duplicateAnimationGraphKeyGroups as buildAnimationGraphKeyGroupsDuplicate, moveAnimationGraphKeyframes as buildAnimationGraphKeyframesMove, moveAnimationGraphKeyGroups as buildAnimationGraphKeyGroupsMove, pasteAnimationGraphKeyframes as buildAnimationGraphKeyframesPaste, transformAnimationGraphKeyframeValues as buildAnimationGraphKeyframeValues, transformAnimationGraphKeyValueGroups as buildAnimationGraphKeyValueGroups, setAnimationGraphCurveHandle as buildAnimationGraphCurveHandle, resetAnimationGraphCurveHandles as buildAnimationGraphCurveHandleReset, setAnimationGraphHandleMode as buildAnimationGraphHandleMode } from './AnimationGraphEditor.js';
 import { getWorldPreservingLocalTransform, getSceneObjectDepth, isObjectAncestor, isObjectHierarchyVisible, normalizeObjectParentIndices } from './ObjectParenting.js';
 import { buildJoinObjectsCandidate, faceMaterialTopologySignature } from './JoinObjects.js';
 import { assignSelectedFacesToMaterialSlot as buildFaceMaterialAssignment, resolveFacesForMaterialSlot } from './FaceMaterialAssignment.js';
@@ -2720,6 +2720,118 @@ export class SceneDocument {
     return {
       changed: true, family: candidate.family, selectedCount: candidate.selectedCount,
       groups: candidate.groups.map(item => ({ trackId: item.trackId, deletedFrames: item.deletedFrames, remainingFrames: item.remainingFrames, deletedCount: item.deletedCount, remainingCount: item.remainingCount }))
+    };
+  }
+
+  prepareAnimationGraphKeyGroupTargets(groups = [], action = 'editing') {
+    if (this.mode !== 'object') return { ok: false, reason: `Switch to Object Mode before ${action} graph keys across tracks.` };
+    if (!Array.isArray(groups) || !groups.length) return { ok: false, reason: `Select graph keys across one or more tracks before ${action} them.` };
+    const prepared = [];
+    const seenTracks = new Set();
+    let family = null;
+    for (const group of groups) {
+      const object = group?.object;
+      const slotIndex = group?.slotIndex === null || group?.slotIndex === undefined ? null : Number(group.slotIndex);
+      const kind = this.getAnimationTargetKind(object);
+      if (!kind) return { ok: false, reason: 'A selected animation target is no longer in this scene.' };
+      if (kind === 'mesh' && (!isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true)) {
+        return { ok: false, reason: `Reveal and unlock every selected mesh before ${action} its graph keys.` };
+      }
+      const trackFamily = slotIndex === null ? 'transform' : 'material';
+      if (family && family !== trackFamily) return { ok: false, reason: 'Transform keys and Material keys cannot be combined in one cross-track operation.' };
+      family ||= trackFamily;
+      const expectedId = trackFamily === 'material' ? `mesh:${object.uuid}:material:${slotIndex}` : `${kind}:${object.uuid}:transform`;
+      const trackId = String(group?.trackId ?? expectedId);
+      const identity = `${kind}:${object.uuid}:${slotIndex === null ? 'transform' : `material:${slotIndex}`}`;
+      if (trackId !== expectedId || seenTracks.has(identity)) return { ok: false, reason: 'Cross-track selection contains a stale or duplicate animation track.' };
+      seenTracks.add(identity);
+      let keyframes;
+      if (trackFamily === 'material') {
+        if (kind !== 'mesh' || !Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= materialTargets(object.material).length) {
+          return { ok: false, reason: 'Every Material key selection must belong to a valid mesh material slot.' };
+        }
+        keyframes = this.getMaterialAnimationTracks(object).find(item => item.slotIndex === slotIndex)?.keyframes || null;
+        if (!keyframes) return { ok: false, reason: 'A selected material slot no longer has an animation track.' };
+      } else {
+        keyframes = this.getTransformKeyframes(object);
+        if (!keyframes.length) return { ok: false, reason: 'A selected scene target no longer has a transform animation track.' };
+      }
+      prepared.push({ object, kind, slotIndex, trackId, family: trackFamily, keyframes, frames: group.frames });
+    }
+    return { ok: true, family, prepared };
+  }
+
+  commitAnimationGraphKeyGroupCandidates(prepared = [], candidates = [], failureMessage = 'The graph operation could not be committed; every track was restored.') {
+    const resultById = new Map(candidates.map(item => [item.trackId, item]));
+    const rollback = [];
+    const materialObjects = new Map();
+    try {
+      for (const item of prepared.filter(plan => plan.family === 'transform')) {
+        const candidate = resultById.get(item.trackId);
+        if (!candidate?.keyframes) throw new Error('A prepared Transform track is missing its staged result.');
+        rollback.push(() => this.setTransformKeyframes(item.object, item.keyframes));
+        this.setTransformKeyframes(item.object, candidate.keyframes);
+      }
+      for (const item of prepared.filter(plan => plan.family === 'material')) {
+        if (!materialObjects.has(item.object)) {
+          materialObjects.set(item.object, { object: item.object, original: this.getMaterialAnimationTracks(item.object), updates: new Map() });
+        }
+        const candidate = resultById.get(item.trackId);
+        if (!candidate?.keyframes) throw new Error('A prepared Material track is missing its staged result.');
+        materialObjects.get(item.object).updates.set(item.slotIndex, candidate.keyframes);
+      }
+      for (const staged of materialObjects.values()) {
+        const nextTracks = staged.original.map(track => staged.updates.has(track.slotIndex)
+          ? { ...track, keyframes: staged.updates.get(track.slotIndex) } : track);
+        rollback.push(() => this.setMaterialAnimationTracks(staged.object, staged.original));
+        this.setMaterialAnimationTracks(staged.object, nextTracks);
+      }
+    } catch (error) {
+      for (const restore of rollback.reverse()) { try { restore(); } catch {} }
+      return { changed: false, reason: error?.message || failureMessage };
+    }
+    return { changed: true };
+  }
+
+  duplicateAnimationGraphKeyGroups(groups = []) {
+    const preparedResult = this.prepareAnimationGraphKeyGroupTargets(groups, 'duplicating');
+    if (!preparedResult.ok) return { changed: false, reason: preparedResult.reason };
+    const prepared = preparedResult.prepared;
+    const candidate = buildAnimationGraphKeyGroupsDuplicate(prepared, { minFrame: 1, maxFrame: 1000 });
+    if (!candidate.ok) return { changed: false, reason: candidate.reason };
+    const committed = this.commitAnimationGraphKeyGroupCandidates(prepared, candidate.groups,
+      'The grouped graph duplication could not be committed; every track was restored.');
+    if (!committed.changed) return committed;
+    return {
+      changed: true,
+      family: candidate.family,
+      selectedCount: candidate.selectedCount,
+      frameDelta: candidate.frameDelta,
+      groups: candidate.groups.map(item => ({
+        trackId: item.trackId,
+        sourceFrames: item.sourceFrames,
+        destinationFrames: item.destinationFrames,
+        duplicatedCount: item.duplicatedCount
+      }))
+    };
+  }
+
+  transformAnimationGraphKeyValueGroups(groups = [], { channels = [], valueDelta = 0 } = {}) {
+    const preparedResult = this.prepareAnimationGraphKeyGroupTargets(groups, 'changing the values of');
+    if (!preparedResult.ok) return { changed: false, reason: preparedResult.reason };
+    const prepared = preparedResult.prepared;
+    const candidate = buildAnimationGraphKeyValueGroups(prepared, channels, valueDelta);
+    if (!candidate.ok) return { changed: false, reason: candidate.reason };
+    const committed = this.commitAnimationGraphKeyGroupCandidates(prepared, candidate.groups,
+      'The grouped graph value transform could not be committed; every track was restored.');
+    if (!committed.changed) return committed;
+    return {
+      changed: true,
+      family: candidate.family,
+      selectedCount: candidate.selectedCount,
+      channels: candidate.channels,
+      valueDelta: candidate.valueDelta,
+      groups: candidate.groups.map(item => ({ trackId: item.trackId, changedCount: item.changedCount }))
     };
   }
 

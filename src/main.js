@@ -927,7 +927,15 @@ async function transformSelectedAnimationGraphKeyValues(valueDelta) {
   const track = getSelectedAnimationGraphTrack();
   const frames = [...selectedAnimationGraphFrames].sort((a, b) => a - b);
   const channels = getSelectedAnimationGraphValueChannels();
-  if (!track || !frames.length || !channels.length || graphInteractionBlocked()) return;
+  const stats = getAnimationGraphGroupSelectionStats();
+  if (!track || !stats.keyCount || !channels.length || graphInteractionBlocked()) return;
+  if (stats.multiTrack) {
+    const groups = getAnimationGraphGroupSelectionPlans();
+    if (!groups) { notify('One or more selected graph keys are stale. Reselect the keys before changing their values.', 'error'); return; }
+    await run('animation.graph.keys.value_transform_batch', { groups, channels, valueDelta });
+    return;
+  }
+  if (!frames.length) return;
   await run('animation.graph.keys.value_transform', {
     object: track.object, slotIndex: track.slotIndex, frames, channels, valueDelta
   });
@@ -1003,8 +1011,16 @@ async function pasteSelectedAnimationGraphKeys() {
 
 async function duplicateSelectedAnimationGraphKeys() {
   const track = getSelectedAnimationGraphTrack();
+  const stats = getAnimationGraphGroupSelectionStats();
+  if (!track || !stats.keyCount || graphInteractionBlocked()) return;
+  if (stats.multiTrack) {
+    const groups = getAnimationGraphGroupSelectionPlans();
+    if (!groups) { notify('One or more selected graph keys are stale. Reselect the keys before duplicating them.', 'error'); return; }
+    await run('animation.graph.keys.duplicate_batch', { groups });
+    return;
+  }
   const frames = [...selectedAnimationGraphFrames].sort((a, b) => a - b);
-  if (!track || !frames.length || graphInteractionBlocked()) return;
+  if (!frames.length) return;
   await run('animation.graph.keys.duplicate', {
     object: track.object, slotIndex: track.slotIndex, frames
   });
@@ -1196,7 +1212,12 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
     keyTools.querySelector('#animation-graph-box-select').textContent = animationGraphBoxSelectMode ? 'Box Select · ON' : 'Box Select Keys';
     keyTools.querySelector('#animation-graph-box-select').setAttribute('aria-pressed', String(animationGraphBoxSelectMode));
     keyTools.querySelector('#animation-graph-clear-selection').disabled = blocked || groupStats.keyCount <= 1;
-    keyTools.querySelector('#animation-graph-duplicate').disabled = blocked || selectedAnimationGraphFrames.size === 0 || groupStats.multiTrack;
+    keyTools.querySelector('#animation-graph-duplicate').disabled = blocked || groupStats.keyCount === 0;
+    keyTools.querySelector('#animation-graph-duplicate').textContent = groupStats.multiTrack
+      ? `Duplicate Group · ${groupStats.keyCount}` : 'Duplicate Keys';
+    keyTools.querySelector('#animation-graph-duplicate').title = groupStats.multiTrack
+      ? 'Duplicate every selected key on all compatible selected tracks in one Undo step'
+      : 'Duplicate the selected keys into the next available adjacent frame block';
     keyTools.querySelector('#animation-graph-delete').disabled = blocked || groupStats.keyCount === 0;
     keyTools.querySelector('#animation-graph-delete').textContent = groupStats.multiTrack ? `Delete Group · ${groupStats.keyCount}` : 'Delete Keys';
     keyTools.querySelectorAll('[data-graph-key-step]').forEach(button => {
@@ -1204,14 +1225,22 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
       const delta = Number(button.dataset.graphKeyStep);
       button.textContent = `${groupStats.multiTrack ? 'Move Group' : 'Move'} ${delta < 0 ? '−' : '+'}${Math.abs(delta)}`;
     });
-    keyTools.querySelectorAll('[data-graph-value-step]').forEach(button => { button.disabled = blocked || selectedAnimationGraphFrames.size === 0 || groupStats.multiTrack; });
+    keyTools.querySelectorAll('[data-graph-value-step]').forEach(button => {
+      button.disabled = blocked || groupStats.keyCount === 0;
+      const delta = Number(button.dataset.graphValueStep);
+      button.textContent = groupStats.multiTrack
+        ? `Value Group ${delta < 0 ? '−' : '+'}` : `Value ${delta < 0 ? '−' : '+'}`;
+      button.title = groupStats.multiTrack
+        ? 'Apply one shared value adjustment across selected keys and compatible visible channels on every selected track'
+        : 'Adjust selected graph key values across visible compatible channels';
+    });
   }
   syncAnimationGraphClipboardControls(track, blocked);
   const selectionStatus = $('#animation-graph-selection-status');
   if (selectionStatus) {
     const groupStats = getAnimationGraphGroupSelectionStats();
     selectionStatus.textContent = groupStats.multiTrack
-      ? `${groupStats.keyCount} keys across ${groupStats.trackCount} ${getAnimationGraphTrackFamily(track) === 'material' ? 'Material' : 'Transform'} tracks selected · Move −1/+1 retimes the complete group and Delete Group removes it in one Undo step. Shift-click Dope Sheet keys to add/remove.`
+      ? `${groupStats.keyCount} keys across ${groupStats.trackCount} ${getAnimationGraphTrackFamily(track) === 'material' ? 'Material' : 'Transform'} tracks selected · Move Group retimes, Duplicate Group copies, Value Group shifts visible compatible channels and Delete Group removes the full selection; each is one Undo step. Shift-click Dope Sheet keys to add/remove.`
       : `${selectedAnimationGraphFrames.size} key${selectedAnimationGraphFrames.size === 1 ? '' : 's'} selected · drag horizontally to retime or vertically to shift visible compatible channels; use Box Select for a region.`;
   }
   const xForFrame = frame => view.left + ((frame - frameMin) / Math.max(0.25, frameMax - frameMin)) * (view.right - view.left);
@@ -2816,6 +2845,24 @@ function registerCommands() {
     return true;
   });
 
+  commandBus.register('animation.graph.keys.duplicate_batch', ({ groups = [] } = {}) => {
+    const previousActive = selectedAnimationDopeKey ? { ...selectedAnimationDopeKey } : null;
+    const result = sceneDocument.duplicateAnimationGraphKeyGroups(groups);
+    if (!result.changed) { notify(result.reason || 'The selected graph key groups could not be duplicated.', 'error'); return false; }
+    const nextSelection = result.groups.flatMap(item => item.destinationFrames.map(frame => ({ trackId: item.trackId, frame })));
+    const activeGroup = previousActive ? result.groups.find(item => item.trackId === previousActive.trackId) : null;
+    const preferredFrame = previousActive ? previousActive.frame + result.frameDelta : null;
+    const preferredActive = activeGroup?.destinationFrames.includes(preferredFrame)
+      ? { trackId: activeGroup.trackId, frame: preferredFrame } : null;
+    setAnimationDopeKeyGroupSelection(nextSelection, preferredActive);
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    const sign = result.frameDelta > 0 ? '+' : '';
+    notify(`Duplicated ${result.selectedCount} keys across ${result.groups.length} ${result.family === 'material' ? 'Material' : 'Transform'} tracks ${sign}${result.frameDelta} frames · copies selected · one Undo step.`, 'success');
+    return true;
+  });
+
   commandBus.register('animation.graph.keys.value_transform', ({ object, slotIndex = null, frames = [], channels = [], valueDelta = 0 } = {}) => {
     const result = sceneDocument.transformAnimationGraphKeyValues(object, { slotIndex, frames, channels, valueDelta });
     if (!result.changed) { notify(result.reason || 'The selected graph key values could not be changed.', 'error'); return false; }
@@ -2825,6 +2872,18 @@ function registerCommands() {
     const sign = result.valueDelta > 0 ? '+' : '';
     const delta = Number(result.valueDelta.toPrecision(4));
     notify(`Shifted ${result.changedCount} selected key${result.changedCount === 1 ? '' : 's'} by ${sign}${delta} across ${result.channels.length} ${result.kind === 'material' ? 'material ' : ''}channel${result.channels.length === 1 ? '' : 's'}.`, 'success');
+    return true;
+  });
+
+  commandBus.register('animation.graph.keys.value_transform_batch', ({ groups = [], channels = [], valueDelta = 0 } = {}) => {
+    const result = sceneDocument.transformAnimationGraphKeyValueGroups(groups, { channels, valueDelta });
+    if (!result.changed) { notify(result.reason || 'The selected graph key groups could not be adjusted.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    const sign = result.valueDelta > 0 ? '+' : '';
+    const delta = Number(result.valueDelta.toPrecision(4));
+    notify(`Shifted ${result.selectedCount} keys across ${result.groups.length} ${result.family === 'material' ? 'Material' : 'Transform'} tracks by ${sign}${delta} across ${result.channels.length} compatible channels · one Undo step.`, 'success');
     return true;
   });
 

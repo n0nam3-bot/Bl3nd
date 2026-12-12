@@ -11,6 +11,8 @@ import {
   deleteAnimationGraphKeyframes,
   moveAnimationGraphKeyGroups,
   deleteAnimationGraphKeyGroups,
+  duplicateAnimationGraphKeyGroups,
+  transformAnimationGraphKeyValueGroups,
   transformAnimationGraphKeyframeValues,
   selectAnimationGraphKeysInBox,
   normalizeAnimationGraphView,
@@ -666,4 +668,124 @@ test('cross-track graph deletion rejects mixed-family, missing and over-limit se
     { trackId: 'mesh:a:transform', family: 'transform', keyframes: keys, frames: Array.from({ length: 121 }, (_, index) => index + 1) }
   ]).ok, false);
   assert.equal(keys[0].frame, 1);
+});
+
+test('cross-track graph duplication uses one shared frame offset and preserves complete records', () => {
+  const first = transformKeys();
+  first[0].curveHandles = { 'location.x': { out: { time: 0.25, value: 2.5 } } };
+  first[0].handleModes = { 'location.x': { out: 'FREE' } };
+  const second = transformKeys().map(key => ({
+    ...key, position: [...key.position], quaternion: [...key.quaternion], scale: [...key.scale]
+  }));
+  const result = duplicateAnimationGraphKeyGroups([
+    { trackId: 'mesh:a:transform', family: 'transform', keyframes: first, frames: [1, 13] },
+    { trackId: 'camera:b:transform', family: 'transform', keyframes: second, frames: [13] }
+  ]);
+  assert.equal(result.ok, true);
+  assert.equal(result.frameDelta, 13);
+  assert.deepEqual(result.groups.map(group => group.destinationFrames), [[14, 26], [26]]);
+  const firstDuplicate = result.groups[0].keyframes.find(key => key.frame === 14);
+  assert.deepEqual(firstDuplicate.curveHandles, first[0].curveHandles);
+  assert.deepEqual(firstDuplicate.handleModes, first[0].handleModes);
+  assert.notEqual(firstDuplicate, first[0]);
+  assert.deepEqual(first.map(key => key.frame), [1, 13]);
+  assert.deepEqual(second.map(key => key.frame), [1, 13]);
+});
+
+test('cross-track Material duplication preserves a shared offset across slots and keeps channel metadata independent', () => {
+  const first = materialKeys();
+  first[0].curveHandles = { roughness: { out: { time: 0.3, value: 0.2 } } };
+  const second = materialKeys().map(key => ({ ...key, color: key.color, handleModes: { ...(key.handleModes || {}) } }));
+  const result = duplicateAnimationGraphKeyGroups([
+    { trackId: 'mesh:a:material:0', family: 'material', keyframes: first, frames: [1] },
+    { trackId: 'mesh:a:material:1', family: 'material', keyframes: second, frames: [13] }
+  ]);
+  assert.equal(result.ok, true);
+  assert.equal(result.frameDelta, 13);
+  assert.deepEqual(result.groups.map(group => group.destinationFrames), [[14], [26]]);
+  assert.deepEqual(result.groups[0].keyframes.find(key => key.frame === 14).curveHandles, first[0].curveHandles);
+  assert.deepEqual(first.map(key => key.frame), [1, 13]);
+  assert.deepEqual(second.map(key => key.frame), [1, 13]);
+});
+
+test('cross-track duplication rejects any track collision, frame overflow, mixed family and per-track key-cap overflow', () => {
+  const normal = transformKeys();
+  const collision = transformKeys();
+  collision.push({ frame: 14, position: [0, 0, 0], quaternion: [0, 0, 0, 1], scale: [1, 1, 1] });
+  const blocked = Array.from({ length: 119 }, (_, index) => ({
+    frame: index + 1, position: [index, 0, 0], quaternion: [0, 0, 0, 1], scale: [1, 1, 1]
+  }));
+  assert.equal(duplicateAnimationGraphKeyGroups([
+    { trackId: 'mesh:a:transform', family: 'transform', keyframes: normal, frames: [1] },
+    { trackId: 'camera:b:transform', family: 'transform', keyframes: collision, frames: [13] }
+  ]).ok, true);
+  assert.equal(duplicateAnimationGraphKeyGroups([
+    { trackId: 'mesh:a:transform', family: 'transform', keyframes: blocked, frames: [119] }
+  ]).ok, true);
+  assert.equal(duplicateAnimationGraphKeyGroups([
+    { trackId: 'mesh:a:transform', family: 'transform', keyframes: normal, frames: [1] },
+    { trackId: 'mesh:b:material:0', family: 'material', keyframes: materialKeys(), frames: [1] }
+  ]).ok, false);
+  const lower = Array.from({ length: 119 }, (_, index) => ({
+    frame: index + 1, position: [index, 0, 0], quaternion: [0, 0, 0, 1], scale: [1, 1, 1]
+  }));
+  const upper = Array.from({ length: 119 }, (_, index) => ({
+    frame: index + 882, position: [index, 0, 0], quaternion: [0, 0, 0, 1], scale: [1, 1, 1]
+  }));
+  const full = Array.from({ length: 120 }, (_, index) => ({
+    frame: index + 1, position: [index, 0, 0], quaternion: [0, 0, 0, 1], scale: [1, 1, 1]
+  }));
+  assert.equal(duplicateAnimationGraphKeyGroups([
+    { trackId: 'mesh:lower:transform', family: 'transform', keyframes: lower, frames: [1] },
+    { trackId: 'mesh:upper:transform', family: 'transform', keyframes: upper, frames: [1000] }
+  ]).ok, false);
+  assert.equal(duplicateAnimationGraphKeyGroups([
+    { trackId: 'mesh:full:transform', family: 'transform', keyframes: full, frames: [1] }
+  ]).ok, false);
+  assert.deepEqual(normal.map(key => key.frame), [1, 13]);
+});
+
+test('cross-track value transform applies one shared bound-clamped delta and preserves selected Bezier offsets', () => {
+  const first = materialKeys();
+  first[0].color = 0xc80000;
+  first[0].curveHandles = { 'color.r': { out: { time: 0.3, value: 230 } } };
+  const second = materialKeys();
+  second[0].color = 0xf00000;
+  second[0].curveHandles = { 'color.r': { out: { time: 0.2, value: 245 } } };
+  const result = transformAnimationGraphKeyValueGroups([
+    { trackId: 'mesh:a:material:0', family: 'material', keyframes: first, frames: [1] },
+    { trackId: 'mesh:b:material:1', family: 'material', keyframes: second, frames: [1] }
+  ], ['color.r'], 100);
+  assert.equal(result.ok, true);
+  assert.equal(result.valueDelta, 10);
+  assert.deepEqual(result.groups.map(group => group.valueDelta), [10, 10]);
+  assert.equal((result.groups[0].keyframes[0].color >>> 16) & 255, 210);
+  assert.equal((result.groups[1].keyframes[0].color >>> 16) & 255, 250);
+  assert.equal(result.groups[0].keyframes[0].curveHandles['color.r'].out.value, 240);
+  assert.equal(result.groups[1].keyframes[0].curveHandles['color.r'].out.value, 255);
+  assert.equal((first[0].color >>> 16) & 255, 200);
+  assert.equal((second[0].color >>> 16) & 255, 240);
+});
+
+test('cross-track value transform supports Transform overlays and rejects incompatible channels and clamped no-ops', () => {
+  const first = transformKeys();
+  const second = transformKeys().map(key => ({ ...key, position: [...key.position], scale: [...key.scale], quaternion: [...key.quaternion] }));
+  const result = transformAnimationGraphKeyValueGroups([
+    { trackId: 'mesh:a:transform', family: 'transform', keyframes: first, frames: [1, 13] },
+    { trackId: 'camera:b:transform', family: 'transform', keyframes: second, frames: [13] }
+  ], ['location.x', 'location.y'], 2);
+  assert.equal(result.ok, true);
+  assert.equal(result.valueDelta, 2);
+  assert.deepEqual(result.groups.map(group => group.changedCount), [2, 1]);
+  assert.equal(result.groups[0].keyframes[0].position[0], 2);
+  assert.equal(result.groups[1].keyframes[1].position[0], 14);
+  assert.equal(transformAnimationGraphKeyValueGroups([
+    { trackId: 'mesh:a:transform', family: 'transform', keyframes: first, frames: [1] }
+  ], ['location.x', 'scale.x'], 1).ok, false);
+  const top = materialKeys();
+  top[0].color = 0xffffff;
+  assert.equal(transformAnimationGraphKeyValueGroups([
+    { trackId: 'mesh:top:material:0', family: 'material', keyframes: top, frames: [1] }
+  ], ['color.r'], 1).ok, false);
+  assert.equal(first[0].position[0], 0);
 });
