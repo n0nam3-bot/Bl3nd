@@ -5,6 +5,7 @@ import {
   evaluateAnimationGraphChannel,
   fitAnimationGraphView,
   moveAnimationGraphKeyframes,
+  duplicateAnimationGraphKeyframes,
   selectAnimationGraphKeysInBox,
   normalizeAnimationGraphView,
   panAnimationGraphView,
@@ -274,3 +275,67 @@ test('multi-key graph moves preserve the 120-key cap and enforce valid storage-f
   assert.equal(keys[0].frame, 1);
   assert.equal(keys.at(-1).frame, 120);
 });
+
+test('multi-key graph duplicate preserves complete transform records and Bezier metadata', () => {
+  const keys = transformKeys();
+  keys[0].interpolation = 'BEZIER';
+  keys[0].curveHandles = { 'location.x': { out: { time: 0.31, value: 4 } } };
+  keys[0].handleModes = { 'location.x': { out: 'ALIGNED' } };
+  const duplicated = duplicateAnimationGraphKeyframes(keys, [1, 13]);
+  assert.equal(duplicated.ok, true);
+  assert.equal(duplicated.frameDelta, 13);
+  assert.deepEqual(duplicated.sourceFrames, [1, 13]);
+  assert.deepEqual(duplicated.destinationFrames, [14, 26]);
+  assert.deepEqual(duplicated.keyframes.map(key => key.frame), [1, 13, 14, 26]);
+  const original = duplicated.keyframes.find(key => key.frame === 1);
+  const copy = duplicated.keyframes.find(key => key.frame === 14);
+  assert.deepEqual(copy.position, original.position);
+  assert.deepEqual(copy.quaternion, original.quaternion);
+  assert.deepEqual(copy.scale, original.scale);
+  assert.deepEqual(copy.curveHandles, original.curveHandles);
+  assert.deepEqual(copy.handleModes, original.handleModes);
+  assert.notEqual(copy.position, original.position);
+  assert.notEqual(copy.curveHandles, original.curveHandles);
+  assert.notEqual(copy.curveHandles['location.x'], original.curveHandles['location.x']);
+  assert.equal(keys.length, 2);
+  assert.equal(keys[0].frame, 1);
+});
+
+test('multi-key graph duplicate finds the next collision-free shift and wraps before end-of-range keys', () => {
+  const blocked = [...transformKeys(), { frame: 14, position: [14, 0, 0], quaternion: [0, 0, 0, 1], scale: [1, 1, 1], interpolation: 'LINEAR' }];
+  const afterBlocked = duplicateAnimationGraphKeyframes(blocked, [1, 13]);
+  assert.equal(afterBlocked.ok, true);
+  assert.equal(afterBlocked.frameDelta, 14);
+  assert.deepEqual(afterBlocked.destinationFrames, [15, 27]);
+  const atEnd = [
+    { frame: 990, position: [0, 0, 0], quaternion: [0, 0, 0, 1], scale: [1, 1, 1], interpolation: 'LINEAR' },
+    { frame: 1000, position: [10, 0, 0], quaternion: [0, 0, 0, 1], scale: [1, 1, 1], interpolation: 'BEZIER' }
+  ];
+  const before = duplicateAnimationGraphKeyframes(atEnd, [990, 1000]);
+  assert.equal(before.ok, true);
+  assert.equal(before.frameDelta, -11);
+  assert.deepEqual(before.destinationFrames, [979, 989]);
+});
+
+test('multi-key graph duplicate supports material records and protects frame and track limits', () => {
+  const materials = materialKeys();
+  materials[0].curveHandles = { roughness: { out: { time: 0.2, value: 0.1 } } };
+  materials[0].handleModes = { roughness: { out: 'VECTOR' } };
+  const duplicated = duplicateAnimationGraphKeyframes(materials, [1, 13]);
+  assert.equal(duplicated.ok, true);
+  assert.equal(duplicated.keyframes.length, 4);
+  assert.equal(duplicated.keyframes[2].color, 0x000000);
+  assert.equal(duplicated.keyframes[2].roughness, 0);
+  assert.equal(duplicated.keyframes[2].metalness, 0);
+  assert.equal(duplicated.keyframes[2].detailStrength, 0);
+  assert.deepEqual(duplicated.keyframes[2].curveHandles, materials[0].curveHandles);
+  assert.deepEqual(duplicated.keyframes[2].handleModes, materials[0].handleModes);
+  const full = Array.from({ length: 120 }, (_, index) => ({
+    frame: index + 1, position: [index, 0, 0], quaternion: [0, 0, 0, 1], scale: [1, 1, 1], interpolation: 'LINEAR'
+  }));
+  assert.match(duplicateAnimationGraphKeyframes(full, [1]).reason, /120-key limit/);
+  assert.match(duplicateAnimationGraphKeyframes(materials, [1, 999]).reason, /no longer exist/);
+  assert.match(duplicateAnimationGraphKeyframes(materials, []).reason, /between one and 120/);
+  assert.match(duplicateAnimationGraphKeyframes(materials, [1], { minFrame: 0, maxFrame: 1000 }).reason, /valid graph frame range/);
+});
+

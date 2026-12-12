@@ -48,16 +48,16 @@ test('Graph Editor help documents supported channels, handle editing and quatern
   assert.match(html, /Reset restores automatic Bezier handles/);
 });
 
-test('Graph Editor helper is in the offline app shell and all v0.1.288 release markers agree', () => {
+test('Graph Editor helper is in the offline app shell and all v0.1.289 release markers agree', () => {
   const worker = read('sw.js');
   const html = read('index.html');
   const version = JSON.parse(read('version.json')).version;
   assert.match(worker, /\.\/src\/core\/AnimationGraphEditor\.js/);
-  assert.match(worker, /0\.1\.288/);
-  assert.match(html, /app-release" content="0\.1\.288"/);
-  assert.match(html, /APP v0\.1\.288/);
-  assert.match(html, /APP_RELEASE = '0\.1\.288'/);
-  assert.equal(version, '0.1.288');
+  assert.match(worker, /0\.1\.289/);
+  assert.match(html, /app-release" content="0\.1\.289"/);
+  assert.match(html, /APP v0\.1\.289/);
+  assert.match(html, /APP_RELEASE = '0\.1\.289'/);
+  assert.equal(version, '0.1.289');
 });
 
 
@@ -135,3 +135,22 @@ test('graph key moves use a single command transaction and keep selection attach
   assert.match(scene, /setTransformKeyframes\(object, result\.keyframes\)/);
   assert.match(scene, /setMaterialAnimationTracks\(object, tracks\.map/);
 });
+
+test('Graph Editor exposes transactional multi-key duplication for transform and material tracks', () => {
+  const html = read('index.html');
+  const main = read('src/main.js');
+  const scene = read('src/core/SceneDocument.js');
+  const graph = read('src/core/AnimationGraphEditor.js');
+  assert.ok(html.includes('id="animation-graph-duplicate"'));
+  assert.match(html, /Duplicate Keys copies the selected complete records/);
+  assert.match(main, /async function duplicateSelectedAnimationGraphKeys/);
+  assert.match(main, /run\('animation\.graph\.keys\.duplicate',[\s\S]*?frames/);
+  assert.match(main, /commandBus\.register\('animation\.graph\.keys\.duplicate'/);
+  assert.match(main, /selectedAnimationGraphFrames = new Set\(result\.destinationFrames\)/);
+  assert.match(scene, /duplicateAnimationGraphKeys\(object, \{ slotIndex = null, frames = \[\] \}/);
+  assert.match(scene, /buildAnimationGraphKeyframesDuplicate\(track\.keyframes, frames, bounds\)/);
+  assert.match(scene, /buildAnimationGraphKeyframesDuplicate\(this\.getTransformKeyframes\(object\), frames, bounds\)/);
+  assert.match(graph, /export function duplicateAnimationGraphKeyframes/);
+  assert.match(read('tests/BROWSER_REGRESSION.md'), /v0\.1\.289.*Multi-key Graph Duplicate/i);
+});
+

@@ -855,6 +855,15 @@ async function moveSelectedAnimationGraphKeys(deltaFrames) {
   });
 }
 
+async function duplicateSelectedAnimationGraphKeys() {
+  const track = getSelectedAnimationGraphTrack();
+  const frames = [...selectedAnimationGraphFrames].sort((a, b) => a - b);
+  if (!track || !frames.length || graphInteractionBlocked()) return;
+  await run('animation.graph.keys.duplicate', {
+    object: track.object, slotIndex: track.slotIndex, frames
+  });
+}
+
 function beginAnimationGraphBoxSelect(event) {
   const svg = $('#animation-graph-canvas');
   const scale = svg?._graphScale;
@@ -1022,6 +1031,7 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
     keyTools.querySelector('#animation-graph-box-select').textContent = animationGraphBoxSelectMode ? 'Box Select · ON' : 'Box Select Keys';
     keyTools.querySelector('#animation-graph-box-select').setAttribute('aria-pressed', String(animationGraphBoxSelectMode));
     keyTools.querySelector('#animation-graph-clear-selection').disabled = blocked || selectedAnimationGraphFrames.size <= 1;
+    keyTools.querySelector('#animation-graph-duplicate').disabled = blocked || selectedAnimationGraphFrames.size === 0;
     keyTools.querySelectorAll('[data-graph-key-step]').forEach(button => { button.disabled = blocked || selectedAnimationGraphFrames.size === 0; });
   }
   const selectionStatus = $('#animation-graph-selection-status');
@@ -2447,6 +2457,27 @@ function registerCommands() {
     notify(`Moved material key · slot ${slotIndex + 1} · frame ${result.sourceFrame} → ${result.frame}.`, 'success');
     return true;
   });
+  commandBus.register('animation.graph.keys.duplicate', ({ object, slotIndex = null, frames = [] } = {}) => {
+    const previousActiveFrame = selectedAnimationDopeKey?.frame;
+    const result = sceneDocument.duplicateAnimationGraphKeys(object, { slotIndex, frames });
+    if (!result.changed) { notify(result.reason || 'The selected graph keys could not be duplicated.', 'error'); return false; }
+    const trackId = result.kind === 'material' ? `mesh:${object.uuid}:material:${slotIndex}`
+      : `${result.kind}:${object.uuid}:transform`;
+    if (selectedAnimationDopeKey?.trackId === trackId) {
+      selectedAnimationGraphFrames = new Set(result.destinationFrames);
+      selectedAnimationGraphTrackId = trackId;
+      const duplicateActiveFrame = Number(previousActiveFrame) + result.frameDelta;
+      selectedAnimationDopeKey.frame = result.destinationFrames.includes(duplicateActiveFrame)
+        ? duplicateActiveFrame : result.destinationFrames[0];
+    }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    const sign = result.frameDelta > 0 ? '+' : '';
+    notify(`Duplicated ${result.duplicatedCount} ${result.kind === 'material' ? 'material ' : ''}keys ${sign}${result.frameDelta} frames · new keys selected.`, 'success');
+    return true;
+  });
+
   commandBus.register('animation.graph.keys.move', ({ object, slotIndex = null, frames = [], deltaFrames = 0 } = {}) => {
     const previousActiveFrame = selectedAnimationDopeKey?.frame;
     const result = sceneDocument.moveAnimationGraphKeys(object, { slotIndex, frames, deltaFrames });
@@ -7068,6 +7099,8 @@ $('#animation-graph-clear-selection').addEventListener('click', () => {
   refreshAnimationGraphEditor();
 });
 $('#animation-graph-key-tools').addEventListener('click', event => {
+  const duplicate = event.target.closest?.('#animation-graph-duplicate');
+  if (duplicate && !duplicate.disabled) { void duplicateSelectedAnimationGraphKeys(); return; }
   const control = event.target.closest?.('[data-graph-key-step]');
   if (!control || control.disabled) return;
   void moveSelectedAnimationGraphKeys(Number(control.dataset.graphKeyStep));

@@ -1,3 +1,21 @@
+## v0.1.289 — Multi-key Graph Duplicate
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create a transform track with at least two keys on a mesh, camera or light. Select one key, then use **Duplicate Keys**. Confirm a complete copy is created in the next available frame block, the original is unchanged, and the copied key becomes selected. Repeat with a Shift-click / Box Select group containing both adjacent and separated key frames; confirm every selected record is duplicated with the same relative timing.
+2. For a copied key group, inspect Location X/Y/Z and Scale X/Y/Z overlays. Confirm all position, quaternion and scale values are identical to the source record, outgoing interpolation is preserved, and per-channel curveHandles / handleModes remain identical but independently cloned. Change one copied handle and verify the source handle does not change.
+3. Repeat on a material-slot track with Base Color RGB and PBR channels. Confirm the copies preserve color, roughness, metalness, detail strength, interpolation, custom handle coordinates and handle modes, and remain attached to the same material slot.
+4. Fill the first preferred adjacent block with unselected keys and confirm Duplicate Keys finds the next collision-free shift without overwriting any source or unselected record. Select keys near frame 1000 and confirm the duplicate is placed in the nearest available block before the selection. Confirm frame spacing is retained. If no valid shifted block exists, duplication rejects without a change.
+5. Verify the 120-key per-track cap: duplication that would exceed the limit must reject without partial copies. Confirm invalid/missing selected frame IDs, malformed frame records, hidden/locked mesh targets, Edit Mode, playback and busy render/modifier/modal states cannot create copies.
+6. Confirm the duplicated keys become the active graph selection and can immediately be dragged as a group. Undo once and verify every duplicate disappears while the original records/selection restore; Redo restores the full group. Refresh/local recovery must retain committed copies, interpolation and Bezier metadata. Declining a new Undo branch must leave scene data unchanged.
+7. Record device, browser/backend, source/duplicate frame groups, transform or material target, full value/handle equality, collision search behavior, 120-key boundary, Undo/Redo and recovery results.
+
+### Scope boundaries
+
+- Duplicate copies complete key records on one existing transform or material-slot track. It prefers the next free adjacent time block after the selected span and searches before the selection when required; a nearest free spacing-preserving shift is used if neither adjacent block fits.
+- The copied group is selected immediately and remains editable through existing group retiming. Source keys remain unchanged. One CommandBus operation commits the complete duplicate batch.
+- This does not add key deletion, copy/paste across tracks, vertical value transforms, scalar rotation curves, animation actions/NLA or animation export.
+
 ## v0.1.288 — Graph key selection and group retiming
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

@@ -6,7 +6,7 @@ import { separateSelectedFaceGroup } from './MeshSeparation.js';
 import { commitSeparatedFaceGroup } from './MultiObjectSeparation.js';
 import { makeUniqueObjectName } from './ObjectRename.js';
 import { DEFAULT_SCENE_COLLECTION_ID, DEFAULT_SCENE_COLLECTION_NAME, MAX_SCENE_COLLECTIONS, MAX_SCENE_COLLECTION_DEPTH, normalizeSceneCollections, makeUniqueSceneCollectionName, resolveSceneCollectionId, getSceneCollectionDepth, setSceneCollectionParent, deleteSceneCollectionRecord } from './SceneCollections.js';
-import { moveAnimationGraphKeyframes as buildAnimationGraphKeyframesMove, setAnimationGraphCurveHandle as buildAnimationGraphCurveHandle, resetAnimationGraphCurveHandles as buildAnimationGraphCurveHandleReset, setAnimationGraphHandleMode as buildAnimationGraphHandleMode } from './AnimationGraphEditor.js';
+import { duplicateAnimationGraphKeyframes as buildAnimationGraphKeyframesDuplicate, moveAnimationGraphKeyframes as buildAnimationGraphKeyframesMove, setAnimationGraphCurveHandle as buildAnimationGraphCurveHandle, resetAnimationGraphCurveHandles as buildAnimationGraphCurveHandleReset, setAnimationGraphHandleMode as buildAnimationGraphHandleMode } from './AnimationGraphEditor.js';
 import { getWorldPreservingLocalTransform, getSceneObjectDepth, isObjectAncestor, isObjectHierarchyVisible, normalizeObjectParentIndices } from './ObjectParenting.js';
 import { buildJoinObjectsCandidate, faceMaterialTopologySignature } from './JoinObjects.js';
 import { assignSelectedFacesToMaterialSlot as buildFaceMaterialAssignment, resolveFacesForMaterialSlot } from './FaceMaterialAssignment.js';
@@ -2582,6 +2582,31 @@ export class SceneDocument {
       return { changed: true, kind: 'material', object, slotIndex: Number(slotIndex), ...result };
     }
     const result = buildAnimationGraphKeyframesMove(this.getTransformKeyframes(object), frames, deltaFrames, bounds);
+    if (!result.ok) return { changed: false, reason: result.reason };
+    this.setTransformKeyframes(object, result.keyframes);
+    return { changed: true, kind, object, slotIndex: null, ...result };
+  }
+
+  duplicateAnimationGraphKeys(object, { slotIndex = null, frames = [] } = {}) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before duplicating animation graph keys.' };
+    const kind = this.getAnimationTargetKind(object);
+    if (!kind) return { changed: false, reason: 'The selected animation target is no longer in this scene.' };
+    if (kind === 'mesh' && (!isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true)) {
+      return { changed: false, reason: 'Reveal and unlock the animated mesh before duplicating its keys.' };
+    }
+    const bounds = { minFrame: 1, maxFrame: 1000 };
+    if (slotIndex !== null && slotIndex !== undefined) {
+      if (kind !== 'mesh') return { changed: false, reason: 'Material animation keys belong to mesh material slots.' };
+      const tracks = this.getMaterialAnimationTracks(object);
+      const track = tracks.find(item => item.slotIndex === Number(slotIndex));
+      if (!track) return { changed: false, reason: 'The selected material slot has no animation keys.' };
+      const result = buildAnimationGraphKeyframesDuplicate(track.keyframes, frames, bounds);
+      if (!result.ok) return { changed: false, reason: result.reason };
+      this.setMaterialAnimationTracks(object, tracks.map(item => item.slotIndex === Number(slotIndex)
+        ? { ...item, keyframes: result.keyframes } : item));
+      return { changed: true, kind: 'material', object, slotIndex: Number(slotIndex), ...result };
+    }
+    const result = buildAnimationGraphKeyframesDuplicate(this.getTransformKeyframes(object), frames, bounds);
     if (!result.ok) return { changed: false, reason: result.reason };
     this.setTransformKeyframes(object, result.keyframes);
     return { changed: true, kind, object, slotIndex: null, ...result };

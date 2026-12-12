@@ -639,3 +639,85 @@ export function moveAnimationGraphKeyframes(keyframes, selectedFrames = [], fram
   movedKeyframes.sort((a, b) => Number(a.frame) - Number(b.frame));
   return { ok: true, keyframes: movedKeyframes, sourceFrames: sources, destinationFrames: destinations, frameDelta: delta };
 }
+
+function cloneAnimationGraphRecord(value) {
+  if (Array.isArray(value)) return value.map(cloneAnimationGraphRecord);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, cloneAnimationGraphRecord(item)]));
+  }
+  return value;
+}
+
+/** Duplicate complete selected key records into the next free adjacent frame block. */
+export function duplicateAnimationGraphKeyframes(keyframes, selectedFrames = [], frameBounds = {}) {
+  const current = Array.isArray(keyframes) ? keyframes : [];
+  const minimum = Number.isFinite(Number(frameBounds.minFrame)) ? Math.round(Number(frameBounds.minFrame)) : GRAPH_KEY_FRAME_MIN;
+  const maximum = Number.isFinite(Number(frameBounds.maxFrame)) ? Math.round(Number(frameBounds.maxFrame)) : GRAPH_KEY_FRAME_MAX;
+  const sources = [...new Set((Array.isArray(selectedFrames) ? selectedFrames : []).map(Number))].sort((a, b) => a - b);
+  if (!Number.isInteger(minimum) || !Number.isInteger(maximum) || minimum < GRAPH_KEY_FRAME_MIN || maximum > GRAPH_KEY_FRAME_MAX || maximum < minimum) {
+    return { ok: false, reason: `Choose a valid graph frame range within ${GRAPH_KEY_FRAME_MIN}–${GRAPH_KEY_FRAME_MAX}.` };
+  }
+  if (!sources.length || sources.length > 120 || !sources.every(Number.isInteger)) {
+    return { ok: false, reason: 'Select between one and 120 valid keyframes before duplicating them.' };
+  }
+  if (current.length + sources.length > 120) {
+    return { ok: false, reason: 'Duplicating these keys would exceed the 120-key limit for this animation track.' };
+  }
+  const existingFrames = new Set(current.map(key => Number(key?.frame)).filter(Number.isInteger));
+  if (existingFrames.size !== current.length) {
+    return { ok: false, reason: 'This animation track contains duplicate or invalid frame records; no keys were changed.' };
+  }
+  if (sources.some(frame => !existingFrames.has(frame))) {
+    return { ok: false, reason: 'One or more selected keys no longer exist in this animation track.' };
+  }
+  const first = sources[0];
+  const last = sources.at(-1);
+  const adjacentSpan = last - first + 1;
+  const fits = delta => {
+    const destinations = sources.map(frame => frame + delta);
+    return destinations.every(frame => frame >= minimum && frame <= maximum && !existingFrames.has(frame));
+  };
+  let frameDelta = null;
+  // Prefer the next free block after the selected time span, retaining every gap.
+  for (let delta = adjacentSpan; delta <= maximum - last; delta++) {
+    if (fits(delta)) { frameDelta = delta; break; }
+  }
+  // At the end of the project, use the nearest free block before the selection.
+  if (frameDelta === null) {
+    for (let delta = -adjacentSpan; delta >= minimum - first; delta--) {
+      if (fits(delta)) { frameDelta = delta; break; }
+    }
+  }
+  // If neither adjacent block fits, allow the nearest unoccupied shift while
+  // preserving the exact spacing between source frames.
+  if (frameDelta === null) {
+    for (let delta = 1; delta < adjacentSpan && delta <= maximum - last; delta++) {
+      if (fits(delta)) { frameDelta = delta; break; }
+    }
+  }
+  if (frameDelta === null) {
+    for (let delta = -1; delta > -adjacentSpan && delta >= minimum - first; delta--) {
+      if (fits(delta)) { frameDelta = delta; break; }
+    }
+  }
+  if (frameDelta === null) {
+    return { ok: false, reason: 'No free frame block can fit this duplicate within frames 1–1000.' };
+  }
+  const sourceSet = new Set(sources);
+  const duplicates = current.filter(key => sourceSet.has(Number(key.frame))).map(key => {
+    const clone = cloneAnimationGraphRecord(key);
+    clone.frame = Number(key.frame) + frameDelta;
+    return clone;
+  });
+  const nextKeyframes = [...current.map(key => cloneAnimationGraphRecord(key)), ...duplicates]
+    .sort((a, b) => Number(a.frame) - Number(b.frame));
+  return {
+    ok: true,
+    keyframes: nextKeyframes,
+    sourceFrames: sources,
+    destinationFrames: duplicates.map(key => key.frame).sort((a, b) => a - b),
+    frameDelta,
+    duplicatedCount: duplicates.length
+  };
+}
+
