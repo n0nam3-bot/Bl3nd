@@ -648,6 +648,70 @@ function cloneAnimationGraphRecord(value) {
   return value;
 }
 
+function normalizeAnimationGraphSelectionGroups(groups) {
+  if (!Array.isArray(groups) || groups.length < 1 || groups.length > 120) {
+    return { ok: false, reason: 'Select between one and 120 animation tracks before using a cross-track operation.' };
+  }
+  const trackIds = new Set();
+  const normalized = [];
+  let totalSelected = 0;
+  let family = null;
+  for (const group of groups) {
+    const trackId = String(group?.trackId ?? '').trim();
+    const candidateFamily = String(group?.family ?? '').trim();
+    if (!trackId || trackIds.has(trackId)) {
+      return { ok: false, reason: 'Cross-track selection contains a missing or duplicate track.' };
+    }
+    if (!['transform', 'material'].includes(candidateFamily)) {
+      return { ok: false, reason: 'Cross-track operations require a valid Transform or Material track.' };
+    }
+    if (family && family !== candidateFamily) {
+      return { ok: false, reason: 'Transform keys and Material keys cannot be combined in one cross-track operation.' };
+    }
+    const rawFrames = Array.isArray(group?.frames) ? group.frames : [];
+    const frames = rawFrames.map(Number).sort((a, b) => a - b);
+    if (!frames.length || frames.length > 120 || frames.some((frame, index) => !Number.isInteger(frame) || frame < GRAPH_KEY_FRAME_MIN || frame > GRAPH_KEY_FRAME_MAX || (index > 0 && frame === frames[index - 1]))) {
+      return { ok: false, reason: 'Each selected track must contain unique keyframes within frames 1–1000.' };
+    }
+    totalSelected += frames.length;
+    if (totalSelected > 120) {
+      return { ok: false, reason: 'Select no more than 120 keys across all tracks for one atomic operation.' };
+    }
+    trackIds.add(trackId);
+    family ||= candidateFamily;
+    normalized.push({ trackId, family: candidateFamily, keyframes: Array.isArray(group?.keyframes) ? group.keyframes : [], frames });
+  }
+  return { ok: true, groups: normalized, family, selectedCount: totalSelected };
+}
+
+/** Build all cross-track retime candidates before any scene track is changed. */
+export function moveAnimationGraphKeyGroups(groups = [], frameDelta = 0, frameBounds = {}) {
+  const normalized = normalizeAnimationGraphSelectionGroups(groups);
+  if (!normalized.ok) return normalized;
+  const delta = Number(frameDelta);
+  if (!Number.isInteger(delta) || delta === 0) return { ok: false, reason: 'Move the selected keys by a non-zero whole number of frames.' };
+  const results = [];
+  for (const group of normalized.groups) {
+    const result = moveAnimationGraphKeyframes(group.keyframes, group.frames, delta, frameBounds);
+    if (!result.ok) return { ok: false, reason: `${group.trackId}: ${result.reason}` };
+    results.push({ trackId: group.trackId, family: group.family, ...result });
+  }
+  return { ok: true, family: normalized.family, selectedCount: normalized.selectedCount, frameDelta: delta, groups: results };
+}
+
+/** Build all cross-track deletion candidates before any scene track is changed. */
+export function deleteAnimationGraphKeyGroups(groups = []) {
+  const normalized = normalizeAnimationGraphSelectionGroups(groups);
+  if (!normalized.ok) return normalized;
+  const results = [];
+  for (const group of normalized.groups) {
+    const result = deleteAnimationGraphKeyframes(group.keyframes, group.frames);
+    if (!result.ok) return { ok: false, reason: `${group.trackId}: ${result.reason}` };
+    results.push({ trackId: group.trackId, family: group.family, ...result });
+  }
+  return { ok: true, family: normalized.family, selectedCount: normalized.selectedCount, groups: results };
+}
+
 /** Copy selected complete key records into a transient clipboard candidate. */
 export function copyAnimationGraphKeyframes(keyframes, selectedFrames = []) {
   const current = Array.isArray(keyframes) ? keyframes : [];

@@ -550,7 +550,8 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 .animation-dope-keys{position:relative;height:27px;min-width:0;border-bottom:1px solid #59616e;background:linear-gradient(90deg,#ffffff08,#ffffff02)}
 .animation-dope-keys::before{content:"";position:absolute;left:var(--dope-playhead-position,-10%);top:0;bottom:0;width:1px;background:#9cc9f3aa;pointer-events:none}
 .animation-dope-key{position:absolute;left:0;top:9px;width:9px;height:9px;min-height:0;min-width:0;padding:0;transform:translateX(-50%) rotate(45deg);border:1px solid #ffcb9f;border-radius:1px;background:#d98542;box-shadow:0 0 3px #ed9b5266}
-.animation-dope-key.is-selected{width:12px;height:12px;top:7px;background:#f8dcae;border:2px solid #fff6e9;box-shadow:0 0 0 3px #ed9b5255}
+.animation-dope-key.is-group-selected{width:11px;height:11px;top:8px;background:#80b8e8;border:2px solid #e2f2ff;box-shadow:0 0 0 2px #80b8e855}
+.animation-dope-key.is-selected{width:13px;height:13px;top:7px;background:#f8dcae;border:2px solid #fff6e9;box-shadow:0 0 0 3px #ed9b5255}
 .animation-dope-key.at-playhead:not(.is-selected){background:#a9d4fa;border-color:#e6f4ff}
 .animation-dope-outside-count{position:absolute;right:2px;top:3px;color:var(--muted);font-size:8px}
 #animation-dope-move-key{width:100%;min-height:36px;margin-top:4px;font-size:10px;font-weight:750}

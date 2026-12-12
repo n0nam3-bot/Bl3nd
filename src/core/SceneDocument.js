@@ -6,7 +6,7 @@ import { separateSelectedFaceGroup } from './MeshSeparation.js';
 import { commitSeparatedFaceGroup } from './MultiObjectSeparation.js';
 import { makeUniqueObjectName } from './ObjectRename.js';
 import { DEFAULT_SCENE_COLLECTION_ID, DEFAULT_SCENE_COLLECTION_NAME, MAX_SCENE_COLLECTIONS, MAX_SCENE_COLLECTION_DEPTH, normalizeSceneCollections, makeUniqueSceneCollectionName, resolveSceneCollectionId, getSceneCollectionDepth, setSceneCollectionParent, deleteSceneCollectionRecord } from './SceneCollections.js';
-import { deleteAnimationGraphKeyframes as buildAnimationGraphKeyframesDelete, duplicateAnimationGraphKeyframes as buildAnimationGraphKeyframesDuplicate, moveAnimationGraphKeyframes as buildAnimationGraphKeyframesMove, pasteAnimationGraphKeyframes as buildAnimationGraphKeyframesPaste, transformAnimationGraphKeyframeValues as buildAnimationGraphKeyframeValues, setAnimationGraphCurveHandle as buildAnimationGraphCurveHandle, resetAnimationGraphCurveHandles as buildAnimationGraphCurveHandleReset, setAnimationGraphHandleMode as buildAnimationGraphHandleMode } from './AnimationGraphEditor.js';
+import { deleteAnimationGraphKeyframes as buildAnimationGraphKeyframesDelete, deleteAnimationGraphKeyGroups as buildAnimationGraphKeyGroupsDelete, duplicateAnimationGraphKeyframes as buildAnimationGraphKeyframesDuplicate, moveAnimationGraphKeyframes as buildAnimationGraphKeyframesMove, moveAnimationGraphKeyGroups as buildAnimationGraphKeyGroupsMove, pasteAnimationGraphKeyframes as buildAnimationGraphKeyframesPaste, transformAnimationGraphKeyframeValues as buildAnimationGraphKeyframeValues, setAnimationGraphCurveHandle as buildAnimationGraphCurveHandle, resetAnimationGraphCurveHandles as buildAnimationGraphCurveHandleReset, setAnimationGraphHandleMode as buildAnimationGraphHandleMode } from './AnimationGraphEditor.js';
 import { getWorldPreservingLocalTransform, getSceneObjectDepth, isObjectAncestor, isObjectHierarchyVisible, normalizeObjectParentIndices } from './ObjectParenting.js';
 import { buildJoinObjectsCandidate, faceMaterialTopologySignature } from './JoinObjects.js';
 import { assignSelectedFacesToMaterialSlot as buildFaceMaterialAssignment, resolveFacesForMaterialSlot } from './FaceMaterialAssignment.js';
@@ -2585,6 +2585,142 @@ export class SceneDocument {
     if (!result.ok) return { changed: false, reason: result.reason };
     this.setTransformKeyframes(object, result.keyframes);
     return { changed: true, kind, object, slotIndex: null, ...result };
+  }
+
+  moveAnimationGraphKeyGroups(groups = [], deltaFrames = 0) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before moving graph keys across tracks.' };
+    if (!Array.isArray(groups) || !groups.length) return { changed: false, reason: 'Select graph keys across one or more tracks before moving them.' };
+    const prepared = [];
+    const seenTracks = new Set();
+    let family = null;
+    for (const group of groups) {
+      const object = group?.object;
+      const slotIndex = group?.slotIndex === null || group?.slotIndex === undefined ? null : Number(group.slotIndex);
+      const kind = this.getAnimationTargetKind(object);
+      if (!kind) return { changed: false, reason: 'A selected animation target is no longer in this scene.' };
+      if (kind === 'mesh' && (!isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true)) {
+        return { changed: false, reason: 'Reveal and unlock every selected mesh before moving its graph keys.' };
+      }
+      const trackFamily = slotIndex === null ? 'transform' : 'material';
+      if (family && family !== trackFamily) return { changed: false, reason: 'Transform keys and Material keys cannot be combined in one cross-track move.' };
+      family ||= trackFamily;
+      const expectedId = trackFamily === 'material' ? `mesh:${object.uuid}:material:${slotIndex}` : `${kind}:${object.uuid}:transform`;
+      const trackId = String(group?.trackId ?? expectedId);
+      const identity = `${kind}:${object.uuid}:${slotIndex === null ? 'transform' : `material:${slotIndex}`}`;
+      if (trackId !== expectedId || seenTracks.has(identity)) return { changed: false, reason: 'Cross-track selection contains a stale or duplicate animation track.' };
+      seenTracks.add(identity);
+      let keyframes;
+      if (trackFamily === 'material') {
+        if (kind !== 'mesh' || !Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= materialTargets(object.material).length) {
+          return { changed: false, reason: 'Every Material key selection must belong to a valid mesh material slot.' };
+        }
+        keyframes = this.getMaterialAnimationTracks(object).find(item => item.slotIndex === slotIndex)?.keyframes || null;
+        if (!keyframes) return { changed: false, reason: 'A selected material slot no longer has an animation track.' };
+      } else {
+        keyframes = this.getTransformKeyframes(object);
+        if (!keyframes.length) return { changed: false, reason: 'A selected scene target no longer has a transform animation track.' };
+      }
+      prepared.push({ object, kind, slotIndex, trackId, family: trackFamily, keyframes, frames: group.frames });
+    }
+    const candidate = buildAnimationGraphKeyGroupsMove(prepared, deltaFrames, { minFrame: 1, maxFrame: 1000 });
+    if (!candidate.ok) return { changed: false, reason: candidate.reason };
+    const resultById = new Map(candidate.groups.map(item => [item.trackId, item]));
+    const transformPlans = prepared.filter(item => item.family === 'transform').map(item => ({ ...item, result: resultById.get(item.trackId) }));
+    const materialObjects = new Map();
+    for (const item of prepared.filter(plan => plan.family === 'material')) {
+      if (!materialObjects.has(item.object)) materialObjects.set(item.object, { object: item.object, original: this.getMaterialAnimationTracks(item.object), updates: new Map() });
+      materialObjects.get(item.object).updates.set(item.slotIndex, resultById.get(item.trackId).keyframes);
+    }
+    const rollback = [];
+    try {
+      for (const plan of transformPlans) {
+        rollback.push(() => this.setTransformKeyframes(plan.object, plan.keyframes));
+        this.setTransformKeyframes(plan.object, resultById.get(plan.trackId).keyframes);
+      }
+      for (const staged of materialObjects.values()) {
+        const nextTracks = staged.original.map(track => staged.updates.has(track.slotIndex)
+          ? { ...track, keyframes: staged.updates.get(track.slotIndex) } : track);
+        rollback.push(() => this.setMaterialAnimationTracks(staged.object, staged.original));
+        this.setMaterialAnimationTracks(staged.object, nextTracks);
+      }
+    } catch (error) {
+      for (const restore of rollback.reverse()) { try { restore(); } catch {} }
+      return { changed: false, reason: error?.message || 'The grouped graph move could not be committed; every track was restored.' };
+    }
+    return {
+      changed: true, family: candidate.family, selectedCount: candidate.selectedCount,
+      frameDelta: candidate.frameDelta,
+      groups: candidate.groups.map(item => ({ trackId: item.trackId, sourceFrames: item.sourceFrames, destinationFrames: item.destinationFrames }))
+    };
+  }
+
+  deleteAnimationGraphKeyGroups(groups = []) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before deleting graph keys across tracks.' };
+    if (!Array.isArray(groups) || !groups.length) return { changed: false, reason: 'Select graph keys across one or more tracks before deleting them.' };
+    const prepared = [];
+    const seenTracks = new Set();
+    let family = null;
+    for (const group of groups) {
+      const object = group?.object;
+      const slotIndex = group?.slotIndex === null || group?.slotIndex === undefined ? null : Number(group.slotIndex);
+      const kind = this.getAnimationTargetKind(object);
+      if (!kind) return { changed: false, reason: 'A selected animation target is no longer in this scene.' };
+      if (kind === 'mesh' && (!isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true)) {
+        return { changed: false, reason: 'Reveal and unlock every selected mesh before deleting its graph keys.' };
+      }
+      const trackFamily = slotIndex === null ? 'transform' : 'material';
+      if (family && family !== trackFamily) return { changed: false, reason: 'Transform keys and Material keys cannot be combined in one cross-track deletion.' };
+      family ||= trackFamily;
+      const expectedId = trackFamily === 'material' ? `mesh:${object.uuid}:material:${slotIndex}` : `${kind}:${object.uuid}:transform`;
+      const trackId = String(group?.trackId ?? expectedId);
+      const identity = `${kind}:${object.uuid}:${slotIndex === null ? 'transform' : `material:${slotIndex}`}`;
+      if (trackId !== expectedId || seenTracks.has(identity)) return { changed: false, reason: 'Cross-track selection contains a stale or duplicate animation track.' };
+      seenTracks.add(identity);
+      let keyframes;
+      if (trackFamily === 'material') {
+        if (kind !== 'mesh' || !Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= materialTargets(object.material).length) {
+          return { changed: false, reason: 'Every Material key selection must belong to a valid mesh material slot.' };
+        }
+        keyframes = this.getMaterialAnimationTracks(object).find(item => item.slotIndex === slotIndex)?.keyframes || null;
+        if (!keyframes) return { changed: false, reason: 'A selected material slot no longer has an animation track.' };
+      } else {
+        keyframes = this.getTransformKeyframes(object);
+        if (!keyframes.length) return { changed: false, reason: 'A selected scene target no longer has a transform animation track.' };
+      }
+      prepared.push({ object, kind, slotIndex, trackId, family: trackFamily, keyframes, frames: group.frames });
+    }
+    const candidate = buildAnimationGraphKeyGroupsDelete(prepared);
+    if (!candidate.ok) return { changed: false, reason: candidate.reason };
+    const resultById = new Map(candidate.groups.map(item => [item.trackId, item]));
+    const rollback = [];
+    const materialObjects = new Map();
+    try {
+      for (const plan of prepared.filter(item => item.family === 'transform')) {
+        rollback.push(() => this.setTransformKeyframes(plan.object, plan.keyframes));
+        this.setTransformKeyframes(plan.object, resultById.get(plan.trackId).keyframes);
+      }
+      for (const item of prepared.filter(plan => plan.family === 'material')) {
+        if (!materialObjects.has(item.object)) materialObjects.set(item.object, { object: item.object, original: this.getMaterialAnimationTracks(item.object), updates: new Map() });
+        const result = resultById.get(item.trackId);
+        materialObjects.get(item.object).updates.set(item.slotIndex, result.keyframes.length ? result.keyframes : null);
+      }
+      for (const staged of materialObjects.values()) {
+        const nextTracks = staged.original.flatMap(track => {
+          if (!staged.updates.has(track.slotIndex)) return [track];
+          const keyframes = staged.updates.get(track.slotIndex);
+          return keyframes ? [{ ...track, keyframes }] : [];
+        });
+        rollback.push(() => this.setMaterialAnimationTracks(staged.object, staged.original));
+        this.setMaterialAnimationTracks(staged.object, nextTracks);
+      }
+    } catch (error) {
+      for (const restore of rollback.reverse()) { try { restore(); } catch {} }
+      return { changed: false, reason: error?.message || 'The grouped graph deletion could not be committed; every track was restored.' };
+    }
+    return {
+      changed: true, family: candidate.family, selectedCount: candidate.selectedCount,
+      groups: candidate.groups.map(item => ({ trackId: item.trackId, deletedFrames: item.deletedFrames, remainingFrames: item.remainingFrames, deletedCount: item.deletedCount, remainingCount: item.remainingCount }))
+    };
   }
 
   pasteAnimationGraphKeys(object, { sourceTrackType = 'transform', slotIndex = null, keyframes = [], anchorFrame = 1 } = {}) {

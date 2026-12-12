@@ -9,6 +9,8 @@ import {
   copyAnimationGraphKeyframes,
   pasteAnimationGraphKeyframes,
   deleteAnimationGraphKeyframes,
+  moveAnimationGraphKeyGroups,
+  deleteAnimationGraphKeyGroups,
   transformAnimationGraphKeyframeValues,
   selectAnimationGraphKeysInBox,
   normalizeAnimationGraphView,
@@ -556,3 +558,112 @@ test('multi-key graph paste supports material records and rejects frame collisio
   assert.deepEqual(destination.map(key => key.frame), [60]);
 });
 
+
+
+test('cross-track graph retime moves complete keys across compatible transform targets atomically', () => {
+  const first = transformKeys();
+  first[0].curveHandles = { 'location.x': { out: { time: 0.3, value: 2.5 } } };
+  first[0].handleModes = { 'location.x': { out: 'FREE' } };
+  const second = transformKeys().map(key => ({ ...key, position: [...key.position], quaternion: [...key.quaternion], scale: [...key.scale] }));
+  const input = [
+    { trackId: 'mesh:a:transform', family: 'transform', keyframes: first, frames: [1, 13] },
+    { trackId: 'camera:b:transform', family: 'transform', keyframes: second, frames: [13] }
+  ];
+  const result = moveAnimationGraphKeyGroups(input, 2);
+  assert.equal(result.ok, true);
+  assert.equal(result.selectedCount, 3);
+  assert.deepEqual(result.groups.map(group => group.destinationFrames), [[3, 15], [15]]);
+  assert.deepEqual(result.groups[0].keyframes[0].curveHandles, first[0].curveHandles);
+  assert.deepEqual(result.groups[0].keyframes[0].handleModes, first[0].handleModes);
+  assert.equal(first[0].frame, 1);
+  assert.equal(second[1].frame, 13);
+});
+
+test('cross-track graph retime supports multiple compatible material slots without mixing channel families', () => {
+  const first = materialKeys();
+  const second = materialKeys().map(key => ({ ...key }));
+  const result = moveAnimationGraphKeyGroups([
+    { trackId: 'mesh:a:material:0', family: 'material', keyframes: first, frames: [13] },
+    { trackId: 'mesh:b:material:2', family: 'material', keyframes: second, frames: [13] }
+  ], -1);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.groups.map(group => group.destinationFrames), [[12], [12]]);
+});
+
+test('cross-track graph retime rejects mixed families, duplicate tracks and stale selections', () => {
+  const keys = transformKeys();
+  assert.equal(moveAnimationGraphKeyGroups([
+    { trackId: 'mesh:a:transform', family: 'transform', keyframes: keys, frames: [1] },
+    { trackId: 'mesh:b:material:0', family: 'material', keyframes: materialKeys(), frames: [1] }
+  ], 1).ok, false);
+  assert.equal(moveAnimationGraphKeyGroups([
+    { trackId: 'mesh:a:transform', family: 'transform', keyframes: keys, frames: [1] },
+    { trackId: 'mesh:a:transform', family: 'transform', keyframes: keys, frames: [13] }
+  ], 1).ok, false);
+  assert.equal(moveAnimationGraphKeyGroups([
+    { trackId: 'mesh:a:transform', family: 'transform', keyframes: keys, frames: [8] }
+  ], 1).ok, false);
+});
+
+test('cross-track graph retime rejects any destination collision or frame overflow before returning candidates', () => {
+  const first = transformKeys();
+  const second = transformKeys();
+  assert.equal(moveAnimationGraphKeyGroups([
+    { trackId: 'mesh:a:transform', family: 'transform', keyframes: first, frames: [1] },
+    { trackId: 'camera:b:transform', family: 'transform', keyframes: second, frames: [13] }
+  ], 12).ok, false);
+  const edge = [{ frame: 1000, position: [0, 0, 0], quaternion: [0, 0, 0, 1], scale: [1, 1, 1] }];
+  assert.equal(moveAnimationGraphKeyGroups([
+    { trackId: 'mesh:edge:transform', family: 'transform', keyframes: edge, frames: [1000] }
+  ], 1).ok, false);
+  assert.equal(first[0].frame, 1);
+  assert.equal(second[1].frame, 13);
+});
+
+test('cross-track graph operations enforce a 120-key aggregate selection cap', () => {
+  const frames = [...Array.from({ length: 60 }, (_, index) => 100 + index * 2), ...Array.from({ length: 60 }, (_, index) => 500 + index)];
+  const keys = frames.map((frame, index) => ({ frame, position: [index, 0, 0], quaternion: [0, 0, 0, 1], scale: [1, 1, 1] }));
+  const selected = frames.slice(0, 60);
+  assert.equal(moveAnimationGraphKeyGroups([
+    { trackId: 'mesh:a:transform', family: 'transform', keyframes: keys, frames: selected },
+    { trackId: 'mesh:b:transform', family: 'transform', keyframes: keys, frames: selected }
+  ], 1).ok, true);
+  const tooManyA = frames.slice(0, 61);
+  const tooManyB = frames.slice(0, 60);
+  assert.equal(moveAnimationGraphKeyGroups([
+    { trackId: 'mesh:a:transform', family: 'transform', keyframes: keys, frames: tooManyA },
+    { trackId: 'mesh:b:transform', family: 'transform', keyframes: keys, frames: tooManyB }
+  ], 1).ok, false);
+});
+
+test('cross-track graph deletion preserves survivors and deletes complete records on every compatible track', () => {
+  const first = transformKeys();
+  first[0].curveHandles = { 'location.x': { out: { time: 0.4, value: 7 } } };
+  const second = materialKeys();
+  const result = deleteAnimationGraphKeyGroups([
+    { trackId: 'mesh:a:transform', family: 'transform', keyframes: first, frames: [1] },
+    { trackId: 'mesh:b:transform', family: 'transform', keyframes: transformKeys(), frames: [13] }
+  ]);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.groups.map(group => group.remainingFrames), [[13], [1]]);
+  assert.deepEqual(result.groups.map(group => group.deletedFrames), [[1], [13]]);
+  assert.equal(first[0].curveHandles['location.x'].out.value, 7);
+  assert.equal(deleteAnimationGraphKeyGroups([
+    { trackId: 'mesh:a:material:0', family: 'material', keyframes: second, frames: [1, 13] }
+  ]).groups[0].remainingCount, 0);
+});
+
+test('cross-track graph deletion rejects mixed-family, missing and over-limit selections atomically', () => {
+  const keys = transformKeys();
+  assert.equal(deleteAnimationGraphKeyGroups([
+    { trackId: 'mesh:a:transform', family: 'transform', keyframes: keys, frames: [1] },
+    { trackId: 'mesh:b:material:0', family: 'material', keyframes: materialKeys(), frames: [1] }
+  ]).ok, false);
+  assert.equal(deleteAnimationGraphKeyGroups([
+    { trackId: 'mesh:a:transform', family: 'transform', keyframes: keys, frames: [99] }
+  ]).ok, false);
+  assert.equal(deleteAnimationGraphKeyGroups([
+    { trackId: 'mesh:a:transform', family: 'transform', keyframes: keys, frames: Array.from({ length: 121 }, (_, index) => index + 1) }
+  ]).ok, false);
+  assert.equal(keys[0].frame, 1);
+});

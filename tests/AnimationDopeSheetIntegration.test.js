@@ -19,7 +19,7 @@ test('Dope Sheet is directly accessible with track search, target selection and 
   assert.match(main, /sceneDocument\.setActiveCamera|run\('scene\.camera\.select'/);
   assert.match(main, /run\('scene\.light\.select'/);
   assert.match(main, /run\('explorer\.select_object'/);
-  assert.match(main, /setAnimationFrame\(keyFrame\)/);
+  assert.match(main, /setAnimationFrame\(selectedAnimationDopeKey\?\.frame \?\? keyFrame\)/);
 });
 
 test('Dope Sheet key retiming is a CommandBus edit with distinct transform and material targets', () => {

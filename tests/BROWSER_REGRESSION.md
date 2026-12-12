@@ -1,3 +1,14 @@
+## v0.1.293 — Cross-track Dope Sheet selection and batched graph operations
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create at least two mesh Transform tracks and one camera/light Transform track with keys. Select one key in the first Dope Sheet row, then Shift-click keys in the other Transform rows. Confirm every selected marker receives the group highlight and the active key remains distinguishable. Shift-click an already selected key to remove it; the last selected key remains selected.
+2. Use **Move Group −1** or **Move Group +1**. Confirm every selected key across all selected Transform tracks moves by the same integer frame delta, with complete Location/quaternion Rotation/Scale values, interpolation and Bezier handles/modes unchanged. Unselected keys and all other tracks must remain unchanged. The entire operation is one Undo; Redo restores every track.
+3. Repeat across two Material-slot tracks on one mesh and across slots on different meshes. Confirm Material keys can be grouped only with Material keys. Attempt Shift-clicking a Transform key while Material keys are selected (and vice versa); the selection must reject the mixed family and leave the existing group unchanged.
+4. Select keys on tracks that would cause a collision or frame 1–1000 overflow when moved. The whole operation must reject without changing any track. Confirm each track remains under 120 keys, each group has at most 120 selected keys in total, stale target/track IDs reject, and hidden/locked meshes are rejected.
+5. Use **Delete Group** with selected keys across multiple compatible tracks. Confirm only selected complete records disappear; unrelated survivors, other objects and other material slots remain exact. Deleting every key from a material slot removes only that empty slot track. Undo/Redo must restore the complete group in one step.
+6. Confirm Copy/Paste, Duplicate, vertical value editing and the Dope Sheet Move Selected Key to Playhead control stay disabled when multiple tracks are selected; those actions remain available for a single-track selection. Use the Graph Editor Move Group −1/+1 controls for grouped retiming. Confirm Edit Mode, playback, render capture, modifier preview, modal operations and blocked mesh targets disable/reject group actions. Refresh/reload must clear transient multi-track selection; no selection data is written into scene snapshots/local recovery.
+
 ## v0.1.292 — Cross-track Graph Editor copy/paste
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

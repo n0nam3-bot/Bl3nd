@@ -397,6 +397,7 @@ let activeMaterialImageChannel = 'color';
 let selectedAnimationDopeKey = null;
 let selectedAnimationGraphFrames = new Set();
 let selectedAnimationGraphTrackId = null;
+let selectedAnimationGraphGroupSelection = [];
 let animationGraphClipboard = null;
 let animationGraphBoxSelectMode = false;
 let animationGraphKeyDrag = null;
@@ -815,6 +816,44 @@ function getAnimationGraphKeyframes(track) {
   return sceneDocument.getTransformKeyframes(track.object);
 }
 
+function setAnimationDopeKeyGroupSelection(items, preferredActive = null) {
+  const tracks = getAnimationDopeSheetTracks();
+  const trackById = new Map(tracks.map(track => [track.id, track]));
+  const normalized = [];
+  const seen = new Set();
+  let family = null;
+  for (const item of Array.isArray(items) ? items : []) {
+    const track = trackById.get(String(item?.trackId ?? ''));
+    const frame = Number(item?.frame);
+    if (!track || !Number.isInteger(frame) || !track.keyframes.some(key => key.frame === frame)) continue;
+    const trackFamily = getAnimationGraphTrackFamily(track);
+    if (family && family !== trackFamily) return false;
+    family ||= trackFamily;
+    const id = `${track.id}@${frame}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    normalized.push({ trackId: track.id, frame });
+    if (normalized.length > 120) return false;
+  }
+  if (!normalized.length) return false;
+  const activeId = preferredActive?.trackId;
+  const activeFrame = Number(preferredActive?.frame);
+  const active = normalized.find(item => item.trackId === activeId && item.frame === activeFrame) || normalized.at(-1);
+  const track = trackById.get(active.trackId);
+  selectedAnimationGraphGroupSelection = normalized;
+  if (new Set(normalized.map(item => item.trackId)).size > 1) {
+    animationGraphBoxSelectMode = false;
+    $('#animation-graph-canvas')?.classList.remove('is-box-selecting');
+  }
+  selectedAnimationDopeKey = {
+    trackId: track.id, targetKind: track.targetKind, targetUuid: track.targetUuid,
+    slotIndex: track.slotIndex, frame: active.frame
+  };
+  selectedAnimationGraphTrackId = track.id;
+  selectedAnimationGraphFrames = new Set(normalized.filter(item => item.trackId === track.id).map(item => item.frame));
+  return true;
+}
+
 function setAnimationGraphSelection(track, frames, preferredActiveFrame = null) {
   if (!track) return false;
   const keyframes = getAnimationGraphKeyframes(track);
@@ -823,14 +862,26 @@ function setAnimationGraphSelection(track, frames, preferredActiveFrame = null) 
     .filter(frame => Number.isInteger(frame) && available.has(frame))
     .sort((a, b) => a - b);
   if (!next.length) return false;
-  selectedAnimationGraphFrames = new Set(next);
-  selectedAnimationGraphTrackId = track.id;
   const activeFrame = next.includes(Number(preferredActiveFrame)) ? Number(preferredActiveFrame) : next[0];
-  selectedAnimationDopeKey = {
-    trackId: track.id, targetKind: track.targetKind, targetUuid: track.targetUuid,
-    slotIndex: track.slotIndex, frame: activeFrame
-  };
-  return true;
+  return setAnimationDopeKeyGroupSelection(next.map(frame => ({ trackId: track.id, frame })), { trackId: track.id, frame: activeFrame });
+}
+
+function getAnimationGraphGroupSelectionStats() {
+  const trackIds = new Set(selectedAnimationGraphGroupSelection.map(item => item.trackId));
+  return { keyCount: selectedAnimationGraphGroupSelection.length, trackCount: trackIds.size, multiTrack: trackIds.size > 1 };
+}
+
+function getAnimationGraphGroupSelectionPlans() {
+  const tracks = getAnimationDopeSheetTracks();
+  const trackById = new Map(tracks.map(track => [track.id, track]));
+  const grouped = new Map();
+  for (const item of selectedAnimationGraphGroupSelection) {
+    const track = trackById.get(item.trackId);
+    if (!track || !track.keyframes.some(key => key.frame === item.frame)) return null;
+    if (!grouped.has(track.id)) grouped.set(track.id, { trackId: track.id, object: track.object, slotIndex: track.slotIndex, frames: [] });
+    grouped.get(track.id).frames.push(item.frame);
+  }
+  return [...grouped.values()].map(group => ({ ...group, frames: [...new Set(group.frames)].sort((a, b) => a - b) }));
 }
 
 function graphInteractionBlocked() {
@@ -849,11 +900,16 @@ function graphPointerPoint(event, svg, scale) {
 
 async function moveSelectedAnimationGraphKeys(deltaFrames) {
   const track = getSelectedAnimationGraphTrack();
+  const stats = getAnimationGraphGroupSelectionStats();
+  if (!track || !stats.keyCount || graphInteractionBlocked()) return;
+  if (stats.multiTrack) {
+    const groups = getAnimationGraphGroupSelectionPlans();
+    if (!groups) { notify('One or more selected graph keys are stale. Reselect the keys before moving them.', 'error'); return; }
+    await run('animation.graph.keys.move_batch', { groups, deltaFrames });
+    return;
+  }
   const frames = [...selectedAnimationGraphFrames].sort((a, b) => a - b);
-  if (!track || !frames.length || graphInteractionBlocked()) return;
-  await run('animation.graph.keys.move', {
-    object: track.object, slotIndex: track.slotIndex, frames, deltaFrames
-  });
+  await run('animation.graph.keys.move', { object: track.object, slotIndex: track.slotIndex, frames, deltaFrames });
 }
 
 function getSelectedAnimationGraphValueChannels(svg = $('#animation-graph-canvas')) {
@@ -897,8 +953,9 @@ function syncAnimationGraphClipboardControls(track = getSelectedAnimationGraphTr
   const family = getAnimationGraphTrackFamily(track);
   const compatibleDestination = Boolean(animationGraphClipboard && track &&
     animationGraphClipboard.sourceTrackId !== track.id && animationGraphClipboard.trackType === family);
-  if (copyButton) copyButton.disabled = blocked || !track || selectedAnimationGraphFrames.size === 0;
-  if (pasteButton) pasteButton.disabled = blocked || !compatibleDestination;
+  const groupStats = getAnimationGraphGroupSelectionStats();
+  if (copyButton) copyButton.disabled = blocked || !track || selectedAnimationGraphFrames.size === 0 || groupStats.multiTrack;
+  if (pasteButton) pasteButton.disabled = blocked || !compatibleDestination || groupStats.multiTrack;
   if (status) {
     status.textContent = animationGraphClipboard
       ? `Clipboard · ${animationGraphClipboard.keyframes.length} ${animationGraphClipboard.trackType} key${animationGraphClipboard.keyframes.length === 1 ? '' : 's'} copied from ${animationGraphClipboard.sourceLabel}. Select a different ${animationGraphClipboard.trackType} track and set the playhead to the first pasted frame.`
@@ -955,11 +1012,16 @@ async function duplicateSelectedAnimationGraphKeys() {
 
 async function deleteSelectedAnimationGraphKeys() {
   const track = getSelectedAnimationGraphTrack();
+  const stats = getAnimationGraphGroupSelectionStats();
+  if (!track || !stats.keyCount || graphInteractionBlocked()) return;
+  if (stats.multiTrack) {
+    const groups = getAnimationGraphGroupSelectionPlans();
+    if (!groups) { notify('One or more selected graph keys are stale. Reselect the keys before deleting them.', 'error'); return; }
+    await run('animation.graph.keys.delete_batch', { groups });
+    return;
+  }
   const frames = [...selectedAnimationGraphFrames].sort((a, b) => a - b);
-  if (!track || !frames.length || graphInteractionBlocked()) return;
-  await run('animation.graph.keys.delete', {
-    object: track.object, slotIndex: track.slotIndex, frames
-  });
+  await run('animation.graph.keys.delete', { object: track.object, slotIndex: track.slotIndex, frames });
 }
 
 function beginAnimationGraphBoxSelect(event) {
@@ -989,7 +1051,7 @@ function beginAnimationGraphKeyPointer(event, marker) {
   const scale = svg?._graphScale;
   const track = getSelectedAnimationGraphTrack();
   const frame = Number(marker.dataset.graphKeyFrame);
-  if (!svg || !scale || !track || !Number.isInteger(frame) || graphInteractionBlocked()) return;
+  if (!svg || !scale || !track || !Number.isInteger(frame) || graphInteractionBlocked() || getAnimationGraphGroupSelectionStats().multiTrack) return;
   if (event.pointerType === 'mouse' && event.button !== 0) return;
   if (event.shiftKey) {
     const next = new Set(selectedAnimationGraphTrackId === track.id ? selectedAnimationGraphFrames : []);
@@ -1129,18 +1191,29 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
   $('#animation-graph-navigation')?.querySelectorAll('button').forEach(button => { button.disabled = false; });
   const keyTools = $('#animation-graph-key-tools');
   if (keyTools) {
-    keyTools.querySelector('#animation-graph-box-select').disabled = blocked;
+    const groupStats = getAnimationGraphGroupSelectionStats();
+    keyTools.querySelector('#animation-graph-box-select').disabled = blocked || groupStats.multiTrack;
     keyTools.querySelector('#animation-graph-box-select').textContent = animationGraphBoxSelectMode ? 'Box Select · ON' : 'Box Select Keys';
     keyTools.querySelector('#animation-graph-box-select').setAttribute('aria-pressed', String(animationGraphBoxSelectMode));
-    keyTools.querySelector('#animation-graph-clear-selection').disabled = blocked || selectedAnimationGraphFrames.size <= 1;
-    keyTools.querySelector('#animation-graph-duplicate').disabled = blocked || selectedAnimationGraphFrames.size === 0;
-    keyTools.querySelector('#animation-graph-delete').disabled = blocked || selectedAnimationGraphFrames.size === 0;
-    keyTools.querySelectorAll('[data-graph-key-step]').forEach(button => { button.disabled = blocked || selectedAnimationGraphFrames.size === 0; });
-    keyTools.querySelectorAll('[data-graph-value-step]').forEach(button => { button.disabled = blocked || selectedAnimationGraphFrames.size === 0; });
+    keyTools.querySelector('#animation-graph-clear-selection').disabled = blocked || groupStats.keyCount <= 1;
+    keyTools.querySelector('#animation-graph-duplicate').disabled = blocked || selectedAnimationGraphFrames.size === 0 || groupStats.multiTrack;
+    keyTools.querySelector('#animation-graph-delete').disabled = blocked || groupStats.keyCount === 0;
+    keyTools.querySelector('#animation-graph-delete').textContent = groupStats.multiTrack ? `Delete Group · ${groupStats.keyCount}` : 'Delete Keys';
+    keyTools.querySelectorAll('[data-graph-key-step]').forEach(button => {
+      button.disabled = blocked || groupStats.keyCount === 0;
+      const delta = Number(button.dataset.graphKeyStep);
+      button.textContent = `${groupStats.multiTrack ? 'Move Group' : 'Move'} ${delta < 0 ? '−' : '+'}${Math.abs(delta)}`;
+    });
+    keyTools.querySelectorAll('[data-graph-value-step]').forEach(button => { button.disabled = blocked || selectedAnimationGraphFrames.size === 0 || groupStats.multiTrack; });
   }
   syncAnimationGraphClipboardControls(track, blocked);
   const selectionStatus = $('#animation-graph-selection-status');
-  if (selectionStatus) selectionStatus.textContent = `${selectedAnimationGraphFrames.size} key${selectedAnimationGraphFrames.size === 1 ? '' : 's'} selected · drag horizontally to retime or vertically to shift visible compatible channels; use Box Select for a region.`;
+  if (selectionStatus) {
+    const groupStats = getAnimationGraphGroupSelectionStats();
+    selectionStatus.textContent = groupStats.multiTrack
+      ? `${groupStats.keyCount} keys across ${groupStats.trackCount} ${getAnimationGraphTrackFamily(track) === 'material' ? 'Material' : 'Transform'} tracks selected · Move −1/+1 retimes the complete group and Delete Group removes it in one Undo step. Shift-click Dope Sheet keys to add/remove.`
+      : `${selectedAnimationGraphFrames.size} key${selectedAnimationGraphFrames.size === 1 ? '' : 's'} selected · drag horizontally to retime or vertically to shift visible compatible channels; use Box Select for a region.`;
+  }
   const xForFrame = frame => view.left + ((frame - frameMin) / Math.max(0.25, frameMax - frameMin)) * (view.right - view.left);
   const yForValue = value => view.bottom - ((value - minValue) / Math.max(1e-5, maxValue - minValue)) * (view.bottom - view.top);
   const frameForX = x => frameMin + ((x - view.left) / (view.right - view.left)) * (frameMax - frameMin);
@@ -1528,6 +1601,7 @@ function refreshAnimationDopeSheet() {
       marker.style.left = `${position}%`;
       marker.title = `${track.name} · ${track.label} · frame ${key.frame} · ${key.interpolation}`;
       marker.setAttribute('aria-label', `Select ${track.name} ${track.label} key at frame ${key.frame}`);
+      if (selectedAnimationGraphGroupSelection.some(item => item.trackId === track.id && item.frame === key.frame)) marker.classList.add('is-group-selected');
       if (selectedAnimationDopeKey?.trackId === track.id && selectedAnimationDopeKey.frame === key.frame) marker.classList.add('is-selected');
       if (key.frame === currentFrame) marker.classList.add('at-playhead');
       marker.disabled = sceneDocument.mode !== 'object' || animationPlaybackActive || viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive;
@@ -1574,13 +1648,20 @@ function syncAnimationDopeSheetPlayhead() {
   const selected = selectedAnimationDopeKey;
   const destination = frame;
   const blocked = sceneDocument.mode !== 'object' || animationPlaybackActive || Boolean(viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive);
+  const groupStats = getAnimationGraphGroupSelectionStats();
   const hasSelection = Boolean(selected && selected.frame !== destination);
   if (moveButton) {
-    moveButton.disabled = !hasSelection || blocked;
-    moveButton.textContent = selected ? `Move Selected Key · ${selected.frame} → ${destination}` : 'Move Selected Key to Playhead';
+    moveButton.disabled = !hasSelection || blocked || groupStats.multiTrack;
+    moveButton.textContent = groupStats.multiTrack
+      ? `Move Group ±1 · ${groupStats.keyCount} keys`
+      : selected ? `Move Selected Key · ${selected.frame} → ${destination}` : 'Move Selected Key to Playhead';
   }
   const selectedLabel = $('#animation-dope-selected-key');
-  if (selectedLabel) selectedLabel.textContent = selected ? `Selected key · frame ${selected.frame}${selected.frame === destination ? ' · choose a new playhead frame' : ` · destination ${destination}`}` : 'Tap a key marker to select it, then move the playhead and retime that key.';
+  if (selectedLabel) selectedLabel.textContent = selected
+    ? groupStats.multiTrack
+      ? `${groupStats.keyCount} keys selected across ${groupStats.trackCount} compatible tracks · Shift-click adds/removes keys · Move −1/+1 retimes all selected keys.`
+      : `Selected key · frame ${selected.frame}${selected.frame === destination ? ' · choose a new playhead frame' : ` · destination ${destination}`}`
+    : 'Tap a key marker to select it. Shift-click keys on compatible tracks to build a multi-track group.';
 }
 
 function refreshAnimationTimelineUI() {
@@ -2572,7 +2653,10 @@ function registerCommands() {
   commandBus.register('animation.dope_key.move_transform', ({ object, sourceFrame, destinationFrame } = {}) => {
     const result = sceneDocument.moveAnimationKeyframe(object, sourceFrame, destinationFrame);
     if (!result.changed) { notify(result.reason || 'The animation key could not be moved.', 'error'); return false; }
-    if (selectedAnimationDopeKey?.trackId === `${result.kind}:${object.uuid}:transform`) selectedAnimationDopeKey.frame = result.frame;
+    const movedTrackId = `${result.kind}:${object.uuid}:transform`;
+    if (selectedAnimationDopeKey?.trackId === movedTrackId) {
+      setAnimationDopeKeyGroupSelection([{ trackId: movedTrackId, frame: result.frame }], { trackId: movedTrackId, frame: result.frame });
+    }
     sceneDocument.applyTransformAnimation(animationCurrentFrame);
     refresh();
     notify(`Moved ${result.kind} key · frame ${result.sourceFrame} → ${result.frame}.`, 'success');
@@ -2582,7 +2666,9 @@ function registerCommands() {
     const result = sceneDocument.moveMaterialAnimationKeyframe(mesh, slotIndex, sourceFrame, destinationFrame);
     if (!result.changed) { notify(result.reason || 'The material key could not be moved.', 'error'); return false; }
     const trackId = `mesh:${mesh.uuid}:material:${slotIndex}`;
-    if (selectedAnimationDopeKey?.trackId === trackId) selectedAnimationDopeKey.frame = result.frame;
+    if (selectedAnimationDopeKey?.trackId === trackId) {
+      setAnimationDopeKeyGroupSelection([{ trackId, frame: result.frame }], { trackId, frame: result.frame });
+    }
     sceneDocument.applyTransformAnimation(animationCurrentFrame);
     refresh();
     refreshAnimatedMaterialControls();
@@ -2631,8 +2717,9 @@ function registerCommands() {
       selectedAnimationGraphFrames = new Set(result.destinationFrames);
       selectedAnimationGraphTrackId = trackId;
       const duplicateActiveFrame = Number(previousActiveFrame) + result.frameDelta;
-      selectedAnimationDopeKey.frame = result.destinationFrames.includes(duplicateActiveFrame)
+      const activeFrame = result.destinationFrames.includes(duplicateActiveFrame)
         ? duplicateActiveFrame : result.destinationFrames[0];
+      setAnimationDopeKeyGroupSelection(result.destinationFrames.map(frame => ({ trackId, frame })), { trackId, frame: activeFrame });
     }
     sceneDocument.applyTransformAnimation(animationCurrentFrame);
     refreshAnimationTimelineUI();
@@ -2659,6 +2746,7 @@ function registerCommands() {
         selectedAnimationDopeKey = null;
         selectedAnimationGraphTrackId = null;
         selectedAnimationGraphFrames = new Set();
+        selectedAnimationGraphGroupSelection = [];
       }
     }
     sceneDocument.applyTransformAnimation(animationCurrentFrame);
@@ -2678,16 +2766,53 @@ function registerCommands() {
     const trackId = result.kind === 'material' ? `mesh:${object.uuid}:material:${slotIndex}`
       : `${result.kind}:${object.uuid}:transform`;
     if (selectedAnimationDopeKey?.trackId === trackId) {
-      selectedAnimationGraphFrames = new Set(result.destinationFrames);
-      selectedAnimationGraphTrackId = trackId;
-      selectedAnimationDopeKey.frame = result.destinationFrames.includes(previousActiveFrame + result.frameDelta)
+      const activeFrame = result.destinationFrames.includes(previousActiveFrame + result.frameDelta)
         ? previousActiveFrame + result.frameDelta : result.destinationFrames[0];
+      setAnimationDopeKeyGroupSelection(result.destinationFrames.map(frame => ({ trackId, frame })), { trackId, frame: activeFrame });
     }
     sceneDocument.applyTransformAnimation(animationCurrentFrame);
     refreshAnimationTimelineUI();
     refreshAnimatedMaterialControls();
     const sign = result.frameDelta > 0 ? '+' : '';
     notify(`Moved ${result.sourceFrames.length} ${result.kind === 'material' ? 'material ' : ''}keys by ${sign}${result.frameDelta} frame${Math.abs(result.frameDelta) === 1 ? '' : 's'}.`, 'success');
+    return true;
+  });
+
+  commandBus.register('animation.graph.keys.move_batch', ({ groups = [], deltaFrames = 0 } = {}) => {
+    const result = sceneDocument.moveAnimationGraphKeyGroups(groups, deltaFrames);
+    if (!result.changed) { notify(result.reason || 'The selected graph key groups could not be moved.', 'error'); return false; }
+    const nextSelection = selectedAnimationGraphGroupSelection.map(item => ({ trackId: item.trackId, frame: item.frame + result.frameDelta }));
+    const active = selectedAnimationDopeKey ? { trackId: selectedAnimationDopeKey.trackId, frame: selectedAnimationDopeKey.frame + result.frameDelta } : null;
+    setAnimationDopeKeyGroupSelection(nextSelection, active);
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    const sign = result.frameDelta > 0 ? '+' : '';
+    notify(`Moved ${result.selectedCount} keys across ${result.groups.length} ${result.family === 'material' ? 'Material' : 'Transform'} tracks by ${sign}${result.frameDelta} frame${Math.abs(result.frameDelta) === 1 ? '' : 's'} · one Undo step.`, 'success');
+    return true;
+  });
+
+  commandBus.register('animation.graph.keys.delete_batch', ({ groups = [] } = {}) => {
+    const previousActive = selectedAnimationDopeKey ? { ...selectedAnimationDopeKey } : null;
+    const result = sceneDocument.deleteAnimationGraphKeyGroups(groups);
+    if (!result.changed) { notify(result.reason || 'The selected graph key groups could not be deleted.', 'error'); return false; }
+    const activeResult = previousActive ? result.groups.find(item => item.trackId === previousActive.trackId) : null;
+    const reanchor = activeResult?.remainingFrames?.length ? activeResult
+      : result.groups.find(item => item.remainingFrames?.length);
+    selectedAnimationGraphGroupSelection = [];
+    selectedAnimationDopeKey = null;
+    selectedAnimationGraphTrackId = null;
+    selectedAnimationGraphFrames = new Set();
+    if (reanchor?.remainingFrames?.length) {
+      const track = getAnimationDopeSheetTracks().find(item => item.id === reanchor.trackId);
+      const anchorFrame = reanchor === activeResult ? previousActive.frame : reanchor.remainingFrames[0];
+      const nearest = [...reanchor.remainingFrames].sort((a, b) => Math.abs(a - anchorFrame) - Math.abs(b - anchorFrame) || a - b)[0];
+      if (track) setAnimationDopeKeyGroupSelection([{ trackId: track.id, frame: nearest }], { trackId: track.id, frame: nearest });
+    }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    notify(`Deleted ${result.selectedCount} keys across ${result.groups.length} ${result.family === 'material' ? 'Material' : 'Transform'} tracks · one Undo step.`, 'success');
     return true;
   });
 
@@ -7358,19 +7483,42 @@ $('#animation-dope-sheet-tracks').addEventListener('click', async event => {
   const keyFrame = operation === 'select-key' ? Number(control.dataset.frame) : null;
   if (operation === 'select-key' && (!Number.isInteger(keyFrame) || !track.keyframes.some(key => key.frame === keyFrame))) return;
   if (animationPlaybackActive) pauseAnimationPlayback();
-  selectedAnimationDopeKey = operation === 'select-key'
-    ? { trackId: track.id, targetKind: track.targetKind, targetUuid: track.targetUuid, slotIndex: track.slotIndex, frame: keyFrame }
-    : null;
-  selectedAnimationGraphTrackId = operation === 'select-key' ? track.id : null;
-  selectedAnimationGraphFrames = operation === 'select-key' ? new Set([keyFrame]) : new Set();
+  if (operation === 'select-key') {
+    const clicked = { trackId: track.id, frame: keyFrame };
+    let next = [clicked];
+    if (event.shiftKey && selectedAnimationGraphGroupSelection.length) {
+      const selectedFamily = getAnimationGraphTrackFamily(getAnimationDopeSheetTracks().find(item => item.id === selectedAnimationGraphGroupSelection[0].trackId));
+      const clickedFamily = getAnimationGraphTrackFamily(track);
+      if (selectedFamily !== clickedFamily) {
+        notify('Keep one multi-track selection within Transform tracks or Material-slot tracks; mixed families are not supported.', 'error');
+        return;
+      }
+      next = [...selectedAnimationGraphGroupSelection];
+      const existingIndex = next.findIndex(item => item.trackId === track.id && item.frame === keyFrame);
+      if (existingIndex >= 0) { if (next.length > 1) next.splice(existingIndex, 1); }
+      else next.push(clicked);
+    }
+    if (!setAnimationDopeKeyGroupSelection(next, clicked)) {
+      notify('A cross-track selection is limited to 120 keys from one compatible track family.', 'error');
+      return;
+    }
+  } else {
+    selectedAnimationDopeKey = null;
+    selectedAnimationGraphTrackId = null;
+    selectedAnimationGraphFrames = new Set();
+    selectedAnimationGraphGroupSelection = [];
+  }
+  const activeTrack = operation === 'select-key'
+    ? (getAnimationDopeSheetTracks().find(item => item.id === selectedAnimationDopeKey?.trackId) || track)
+    : track;
   let selected = false;
-  if (track.targetKind === 'mesh') selected = await run('explorer.select_object', { object: track.object });
-  else if (track.targetKind === 'camera') selected = await run('scene.camera.select', { camera: track.object });
-  else if (track.targetKind === 'light') selected = await run('scene.light.select', { light: track.object });
-  if (!selected) { selectedAnimationDopeKey = null; refreshAnimationDopeSheet(); return; }
-  if (track.slotIndex !== null) { activeMaterialSlotIndex = track.slotIndex; refresh(); }
+  if (activeTrack.targetKind === 'mesh') selected = await run('explorer.select_object', { object: activeTrack.object });
+  else if (activeTrack.targetKind === 'camera') selected = await run('scene.camera.select', { camera: activeTrack.object });
+  else if (activeTrack.targetKind === 'light') selected = await run('scene.light.select', { light: activeTrack.object });
+  if (!selected) { selectedAnimationDopeKey = null; selectedAnimationGraphGroupSelection = []; selectedAnimationGraphFrames = new Set(); selectedAnimationGraphTrackId = null; refreshAnimationDopeSheet(); return; }
+  if (activeTrack.slotIndex !== null) { activeMaterialSlotIndex = activeTrack.slotIndex; refresh(); }
   if (keyFrame !== null) {
-    setAnimationFrame(keyFrame);
+    setAnimationFrame(selectedAnimationDopeKey?.frame ?? keyFrame);
     const graphPanel = $('#animation-graph-editor-panel');
     if (graphPanel) graphPanel.open = true;
   }

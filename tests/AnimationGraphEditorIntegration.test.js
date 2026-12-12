@@ -48,16 +48,16 @@ test('Graph Editor help documents supported channels, handle editing and quatern
   assert.match(html, /Reset restores automatic Bezier handles/);
 });
 
-test('Graph Editor helper is in the offline app shell and all v0.1.292 release markers agree', () => {
+test('Graph Editor helper is in the offline app shell and all v0.1.293 release markers agree', () => {
   const worker = read('sw.js');
   const html = read('index.html');
   const version = JSON.parse(read('version.json')).version;
   assert.match(worker, /\.\/src\/core\/AnimationGraphEditor\.js/);
-  assert.match(worker, /0\.1\.292/);
-  assert.match(html, /app-release" content="0\.1\.292"/);
-  assert.match(html, /APP v0\.1\.292/);
-  assert.match(html, /APP_RELEASE = '0\.1\.292'/);
-  assert.equal(version, '0.1.292');
+  assert.match(worker, /0\.1\.293/);
+  assert.match(html, /app-release" content="0\.1\.293"/);
+  assert.match(html, /APP v0\.1\.293/);
+  assert.match(html, /APP_RELEASE = '0\.1\.293'/);
+  assert.equal(version, '0.1.293');
 });
 
 
@@ -258,3 +258,25 @@ test('cross-track paste uses one default Undo/autosave command and never seriali
   assert.match(main, /let animationGraphClipboard = null/);
 });
 
+
+
+test('Dope Sheet supports compatible cross-track selection and one-command grouped operations', () => {
+  const html = read('index.html');
+  const main = read('src/main.js');
+  const scene = read('src/core/SceneDocument.js');
+  const graph = read('src/core/AnimationGraphEditor.js');
+  assert.match(main, /event\.shiftKey && selectedAnimationGraphGroupSelection\.length/);
+  assert.match(main, /selectedFamily !== clickedFamily/);
+  assert.match(main, /animation\.graph\.keys\.move_batch/);
+  assert.match(main, /animation\.graph\.keys\.delete_batch/);
+  assert.match(main, /setAnimationDopeKeyGroupSelection/);
+  assert.match(main, /const reanchor = activeResult\?\.remainingFrames\?\.length \? activeResult/);
+  assert.match(main, /moveButton\.disabled = !hasSelection \|\| blocked \|\| groupStats\.multiTrack/);
+  assert.match(scene, /moveAnimationGraphKeyGroups\(groups = \[\], deltaFrames = 0\)/);
+  assert.match(scene, /deleteAnimationGraphKeyGroups\(groups = \[\]\)/);
+  assert.match(scene, /buildAnimationGraphKeyGroupsMove\(prepared, deltaFrames/);
+  assert.match(scene, /buildAnimationGraphKeyGroupsDelete\(prepared\)/);
+  assert.match(graph, /export function moveAnimationGraphKeyGroups/);
+  assert.match(graph, /export function deleteAnimationGraphKeyGroups/);
+  assert.match(html, /Shift-click Dope Sheet keys on additional tracks to create a cross-track group/);
+});
