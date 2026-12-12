@@ -1,4 +1,4 @@
-## v0.1.289 — Multi-key Graph Duplicate
+## v0.1.290 — Multi-key Graph Duplicate
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
 
@@ -3373,3 +3373,21 @@ Search while the list is expanded, clear the search, refresh the scene, switch t
 - Graph navigation is editor-only state: it is not saved in the scene, does not create Undo entries and does not change animation keyframe records, playback evaluation or GLB export.
 - Time panning/zooming is clamped to the configured animation frame range. Value panning/zooming is bounded to finite graph coordinates. Fit Curves includes the visible channel keys and tangent-handle positions; Reset View returns the full project frame range and the default unit-family value range.
 - Navigation does not add multiple graph panes, rotation component curves, direct key range selection/copy/paste, animation actions/NLA, drivers, constraints, rigging, motion paths, audio sync or animation export.
+
+
+## v0.1.290 — Multi-key Graph Delete
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create at least three transform keys on a mesh and a scene camera/light; create at least three material keys on one material slot and a separate material slot. Open the Graph Editor for each track, select one marker, then Shift-select multiple markers or use Box Select Keys across visible compatible channels. Press **Delete Keys** and confirm only those selected complete key records disappear from the active track. Other transform targets, material slots and unselected keys must remain unchanged.
+2. Delete only the first key, only the last key, and a non-contiguous middle group. Confirm surviving keys retain exact frame numbers, values, quaternion/scale/location data, interpolation, incoming/outgoing Bezier coordinates and handle modes. Verify the current active key moves to the nearest surviving key and the Dope Sheet/Graph Editor do not retain stale frame IDs.
+3. Select every key in a transform track and delete them. Confirm the now-empty transform track disappears from the Dope Sheet, the graph clears its active selection, other targets/slots remain, and the scene stays usable. Repeat by deleting all keys from one material slot while a different material slot remains animated; only the emptied slot track should be removed.
+4. Test one-key tracks, 120-key tracks and selection sizes from 1 through 120. Confirm one Undo restores the entire deleted group and exact key/handle metadata; Redo removes it again. Verify local recovery after reload, and test deletion after Undo when Redo history exists: declining the branch confirmation must leave the keys and selection untouched.
+5. Confirm the control is disabled with no selected keys and during Edit Mode, playback, render capture, modifier evaluation, modal transforms and other modal operations. Verify hidden/selection-locked mesh targets reject safely. Test touch/pen/mouse use, accessible button labels and the nested Animation Help instructions.
+
+### Scope boundaries
+
+- Delete removes complete selected key records from exactly one existing transform or material-slot track. It does not delete an entire object, material slot, animation target or unrelated track. Removing every record safely removes only that keyframe track.
+- A successful batch is one branch-sensitive CommandBus Undo/autosave transaction. Keyframe values, interpolation, Bezier handles and handle modes on survivors remain unchanged; graph/Dope Sheet selection is transient and re-anchors to the nearest surviving key or clears when the track disappears.
+- Cross-track/group deletion, key copy/paste between targets, vertical multi-key value transforms, scalar rotation curves, Actions/NLA, drivers, constraints, bones, shape keys, motion paths, audio sync, animation rendering and animation export remain future work.
+

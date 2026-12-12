@@ -864,6 +864,15 @@ async function duplicateSelectedAnimationGraphKeys() {
   });
 }
 
+async function deleteSelectedAnimationGraphKeys() {
+  const track = getSelectedAnimationGraphTrack();
+  const frames = [...selectedAnimationGraphFrames].sort((a, b) => a - b);
+  if (!track || !frames.length || graphInteractionBlocked()) return;
+  await run('animation.graph.keys.delete', {
+    object: track.object, slotIndex: track.slotIndex, frames
+  });
+}
+
 function beginAnimationGraphBoxSelect(event) {
   const svg = $('#animation-graph-canvas');
   const scale = svg?._graphScale;
@@ -988,10 +997,10 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
     handleModeSelect.disabled = blocked || !selected || (!hasIn && !hasOut);
   }
   svg.replaceChildren();
-  if (!track || graphKeys.length < 2) {
+  if (!track || graphKeys.length === 0) {
     svg._graphViewContext = track ? `${track.id}::${overlayGroup}` : null;
     svg._graphViewState = null;
-    if (statusLine) statusLine.textContent = track ? 'Add at least two keys to this track to edit a curve.' : 'Select a key in the Dope Sheet to edit its animation curves.';
+    if (statusLine) statusLine.textContent = track ? 'This track has no stored keys.' : 'Select a key in the Dope Sheet to edit its animation curves.';
     if (resetButton) resetButton.disabled = true;
     if (handleModeSelect) handleModeSelect.disabled = true;
     $('#animation-graph-navigation')?.querySelectorAll('button').forEach(button => { button.disabled = true; });
@@ -1032,6 +1041,7 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
     keyTools.querySelector('#animation-graph-box-select').setAttribute('aria-pressed', String(animationGraphBoxSelectMode));
     keyTools.querySelector('#animation-graph-clear-selection').disabled = blocked || selectedAnimationGraphFrames.size <= 1;
     keyTools.querySelector('#animation-graph-duplicate').disabled = blocked || selectedAnimationGraphFrames.size === 0;
+    keyTools.querySelector('#animation-graph-delete').disabled = blocked || selectedAnimationGraphFrames.size === 0;
     keyTools.querySelectorAll('[data-graph-key-step]').forEach(button => { button.disabled = blocked || selectedAnimationGraphFrames.size === 0; });
   }
   const selectionStatus = $('#animation-graph-selection-status');
@@ -1126,10 +1136,14 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
     const selected = selectedIndex >= 0 ? graphKeys[selectedIndex] : null;
     const modes = selected ? [selected.handleModes.in, selected.handleModes.out].filter(Boolean) : [];
     const modeLabel = modes.length ? [...new Set(modes)].join(' / ').toLowerCase().replaceAll('_', ' ') : 'free';
+    const hasAdjacentHandle = selectedIndex > 0 || selectedIndex >= 0 && selectedIndex < graphKeys.length - 1;
     const overlayLabels = overlayDefinitions.filter(item => visibleChannels.has(item.id)).map(item => item.label.replace('Location ', 'Loc ')).join(', ');
-    statusLine.textContent = `${track.name} · ${track.label} · active ${definition.label} · showing ${visibleChannels.size}: ${overlayLabels} · ${graphKeys.length} keys · ${selectedAnimationGraphFrames.size} selected · Frame ${frameMin.toFixed(1)}–${frameMax.toFixed(1)} · Value ${minValue.toPrecision(4)}–${maxValue.toPrecision(4)} · ${selected ? `${modeLabel} handles` : 'select a key in the Dope Sheet'}`;
+    const selectionDescription = selected
+      ? (hasAdjacentHandle ? `${modeLabel} handles` : 'key selected · no adjacent curve handles')
+      : 'select a key in the Dope Sheet';
+    statusLine.textContent = `${track.name} · ${track.label} · active ${definition.label} · showing ${visibleChannels.size}: ${overlayLabels} · ${graphKeys.length} keys · ${selectedAnimationGraphFrames.size} selected · Frame ${frameMin.toFixed(1)}–${frameMax.toFixed(1)} · Value ${minValue.toPrecision(4)}–${maxValue.toPrecision(4)} · ${selectionDescription}`;
   }
-  if (resetButton) resetButton.disabled = blocked || selectedIndex < 0;
+  if (resetButton) resetButton.disabled = blocked || selectedIndex < 0 || (selectedIndex <= 0 && selectedIndex >= graphKeys.length - 1);
   svg.setAttribute('aria-label', `${track.name} ${visibleChannels.size} overlaid ${overlayGroup} animation curves. Visible frames ${frameMin.toFixed(1)} to ${frameMax.toFixed(1)}. Handle editing is active for ${definition.label}.`);
   svg._graphScale = { xForFrame, yForValue, frameForX, valueForY, view, settings, minValue, maxValue, frameMin, frameMax };
 }
@@ -2475,6 +2489,35 @@ function registerCommands() {
     refreshAnimatedMaterialControls();
     const sign = result.frameDelta > 0 ? '+' : '';
     notify(`Duplicated ${result.duplicatedCount} ${result.kind === 'material' ? 'material ' : ''}keys ${sign}${result.frameDelta} frames · new keys selected.`, 'success');
+    return true;
+  });
+
+  commandBus.register('animation.graph.keys.delete', ({ object, slotIndex = null, frames = [] } = {}) => {
+    const previousActiveFrame = Number(selectedAnimationDopeKey?.frame);
+    const result = sceneDocument.deleteAnimationGraphKeys(object, { slotIndex, frames });
+    if (!result.changed) { notify(result.reason || 'The selected graph keys could not be deleted.', 'error'); return false; }
+    const trackId = result.kind === 'material' ? `mesh:${object.uuid}:material:${slotIndex}`
+      : `${result.kind}:${object.uuid}:transform`;
+    if (selectedAnimationDopeKey?.trackId === trackId) {
+      if (result.remainingFrames.length) {
+        const nextFrame = [...result.remainingFrames].sort((a, b) =>
+          Math.abs(a - previousActiveFrame) - Math.abs(b - previousActiveFrame) || a - b
+        )[0];
+        const track = getAnimationDopeSheetTracks().find(item => item.id === trackId);
+        if (track) setAnimationGraphSelection(track, [nextFrame], nextFrame);
+      } else {
+        selectedAnimationDopeKey = null;
+        selectedAnimationGraphTrackId = null;
+        selectedAnimationGraphFrames = new Set();
+      }
+    }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    const label = result.kind === 'material' ? 'material ' : '';
+    notify(result.remainingCount
+      ? `Deleted ${result.deletedCount} ${label}graph key${result.deletedCount === 1 ? '' : 's'} · ${result.remainingCount} remain.`
+      : `Deleted all ${result.deletedCount} ${label}graph keys · animation track removed.`, 'success');
     return true;
   });
 
@@ -7101,6 +7144,8 @@ $('#animation-graph-clear-selection').addEventListener('click', () => {
 $('#animation-graph-key-tools').addEventListener('click', event => {
   const duplicate = event.target.closest?.('#animation-graph-duplicate');
   if (duplicate && !duplicate.disabled) { void duplicateSelectedAnimationGraphKeys(); return; }
+  const remove = event.target.closest?.('#animation-graph-delete');
+  if (remove && !remove.disabled) { void deleteSelectedAnimationGraphKeys(); return; }
   const control = event.target.closest?.('[data-graph-key-step]');
   if (!control || control.disabled) return;
   void moveSelectedAnimationGraphKeys(Number(control.dataset.graphKeyStep));

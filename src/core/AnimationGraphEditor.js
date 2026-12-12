@@ -721,3 +721,36 @@ export function duplicateAnimationGraphKeyframes(keyframes, selectedFrames = [],
   };
 }
 
+/** Delete selected complete key records without changing the timing or metadata of survivors. */
+export function deleteAnimationGraphKeyframes(keyframes, selectedFrames = []) {
+  const current = Array.isArray(keyframes) ? keyframes : [];
+  const sources = [...new Set((Array.isArray(selectedFrames) ? selectedFrames : []).map(Number))].sort((a, b) => a - b);
+  if (!sources.length || sources.length > 120 || !sources.every(frame => Number.isInteger(frame) && frame >= GRAPH_KEY_FRAME_MIN && frame <= GRAPH_KEY_FRAME_MAX)) {
+    return { ok: false, reason: 'Select between one and 120 valid graph keys before deleting them.' };
+  }
+  if (!current.length || current.length > 120) {
+    return { ok: false, reason: 'The current animation track is empty or exceeds its 120-key limit; no keys were changed.' };
+  }
+  const existingFrames = current.map(key => Number(key?.frame));
+  const existingSet = new Set(existingFrames);
+  if (existingFrames.some(frame => !Number.isInteger(frame) || frame < GRAPH_KEY_FRAME_MIN || frame > GRAPH_KEY_FRAME_MAX) || existingSet.size !== current.length) {
+    return { ok: false, reason: 'This animation track contains duplicate or invalid frame records; no keys were changed.' };
+  }
+  if (sources.some(frame => !existingSet.has(frame))) {
+    return { ok: false, reason: 'One or more selected keys no longer exist in this animation track.' };
+  }
+  const sourceSet = new Set(sources);
+  const retained = current
+    .filter(key => !sourceSet.has(Number(key.frame)))
+    .map(key => cloneAnimationGraphRecord(key))
+    .sort((a, b) => Number(a.frame) - Number(b.frame));
+  return {
+    ok: true,
+    keyframes: retained,
+    deletedFrames: sources,
+    remainingFrames: retained.map(key => Number(key.frame)),
+    deletedCount: sources.length,
+    remainingCount: retained.length
+  };
+}
+

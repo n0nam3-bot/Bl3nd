@@ -6,6 +6,7 @@ import {
   fitAnimationGraphView,
   moveAnimationGraphKeyframes,
   duplicateAnimationGraphKeyframes,
+  deleteAnimationGraphKeyframes,
   selectAnimationGraphKeysInBox,
   normalizeAnimationGraphView,
   panAnimationGraphView,
@@ -339,3 +340,52 @@ test('multi-key graph duplicate supports material records and protects frame and
   assert.match(duplicateAnimationGraphKeyframes(materials, [1], { minFrame: 0, maxFrame: 1000 }).reason, /valid graph frame range/);
 });
 
+
+
+test('multi-key graph delete removes only selected complete transform records and preserves survivors', () => {
+  const keys = transformKeys();
+  keys[0].interpolation = 'BEZIER';
+  keys[0].curveHandles = { 'location.x': { out: { time: 0.31, value: 4 } } };
+  keys[0].handleModes = { 'location.x': { out: 'ALIGNED' } };
+  keys.push({ frame: 28, position: [27, 8, 9], quaternion: [0, 0, 0, 1], scale: [2, 2, 2], interpolation: 'LINEAR' });
+  const original = structuredClone(keys);
+  const deleted = deleteAnimationGraphKeyframes(keys, [13, 1]);
+  assert.equal(deleted.ok, true);
+  assert.deepEqual(deleted.deletedFrames, [1, 13]);
+  assert.deepEqual(deleted.remainingFrames, [28]);
+  assert.equal(deleted.deletedCount, 2);
+  assert.equal(deleted.remainingCount, 1);
+  assert.deepEqual(deleted.keyframes, [original[2]]);
+  assert.deepEqual(keys, original);
+});
+
+test('multi-key graph delete supports material keys and safe deletion of the entire track', () => {
+  const materials = materialKeys();
+  materials[0].curveHandles = { roughness: { out: { time: 0.2, value: 0.1 } } };
+  materials[0].handleModes = { roughness: { out: 'VECTOR' } };
+  const subset = deleteAnimationGraphKeyframes(materials, [13]);
+  assert.equal(subset.ok, true);
+  assert.deepEqual(subset.remainingFrames, [1]);
+  assert.equal(subset.keyframes[0].color, materials[0].color);
+  assert.equal(subset.keyframes[0].roughness, materials[0].roughness);
+  assert.deepEqual(subset.keyframes[0].curveHandles, materials[0].curveHandles);
+  assert.deepEqual(subset.keyframes[0].handleModes, materials[0].handleModes);
+  const all = deleteAnimationGraphKeyframes(materials, [1, 13]);
+  assert.equal(all.ok, true);
+  assert.deepEqual(all.keyframes, []);
+  assert.deepEqual(all.remainingFrames, []);
+  assert.equal(all.deletedCount, 2);
+  assert.equal(all.remainingCount, 0);
+  assert.equal(materials.length, 2);
+});
+
+test('multi-key graph delete validates selection, stale keys, malformed tracks and the 120-key cap atomically', () => {
+  const keys = transformKeys();
+  assert.match(deleteAnimationGraphKeyframes(keys, []).reason, /between one and 120/);
+  assert.match(deleteAnimationGraphKeyframes(keys, [1, 99]).reason, /no longer exist/);
+  assert.match(deleteAnimationGraphKeyframes(keys, [1.5]).reason, /valid graph keys/);
+  assert.match(deleteAnimationGraphKeyframes(keys, Array.from({ length: 121 }, (_, index) => index + 1)).reason, /between one and 120/);
+  const duplicateFrames = [...keys, { ...keys[0], frame: 13 }];
+  assert.match(deleteAnimationGraphKeyframes(duplicateFrames, [1]).reason, /duplicate or invalid frame records/);
+  assert.deepEqual(keys.map(key => key.frame), [1, 13]);
+});

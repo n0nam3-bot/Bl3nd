@@ -48,16 +48,16 @@ test('Graph Editor help documents supported channels, handle editing and quatern
   assert.match(html, /Reset restores automatic Bezier handles/);
 });
 
-test('Graph Editor helper is in the offline app shell and all v0.1.289 release markers agree', () => {
+test('Graph Editor helper is in the offline app shell and all v0.1.290 release markers agree', () => {
   const worker = read('sw.js');
   const html = read('index.html');
   const version = JSON.parse(read('version.json')).version;
   assert.match(worker, /\.\/src\/core\/AnimationGraphEditor\.js/);
-  assert.match(worker, /0\.1\.289/);
-  assert.match(html, /app-release" content="0\.1\.289"/);
-  assert.match(html, /APP v0\.1\.289/);
-  assert.match(html, /APP_RELEASE = '0\.1\.289'/);
-  assert.equal(version, '0.1.289');
+  assert.match(worker, /0\.1\.290/);
+  assert.match(html, /app-release" content="0\.1\.290"/);
+  assert.match(html, /APP v0\.1\.290/);
+  assert.match(html, /APP_RELEASE = '0\.1\.290'/);
+  assert.equal(version, '0.1.290');
 });
 
 
@@ -151,6 +151,36 @@ test('Graph Editor exposes transactional multi-key duplication for transform and
   assert.match(scene, /buildAnimationGraphKeyframesDuplicate\(track\.keyframes, frames, bounds\)/);
   assert.match(scene, /buildAnimationGraphKeyframesDuplicate\(this\.getTransformKeyframes\(object\), frames, bounds\)/);
   assert.match(graph, /export function duplicateAnimationGraphKeyframes/);
-  assert.match(read('tests/BROWSER_REGRESSION.md'), /v0\.1\.289.*Multi-key Graph Duplicate/i);
+  assert.match(read('tests/BROWSER_REGRESSION.md'), /v0\.1\.290.*Multi-key Graph Duplicate/i);
 });
 
+
+
+test('Graph Editor exposes transactional multi-key deletion and clears stale selection safely', () => {
+  const html = read('index.html');
+  const main = read('src/main.js');
+  const scene = read('src/core/SceneDocument.js');
+  const graph = read('src/core/AnimationGraphEditor.js');
+  assert.ok(html.includes('id="animation-graph-delete"'));
+  assert.match(html, /Delete Keys to remove only the selected complete records/);
+  assert.match(main, /async function deleteSelectedAnimationGraphKeys/);
+  assert.match(main, /run\('animation\.graph\.keys\.delete',[\s\S]*?frames/);
+  assert.match(main, /commandBus\.register\('animation\.graph\.keys\.delete'/);
+  assert.match(main, /result\.remainingFrames\.length[\s\S]*?setAnimationGraphSelection/);
+  assert.match(main, /selectedAnimationDopeKey = null;[\s\S]*?selectedAnimationGraphTrackId = null;[\s\S]*?selectedAnimationGraphFrames = new Set\(\)/);
+  assert.match(scene, /deleteAnimationGraphKeys\(object, \{ slotIndex = null, frames = \[\] \}/);
+  assert.match(scene, /buildAnimationGraphKeyframesDelete\(track\.keyframes, frames\)/);
+  assert.match(scene, /buildAnimationGraphKeyframesDelete\(this\.getTransformKeyframes\(object\), frames\)/);
+  assert.match(scene, /tracks\.filter\(item => item\.slotIndex !== slot\)/);
+  assert.match(graph, /export function deleteAnimationGraphKeyframes/);
+  assert.match(read('tests/BROWSER_REGRESSION.md'), /v0\.1\.290.*Multi-key Graph Delete/i);
+});
+
+
+test('Graph Editor retains a lone key marker so single-key tracks can still be selected and deleted', () => {
+  const main = read('src/main.js');
+  assert.match(main, /if \(!track \|\| graphKeys\.length === 0\)/);
+  assert.match(main, /key selected · no adjacent curve handles/);
+  assert.match(main, /selectedIndex >= graphKeys\.length - 1/);
+  assert.match(main, /animation-graph-delete/);
+});
