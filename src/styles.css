@@ -642,3 +642,21 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 .animation-graph-playhead{stroke:#9dcafa;stroke-width:1.5;stroke-dasharray:5 3;pointer-events:none;vector-effect:non-scaling-stroke}
 #animation-graph-reset-handles{width:100%;min-height:36px;font-size:10px;font-weight:750}
 @media(max-width:650px){.animation-graph-editor>summary{min-height:40px;font-size:12px}.animation-graph-overlay-toggle{min-height:36px;font-size:11px}.animation-graph-key-tools{gap:6px}.animation-graph-key-tools button{min-height:38px;padding:5px 9px;font-size:11px}.animation-graph-navigation{gap:6px}.animation-graph-navigation button{min-height:38px;padding:5px 9px;font-size:11px}#animation-graph-channel,#animation-graph-handle-mode{height:38px}.animation-graph-canvas{height:240px}#animation-graph-reset-handles{min-height:42px;font-size:11px}}
+
+
+/* v0.1.296 optional split Graph Editor panes */
+.animation-graph-pane-toolbar{display:flex;align-items:center;gap:8px;margin:6px 0 8px;color:var(--muted);font-size:10px}
+.animation-graph-pane-toolbar button,.animation-graph-pane-actions button{min-height:30px;padding:4px 9px;border:1px solid var(--line);border-radius:5px;background:#20242c;color:var(--text);font-size:10px;font-weight:750;cursor:pointer}
+.animation-graph-pane-toolbar button[aria-pressed="true"]{border-color:#8caa86;background:#28372d}
+.animation-graph-panes{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0}
+.animation-graph-panes.is-split{grid-template-columns:repeat(2,minmax(0,1fr))}
+.animation-graph-pane{min-width:0;padding:7px;border:1px solid var(--line);border-radius:6px;background:#171b22}
+.animation-graph-pane[hidden]{display:none!important}
+.animation-graph-pane-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px;margin-bottom:4px;color:var(--text);font-size:10px}
+.animation-graph-pane-heading>span,.animation-graph-pane-note{color:var(--muted);font-size:9px}
+.animation-graph-pane-actions{display:flex;gap:4px}
+.animation-graph-pane-actions button{min-height:26px;padding:3px 7px}
+.animation-graph-pane-note{margin:0 0 4px}
+.animation-graph-canvas-secondary{touch-action:none;cursor:grab}
+.animation-graph-canvas-secondary:active{cursor:grabbing}
+@media(max-width:760px){.animation-graph-panes.is-split{grid-template-columns:minmax(0,1fr)}.animation-graph-secondary-pane .animation-graph-canvas{height:210px}.animation-graph-pane-toolbar{flex-wrap:wrap}}

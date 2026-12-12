@@ -1,3 +1,23 @@
+## v0.1.296 — Split Graph Editor Panes
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Open a keyed mesh Transform track and enable **Split Panes**. Confirm Location X/Y/Z and Scale X/Y/Z appear in separate panes with independent value axes and one shared selected track.
+2. Use the secondary pane Fit and Reset controls, drag its empty area to pan, and use wheel / Shift+wheel / Ctrl+wheel to zoom its time and value axes. Confirm its view changes do not alter the editable pane's view. Switch the active channel group and confirm each graph pane restores its own prior view for that track/group.
+3. Focus a key in the secondary pane with mouse, touch, Enter or Space. Confirm the playhead and selected key update, the tapped channel becomes active in the editable pane, and its Bezier handles remain editable only in the primary pane.
+4. Repeat on a Material-slot track. Confirm Base Color RGB and PBR (Roughness / Metalness / Normal Detail Strength) appear in separate panes with independent value ranges. Verify the split layout stacks on a phone and remains side-by-side on wider screens.
+5. Disable Split Panes and confirm the original single-pane controls, overlays, handle editing, key dragging, Box Select, grouped operations and Undo/Redo remain unchanged. Reload and confirm the local Split Panes preference is restored; it must not enter scene snapshots or Undo history.
+6. Confirm the reference pane hides for an unkeyed or missing track, never renders mixed-unit channels, and cannot mutate key values directly. Test playback, render capture, modifier busy state, modal transforms, touch cancellation and pointer loss while navigating it.
+7. Record device, browser/backend, track family, active/secondary groups, view fit/pan/zoom, key focus handoff, mobile layout and regression results. Automated source checks do not substitute for live browser acceptance.
+
+### Scope boundaries
+
+- The primary pane remains the editable Bezier/key pane. The second pane is a selectable, independently navigable reference pane; focusing one of its keys promotes that channel into the primary editor.
+- Transform panes separate Location and Scale. Material panes separate Base Color and PBR. Time/value ranges are transient per pane; no animation data or scene snapshot fields are added.
+- Multi-target Action assignment, independent Action playback, full simultaneous edit tools in both panes and NLA layering remain future stages.
+
+---
+
 ## v0.1.295 — Named Animation Actions (first-stage reusable track library)
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

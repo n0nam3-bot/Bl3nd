@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17191e">
   <meta name="application-name" content="Bl3nd">
-  <meta name="app-release" content="0.1.295">
+  <meta name="app-release" content="0.1.296">
   <meta name="apple-mobile-web-app-title" content="Bl3nd">
   <meta name="description" content="Bl3nd is a mobile-first, browser-native 3D modeling workspace.">
   <title>Bl3nd — 3D Workspace</title>
@@ -26,7 +26,7 @@
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
-              <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.295</small></div>
+              <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.296</small></div>
       <div class="top-actions">
         <button class="mode-pill active" id="object-mode-btn" title="Object Mode (Tab)">Object</button>
         <button class="mode-pill" id="edit-mode-btn" title="Edit Mode (Tab)">Edit</button>
@@ -668,6 +668,7 @@
             </details>
             <details id="animation-graph-editor-panel" class="animation-graph-editor">
               <summary>Graph Editor · Editable Bezier Curves</summary>
+              <div class="animation-graph-pane-toolbar"><button id="animation-graph-split-toggle" type="button" aria-pressed="false">Split Panes</button><span>Separate value axes for complementary channel groups</span></div>
               <label class="animation-graph-channel-label" for="animation-graph-channel">Animated Channel</label>
               <select id="animation-graph-channel"><option value="location.x">Location X</option></select>
               <span class="animation-graph-channel-label">Overlaid Channels · Same Units</span>
@@ -705,9 +706,19 @@
               <p id="animation-graph-clipboard-status" class="panel-note" aria-live="polite">Graph clipboard is empty. Copy selected keys, then select another compatible track.</p>
               <p id="animation-graph-selection-status" class="panel-note" aria-live="polite">Select graph key markers, Shift-click to add/remove, or enable Box Select Keys.</p>
               <p id="animation-graph-status" class="panel-note" aria-live="polite">Select a key in the Dope Sheet to inspect its animation curve.</p>
-              <svg id="animation-graph-canvas" class="animation-graph-canvas" viewBox="0 0 720 300" preserveAspectRatio="none" role="img" aria-label="Animation graph. Select a key in the Dope Sheet to show its curve."></svg>
+              <div id="animation-graph-panes" class="animation-graph-panes">
+                <div id="animation-graph-primary-pane" class="animation-graph-pane">
+                  <div class="animation-graph-pane-heading"><strong>Editable Pane</strong><span>Active channel and Bezier handles</span></div>
+                  <svg id="animation-graph-canvas" class="animation-graph-canvas" viewBox="0 0 720 300" preserveAspectRatio="none" role="img" aria-label="Animation graph. Select a key in the Dope Sheet to show its curve."></svg>
+                </div>
+                <div id="animation-graph-secondary-pane" class="animation-graph-pane animation-graph-secondary-pane" hidden>
+                  <div class="animation-graph-pane-heading"><strong id="animation-graph-secondary-title">Secondary channel group</strong><div class="animation-graph-pane-actions"><button id="animation-graph-secondary-fit" type="button" disabled>Fit</button><button id="animation-graph-secondary-reset" type="button" disabled>Reset</button></div></div>
+                  <p class="animation-graph-pane-note">Independent frame/value view · focus a key to activate its channel in the editable pane.</p>
+                  <svg id="animation-graph-canvas-secondary" class="animation-graph-canvas animation-graph-canvas-secondary" viewBox="0 0 720 300" preserveAspectRatio="none" role="img" aria-label="Secondary graph pane. Focus a key to activate that channel in the editable pane."></svg>
+                </div>
+              </div>
               <button id="animation-graph-reset-handles" type="button" disabled>Reset Selected Channel Handles to Auto</button>
-              <p class="panel-note">Choose Location/Scale or material PBR/color channels, then set a handle type for the selected key or drag either handle. Free handles move independently; Aligned keeps the incoming/outgoing tangent collinear while retaining independent lengths; Vector points directly toward the adjacent key; Auto uses a time-aware smooth tangent; Auto Clamped limits local overshoot. Dragging an automatic/vector handle converts that side to Free. Handle types are per key and channel and follow Undo/Redo and local recovery. Reset restores automatic handles. Rotation remains quaternion SLERP and has no independent graph handles yet.</p>
+              <p class="panel-note">Choose Location/Scale or material PBR/color channels, then set a handle type for the selected key or drag either handle. Free handles move independently; Aligned keeps the incoming/outgoing tangent collinear while retaining independent lengths; Vector points directly toward the adjacent key; Auto uses a time-aware smooth tangent; Auto Clamped limits local overshoot. Dragging an automatic/vector handle converts that side to Free. Handle types are per key and channel and follow Undo/Redo and local recovery. Reset restores automatic handles. Rotation remains quaternion SLERP and has no independent graph handles yet. Use Split Panes to compare Location against Scale, or Base Color against PBR, with independent value/time ranges. Focus a key in the secondary pane to make its channel active in the editable pane.</p>
             </details>
           </section>
 
@@ -949,7 +960,7 @@
   </div>
   <script>
     (() => {
-      const APP_RELEASE = '0.1.295';
+      const APP_RELEASE = '0.1.296';
       let recoveryStarted = false;
       const overlay = () => document.getElementById('loading-overlay');
       const title = () => document.getElementById('loading-title');
