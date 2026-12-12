@@ -14,7 +14,7 @@
 
 - The primary pane remains the editable Bezier/key pane. The second pane is a selectable, independently navigable reference pane; focusing one of its keys promotes that channel into the primary editor.
 - Transform panes separate Location and Scale. Material panes separate Base Color and PBR. Time/value ranges are transient per pane; no animation data or scene snapshot fields are added.
-- Multi-target Action assignment, independent Action playback, full simultaneous edit tools in both panes and NLA layering remain future stages.
+- Multi-target Action assignment and per-target playback arrive in v0.1.297; a first NLA strip-composition layer arrives in v0.1.298. Full simultaneous edit tools in both graph panes, scalar rotation curves and animation export remain future stages.
 
 ---
 
@@ -28,7 +28,7 @@
 4. Apply a Transform Action to an empty compatible mesh, camera or light target. Confirm the complete key track is copied and the Dope Sheet selects its first key. Apply a Material Action to an empty compatible PBR-capable mesh slot. Confirm only that destination slot gains keys. Existing Transform or Material tracks must reject rather than be overwritten; mismatched Action/target kinds, invalid material slots and unsupported material capabilities must reject before mutation.
 5. Verify Action application respects the 120-key track and 256-track scene limits, frame 1–1000 storage bounds, Object Mode requirement and hidden/locked mesh restrictions. Confirm a timeline end-frame extension is retained when the Action ends beyond the previous range.
 6. Verify one Undo/Redo boundary for create, rename, duplicate, delete and apply. Reload and confirm the named Action library and counter survive scene snapshots/local recovery; a deleted Action stays deleted after recovery, and an applied destination track remains independent when either the Action or source track is later edited.
-7. Confirm the Action library controls remain directly available from the Animation Dope Sheet and help remains nested in the existing Animation Help disclosure. The Action library is a first-stage one-track reusable clip store: it does not provide live multi-object Action assignment, independent Action playback, separate graph panes or NLA layering.
+7. Confirm the Action library controls remain directly available from the Animation Dope Sheet and help remains nested in the existing Animation Help disclosure. The library remains a one-track reusable clip store; v0.1.297 adds independent target-owned assignments/playback, while v0.1.298 adds separate NLA strips that reference these Action assets.
 8. Record device, browser/backend, source/target kinds, Action type/name, key count/frame range, metadata preservation, overwrite rejection, limits, undo/recovery and persistence results. Automated source tests do not substitute for live device acceptance.
 
 ### Scope boundaries
@@ -3498,7 +3498,28 @@ Search while the list is expanded, clear the search, refresh the scene, switch t
 
 - Delete removes complete selected key records from exactly one existing transform or material-slot track. It does not delete an entire object, material slot, animation target or unrelated track. Removing every record safely removes only that keyframe track.
 - A successful batch is one branch-sensitive CommandBus Undo/autosave transaction. Keyframe values, interpolation, Bezier handles and handle modes on survivors remain unchanged; graph/Dope Sheet selection is transient and re-anchors to the nearest surviving key or clears when the track disappears.
-- Cross-track/group deletion, key copy/paste between targets, vertical multi-key value transforms, scalar rotation curves, Actions/NLA, drivers, constraints, bones, shape keys, motion paths, audio sync, animation rendering and animation export remain future work.
+- Cross-track/group deletion, key copy/paste between targets and vertical multi-key value transforms are now covered by prior animation increments. Scalar rotation curves, drivers, constraints, bones, shape keys, motion paths, audio sync, animation rendering and animation export remain future work; reusable Actions/per-target playback and first-stage NLA strips are covered in v0.1.297–v0.1.298.
+
+## v0.1.298 — Non-destructive NLA Tracks and Strips
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Build a Transform Action and add it as an NLA strip to one mesh, then to multiple selected compatible meshes. Repeat with a scene camera and Point/Spot/Area light Transform Action. Confirm strips refer to the same reusable Action ID while each target retains an independent lane; adding NLA never copies, overwrites or edits ordinary Dope Sheet keys.
+2. Create a Material Action and add it to the same valid PBR-capable material slot across multiple selected meshes. Confirm wrong target types, hidden/locked meshes, invalid/missing slots and unsupported material capabilities reject the entire target group before any strip is added.
+3. Test start frames, scale (0.1×/0.5×/1×/2×/10×), repeat count, reverse, influence 0/0.5/1 and Replace/Add blending. Scrub the shared playhead through strip start, middle, repeat boundaries, final end and outside the strip range. Overlap two strips on one lane and confirm they blend in insertion order. Verify the shared master transport remains the only clock.
+4. Mute and unmute an individual strip, then the complete lane. Confirm other targets and other lanes continue evaluating. Update strip timing/blend settings and verify only the selected strip changes. Remove one of several strips; then remove the final strip and confirm the captured base Transform/Material pose is restored when no ordinary live keyframe track is present.
+5. Rename an Action while strips reference it and confirm the strip continues working. Attempt to delete a referenced Action and confirm it is refused with no scene mutation. Remove all strips that reference an Action, then confirm deletion succeeds while already-assigned target keyframe copies remain independent.
+6. Save, Undo/Redo, reload/restore and use local recovery with mesh/camera/light Transform strips and mesh Material strips. Confirm NLA data and Action IDs remain valid, failed restore rolls back the previous scene, and old snapshots without NLA data restore unchanged. Duplicate an NLA-enabled mesh and Separate Selection; verify both outputs receive independent NLA metadata and correct Action references.
+7. Verify limits: 16 NLA lanes and 64 strips per target, 512 strips per scene, 256 combined animation tracks, Action assets <=64, Action/keyframe <=120 and stored frames 1–1000. Confirm strip end labels stay clamped to the 1000-frame timeline bound, phone controls remain usable and all help stays inside the existing Animation Help disclosure.
+8. Record device, browser/backend, Action type/name, target family/count, strip timing/repeat/reverse/influence/blend, overlapping order, mute, final-strip base restoration, referenced-Action deletion guard, limits, Undo/Redo and local recovery results. Automated source tests do not substitute for live browser acceptance.
+
+### Scope boundaries
+
+- NLA lanes and strips are a separate target-owned composition model. They reference reusable one-track Actions by stable ID and never rewrite ordinary Dope Sheet keyframe records.
+- Transform strips layer on mesh/camera/light targets; Material strips layer on a validated mesh material slot. The first lane captures its target base once; removing its final strip restores that base if no ordinary live keyframe track supplies the result. Rename is safe while referenced; deleting a referenced Action is blocked.
+- The shared scene timeline is the only clock. This first pass does not add independent NLA transport, multi-track Action clips, transitions, meta-strips, animated strip influence, track solo, drivers, constraints, bones, shape keys, motion paths, audio sync, animation rendering or GLB/GLTF animation export.
+
+---
 
 ## v0.1.297 — Multi-target Action assignment and per-target playback
 

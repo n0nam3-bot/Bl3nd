@@ -43,6 +43,7 @@ import { resolveEditModeMeshes } from './MultiObjectEditMode.js';
 import { ANIMATION_MAX_TRACKS, DEFAULT_ANIMATION_SETTINGS, evaluateTransformKeyframes, getTransformKeyframeAt, insertTransformKeyframe, moveTransformKeyframe, normalizeAnimationSettings, normalizeTransformKeyframes, removeTransformKeyframe, setTransformKeyframeInterpolation } from './AnimationTimeline.js';
 import { ANIMATION_ACTION_LIMITS, createAnimationActionRecord, deleteAnimationActionRecord, duplicateAnimationActionRecord, normalizeAnimationActions, renameAnimationActionRecord } from './AnimationActions.js';
 import { getAnimationActionPlaybackFrame, normalizeAnimationActionPlayback, normalizeMaterialActionPlaybacks } from './AnimationActionPlayback.js';
+import { ANIMATION_NLA_LIMITS, appendAnimationNLAStrip, countAnimationNLAStrips, getAnimationNLAStripActionFrame, getAnimationNLAStripTimelineEndFrame, blendAnimationNLATransform, blendAnimationNLAMaterial, normalizeAnimationNLATracks, removeAnimationNLAStrip, updateAnimationNLAStrip } from './AnimationNLA.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -1789,6 +1790,8 @@ export class SceneDocument {
     if (cameraKeyframes.length) pair.camera.userData.bl3ndCameraTransformKeyframes = cameraKeyframes;
     const cameraActionPlayback = cameraKeyframes.length ? normalizeAnimationActionPlayback(record.transformActionPlayback) : null;
     if (cameraActionPlayback) pair.camera.userData.bl3ndTransformActionPlayback = cameraActionPlayback;
+    const cameraNlaTracks = normalizeAnimationNLATracks(record.nlaTracks, this.getAnimationActions(), 0);
+    if (cameraNlaTracks.length) pair.camera.userData.bl3ndAnimationNLATracks = cameraNlaTracks;
     this.scene.add(pair.camera, pair.helper);
     this.cameras.push(pair.camera);
     this.cameraHelpers.set(pair.camera, pair.helper);
@@ -1892,6 +1895,8 @@ export class SceneDocument {
     if (lightKeyframes.length) pair.light.userData.bl3ndLightTransformKeyframes = lightKeyframes;
     const lightActionPlayback = lightKeyframes.length ? normalizeAnimationActionPlayback(record.transformActionPlayback) : null;
     if (lightActionPlayback) pair.light.userData.bl3ndTransformActionPlayback = lightActionPlayback;
+    const lightNlaTracks = normalizeAnimationNLATracks(record.nlaTracks, this.getAnimationActions(), 0);
+    if (lightNlaTracks.length) pair.light.userData.bl3ndAnimationNLATracks = lightNlaTracks;
     this.scene.add(pair.light, pair.helper);
     if (pair.target) this.scene.add(pair.target);
     this.lights.push(pair.light);
@@ -2437,10 +2442,191 @@ export class SceneDocument {
   }
 
   deleteAnimationAction(actionId) {
+    const referenced = [...this.objects, ...this.cameras, ...this.lights]
+      .some(object => this.getAnimationNLATracks(object).some(track => track.strips.some(strip => strip.actionId === String(actionId))));
+    if (referenced) return { changed: false, reason: 'This Action is still referenced by an NLA strip. Remove or replace those strips before deleting the Action asset.' };
     const result = deleteAnimationActionRecord(this.getAnimationActions(), actionId);
     if (!result.changed) return result;
     this.animationActions = result.actions;
     return { changed: true, actionCount: this.animationActions.length };
+  }
+
+  getAnimationNLATracks(object) {
+    if (!this.getAnimationTargetKind(object)) return [];
+    const slotCount = this.objects.includes(object) ? materialTargets(object.material).length : 0;
+    const tracks = normalizeAnimationNLATracks(object.userData?.bl3ndAnimationNLATracks, this.getAnimationActions(), slotCount);
+    object.userData ||= {};
+    if (tracks.length) object.userData.bl3ndAnimationNLATracks = tracks;
+    else delete object.userData.bl3ndAnimationNLATracks;
+    return tracks;
+  }
+
+  setAnimationNLATracks(object, tracks) {
+    if (!this.getAnimationTargetKind(object)) return false;
+    const slotCount = this.objects.includes(object) ? materialTargets(object.material).length : 0;
+    const normalized = normalizeAnimationNLATracks(tracks, this.getAnimationActions(), slotCount);
+    object.userData ||= {};
+    if (normalized.length) object.userData.bl3ndAnimationNLATracks = normalized;
+    else delete object.userData.bl3ndAnimationNLATracks;
+    return true;
+  }
+
+  getAnimationNLAStripCount() {
+    return [...this.objects, ...this.cameras, ...this.lights]
+      .reduce((sum, object) => sum + countAnimationNLAStrips(this.getAnimationNLATracks(object)), 0);
+  }
+
+  assignAnimationActionAsNlaStrip(actionId, { object = this.activeObject, objects = null, slotIndex = null, startFrame = 1, scale = 1, repeat = 1, influence = 1, blendMode = 'replace', reverse = false } = {}) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before creating NLA strips.' };
+    const action = this.getAnimationActions().find(item => item.id === String(actionId));
+    if (!action) return { changed: false, reason: 'Select an existing Animation Action before creating an NLA strip.' };
+    const targets = [...new Set((Array.isArray(objects) ? objects : [object]).filter(Boolean))];
+    if (!targets.length) return { changed: false, reason: 'Select one or more compatible scene targets for the NLA strip.' };
+    const slot = action.kind === 'material' ? Number(slotIndex) : null;
+    if (action.kind === 'material' && (!Number.isInteger(slot) || slot < 0)) return { changed: false, reason: 'Material Actions require a valid destination material slot.' };
+    const start = Math.round(Math.max(ANIMATION_NLA_LIMITS.minFrame, Math.min(ANIMATION_NLA_LIMITS.maxFrame, Number(startFrame) || 1)));
+    const plans = [];
+    for (const target of targets) {
+      const kind = this.getAnimationTargetKind(target);
+      if (!kind) return { changed: false, reason: 'Every NLA destination must be a mesh, scene camera or light in this scene.' };
+      if (kind === 'mesh' && (!isObjectHierarchyVisible(target) || target.userData?.selectionLocked === true)) {
+        return { changed: false, reason: `Reveal and unlock “${target.name || 'the destination mesh'}” before adding an NLA strip.` };
+      }
+      let baseValue;
+      const slotCount = kind === 'mesh' ? materialTargets(target.material).length : 0;
+      if (action.kind === 'material') {
+        if (kind !== 'mesh') return { changed: false, reason: 'Material Actions can only be used on mesh material slots.' };
+        const capabilities = this.getMaterialCapabilities(target, slot);
+        if (slot >= capabilities.slots || !capabilities.color || !capabilities.pbr) {
+          return { changed: false, reason: `Material slot ${slot + 1} on “${target.name || 'a destination'}” must support Base Color, Roughness and Metalness.` };
+        }
+        baseValue = readMaterialSlotSettings(target.material, slot);
+      } else {
+        baseValue = { position: target.position.toArray(), quaternion: target.quaternion.toArray(), scale: target.scale.toArray() };
+      }
+      const currentTracks = this.getAnimationNLATracks(target);
+      const candidate = appendAnimationNLAStrip(currentTracks, action, {
+        slotIndex: slot,
+        startFrame: start,
+        scale, repeat, influence, blendMode, reverse
+      }, baseValue, slotCount, this.getAnimationActions());
+      if (!candidate.changed) return { changed: false, reason: candidate.reason };
+      const previousTrack = currentTracks.find(item => item.kind === action.kind && item.slotIndex === slot);
+      plans.push({ target, slotCount, candidate, currentTracks, createsTrack: !previousTrack });
+    }
+    const nextStripCount = this.getAnimationNLAStripCount() + plans.length;
+    if (nextStripCount > ANIMATION_NLA_LIMITS.stripsPerScene) {
+      return { changed: false, reason: `A scene can contain at most ${ANIMATION_NLA_LIMITS.stripsPerScene} NLA strips.` };
+    }
+    const nextTrackCount = plans.filter(plan => plan.createsTrack).length;
+    if (this.getAnimationTrackCount() + nextTrackCount > ANIMATION_MAX_TRACKS) {
+      return { changed: false, reason: `Creating these NLA lanes would exceed the ${ANIMATION_MAX_TRACKS}-track scene limit.` };
+    }
+    const previous = plans.map(plan => ({ target: plan.target, tracks: plan.currentTracks }));
+    try {
+      for (const plan of plans) {
+        if (!this.setAnimationNLATracks(plan.target, plan.candidate.tracks)) throw new Error(`Could not commit NLA strip on “${plan.target.name || 'a target'}”.`);
+      }
+    } catch (error) {
+      for (const state of previous) this.setAnimationNLATracks(state.target, state.tracks);
+      return { changed: false, reason: error?.message || 'NLA strip creation was rolled back.' };
+    }
+    const endFrame = plans.reduce((max, plan) => Math.max(max, getAnimationNLAStripTimelineEndFrame(plan.candidate.strip) || start), start);
+    if (endFrame > this.getAnimationSettings().endFrame) this.setAnimationSettings({ endFrame });
+    return {
+      changed: true, kind: action.kind, objects: plans.map(plan => plan.target), objectCount: plans.length,
+      stripCount: plans.length, slotIndex: slot, startFrame: start, endFrame,
+      strips: plans.map(plan => ({ object: plan.target, trackId: plan.candidate.track.id, strip: plan.candidate.strip }))
+    };
+  }
+
+  updateAnimationNLAStrip(object, trackId, stripId, settings = {}) {
+    if (!this.getAnimationTargetKind(object)) return { changed: false, reason: 'Select a valid scene target with NLA data.' };
+    const slotCount = this.objects.includes(object) ? materialTargets(object.material).length : 0;
+    const stripSettings = { ...settings };
+    const trackMuted = stripSettings.trackMuted;
+    delete stripSettings.trackMuted;
+    const result = updateAnimationNLAStrip(this.getAnimationNLATracks(object), this.getAnimationActions(), trackId, stripId, stripSettings, slotCount);
+    if (!result.changed) return result;
+    const nextTracks = result.tracks.map(track => track.id === String(trackId) ? {
+      ...track,
+      ...(trackMuted === undefined ? {} : { muted: trackMuted === true })
+    } : track);
+    this.setAnimationNLATracks(object, nextTracks);
+    return { changed: true, object, trackId: result.trackId, strip: result.strip, track: this.getAnimationNLATracks(object).find(track => track.id === String(trackId)) };
+  }
+
+  removeAnimationNLAStrip(object, trackId, stripId) {
+    if (!this.getAnimationTargetKind(object)) return { changed: false, reason: 'Select a valid scene target with NLA data.' };
+    const slotCount = this.objects.includes(object) ? materialTargets(object.material).length : 0;
+    const previousTracks = this.getAnimationNLATracks(object);
+    const previousTrack = previousTracks.find(track => track.id === String(trackId));
+    const result = removeAnimationNLAStrip(previousTracks, this.getAnimationActions(), trackId, stripId, slotCount);
+    if (!result.changed) return result;
+    this.setAnimationNLATracks(object, result.tracks);
+    if (result.removedTrack && previousTrack?.kind === 'transform' && !this.getTransformKeyframes(object).length && previousTrack.baseTransform) {
+      const base = previousTrack.baseTransform;
+      object.position.fromArray(base.position);
+      object.quaternion.fromArray(base.quaternion);
+      object.scale.fromArray(base.scale);
+      object.updateMatrix();
+      object.updateMatrixWorld(true);
+      if (this.cameras.includes(object)) this.cameraHelpers.get(object)?.update?.();
+      else if (this.lights.includes(object)) this.syncLightTransform(object);
+      this.scene.updateMatrixWorld(true);
+    } else if (result.removedTrack && previousTrack?.kind === 'material' &&
+      !this.getMaterialAnimationTracks(object).some(track => track.slotIndex === previousTrack.slotIndex) && previousTrack.baseMaterial) {
+      applyMaterialSlotSettings(object.material, previousTrack.slotIndex, previousTrack.baseMaterial,
+        readMaterialSlotSettings(object.material, previousTrack.slotIndex));
+    }
+    return { changed: true, object, removedTrack: result.removedTrack };
+  }
+
+  setAnimationNLATrackSettings(object, trackId, settings = {}) {
+    const tracks = this.getAnimationNLATracks(object);
+    const target = tracks.find(track => track.id === String(trackId));
+    if (!target) return { changed: false, reason: 'Select an existing NLA track.' };
+    const next = tracks.map(track => track.id === target.id ? {
+      ...track,
+      muted: settings.muted === undefined ? track.muted : settings.muted === true,
+      name: settings.name === undefined ? track.name : String(settings.name).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 64) || track.name
+    } : track);
+    this.setAnimationNLATracks(object, next);
+    return { changed: true, object, track: this.getAnimationNLATracks(object).find(track => track.id === target.id) };
+  }
+
+  evaluateNlaTransformTracks(tracks, baseTransform, frame) {
+    let result = { position: baseTransform.position.slice(), quaternion: baseTransform.quaternion.slice(), scale: baseTransform.scale.slice() };
+    const layers = tracks.filter(track => !track.muted);
+    for (const track of layers) {
+      for (const strip of track.strips) {
+        const action = this.getAnimationActions().find(item => item.id === strip.actionId);
+        const localFrame = getAnimationNLAStripActionFrame(frame, strip);
+        if (!action || localFrame === null || strip.influence <= 0) continue;
+        const sample = evaluateTransformKeyframes(action.keyframes, localFrame);
+        const reference = evaluateTransformKeyframes(action.keyframes, strip.actionStartFrame);
+        if (!sample || !reference) continue;
+        result = blendAnimationNLATransform(result, sample, reference, strip.influence, strip.blendMode) || result;
+      }
+    }
+    return result;
+  }
+
+  evaluateNlaMaterialTracks(tracks, baseSettings, frame) {
+    let result = { ...baseSettings };
+    const layers = tracks.filter(track => !track.muted);
+    for (const track of layers) {
+      for (const strip of track.strips) {
+        const action = this.getAnimationActions().find(item => item.id === strip.actionId);
+        const localFrame = getAnimationNLAStripActionFrame(frame, strip);
+        if (!action || localFrame === null || strip.influence <= 0) continue;
+        const sample = evaluateMaterialKeyframes(action.keyframes, localFrame);
+        const reference = evaluateMaterialKeyframes(action.keyframes, strip.actionStartFrame);
+        if (!sample || !reference) continue;
+        result = blendAnimationNLAMaterial(result, sample, reference, strip.influence, strip.blendMode) || result;
+      }
+    }
+    return result;
   }
 
   applyAnimationAction(actionId, { object = this.activeObject, objects = null, slotIndex = null } = {}) {
@@ -2678,13 +2864,14 @@ export class SceneDocument {
   }
 
   getAnimationTrackCount() {
-    const transformTracks = [...this.objects, ...this.cameras, ...this.lights]
-      .reduce((count, object) => count + (this.getTransformKeyframes(object).length ? 1 : 0), 0);
-    return transformTracks + this.getMaterialAnimationTrackCount();
+    const targets = [...this.objects, ...this.cameras, ...this.lights];
+    const transformTracks = targets.reduce((count, object) => count + (this.getTransformKeyframes(object).length ? 1 : 0), 0);
+    const nlaTracks = targets.reduce((count, object) => count + this.getAnimationNLATracks(object).length, 0);
+    return transformTracks + this.getMaterialAnimationTrackCount() + nlaTracks;
   }
 
   hasAnyAnimationTracks() {
-    return this.getAnimationTrackCount() > 0;
+    return this.getAnimationTrackCount() > 0 || this.getAnimationNLAStripCount() > 0;
   }
 
   getSelectedAnimationTargets() {
@@ -3275,12 +3462,16 @@ export class SceneDocument {
     let applied = 0;
     for (const object of [...this.objects, ...this.cameras, ...this.lights]) {
       const keyframes = this.getTransformKeyframes(object);
-      if (!keyframes.length) continue;
-      const playback = this.getAnimationActionPlayback(object);
-      const localFrame = playback ? getAnimationActionPlaybackFrame(value, playback, keyframes) : value;
-      if (localFrame === null) continue;
-      const transform = evaluateTransformKeyframes(keyframes, localFrame);
-      if (!transform) continue;
+      const nlaTracks = this.getAnimationNLATracks(object).filter(track => track.kind === 'transform');
+      const playback = keyframes.length ? this.getAnimationActionPlayback(object) : null;
+      const localFrame = keyframes.length ? (playback ? getAnimationActionPlaybackFrame(value, playback, keyframes) : value) : null;
+      let base = localFrame === null ? null : evaluateTransformKeyframes(keyframes, localFrame);
+      if (!base && nlaTracks.length) {
+        const storedBase = nlaTracks.find(track => track.baseTransform)?.baseTransform;
+        base = storedBase || { position: object.position.toArray(), quaternion: object.quaternion.toArray(), scale: object.scale.toArray() };
+      }
+      if (!base) continue;
+      const transform = nlaTracks.length ? this.evaluateNlaTransformTracks(nlaTracks, base, value) : base;
       object.position.fromArray(transform.position);
       object.quaternion.fromArray(transform.quaternion);
       object.scale.fromArray(transform.scale);
@@ -3303,15 +3494,25 @@ export class SceneDocument {
     if (!Number.isFinite(value)) return 0;
     let applied = 0;
     for (const mesh of this.objects) {
-      const tracks = this.getMaterialAnimationTracks(mesh);
+      const liveTracks = this.getMaterialAnimationTracks(mesh);
+      const nlaTracks = this.getAnimationNLATracks(mesh).filter(track => track.kind === 'material');
       const materials = materialTargets(mesh.material);
-      for (const track of tracks) {
-        const material = materials[track.slotIndex];
-        const playback = this.getAnimationActionPlayback(mesh, { slotIndex: track.slotIndex });
-        const localFrame = playback ? getAnimationActionPlaybackFrame(value, playback, track.keyframes) : value;
-        if (localFrame === null) continue;
-        const settings = evaluateMaterialKeyframes(track.keyframes, localFrame);
-        if (!material || !settings || typeof material.color?.setHex !== 'function') continue;
+      const slotIndexes = new Set([...liveTracks.map(track => track.slotIndex), ...nlaTracks.map(track => track.slotIndex)]);
+      for (const slotIndex of slotIndexes) {
+        const material = materials[slotIndex];
+        if (!material || typeof material.color?.setHex !== 'function') continue;
+        const liveTrack = liveTracks.find(track => track.slotIndex === slotIndex);
+        const slotNlaTracks = nlaTracks.filter(track => track.slotIndex === slotIndex);
+        let base = null;
+        if (liveTrack) {
+          const track = liveTrack;
+          const playback = this.getAnimationActionPlayback(mesh, { slotIndex });
+          const localFrame = playback ? getAnimationActionPlaybackFrame(value, playback, track.keyframes) : value;
+          if (localFrame !== null) base = evaluateMaterialKeyframes(track.keyframes, localFrame);
+        }
+        if (!base && slotNlaTracks.length) base = slotNlaTracks.find(track => track.baseMaterial)?.baseMaterial || readMaterialSlotSettings(mesh.material, slotIndex);
+        if (!base) continue;
+        const settings = slotNlaTracks.length ? this.evaluateNlaMaterialTracks(slotNlaTracks, base, value) : base;
         material.color.setHex(settings.color, 'srgb');
         if (typeof material.roughness === 'number') material.roughness = settings.roughness;
         if (typeof material.metalness === 'number') material.metalness = settings.metalness;
@@ -3766,7 +3967,9 @@ export class SceneDocument {
     const sources = getDuplicableObjects({ objects: this.objects, selectedObjects: this.selectedObjects });
     if (!sources.length) return [];
     const copiedTrackCount = sources.reduce((count, source) => count +
-      (normalizeTransformKeyframes(source.userData?.bl3ndTransformKeyframes).length ? 1 : 0) + this.getMaterialAnimationTracks(source).length, 0);
+      (normalizeTransformKeyframes(source.userData?.bl3ndTransformKeyframes).length ? 1 : 0) +
+      this.getMaterialAnimationTracks(source).length +
+      normalizeAnimationNLATracks(source.userData?.bl3ndAnimationNLATracks, this.getAnimationActions(), materialTargets(source.material).length).length, 0);
     if (this.getAnimationTrackCount() + copiedTrackCount > ANIMATION_MAX_TRACKS) return [];
 
     const names = new Set(this.objects.map(object => object.name));
@@ -3939,6 +4142,8 @@ export class SceneDocument {
       if (duplicateMaterialTracks.length) duplicate.userData.bl3ndMaterialAnimationTracks = duplicateMaterialTracks;
       const duplicateMaterialActionPlayback = normalizeMaterialActionPlaybacks(source.userData?.bl3ndMaterialActionPlayback, materialTargets(material).length, duplicateMaterialTracks.map(track => track.slotIndex));
       if (duplicateMaterialActionPlayback.length) duplicate.userData.bl3ndMaterialActionPlayback = duplicateMaterialActionPlayback;
+      const duplicateNlaTracks = normalizeAnimationNLATracks(source.userData?.bl3ndAnimationNLATracks, this.getAnimationActions(), materialTargets(material).length);
+      if (duplicateNlaTracks.length) duplicate.userData.bl3ndAnimationNLATracks = duplicateNlaTracks;
       if (source.userData.bl3ndFaceMaterialSignature === faceMaterialTopologySignature(sourceHem) &&
           Array.isArray(source.userData.bl3ndFaceMaterialIndices) && source.userData.bl3ndFaceMaterialIndices.length === hem.faces.length) {
         duplicate.userData.bl3ndFaceMaterialIndices = source.userData.bl3ndFaceMaterialIndices.slice();
@@ -3977,7 +4182,9 @@ export class SceneDocument {
     const group = separateSelectedFaceGroup(this.getEditModeMeshes(), this.selectionMode);
     if (!group.changed) return group;
     const copiedTrackCount = group.records.reduce((count, record) => count +
-      (normalizeTransformKeyframes(record.source.userData?.bl3ndTransformKeyframes).length ? 1 : 0) + this.getMaterialAnimationTracks(record.source).length, 0);
+      (normalizeTransformKeyframes(record.source.userData?.bl3ndTransformKeyframes).length ? 1 : 0) +
+      this.getMaterialAnimationTracks(record.source).length +
+      normalizeAnimationNLATracks(record.source.userData?.bl3ndAnimationNLATracks, this.getAnimationActions(), materialTargets(record.source.material).length).length, 0);
     if (this.getAnimationTrackCount() + copiedTrackCount > ANIMATION_MAX_TRACKS) {
       return { changed: false, reason: `Separate Selection would exceed the ${ANIMATION_MAX_TRACKS}-track scene animation limit. Remove unused animation tracks first.` };
     }
@@ -4038,6 +4245,8 @@ export class SceneDocument {
         if (inheritedMaterialTracks.length) separated.userData.bl3ndMaterialAnimationTracks = inheritedMaterialTracks;
         const inheritedMaterialActionPlayback = normalizeMaterialActionPlaybacks(source.userData?.bl3ndMaterialActionPlayback, materialTargets(material).length, inheritedMaterialTracks.map(track => track.slotIndex));
         if (inheritedMaterialActionPlayback.length) separated.userData.bl3ndMaterialActionPlayback = inheritedMaterialActionPlayback;
+        const inheritedNlaTracks = normalizeAnimationNLATracks(source.userData?.bl3ndAnimationNLATracks, this.getAnimationActions(), materialTargets(material).length);
+        if (inheritedNlaTracks.length) separated.userData.bl3ndAnimationNLATracks = inheritedNlaTracks;
         if (split.separatedMaterialIndices) {
           separated.userData.bl3ndFaceMaterialIndices = split.separatedMaterialIndices.slice();
           separated.userData.bl3ndFaceMaterialSignature = faceMaterialTopologySignature(split.separated);
@@ -4416,6 +4625,7 @@ export class SceneDocument {
         transformActionPlayback: normalizeAnimationActionPlayback(mesh.userData?.bl3ndTransformActionPlayback),
         materialAnimationTracks: this.getMaterialAnimationTracks(mesh),
         materialActionPlayback: normalizeMaterialActionPlaybacks(mesh.userData?.bl3ndMaterialActionPlayback, materialTargets(mesh.material).length, this.getMaterialAnimationTracks(mesh).map(track => track.slotIndex)),
+        nlaTracks: this.getAnimationNLATracks(mesh),
         positions,
         faces,
         position: mesh.position.toArray(), rotation: mesh.rotation.toArray(), scale: mesh.scale.toArray(),
@@ -4520,14 +4730,16 @@ export class SceneDocument {
       cameras: this.cameras.map(camera => ({
         ...serializeCameraObject(camera),
         transformKeyframes: this.getTransformKeyframes(camera),
-        transformActionPlayback: this.getAnimationActionPlayback(camera)
+        transformActionPlayback: this.getAnimationActionPlayback(camera),
+        nlaTracks: this.getAnimationNLATracks(camera)
       })),
       activeCameraIndex: this.cameras.indexOf(this.activeCamera),
       cameraCounter: this.cameraCounter,
       lights: this.lights.map(light => ({
         ...serializeSceneLight(light),
         transformKeyframes: this.getTransformKeyframes(light),
-        transformActionPlayback: this.getAnimationActionPlayback(light)
+        transformActionPlayback: this.getAnimationActionPlayback(light),
+        nlaTracks: this.getAnimationNLATracks(light)
       })),
       activeLightIndex: this.lights.indexOf(this.activeLight),
       lightCounter: this.lightCounter,
@@ -4756,6 +4968,8 @@ export class SceneDocument {
         if (restoredMaterialTracks.length) mesh.userData.bl3ndMaterialAnimationTracks = restoredMaterialTracks;
         const restoredMaterialActionPlayback = normalizeMaterialActionPlaybacks(item.materialActionPlayback, materialTargets(material).length, restoredMaterialTracks.map(track => track.slotIndex));
         if (restoredMaterialActionPlayback.length) mesh.userData.bl3ndMaterialActionPlayback = restoredMaterialActionPlayback;
+        const restoredNlaTracks = normalizeAnimationNLATracks(item.nlaTracks, data.animationActions || [], materialTargets(material).length);
+        if (restoredNlaTracks.length) mesh.userData.bl3ndAnimationNLATracks = restoredNlaTracks;
         if (restoredFaceMaterialIndices && restoredFaceMaterialSlotCount > 1) {
           mesh.userData.bl3ndFaceMaterialIndices = restoredFaceMaterialIndices;
           mesh.userData.bl3ndFaceMaterialSignature = faceMaterialTopologySignature(hem);
@@ -4911,6 +5125,8 @@ export class SceneDocument {
         if (keyframes.length) pair.camera.userData.bl3ndCameraTransformKeyframes = keyframes;
         const actionPlayback = keyframes.length ? normalizeAnimationActionPlayback(cameraRecord?.transformActionPlayback) : null;
         if (actionPlayback) pair.camera.userData.bl3ndTransformActionPlayback = actionPlayback;
+        const nlaTracks = normalizeAnimationNLATracks(cameraRecord?.nlaTracks, data.animationActions || [], 0);
+        if (nlaTracks.length) pair.camera.userData.bl3ndAnimationNLATracks = nlaTracks;
         stagedCameras.push(pair);
         await yieldControl();
       }
@@ -4922,6 +5138,8 @@ export class SceneDocument {
         if (keyframes.length) pair.light.userData.bl3ndLightTransformKeyframes = keyframes;
         const actionPlayback = keyframes.length ? normalizeAnimationActionPlayback(lightRecord?.transformActionPlayback) : null;
         if (actionPlayback) pair.light.userData.bl3ndTransformActionPlayback = actionPlayback;
+        const nlaTracks = normalizeAnimationNLATracks(lightRecord?.nlaTracks, data.animationActions || [], 0);
+        if (nlaTracks.length) pair.light.userData.bl3ndAnimationNLATracks = nlaTracks;
         stagedLights.push(pair);
         await yieldControl();
       }

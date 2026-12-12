@@ -400,6 +400,7 @@ let selectedAnimationGraphTrackId = null;
 let selectedAnimationGraphGroupSelection = [];
 let animationGraphClipboard = null;
 let selectedAnimationActionId = null;
+let selectedAnimationNlaStripKey = null;
 let animationGraphBoxSelectMode = false;
 let animationGraphKeyDrag = null;
 let animationGraphBoxDrag = null;
@@ -2006,6 +2007,99 @@ function syncAnimationDopeSheetPlayhead() {
     : 'Tap a key marker to select it. Shift-click keys on compatible tracks to build a multi-track group.';
 }
 
+function getSelectedAnimationNlaStripRecord() {
+  if (!selectedAnimationNlaStripKey) return null;
+  const [uuid, trackId, stripId] = selectedAnimationNlaStripKey.split('::');
+  const object = [...sceneDocument.objects, ...sceneDocument.cameras, ...sceneDocument.lights].find(item => item.uuid === uuid);
+  if (!object) return null;
+  const track = sceneDocument.getAnimationNLATracks(object).find(item => item.id === trackId);
+  const strip = track?.strips.find(item => item.id === stripId);
+  return track && strip ? { object, track, strip } : null;
+}
+
+function refreshAnimationNlaUI() {
+  const select = $('#animation-nla-strip-select');
+  if (!select) return;
+  const targets = sceneDocument.getSelectedAnimationTargets();
+  const entries = [];
+  for (const object of targets) {
+    for (const track of sceneDocument.getAnimationNLATracks(object)) {
+      for (const strip of track.strips) {
+        const action = sceneDocument.getAnimationActions().find(item => item.id === strip.actionId);
+        entries.push({ object, track, strip, action, key: `${object.uuid}::${track.id}::${strip.id}` });
+      }
+    }
+  }
+  if (!entries.some(entry => entry.key === selectedAnimationNlaStripKey)) selectedAnimationNlaStripKey = entries[0]?.key || null;
+  const activeElement = document.activeElement;
+  select.replaceChildren();
+  if (!entries.length) {
+    const option = document.createElement('option');
+    option.value = '';
+    option.textContent = 'No NLA strips on selected targets';
+    select.append(option);
+  } else {
+    for (const entry of entries) {
+      const option = document.createElement('option');
+      option.value = entry.key;
+      const type = entry.track.kind === 'material' ? `Material ${Number(entry.track.slotIndex) + 1}` : 'Transform';
+      const end = Math.min(1000, entry.strip.startFrame + Math.max(1, Math.round((entry.strip.actionEndFrame - entry.strip.actionStartFrame) * entry.strip.scale * entry.strip.repeat)));
+      option.textContent = `${entry.object.name || 'Target'} · ${type} · ${entry.action?.name || entry.strip.name} · ${entry.strip.startFrame}–${end}`;
+      select.append(option);
+    }
+  }
+  select.value = selectedAnimationNlaStripKey || '';
+  const selected = entries.find(entry => entry.key === selectedAnimationNlaStripKey) || null;
+  const selectedAction = sceneDocument.getAnimationActions().find(action => action.id === selectedAnimationActionId) || null;
+  const blocked = sceneDocument.mode !== 'object' || animationPlaybackActive || Boolean(viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive);
+  let canAssign = Boolean(selectedAction && targets.length && !blocked && sceneDocument.getAnimationNLAStripCount() < 512);
+  if (canAssign) {
+    canAssign = targets.every(target => {
+      const kind = sceneDocument.getAnimationTargetKind(target);
+      if (!kind || (kind === 'mesh' && (!isObjectHierarchyVisible(target) || target.userData?.selectionLocked === true))) return false;
+      if (selectedAction.kind === 'material') {
+        if (kind !== 'mesh' || !Number.isInteger(activeMaterialSlotIndex) || activeMaterialSlotIndex < 0) return false;
+        const capabilities = sceneDocument.getMaterialCapabilities(target, activeMaterialSlotIndex);
+        return activeMaterialSlotIndex < capabilities.slots && capabilities.color && capabilities.pbr;
+      }
+      return true;
+    });
+  }
+  const assign = $('#animation-nla-assign');
+  if (assign) assign.disabled = !canAssign;
+  if (assign) assign.title = selectedAction
+    ? `Create a non-destructive ${selectedAction.kind} strip on ${targets.length} selected target(s)`
+    : 'Select a named Action before adding an NLA strip';
+  const inputs = {
+    start: $('#animation-nla-start'), scale: $('#animation-nla-scale'), repeat: $('#animation-nla-repeat'),
+    influence: $('#animation-nla-influence'), blend: $('#animation-nla-blend'), reverse: $('#animation-nla-reverse'),
+    trackMuted: $('#animation-nla-track-muted'), stripMuted: $('#animation-nla-strip-muted')
+  };
+  const canEdit = Boolean(selected && !blocked);
+  for (const control of [inputs.trackMuted, inputs.stripMuted, $('#animation-nla-update'), $('#animation-nla-remove')]) {
+    if (control) control.disabled = !canEdit;
+  }
+  if (selected) {
+    if (activeElement !== inputs.start) inputs.start.value = String(selected.strip.startFrame);
+    if (activeElement !== inputs.scale) inputs.scale.value = String(selected.strip.scale);
+    if (activeElement !== inputs.repeat) inputs.repeat.value = String(selected.strip.repeat);
+    if (activeElement !== inputs.influence) inputs.influence.value = String(selected.strip.influence);
+    if (activeElement !== inputs.blend) inputs.blend.value = selected.strip.blendMode;
+    if (activeElement !== inputs.reverse) inputs.reverse.checked = selected.strip.reverse;
+    if (activeElement !== inputs.trackMuted) inputs.trackMuted.checked = selected.track.muted;
+    if (activeElement !== inputs.stripMuted) inputs.stripMuted.checked = selected.strip.muted;
+  }
+  const status = $('#animation-nla-status');
+  const laneCount = targets.reduce((sum, target) => sum + sceneDocument.getAnimationNLATracks(target).length, 0);
+  const stripCount = entries.length;
+  if (status) {
+    status.textContent = selected
+      ? `${laneCount} selected-target NLA track${laneCount === 1 ? '' : 's'} · ${stripCount} strip${stripCount === 1 ? '' : 's'} · ${selected.object.name || 'Target'} / ${selected.track.name} / ${selected.action?.name || 'Missing Action'} · ${selected.strip.blendMode.toUpperCase()} · ${selected.strip.influence * 100}% influence${selected.strip.muted || selected.track.muted ? ' · muted' : ''}.`
+      : `${laneCount} selected-target NLA track${laneCount === 1 ? '' : 's'} · ${stripCount} strips. Add a library Action as a non-destructive strip; NLA data is stored separately from keyframe tracks.`;
+  }
+  if (select) select.disabled = !entries.length || blocked;
+}
+
 function refreshAnimationActionsUI() {
   const select = $('#animation-action-select');
   if (!select) return;
@@ -2101,6 +2195,7 @@ function refreshAnimationActionsUI() {
       ? 'The selected track is not an assigned Action instance. Assign a library Action to create independent playback settings.'
       : 'Select an assigned Action track in the Dope Sheet or Graph Editor to configure its independent playback.';
   }
+  refreshAnimationNlaUI();
 }
 
 function refreshAnimationTimelineUI() {
@@ -3092,6 +3187,53 @@ function registerCommands() {
     refreshAnimationTimelineUI();
     refreshAnimatedMaterialControls();
     notify(`Updated ${object.name || 'target'} Action playback · ${result.playback.enabled ? 'enabled' : 'muted'} · ${result.playback.speed}×.`, 'success');
+    return true;
+  });
+
+  commandBus.register('animation.nla.strip.assign', ({ actionId, objects = [], slotIndex = null, settings = {} } = {}) => {
+    const result = sceneDocument.assignAnimationActionAsNlaStrip(actionId, {
+      objects: objects.length ? objects : sceneDocument.getSelectedAnimationTargets(), slotIndex, ...settings
+    });
+    if (!result.changed) { notify(result.reason || 'The NLA strip could not be created.', 'error'); return false; }
+    const first = result.strips[0];
+    selectedAnimationNlaStripKey = first ? `${first.object.uuid}::${first.trackId}::${first.strip.id}` : null;
+    setAnimationFrame(result.startFrame);
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refresh();
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    notify(`Added ${result.stripCount} non-destructive NLA strip${result.stripCount === 1 ? '' : 's'} from “${sceneDocument.getAnimationActions().find(action => action.id === actionId)?.name || 'Action'}” · ${result.objectCount} target${result.objectCount === 1 ? '' : 's'}.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.nla.strip.update', ({ object, trackId, stripId, settings = {} } = {}) => {
+    const result = sceneDocument.updateAnimationNLAStrip(object, trackId, stripId, settings);
+    if (!result.changed) { notify(result.reason || 'The NLA strip could not be updated.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationActionsUI();
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    notify(`Updated NLA strip on ${object.name || 'target'}.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.nla.strip.remove', ({ object, trackId, stripId } = {}) => {
+    const result = sceneDocument.removeAnimationNLAStrip(object, trackId, stripId);
+    if (!result.changed) { notify(result.reason || 'The NLA strip could not be removed.', 'error'); return false; }
+    selectedAnimationNlaStripKey = null;
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationActionsUI();
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    notify(`Removed NLA strip from ${object.name || 'target'}${result.removedTrack ? ' · empty NLA track removed' : ''}.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.nla.track.set', ({ object, trackId, settings = {} } = {}) => {
+    const result = sceneDocument.setAnimationNLATrackSettings(object, trackId, settings);
+    if (!result.changed) { notify(result.reason || 'The NLA track could not be updated.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationActionsUI();
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    notify(`Updated NLA track on ${object.name || 'target'}.`, 'success');
     return true;
   });
 
@@ -7918,6 +8060,45 @@ $('#animation-action-playback-apply').addEventListener('click', () => {
     object: track.object, slotIndex: track.slotIndex,
     settings: { enabled, speed, offsetFrames, loop }
   });
+});
+$('#animation-nla-assign').addEventListener('click', () => {
+  const actionId = selectedAnimationActionId;
+  const action = sceneDocument.getAnimationActions().find(item => item.id === actionId);
+  const objects = sceneDocument.getSelectedAnimationTargets();
+  if (!action || !objects.length) return;
+  const settings = {
+    startFrame: Number($('#animation-nla-start')?.value ?? animationCurrentFrame),
+    scale: Number($('#animation-nla-scale')?.value ?? 1),
+    repeat: Number($('#animation-nla-repeat')?.value ?? 1),
+    influence: Number($('#animation-nla-influence')?.value ?? 1),
+    blendMode: $('#animation-nla-blend')?.value || 'replace',
+    reverse: $('#animation-nla-reverse')?.checked === true
+  };
+  void run('animation.nla.strip.assign', { actionId, objects, slotIndex: action.kind === 'material' ? activeMaterialSlotIndex : null, settings });
+});
+$('#animation-nla-strip-select').addEventListener('change', event => {
+  selectedAnimationNlaStripKey = event.target.value || null;
+  refreshAnimationNlaUI();
+});
+$('#animation-nla-update').addEventListener('click', () => {
+  const selected = getSelectedAnimationNlaStripRecord();
+  if (!selected) return;
+  const settings = {
+    startFrame: Number($('#animation-nla-start')?.value),
+    scale: Number($('#animation-nla-scale')?.value),
+    repeat: Number($('#animation-nla-repeat')?.value),
+    influence: Number($('#animation-nla-influence')?.value),
+    blendMode: $('#animation-nla-blend')?.value || 'replace',
+    reverse: $('#animation-nla-reverse')?.checked === true,
+    muted: $('#animation-nla-strip-muted')?.checked === true,
+    trackMuted: $('#animation-nla-track-muted')?.checked === true
+  };
+  void run('animation.nla.strip.update', { object: selected.object, trackId: selected.track.id, stripId: selected.strip.id, settings });
+});
+$('#animation-nla-remove').addEventListener('click', () => {
+  const selected = getSelectedAnimationNlaStripRecord();
+  if (!selected) return;
+  void run('animation.nla.strip.remove', { object: selected.object, trackId: selected.track.id, stripId: selected.strip.id });
 });
 $('#animation-action-rename').addEventListener('click', () => {
   if (!selectedAnimationActionId) return;

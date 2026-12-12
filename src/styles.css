@@ -667,3 +667,13 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 .animation-graph-canvas-secondary{touch-action:none;cursor:grab}
 .animation-graph-canvas-secondary:active{cursor:grabbing}
 @media(max-width:760px){.animation-graph-panes.is-split{grid-template-columns:minmax(0,1fr)}.animation-graph-secondary-pane .animation-graph-canvas{height:210px}.animation-graph-pane-toolbar{flex-wrap:wrap}}
+
+/* First-stage Nonlinear Animation strip editor. */
+.animation-nla-editor{display:grid;gap:7px;margin-top:10px;padding:9px;border:1px solid var(--line);border-radius:6px;background:#171b22}
+.animation-nla-editor .panel-heading{margin:0}
+.animation-nla-create-grid{display:grid;grid-template-columns:minmax(76px,.8fr) minmax(90px,1.2fr);align-items:center;gap:6px 8px}
+.animation-nla-create-grid label{font-size:10px;color:var(--muted)}
+.animation-nla-editor select,.animation-nla-editor input[type=number]{width:100%;min-width:0;height:34px;padding:5px 8px;background:#171a20;border:1px solid #3b414c;border-radius:5px;color:var(--text);font-size:11px}
+.animation-nla-editor>button{min-height:36px;font-size:10px}
+.animation-nla-editor button:disabled,.animation-nla-editor select:disabled,.animation-nla-editor input:disabled{opacity:.45}
+@media(max-width:650px){.animation-nla-editor select,.animation-nla-editor input[type=number]{height:40px}.animation-nla-editor>button{min-height:42px;font-size:11px}}
