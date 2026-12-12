@@ -21,7 +21,7 @@ test('SceneDocument stores bounded transform tracks and scene timing in snapshot
 test('keyframe insertion/removal are selected-object scene commands with explicit caps', () => {
   const source = read('src/core/SceneDocument.js');
   const main = read('src/main.js');
-  assert.match(source, /setSelectedTransformKeyframe\(frame\)/);
+  assert.match(source, /setSelectedTransformKeyframe\(frame, options = \{\}\)/);
   assert.match(source, /if \(this\.activeSelectionKind === 'camera'\)/);
   assert.match(source, /if \(this\.activeSelectionKind === 'light'\)/);
   assert.match(source, /getSelectedAnimationTargets\(\)/);
@@ -75,8 +75,8 @@ test('animation helper is included in the offline shell and current release mark
   const html = read('index.html');
   const version = JSON.parse(read('version.json'));
   assert.match(worker, /\.\/src\/core\/AnimationTimeline\.js/);
-  assert.match(worker, /0\.1\.299/);
-  assert.match(html, /app-release" content="0\.1\.299"/);
-  assert.match(html, /APP_RELEASE = '0\.1\.299'/);
-  assert.equal(version.version, '0.1.299');
+  assert.match(worker, /0\.1\.300/);
+  assert.match(html, /app-release" content="0\.1\.300"/);
+  assert.match(html, /APP_RELEASE = '0\.1\.300'/);
+  assert.equal(version.version, '0.1.300');
 });

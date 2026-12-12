@@ -2385,7 +2385,8 @@ export class SceneDocument {
   setAnimationSettings(settings = {}) {
     const current = this.getAnimationSettings();
     const next = normalizeAnimationSettings({ ...current, ...(settings || {}) }, current);
-    if (next.startFrame === current.startFrame && next.endFrame === current.endFrame && next.fps === current.fps) return false;
+    if (next.startFrame === current.startFrame && next.endFrame === current.endFrame &&
+        next.fps === current.fps && next.autoKey === current.autoKey) return false;
     this.animationSettings = next;
     return { ...next };
   }
@@ -2894,11 +2895,8 @@ export class SceneDocument {
     return true;
   }
 
-  setSelectedMaterialKeyframe(frame, slotIndex = 0) {
-    if (this.mode !== 'object' || this.activeSelectionKind !== 'mesh') {
-      return { changed: false, reason: 'Select a mesh in Object Mode before keyframing a material slot.' };
-    }
-    const mesh = this.activeObject;
+  setMaterialKeyframeForObject(mesh, frame, slotIndex = 0, options = {}) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before keyframing a material slot.' };
     if (!mesh || !this.objects.includes(mesh) || !isObjectHierarchyVisible(mesh) || mesh.userData?.selectionLocked === true) {
       return { changed: false, reason: 'Select an editable, visible and unlocked mesh before keyframing its material.' };
     }
@@ -2906,16 +2904,31 @@ export class SceneDocument {
     if (!capabilities.color || !capabilities.pbr) {
       return { changed: false, reason: 'The selected material slot must support Base Color, Roughness and Metalness keyframes.' };
     }
-    const settings = this.getMaterialSettings(mesh, slotIndex);
     const current = this.getMaterialAnimationTracks(mesh);
-    const result = insertMaterialKeyframe(current, slotIndex, frame, settings);
+    if (options.autoKey === true && this.hasActiveAnimationNLAStripAtFrame(mesh, { kind: 'material', slotIndex, frame })) {
+      return { changed: false, reason: `An active Material NLA strip controls slot ${Number(slotIndex) + 1} at frame ${Math.round(Number(frame))}; edit the strip Action instead.` };
+    }
+    const settings = this.getMaterialSettings(mesh, slotIndex);
+    const currentTrack = current.find(track => track.slotIndex === Number(slotIndex));
+    const playback = currentTrack ? this.getAnimationActionPlayback(mesh, { slotIndex }) : null;
+    const localFrame = playback?.enabled ? getAnimationActionPlaybackFrame(frame, playback, currentTrack.keyframes) : null;
+    const insertFrame = localFrame === null ? frame : localFrame;
+    const result = insertMaterialKeyframe(current, slotIndex, insertFrame, settings);
     if (!result.ok) return { changed: false, reason: result.reason };
     const addedTrack = !current.some(track => track.slotIndex === Number(slotIndex));
     if (addedTrack && this.getAnimationTrackCount() + 1 > ANIMATION_MAX_TRACKS) {
       return { changed: false, reason: `A scene can contain at most ${ANIMATION_MAX_TRACKS} animation tracks across transforms and material slots.` };
     }
     this.setMaterialAnimationTracks(mesh, result.tracks);
-    return { changed: true, frame: result.keyframe.frame, slotIndex: result.slotIndex, updated: result.updated, mesh, trackCount: result.tracks.length };
+    return { changed: true, frame: Math.round(Number(frame)), storedFrame: result.keyframe.frame,
+      slotIndex: result.slotIndex, updated: result.updated, mesh, trackCount: result.tracks.length };
+  }
+
+  setSelectedMaterialKeyframe(frame, slotIndex = 0, options = {}) {
+    if (this.mode !== 'object' || this.activeSelectionKind !== 'mesh') {
+      return { changed: false, reason: 'Select a mesh in Object Mode before keyframing a material slot.' };
+    }
+    return this.setMaterialKeyframeForObject(this.activeObject, frame, slotIndex, options);
   }
 
   setSelectedMaterialKeyframeInterpolation(frame, slotIndex = 0, interpolation = 'LINEAR') {
@@ -2975,28 +2988,68 @@ export class SceneDocument {
       ? [this.activeObject] : [];
   }
 
-  setSelectedTransformKeyframe(frame) {
+  hasActiveAnimationNLAStripAtFrame(object, { kind = 'transform', slotIndex = null, frame = 1 } = {}) {
+    const value = Number(frame);
+    if (!Number.isFinite(value) || !this.getAnimationTargetKind(object)) return false;
+    return this.getAnimationNLATracks(object).some(track =>
+      track.kind === kind && (kind !== 'material' || track.slotIndex === Number(slotIndex)) &&
+      !track.muted && track.strips.some(strip =>
+        !strip.muted && strip.influence > 0 && getAnimationNLAStripActionFrame(value, strip) !== null
+      )
+    );
+  }
+
+  prepareTransformKeyframePlan(object, frame, { autoKey = false } = {}) {
+    const kind = this.getAnimationTargetKind(object);
+    if (!kind) return { ok: false, reason: 'Select a mesh, scene camera or light before keyframing its transform.' };
+    if (kind === 'mesh' && (!isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true)) {
+      return { ok: false, reason: `Reveal and unlock “${object.name || 'the mesh'}” before keyframing its transform.` };
+    }
+    if (autoKey && this.hasActiveAnimationNLAStripAtFrame(object, { kind: 'transform', frame })) {
+      return { ok: false, reason: `An active Transform NLA strip controls “${object.name || 'this target'}” at frame ${Math.round(Number(frame))}; edit the strip Action instead.` };
+    }
+    const source = this.getTransformKeyframes(object);
+    const playback = source.length ? this.getAnimationActionPlayback(object) : null;
+    const localFrame = playback?.enabled ? getAnimationActionPlaybackFrame(frame, playback, source) : null;
+    const insertFrame = localFrame === null ? frame : localFrame;
+    const result = insertTransformKeyframe(source, insertFrame, {
+      position: object.position.toArray(),
+      quaternion: object.quaternion.toArray(),
+      scale: object.scale.toArray()
+    });
+    if (!result.ok) return { ok: false, reason: `${object.name || 'Scene object'}: ${result.reason}` };
+    return { ok: true, object, source, keyframes: result.keyframes, updated: result.updated, storedFrame: result.keyframe.frame };
+  }
+
+  setTransformKeyframeForObject(object, frame, options = {}) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before inserting transform keyframes.' };
+    const plan = this.prepareTransformKeyframePlan(object, frame, options);
+    if (!plan.ok) return { changed: false, reason: plan.reason };
+    if (!plan.source.length && this.getAnimationTrackCount() + 1 > ANIMATION_MAX_TRACKS) {
+      return { changed: false, reason: `A scene can contain at most ${ANIMATION_MAX_TRACKS} animated scene-object tracks.` };
+    }
+    this.setTransformKeyframes(object, plan.keyframes);
+    return { changed: true, frame: Math.round(Number(frame)), storedFrame: plan.storedFrame, objectCount: 1, updatedCount: plan.updated ? 1 : 0 };
+  }
+
+  setSelectedTransformKeyframe(frame, options = {}) {
     if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before inserting transform keyframes.' };
     const targets = this.getSelectedAnimationTargets();
     if (!targets.length) return { changed: false, reason: 'Select one or more mesh objects, a scene camera or a light to keyframe.' };
     const plans = [];
     let animatedTrackCount = this.getAnimationTrackCount();
     for (const object of targets) {
-      const source = this.getTransformKeyframes(object);
-      const result = insertTransformKeyframe(source, frame, {
-        position: object.position.toArray(),
-        quaternion: object.quaternion.toArray(),
-        scale: object.scale.toArray()
-      });
-      if (!result.ok) return { changed: false, reason: `${object.name || 'Scene object'}: ${result.reason}` };
-      if (!source.length && result.keyframes.length) animatedTrackCount++;
-      plans.push({ object, keyframes: result.keyframes, updated: result.updated });
+      const plan = this.prepareTransformKeyframePlan(object, frame, options);
+      if (!plan.ok) return { changed: false, reason: plan.reason };
+      if (!plan.source.length && plan.keyframes.length) animatedTrackCount++;
+      plans.push(plan);
     }
     if (animatedTrackCount > ANIMATION_MAX_TRACKS) {
       return { changed: false, reason: `A scene can contain at most ${ANIMATION_MAX_TRACKS} animated scene-object tracks.` };
     }
     for (const plan of plans) this.setTransformKeyframes(plan.object, plan.keyframes);
-    return { changed: true, frame: Math.round(Number(frame)), objectCount: plans.length, updatedCount: plans.filter(plan => plan.updated).length };
+    return { changed: true, frame: Math.round(Number(frame)), objectCount: plans.length,
+      updatedCount: plans.filter(plan => plan.updated).length, storedFrames: plans.map(plan => plan.storedFrame) };
   }
 
   setSelectedTransformKeyframeInterpolation(frame, interpolation = 'LINEAR') {

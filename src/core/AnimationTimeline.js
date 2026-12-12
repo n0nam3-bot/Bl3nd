@@ -5,7 +5,7 @@ export const ANIMATION_FRAME_MIN = 1;
 export const ANIMATION_FRAME_MAX = 1000;
 export const ANIMATION_MAX_KEYFRAMES_PER_OBJECT = 120;
 export const ANIMATION_MAX_TRACKS = 256;
-export const DEFAULT_ANIMATION_SETTINGS = Object.freeze({ startFrame: 1, endFrame: 120, fps: 24 });
+export const DEFAULT_ANIMATION_SETTINGS = Object.freeze({ startFrame: 1, endFrame: 120, fps: 24, autoKey: false });
 
 const MAX_TRANSFORM_VALUE = 1e7;
 const EPSILON = 1e-12;
@@ -32,7 +32,7 @@ export function normalizeAnimationSettings(input = {}, fallback = DEFAULT_ANIMAT
   const fps = Number.isFinite(fpsCandidate)
     ? Math.max(1, Math.min(60, Math.round(fpsCandidate)))
     : DEFAULT_ANIMATION_SETTINGS.fps;
-  return { startFrame, endFrame, fps };
+  return { startFrame, endFrame, fps, autoKey: source.autoKey === undefined ? base.autoKey === true : source.autoKey === true };
 }
 
 function normalizeQuaternion(value) {

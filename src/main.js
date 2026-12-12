@@ -600,7 +600,9 @@ const undoManager = new UndoManager({
 });
 loadingProgress(78, 'Restoring compressed local Undo/Redo history…');
 await undoManager.initialize();
-const modalTransform = new ModalTransform({ document: sceneDocument, undoManager, viewport, status, transformSnapSettings: loadTransformSnapSettings(), proportionalSettings: loadProportionalSettings(), onChange: () => { viewport.invalidateSelectionOutlines(); ui?.refreshModal(); } });
+const modalTransform = new ModalTransform({ document: sceneDocument, undoManager, viewport, status, transformSnapSettings: loadTransformSnapSettings(), proportionalSettings: loadProportionalSettings(),
+  getAutoKeyContext: () => ({ enabled: sceneDocument.getAnimationSettings().autoKey, frame: animationCurrentFrame }),
+  onChange: () => { viewport.invalidateSelectionOutlines(); ui?.refreshModal(); } });
 const loopCutModal = new LoopCutModal({ document: sceneDocument, undoManager, viewport, status, onChange: () => { refresh(); ui?.refreshModal(); } });
 const bevelModal = new BevelModal({ document: sceneDocument, undoManager, viewport, status, onChange: () => { refresh(); ui?.refreshModal(); } });
 const faceOperationModal = new FaceOperationModal({ document: sceneDocument, undoManager, viewport, status, onChange: () => { refresh(); ui?.refreshModal(); } });
@@ -611,6 +613,27 @@ let animationPlaybackActive = false;
 let animationPlaybackRaf = 0;
 let animationPlaybackTimestamp = 0;
 let animationMotionPathStatus = 'No Motion Paths calculated.';
+
+function autoKeyTransformTarget(object, frame = animationCurrentFrame) {
+  if (!sceneDocument.getAnimationSettings().autoKey) return null;
+  const result = sceneDocument.setTransformKeyframeForObject(object, Math.round(Number(frame)), { autoKey: true });
+  status(result.changed
+    ? `Auto Key · ${object?.name || 'Scene target'} · frame ${result.frame}${result.storedFrame !== result.frame ? ` (Action frame ${result.storedFrame})` : ''}`
+    : `Auto Key skipped · ${result.reason || 'the transform could not be recorded'}`);
+  refreshAnimationTimelineUI();
+  return result;
+}
+
+function autoKeyMaterialTarget(object, slotIndex = activeMaterialSlotIndex, frame = animationCurrentFrame) {
+  if (!sceneDocument.getAnimationSettings().autoKey) return null;
+  const result = sceneDocument.setMaterialKeyframeForObject(object, Math.round(Number(frame)), Number(slotIndex), { autoKey: true });
+  status(result.changed
+    ? `Auto Key · ${object?.name || 'Mesh'} material slot ${Number(slotIndex) + 1} · frame ${result.frame}${result.storedFrame !== result.frame ? ` (Action frame ${result.storedFrame})` : ''}`
+    : `Auto Key skipped · ${result.reason || 'the material could not be recorded'}`);
+  refreshAnimationTimelineUI();
+  return result;
+}
+
 const commandBus = new CommandBus({
   undoManager,
   status,
@@ -2280,6 +2303,12 @@ function refreshAnimationTimelineUI() {
   if (fps && document.activeElement !== fps) fps.value = String(settings.fps);
   const end = $('#animation-end-frame');
   if (end && document.activeElement !== end) end.value = String(settings.endFrame);
+  const autoKey = $('#animation-auto-key');
+  if (autoKey) {
+    if (document.activeElement !== autoKey) autoKey.checked = settings.autoKey === true;
+    autoKey.disabled = interactionBlocked || animationPlaybackActive;
+    autoKey.setAttribute('aria-checked', String(settings.autoKey === true));
+  }
   const targets = sceneDocument.getSelectedAnimationTargets();
   const keyframesByFrame = new Map();
   let trackCount = 0;
@@ -2351,7 +2380,7 @@ function refreshAnimationTimelineUI() {
   if (materialStatus) {
     const keyCount = selectedMaterialTrack?.keyframes.length || 0;
     materialStatus.textContent = materialKeyEnabled
-      ? `${sceneDocument.getMaterialSlotLabels(materialMesh)[activeMaterialSlotIndex] || `Slot ${activeMaterialSlotIndex + 1}`} · ${keyCount} material key${keyCount === 1 ? '' : 's'} · explicit keys only; changes are not recorded automatically.`
+      ? `${sceneDocument.getMaterialSlotLabels(materialMesh)[activeMaterialSlotIndex] || `Slot ${activeMaterialSlotIndex + 1}`} · ${keyCount} material key${keyCount === 1 ? '' : 's'} · ${settings.autoKey ? 'Auto Key records supported committed changes.' : 'Explicit keys only; Auto Key is off.'}`
       : 'Select a mesh with a Base Color / Roughness / Metalness material slot in Object Mode to key its PBR appearance.';
   }
   const hasAnyTracks = sceneDocument.hasAnyAnimationTracks();
@@ -3313,11 +3342,16 @@ function registerCommands() {
   });
 
   commandBus.register('animation.settings.set', ({ settings = {} } = {}) => {
+    const previous = sceneDocument.getAnimationSettings();
     const next = sceneDocument.setAnimationSettings(settings);
     if (!next) return false;
-    animationCurrentFrame = Math.max(next.startFrame, Math.min(next.endFrame, animationCurrentFrame));
-    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    const clampedFrame = Math.max(next.startFrame, Math.min(next.endFrame, animationCurrentFrame));
+    if (clampedFrame !== animationCurrentFrame) {
+      animationCurrentFrame = clampedFrame;
+      sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    }
     refreshAnimationTimelineUI();
+    if (previous.autoKey !== next.autoKey) status(`Auto Key ${next.autoKey ? 'enabled' : 'disabled'} · ${next.autoKey ? 'committed Transform and supported Material edits will insert keys' : 'edits will not be recorded automatically'}`);
     return next;
   });
   commandBus.register('animation.keyframe.insert', () => {
@@ -4198,6 +4232,9 @@ function registerCommands() {
     }
     const updated = sceneDocument.setCameraSettings(settings, camera);
     if (!updated) return false;
+    if (['position', 'rotation', 'scale', 'quaternion'].some(key => Object.prototype.hasOwnProperty.call(settings, key))) {
+      autoKeyTransformTarget(camera);
+    }
     camera.userData?.bl3ndCameraHelper?.update?.();
     refresh();
     return updated;
@@ -4276,6 +4313,9 @@ function registerCommands() {
     }
     const updated = sceneDocument.setLightSettings(settings, light);
     if (!updated) return false;
+    if (['position', 'rotation', 'scale', 'quaternion'].some(key => Object.prototype.hasOwnProperty.call(settings, key))) {
+      autoKeyTransformTarget(light);
+    }
     refresh();
     return updated;
   });
@@ -4429,6 +4469,7 @@ function registerCommands() {
     }
     const updated = sceneDocument.setMaterialSlotSettings(settings, slotIndex, object);
     if (!updated) return false;
+    autoKeyMaterialTarget(object, slotIndex);
     refresh();
     return true;
   });
@@ -5011,6 +5052,7 @@ function registerCommands() {
   commandBus.register('object.set_transform', ({ kind, axis, value }) => {
     const mesh = sceneDocument.activeObject; if (!mesh || !['position','rotation','scale'].includes(kind) || !['x','y','z'].includes(axis)) return false;
     mesh[kind][axis] = kind === 'rotation' ? THREE.MathUtils.degToRad(Number(value) || 0) : Number(value);
+    autoKeyTransformTarget(mesh);
     viewport.invalidateSelectionOutlines();
     refresh(); return true;
   });
@@ -8090,6 +8132,7 @@ $('#animation-frame').addEventListener('input', event => {
 });
 $('#animation-fps').addEventListener('change', event => run('animation.settings.set', { settings: { fps: Number(event.target.value) } }));
 $('#animation-end-frame').addEventListener('change', event => run('animation.settings.set', { settings: { endFrame: Number(event.target.value) } }));
+$('#animation-auto-key').addEventListener('change', event => run('animation.settings.set', { settings: { autoKey: event.target.checked } }));
 $('#animation-keyframe-insert').addEventListener('click', () => run('animation.keyframe.insert'));
 $('#animation-keyframe-remove').addEventListener('click', () => run('animation.keyframe.remove'));
 $('#animation-motion-path-calculate').addEventListener('click', () => calculateAnimationMotionPaths());

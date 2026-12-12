@@ -18,9 +18,11 @@ import {
 const pose = (frame, position, quaternion = [0, 0, 0, 1], scale = [1, 1, 1]) => ({ frame, position, quaternion, scale });
 
 test('timeline settings are bounded and older scenes receive compatible defaults', () => {
-  assert.deepEqual(normalizeAnimationSettings(), { ...DEFAULT_ANIMATION_SETTINGS });
-  assert.deepEqual(normalizeAnimationSettings({ startFrame: -50, endFrame: 5000, fps: 999 }), { startFrame: 1, endFrame: 1000, fps: 60 });
-  assert.deepEqual(normalizeAnimationSettings({ startFrame: 20, endFrame: 4, fps: 0 }), { startFrame: 20, endFrame: 21, fps: 1 });
+  assert.deepEqual(normalizeAnimationSettings(), { ...DEFAULT_ANIMATION_SETTINGS, autoKey: false });
+  assert.deepEqual(normalizeAnimationSettings({ startFrame: -50, endFrame: 5000, fps: 999 }), { startFrame: 1, endFrame: 1000, fps: 60, autoKey: false });
+  assert.deepEqual(normalizeAnimationSettings({ startFrame: 20, endFrame: 4, fps: 0 }), { startFrame: 20, endFrame: 21, fps: 1, autoKey: false });
+  assert.equal(normalizeAnimationSettings({ autoKey: true }).autoKey, true);
+  assert.equal(normalizeAnimationSettings({ autoKey: 'true' }).autoKey, false);
 });
 
 test('keyframes normalize, sort, deduplicate by frame and reject malformed transforms', () => {

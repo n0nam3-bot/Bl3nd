@@ -3548,3 +3548,25 @@ Search while the list is expanded, clear the search, refresh the scene, switch t
 - Motion Paths are transient world-space viewport guides sampled from the same Transform, assigned Action and Transform-NLA evaluators used by playback. They do not modify object transforms, geometry, keyframes, selection or scene serialization.
 - Maximum eight targets, 256 samples per target and 2,048 samples total. Sampling is bounded and deterministic, retaining frame endpoints and a representative subset of authored keyframe/strip boundary ticks. Recalculate after changing keys, Actions, NLA, transforms or parenting; successful scene commands clear the cached path preview.
 - This first pass has no editable path handles, frame labels, path baking, pose markers, auto-key, scalar rotation channels, drivers, constraints, rigging, bones, shape keys, audio sync or animation export. Live browser/device acceptance remains required.
+
+
+---
+
+## v0.1.300 — Auto-Key Recording
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Confirm Auto Key is **off by default** in a fresh scene and for a legacy scene without an `autoKey` setting. With it off, commit Move/Rotate/Scale and change supported PBR values; verify no keys are added. Toggle it on and reload to confirm the scene setting persists.
+2. With Auto Key enabled, move, rotate and scale one mesh using viewport G/R/S, then confirm. Verify one complete local Transform key is inserted at the current scene frame. Repeat for multiple selected meshes, an active scene camera and each supported Point/Spot/Area light transform.
+3. Repeat with typed Scene Properties position/rotation/scale fields for meshes, cameras and lights. Confirm numeric edits create keys only for transform properties; camera lens, light color/intensity/shadow properties and other non-transform fields do not create Transform keys.
+4. Change Base Color, Roughness, Metalness and Normal Detail Strength in a supported PBR Material slot. Confirm a Material key is inserted or updated for only that slot. Texture-map import, Texture Scale, material-slot reorder/rename and unsupported material changes must not create misleading PBR keys.
+5. Drag a modal transform and press Escape; no key should be recorded. Confirm Enter creates the transform and key in one Undo step; Undo removes both, and Redo restores both. Repeat for typed property edits and material changes. Updating an existing frame must preserve outgoing interpolation and Bezier handle metadata.
+6. Apply an assigned Action with playback speed/offset and verify Auto Key stores at the Action-local frame corresponding to the current scene playhead. When an unmuted, nonzero-influence Transform or Material NLA strip actively controls the same target/property/frame, Auto Key must skip that key rather than insert a base key hidden beneath the strip. Muted, zero-influence and out-of-range strips must not block insertion. For a multi-object transform where any selected target is NLA-controlled, confirm the key insertion is atomic and does not partially key the other targets.
+7. Confirm Auto Key is disabled while playback or a blocking modal/editor operation is active. Edit Mode topology operations, object visibility/selection, camera projection settings, light appearance settings, material texture images, scene lighting and unrelated settings must not create automatic keys. Explicit Insert Keyframe continues working when Auto Key is off.
+8. Verify keys, the Auto Key setting, Undo/Redo, local recovery, object duplication and Separate Selection preserve the expected state. Record device, browser/backend, target kind, operation, scene/local frame, NLA guard behavior, same-frame metadata, Undo/Redo and persistence results. Automated source tests do not substitute for live browser acceptance.
+
+### Scope boundaries
+
+- Auto Key is scene-persisted and off by default. The first pass records committed Object Mode mesh/camera/light Transform edits and supported PBR Material slot changes. Modal G/R/S records only on confirm; cancellation creates no key.
+- Auto Key shares the edit's existing CommandBus/Undo transaction. Existing keys retain interpolation and Bezier handle metadata. Assigned Action playback maps the scene frame to its local frame. Active NLA strips protect the keyed base from hidden/overridden key insertion.
+- Scalar rotation curves, delta-only channel selection, keying sets, drivers, constraints, bones, shape keys and NLA strip editing/transition behavior remain future stages.

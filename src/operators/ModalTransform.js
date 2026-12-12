@@ -24,12 +24,13 @@ function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
  * a virtual trackball expressed in the camera's orientation.
  */
 export class ModalTransform {
-  constructor({ document, undoManager, viewport, onChange, status, transformSnapSettings = {}, proportionalSettings = {} }) {
+  constructor({ document, undoManager, viewport, onChange, status, transformSnapSettings = {}, proportionalSettings = {}, getAutoKeyContext = null }) {
     this.document = document;
     this.undoManager = undoManager;
     this.viewport = viewport;
     this.onChange = onChange;
     this.status = status;
+    this.getAutoKeyContext = typeof getAutoKeyContext === 'function' ? getAutoKeyContext : null;
     this.active = false;
     this.type = null;
     this.axis = null;
@@ -1243,10 +1244,23 @@ export class ModalTransform {
 
   async commit() {
     if (!this.active) return false;
+    let completionStatus = 'Transform applied';
+    const autoKeyContext = this.getAutoKeyContext?.();
+    const changedObjectTransform = this.objectTransforms.some(item =>
+      item.position.distanceToSquared(item.object.position) > 1e-12 ||
+      item.scale.distanceToSquared(item.object.scale) > 1e-12 ||
+      1 - Math.abs(item.quaternion.dot(item.object.quaternion)) > 1e-10
+    );
+    if (this.document.mode === 'object' && autoKeyContext?.enabled === true && changedObjectTransform) {
+      const result = this.document.setSelectedTransformKeyframe(autoKeyContext.frame, { autoKey: true });
+      completionStatus = result.changed
+        ? `Transform applied · Auto Keyed ${result.objectCount} target${result.objectCount === 1 ? '' : 's'} at frame ${result.frame}`
+        : `Transform applied · Auto Key skipped: ${result.reason || 'the selected targets could not be keyed'}`;
+    }
     const after = await this.document.serialize();
     await this.undoManager?.record(this.undoLabel || `${this.type} transform`, this.before, after);
     this.clear();
-    this.status?.('Transform applied');
+    this.status?.(completionStatus);
     this.onChange?.();
     return true;
   }
