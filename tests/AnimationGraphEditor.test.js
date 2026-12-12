@@ -7,6 +7,7 @@ import {
   moveAnimationGraphKeyframes,
   duplicateAnimationGraphKeyframes,
   deleteAnimationGraphKeyframes,
+  transformAnimationGraphKeyframeValues,
   selectAnimationGraphKeysInBox,
   normalizeAnimationGraphView,
   panAnimationGraphView,
@@ -388,4 +389,88 @@ test('multi-key graph delete validates selection, stale keys, malformed tracks a
   const duplicateFrames = [...keys, { ...keys[0], frame: 13 }];
   assert.match(deleteAnimationGraphKeyframes(duplicateFrames, [1]).reason, /duplicate or invalid frame records/);
   assert.deepEqual(keys.map(key => key.frame), [1, 13]);
+});
+
+test('multi-key graph value transform applies one shared delta to visible compatible transform channels', () => {
+  const keys = transformKeys();
+  keys[0].curveHandles = {
+    'location.x': { out: { time: 0.2, value: 1.5 } },
+    'location.y': { in: { time: 0.3, value: 1.25 } }
+  };
+  keys[0].handleModes = { 'location.x': { out: 'FREE' }, 'location.y': { in: 'ALIGNED' } };
+  const original = structuredClone(keys);
+  const shifted = transformAnimationGraphKeyframeValues(keys, [13, 1], ['location.x', 'location.y'], 2.5);
+  assert.equal(shifted.ok, true);
+  assert.equal(shifted.valueDelta, 2.5);
+  assert.deepEqual(shifted.sourceFrames, [1, 13]);
+  assert.deepEqual(shifted.channels, ['location.x', 'location.y']);
+  assert.deepEqual(shifted.keyframes.map(key => key.position), [[2.5, 4.5, 3], [14.5, 6.5, 6]]);
+  assert.deepEqual(shifted.keyframes[0].scale, original[0].scale);
+  assert.deepEqual(shifted.keyframes[0].quaternion, original[0].quaternion);
+  assert.deepEqual(shifted.keyframes[0].curveHandles, {
+    'location.x': { out: { time: 0.2, value: 4 } },
+    'location.y': { in: { time: 0.3, value: 3.75 } }
+  });
+  assert.deepEqual(shifted.keyframes[0].handleModes, original[0].handleModes);
+  assert.deepEqual(keys, original, 'candidate generation must not mutate the source track');
+});
+
+test('multi-key graph value transform preserves packed RGB channels and supports PBR overlays', () => {
+  const colors = materialKeys();
+  colors[0].color = 0x102030;
+  colors[1].color = 0x506070;
+  colors[0].curveHandles = { 'color.r': { out: { time: 0.2, value: 20 } } };
+  const shiftedColor = transformAnimationGraphKeyframeValues(colors, [1, 13], ['color.r', 'color.g', 'color.b'], 5);
+  assert.equal(shiftedColor.ok, true);
+  assert.equal(shiftedColor.valueDelta, 5);
+  assert.deepEqual(shiftedColor.keyframes.map(key => key.color), [0x152535, 0x556575]);
+  assert.deepEqual(shiftedColor.keyframes[0].curveHandles['color.r'].out, { time: 0.2, value: 25 });
+  const pbr = materialKeys();
+  pbr[1].roughness = 0.75;
+  pbr[1].metalness = 0.5;
+  pbr[1].detailStrength = 1.75;
+  const shiftedPbr = transformAnimationGraphKeyframeValues(pbr, [1, 13], ['roughness', 'metalness', 'detailStrength'], 0.25);
+  assert.equal(shiftedPbr.ok, true);
+  assert.equal(shiftedPbr.valueDelta, 0.25);
+  assert.deepEqual(shiftedPbr.keyframes.map(key => [key.roughness, key.metalness, key.detailStrength]), [
+    [0.25, 0.25, 0.25], [1, 0.75, 2]
+  ]);
+});
+
+test('multi-key graph value transform clamps one shared delta against every key and handle domain', () => {
+  const colors = materialKeys();
+  colors[0].color = 0xfdfcfa;
+  colors[1].color = 0xfbf9f8;
+  colors[0].curveHandles = { 'color.r': { out: { time: 0.2, value: 254 } } };
+  const shifted = transformAnimationGraphKeyframeValues(colors, [1, 13], ['color.r', 'color.g', 'color.b'], 10);
+  assert.equal(shifted.ok, true);
+  assert.equal(shifted.valueDelta, 1);
+  assert.deepEqual(shifted.keyframes.map(key => key.color), [0xfefdfb, 0xfcfaf9]);
+  assert.equal(shifted.keyframes[0].curveHandles['color.r'].out.value, 255);
+
+  const pbr = materialKeys();
+  pbr[1].roughness = 0.95;
+  pbr[1].detailStrength = 1.95;
+  const bounded = transformAnimationGraphKeyframeValues(pbr, [1, 13], ['roughness', 'metalness', 'detailStrength'], 0.5);
+  assert.equal(bounded.ok, true);
+  assert.ok(Math.abs(bounded.valueDelta - 0.05) < 1e-12);
+  assert.ok(Math.abs(bounded.keyframes[0].roughness - 0.05) < 1e-12);
+  assert.equal(bounded.keyframes[1].roughness, 1);
+});
+
+test('multi-key graph value transform rejects stale, invalid, cross-family and malformed selections atomically', () => {
+  const keys = transformKeys();
+  assert.match(transformAnimationGraphKeyframeValues(keys, [], ['location.x'], 1).reason, /between one and 120/);
+  assert.match(transformAnimationGraphKeyframeValues(keys, [1, 99], ['location.x'], 1).reason, /no longer exist/);
+  assert.match(transformAnimationGraphKeyframeValues(keys, [1], ['location.x', 'scale.x'], 1).reason, /compatible unit family/);
+  assert.match(transformAnimationGraphKeyframeValues(keys, [1], ['rotation.x'], 1).reason, /supported graph channels/);
+  assert.match(transformAnimationGraphKeyframeValues(keys, [1], ['location.x'], Infinity).reason, /finite/);
+  assert.match(transformAnimationGraphKeyframeValues(keys, [1.5], ['location.x'], 1).reason, /valid graph keys/);
+  assert.match(transformAnimationGraphKeyframeValues(keys, Array.from({ length: 121 }, (_, index) => index + 1), ['location.x'], 1).reason, /between one and 120/);
+  const duplicateFrames = [...keys, { ...keys[0], frame: 13 }];
+  assert.match(transformAnimationGraphKeyframeValues(duplicateFrames, [1], ['location.x'], 1).reason, /duplicate or invalid frame records/);
+  const malformedColor = materialKeys();
+  malformedColor[0].color = Number.NaN;
+  assert.match(transformAnimationGraphKeyframeValues(malformedColor, [1], ['color.r'], 1).reason, /invalid packed Base Color/);
+  assert.deepEqual(keys.map(key => key.position), [[0, 2, 3], [12, 4, 6]]);
 });

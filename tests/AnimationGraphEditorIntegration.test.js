@@ -48,16 +48,16 @@ test('Graph Editor help documents supported channels, handle editing and quatern
   assert.match(html, /Reset restores automatic Bezier handles/);
 });
 
-test('Graph Editor helper is in the offline app shell and all v0.1.290 release markers agree', () => {
+test('Graph Editor helper is in the offline app shell and all v0.1.291 release markers agree', () => {
   const worker = read('sw.js');
   const html = read('index.html');
   const version = JSON.parse(read('version.json')).version;
   assert.match(worker, /\.\/src\/core\/AnimationGraphEditor\.js/);
-  assert.match(worker, /0\.1\.290/);
-  assert.match(html, /app-release" content="0\.1\.290"/);
-  assert.match(html, /APP v0\.1\.290/);
-  assert.match(html, /APP_RELEASE = '0\.1\.290'/);
-  assert.equal(version, '0.1.290');
+  assert.match(worker, /0\.1\.291/);
+  assert.match(html, /app-release" content="0\.1\.291"/);
+  assert.match(html, /APP v0\.1\.291/);
+  assert.match(html, /APP_RELEASE = '0\.1\.291'/);
+  assert.equal(version, '0.1.291');
 });
 
 
@@ -76,6 +76,26 @@ test('Graph Editor exposes grouped multi-channel overlays while keeping handle e
   assert.match(graph, /export function getAnimationGraphOverlayValueRange/);
   assert.match(css, /animation-graph-curve\.channel-location-x/);
   assert.match(css, /animation-graph-curve\.channel-color-r/);
+});
+
+test('Graph Editor supports direct multi-key vertical value transforms and touch-friendly nudges', () => {
+  const html = read('index.html');
+  const main = read('src/main.js');
+  const graph = read('src/core/AnimationGraphEditor.js');
+  const scene = read('src/core/SceneDocument.js');
+  assert.match(html, /data-graph-value-step="-1"/);
+  assert.match(html, /data-graph-value-step="1"/);
+  assert.match(html, /vertically to shift its values/);
+  assert.match(main, /Math\.abs\(deltaY\) > Math\.abs\(deltaX\) \? 'value' : 'time'/);
+  assert.match(main, /transformAnimationGraphKeyframeValues\(keyDrag\.keyframes, keyDrag\.frames, keyDrag\.channels, keyDrag\.deltaValue\)/);
+  assert.match(main, /if \(!contextChanged && \(draft \|\| svg\._graphViewOverlaySignature !== overlaySignature\)\)/);
+  assert.match(main, /animation\.graph\.keys\.value_transform/);
+  assert.match(main, /data-graph-value-step/);
+  assert.match(scene, /transformAnimationGraphKeyValues\(object, \{ slotIndex = null, frames = \[\], channels = \[\], valueDelta = 0 \}/);
+  assert.match(scene, /buildAnimationGraphKeyframeValues\(track\.keyframes, frames, channels, valueDelta\)/);
+  assert.match(graph, /export function transformAnimationGraphKeyframeValues/);
+  assert.match(graph, /compatible unit family/);
+  assert.match(graph, /minimumDelta = Math\.max/);
 });
 
 test('Graph Editor exposes transient time/value navigation, anchored wheel zoom and direct touch controls', () => {
@@ -136,6 +156,20 @@ test('graph key moves use a single command transaction and keep selection attach
   assert.match(scene, /setMaterialAnimationTracks\(object, tracks\.map/);
 });
 
+test('Graph Editor value transforms commit through one default branch-sensitive undo command', () => {
+  const main = read('src/main.js');
+  const scene = read('src/core/SceneDocument.js');
+  const commandBus = read('src/core/CommandBus.js');
+  assert.match(main, /commandBus\.register\('animation\.graph\.keys\.value_transform'/);
+  assert.match(main, /sceneDocument\.transformAnimationGraphKeyValues\(object, \{ slotIndex, frames, channels, valueDelta \}\)/);
+  assert.match(main, /sceneDocument\.applyTransformAnimation\(animationCurrentFrame\);[\s\S]*?refreshAnimationTimelineUI\(\);[\s\S]*?refreshAnimatedMaterialControls\(\);[\s\S]*?Shifted/);
+  assert.match(scene, /transformAnimationGraphKeyValues\(object, \{ slotIndex = null, frames = \[\], channels = \[\], valueDelta = 0 \}/);
+  assert.match(scene, /this\.setTransformKeyframes\(object, result\.keyframes\)/);
+  assert.match(scene, /this\.setMaterialAnimationTracks\(object, tracks\.map/);
+  assert.match(commandBus, /const recordUndo = options\.recordUndo !== false/);
+  assert.match(commandBus, /branchSensitive: options\.branchSensitive \?\? recordUndo/);
+});
+
 test('Graph Editor exposes transactional multi-key duplication for transform and material tracks', () => {
   const html = read('index.html');
   const main = read('src/main.js');
@@ -151,7 +185,7 @@ test('Graph Editor exposes transactional multi-key duplication for transform and
   assert.match(scene, /buildAnimationGraphKeyframesDuplicate\(track\.keyframes, frames, bounds\)/);
   assert.match(scene, /buildAnimationGraphKeyframesDuplicate\(this\.getTransformKeyframes\(object\), frames, bounds\)/);
   assert.match(graph, /export function duplicateAnimationGraphKeyframes/);
-  assert.match(read('tests/BROWSER_REGRESSION.md'), /v0\.1\.290.*Multi-key Graph Duplicate/i);
+  assert.match(read('tests/BROWSER_REGRESSION.md'), /v0\.1\.289.*Multi-key Graph Duplicate/i);
 });
 
 

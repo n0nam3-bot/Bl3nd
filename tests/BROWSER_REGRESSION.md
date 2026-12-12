@@ -1,4 +1,23 @@
-## v0.1.290 — Multi-key Graph Duplicate
+## v0.1.291 — Multi-key Graph Value Transform
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create a transform track with at least three keys. Select two or more non-adjacent keys, then drag one selected graph marker vertically. Confirm every selected record shifts by the same value delta while frame numbers remain unchanged. Drag horizontally afterward and confirm the existing whole-frame retime behavior remains distinct.
+2. Enable Location X/Y/Z overlays. Vertically drag a selected key group and confirm each currently visible Location channel receives the same additive delta; hidden sibling channels, Scale, quaternion Rotation and all unselected keys remain unchanged. Repeat for Scale X/Y/Z. Test a mesh, camera and Point/Spot/Area light transform track.
+3. On a material slot, enable Base Color RGB overlays and drag vertically. Confirm one integer delta is applied to every visible color channel, unrelated material slots remain unchanged, and byte values stay within 0–255. Repeat with PBR Roughness/Metalness/Normal Detail Strength; confirm one common delta, individual channel limits (0–1 / 0–2) and clamping against the tightest affected value.
+4. Add custom Free and Aligned Bezier handles to selected keys. Shift their values vertically and confirm each stored handle value moves by the same delta as its owning key, handle time fractions and tangent modes remain unchanged, and adjacent unselected keys/handles stay untouched. Curves should retain their shape relative to the moved keys.
+5. Use **Value − / Value +** on a touch device for small group nudges. Verify they act on the current selected frames and currently visible compatible channels, update the live viewport/material at the current frame, and do not retime keys. Test minimum/maximum domain clamping, including a group where only one selected key or handle is close to a bound.
+6. Test zero, non-finite, stale frame, duplicate frame, unsupported channel, cross-family channel, hidden/locked mesh, Edit Mode, playback, render capture, active modal and modifier-busy rejection. No subset may partially move when a selected channel or handle would exceed its legal domain. The 1–120 selected-key and 120-key track limits remain enforced.
+7. Confirm one valid drag or nudge is one Undo operation and one Redo restores the complete group. Verify branch confirmation, scene refresh and local recovery preserve all selected channel values, interpolation, Bezier handles, handle modes and unrelated tracks. Cancel pointer interaction before release and confirm no saved values change.
+8. Record device, browser/backend, track type, visible channel group, selected frames, requested/applied delta, domain clamp, handle preservation, Undo/Redo and recovery results. Automated source tests do not substitute for live device acceptance.
+
+### Scope boundaries
+
+- Vertical movement applies one shared value delta to the currently visible channel overlays in one compatible unit family and only to the selected complete key records. It preserves interpolation, handle modes and tangent time offsets; selected Bezier handle values move with their owning keys.
+- The common delta is clamped so every affected key and authored handle stays within its channel's legal range. RGB uses integer byte steps; roughness/metalness stay within 0–1 and Normal Detail Strength within 0–2. Transform Location/Scale values remain bounded to the graph's finite numeric limit.
+- This does not add scalar quaternion/Euler rotation curves, cross-track copy/paste, multi-pane graphs, Actions/NLA, auto-key, drivers, constraints, bones, shape keys, motion paths, audio sync or animation export.
+
+## v0.1.289 — Multi-key Graph Duplicate
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
 

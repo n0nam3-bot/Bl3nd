@@ -754,3 +754,117 @@ export function deleteAnimationGraphKeyframes(keyframes, selectedFrames = []) {
   };
 }
 
+function setAnimationGraphKeyValue(keyframe, channel, value) {
+  if (channel.startsWith('location.') || channel.startsWith('scale.')) {
+    const property = channel.startsWith('location.') ? 'position' : 'scale';
+    const values = Array.isArray(keyframe[property]) ? [...keyframe[property]] : [];
+    values[channelIndex(channel)] = value;
+    keyframe[property] = values;
+    return;
+  }
+  if (channel.startsWith('color.')) {
+    const shift = channel.endsWith('.r') ? 16 : channel.endsWith('.g') ? 8 : 0;
+    const current = Number(keyframe.color) >>> 0;
+    keyframe.color = ((current & ~(255 << shift)) | ((Math.round(value) & 255) << shift)) >>> 0;
+    return;
+  }
+  keyframe[channel] = value;
+}
+
+/** Apply one bounded value delta to selected records across compatible visible channels. */
+export function transformAnimationGraphKeyframeValues(keyframes, selectedFrames = [], channels = [], valueDelta = 0) {
+  const current = Array.isArray(keyframes) ? keyframes : [];
+  const sources = [...new Set((Array.isArray(selectedFrames) ? selectedFrames : []).map(Number))].sort((a, b) => a - b);
+  const selectedChannels = [...new Set((Array.isArray(channels) ? channels : []).map(String))];
+  const requestedDelta = Number(valueDelta);
+  if (!sources.length || sources.length > 120 || !sources.every(frame => Number.isInteger(frame) && frame >= GRAPH_KEY_FRAME_MIN && frame <= GRAPH_KEY_FRAME_MAX)) {
+    return { ok: false, reason: 'Select between one and 120 valid graph keys before changing their values.' };
+  }
+  if (!current.length || current.length > 120) {
+    return { ok: false, reason: 'The current animation track is empty or exceeds its 120-key limit; no values were changed.' };
+  }
+  if (!selectedChannels.length || selectedChannels.length > 3 || selectedChannels.some(channel => !CHANNEL_IDS.has(channel))) {
+    return { ok: false, reason: 'Choose one to three supported graph channels before changing key values.' };
+  }
+  const channelType = selectedChannels[0].startsWith('location.') || selectedChannels[0].startsWith('scale.') ? 'transform' : 'material';
+  const group = getAnimationGraphChannelGroup(channelType, selectedChannels[0]);
+  if (!group || selectedChannels.some(channel => getAnimationGraphChannelGroup(channelType, channel) !== group)) {
+    return { ok: false, reason: 'Selected graph channels must share one compatible unit family.' };
+  }
+  if (!Number.isFinite(requestedDelta) || Math.abs(requestedDelta) > GRAPH_VALUE_LIMIT) {
+    return { ok: false, reason: 'The graph value movement must be finite and within the supported numeric range.' };
+  }
+  const existingFrames = current.map(key => Number(key?.frame));
+  const existingSet = new Set(existingFrames);
+  if (existingFrames.some(frame => !Number.isInteger(frame) || frame < GRAPH_KEY_FRAME_MIN || frame > GRAPH_KEY_FRAME_MAX) || existingSet.size !== current.length) {
+    return { ok: false, reason: 'This animation track contains duplicate or invalid frame records; no values were changed.' };
+  }
+  if (sources.some(frame => !existingSet.has(frame))) {
+    return { ok: false, reason: 'One or more selected keys no longer exist in this animation track.' };
+  }
+
+  const sourceSet = new Set(sources);
+  let minimumDelta = -GRAPH_VALUE_LIMIT;
+  let maximumDelta = GRAPH_VALUE_LIMIT;
+  for (const key of current) {
+    if (!sourceSet.has(Number(key.frame))) continue;
+    for (const channel of selectedChannels) {
+      const [minimum, maximum] = channelValueBounds(channel);
+      if (channel.startsWith('color.') && (!Number.isInteger(Number(key.color)) || Number(key.color) < 0 || Number(key.color) > 0xffffff)) {
+        return { ok: false, reason: `Frame ${key.frame} has an invalid packed Base Color value; no keys were changed.` };
+      }
+      const value = getAnimationGraphKeyValue(key, channel);
+      if (!Number.isFinite(value) || value < minimum || value > maximum) {
+        return { ok: false, reason: `Frame ${key.frame} has an invalid ${channel} value; no keys were changed.` };
+      }
+      minimumDelta = Math.max(minimumDelta, minimum - value);
+      maximumDelta = Math.min(maximumDelta, maximum - value);
+      const handles = key.curveHandles?.[channel];
+      if (handles && typeof handles === 'object' && !Array.isArray(handles)) {
+        for (const side of ['in', 'out']) {
+          if (!Object.hasOwn(handles, side)) continue;
+          const handleValue = Number(handles[side]?.value);
+          if (!Number.isFinite(handleValue) || handleValue < minimum || handleValue > maximum) {
+            return { ok: false, reason: `Frame ${key.frame} has an invalid ${channel} Bezier handle; no keys were changed.` };
+          }
+          minimumDelta = Math.max(minimumDelta, minimum - handleValue);
+          maximumDelta = Math.min(maximumDelta, maximum - handleValue);
+        }
+      }
+    }
+  }
+  const isIntegerChannel = selectedChannels.some(channel => channel.startsWith('color.'));
+  const quantizedDelta = isIntegerChannel ? Math.round(requestedDelta) : requestedDelta;
+  const appliedDelta = Math.max(minimumDelta, Math.min(maximumDelta, quantizedDelta));
+  if (!Number.isFinite(appliedDelta) || Math.abs(appliedDelta) < 1e-12) {
+    return { ok: false, reason: 'The selected keys are already at the shared value limit for these channels.' };
+  }
+
+  const nextKeyframes = current.map(key => {
+    const clone = cloneAnimationGraphRecord(key);
+    if (!sourceSet.has(Number(key.frame))) return clone;
+    for (const channel of selectedChannels) {
+      const currentValue = getAnimationGraphKeyValue(key, channel);
+      setAnimationGraphKeyValue(clone, channel, currentValue + appliedDelta);
+      const channelHandles = clone.curveHandles?.[channel];
+      if (channelHandles && typeof channelHandles === 'object') {
+        for (const side of ['in', 'out']) {
+          if (channelHandles[side]) channelHandles[side] = {
+            ...channelHandles[side], value: Number(channelHandles[side].value) + appliedDelta
+          };
+        }
+      }
+    }
+    return clone;
+  });
+  return {
+    ok: true,
+    keyframes: nextKeyframes,
+    sourceFrames: sources,
+    channels: selectedChannels,
+    valueDelta: appliedDelta,
+    requestedValueDelta: quantizedDelta,
+    changedCount: sources.length
+  };
+}
+

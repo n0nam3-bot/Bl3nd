@@ -4,7 +4,7 @@ import { materialColorInputValue } from './core/MaterialSettings.js';
 import { getDefaultRenderOutputPreset, getRenderOutputPresets, resolveRenderOutputPreset, buildRenderOutputFilename } from './core/RenderOutput.js';
 import { normalizeTransformKeyframes } from './core/AnimationTimeline.js';
 import { buildAnimationDopeSheetTracks, filterAnimationDopeSheetTracks, getAnimationDopeSheetMarkerPosition, ANIMATION_DOPE_SHEET_MAX_VISIBLE_TRACKS } from './core/AnimationDopeSheet.js';
-import { evaluateAnimationGraphChannel, fitAnimationGraphView, normalizeAnimationGraphView, panAnimationGraphView, zoomAnimationGraphView, getAnimationGraphChannelDefinitions, getAnimationGraphChannelGroup, getAnimationGraphChannelsInGroup, getAnimationGraphChannelKeys, getAnimationGraphOverlayValueRange, getAnimationGraphSegmentHandles, selectAnimationGraphKeysInBox, setAnimationGraphCurveHandle as buildAnimationGraphCurveHandle } from './core/AnimationGraphEditor.js';
+import { evaluateAnimationGraphChannel, fitAnimationGraphView, normalizeAnimationGraphView, panAnimationGraphView, zoomAnimationGraphView, getAnimationGraphChannelDefinitions, getAnimationGraphChannelGroup, getAnimationGraphChannelsInGroup, getAnimationGraphChannelKeys, getAnimationGraphOverlayValueRange, getAnimationGraphSegmentHandles, selectAnimationGraphKeysInBox, transformAnimationGraphKeyframeValues, setAnimationGraphCurveHandle as buildAnimationGraphCurveHandle } from './core/AnimationGraphEditor.js';
 import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
 import { buildUVPreviewSegments, buildUVIslands, analyzeUVOverlaps, findUVIslandAtPoint, readUVCornerCoordinates, translateUVIslandCorners, transformUVIslandCorners, normalizeUVTransform, isDefaultUVTransform } from './core/UVMapping.js';
 import { getPinnedUVIslandIds, packUVIslandsWithPins } from './core/UVIslandPins.js';
@@ -855,6 +855,36 @@ async function moveSelectedAnimationGraphKeys(deltaFrames) {
   });
 }
 
+function getSelectedAnimationGraphValueChannels(svg = $('#animation-graph-canvas')) {
+  const active = $('#animation-graph-channel')?.value;
+  const track = getSelectedAnimationGraphTrack();
+  if (!active || !track) return [];
+  const trackType = track.slotIndex === null ? 'transform' : 'material';
+  const group = getAnimationGraphChannelGroup(trackType, active);
+  const visible = Array.isArray(svg?._visibleChannels) ? svg._visibleChannels : [active];
+  const compatible = visible.filter(channel => getAnimationGraphChannelGroup(trackType, channel) === group);
+  return compatible.includes(active) ? compatible : [active];
+}
+
+async function transformSelectedAnimationGraphKeyValues(valueDelta) {
+  const track = getSelectedAnimationGraphTrack();
+  const frames = [...selectedAnimationGraphFrames].sort((a, b) => a - b);
+  const channels = getSelectedAnimationGraphValueChannels();
+  if (!track || !frames.length || !channels.length || graphInteractionBlocked()) return;
+  await run('animation.graph.keys.value_transform', {
+    object: track.object, slotIndex: track.slotIndex, frames, channels, valueDelta
+  });
+}
+
+async function nudgeSelectedAnimationGraphKeyValues(direction) {
+  const scale = $('#animation-graph-canvas')?._graphScale;
+  if (!scale || !Number.isFinite(scale.minValue) || !Number.isFinite(scale.maxValue)) return;
+  const channels = getSelectedAnimationGraphValueChannels();
+  const step = channels.some(channel => channel.startsWith('color.'))
+    ? 1 : Math.max(1e-4, (scale.maxValue - scale.minValue) / 200);
+  await transformSelectedAnimationGraphKeyValues(Math.sign(Number(direction) || 0) * step);
+}
+
 async function duplicateSelectedAnimationGraphKeys() {
   const track = getSelectedAnimationGraphTrack();
   const frames = [...selectedAnimationGraphFrames].sort((a, b) => a - b);
@@ -922,7 +952,10 @@ function beginAnimationGraphKeyPointer(event, marker) {
     pointerId: event.pointerId, trackId: track.id, targetUuid: track.targetUuid,
     targetKind: track.targetKind, slotIndex: track.slotIndex,
     frames: [...selectedAnimationGraphFrames], activeFrame: frame,
-    startX: event.clientX, bounds, scale, deltaFrames: 0
+    startX: event.clientX, startY: event.clientY, bounds, scale,
+    keyframes: getAnimationGraphKeyframes(track),
+    channels: getSelectedAnimationGraphValueChannels(svg), mode: null,
+    deltaFrames: 0, deltaValue: 0
   };
   svg.setPointerCapture?.(event.pointerId);
   event.preventDefault();
@@ -1021,7 +1054,7 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
   let graphView = contextChanged
     ? { frameMin: settings.startFrame, frameMax: settings.endFrame, valueMin: range.minValue, valueMax: range.maxValue }
     : normalizeAnimationGraphView(svg._graphViewState, frameBounds);
-  if (!contextChanged && svg._graphViewOverlaySignature !== overlaySignature) {
+  if (!contextChanged && (draft || svg._graphViewOverlaySignature !== overlaySignature)) {
     graphView = {
       ...graphView,
       valueMin: Math.min(graphView.valueMin, range.minValue),
@@ -1043,9 +1076,10 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
     keyTools.querySelector('#animation-graph-duplicate').disabled = blocked || selectedAnimationGraphFrames.size === 0;
     keyTools.querySelector('#animation-graph-delete').disabled = blocked || selectedAnimationGraphFrames.size === 0;
     keyTools.querySelectorAll('[data-graph-key-step]').forEach(button => { button.disabled = blocked || selectedAnimationGraphFrames.size === 0; });
+    keyTools.querySelectorAll('[data-graph-value-step]').forEach(button => { button.disabled = blocked || selectedAnimationGraphFrames.size === 0; });
   }
   const selectionStatus = $('#animation-graph-selection-status');
-  if (selectionStatus) selectionStatus.textContent = `${selectedAnimationGraphFrames.size} key${selectedAnimationGraphFrames.size === 1 ? '' : 's'} selected · drag a selected diamond horizontally to move the group; use Box Select for a region.`;
+  if (selectionStatus) selectionStatus.textContent = `${selectedAnimationGraphFrames.size} key${selectedAnimationGraphFrames.size === 1 ? '' : 's'} selected · drag horizontally to retime or vertically to shift visible compatible channels; use Box Select for a region.`;
   const xForFrame = frame => view.left + ((frame - frameMin) / Math.max(0.25, frameMax - frameMin)) * (view.right - view.left);
   const yForValue = value => view.bottom - ((value - minValue) / Math.max(1e-5, maxValue - minValue)) * (view.bottom - view.top);
   const frameForX = x => frameMin + ((x - view.left) / (view.right - view.left)) * (frameMax - frameMin);
@@ -1226,12 +1260,29 @@ function updateAnimationGraphHandleDrag(event) {
   }
   const keyDrag = animationGraphKeyDrag;
   if (keyDrag && keyDrag.pointerId === event.pointerId) {
-    const timeSpan = keyDrag.scale.frameMax - keyDrag.scale.frameMin;
-    const graphPerPixel = keyDrag.scale.view.width / Math.max(1, keyDrag.bounds.width);
-    const plotWidth = keyDrag.scale.view.right - keyDrag.scale.view.left;
-    keyDrag.deltaFrames = Math.round(((event.clientX - keyDrag.startX) * graphPerPixel / plotWidth) * timeSpan);
+    const deltaX = event.clientX - keyDrag.startX;
+    const deltaY = event.clientY - keyDrag.startY;
+    if (!keyDrag.mode && Math.max(Math.abs(deltaX), Math.abs(deltaY)) >= 4) {
+      keyDrag.mode = Math.abs(deltaY) > Math.abs(deltaX) ? 'value' : 'time';
+    }
     const status = $('#animation-graph-selection-status');
-    if (status) status.textContent = `Moving ${keyDrag.frames.length} key${keyDrag.frames.length === 1 ? '' : 's'} by ${keyDrag.deltaFrames > 0 ? '+' : ''}${keyDrag.deltaFrames} frame${Math.abs(keyDrag.deltaFrames) === 1 ? '' : 's'} · release to apply, cancel to restore.`;
+    if (keyDrag.mode === 'value') {
+      const svg = $('#animation-graph-canvas');
+      const point = graphPointerPoint(event, svg, keyDrag.scale);
+      const startPoint = graphPointerPoint({ clientX: keyDrag.startX, clientY: keyDrag.startY }, svg, keyDrag.scale);
+      keyDrag.deltaValue = keyDrag.scale.valueForY(point.y) - keyDrag.scale.valueForY(startPoint.y);
+      const preview = transformAnimationGraphKeyframeValues(keyDrag.keyframes, keyDrag.frames, keyDrag.channels, keyDrag.deltaValue);
+      if (preview.ok) refreshAnimationGraphEditor({ draft: { keyframes: preview.keyframes } });
+      if (status) status.textContent = preview.ok
+        ? `Moving ${keyDrag.frames.length} selected key${keyDrag.frames.length === 1 ? '' : 's'} by ${preview.valueDelta > 0 ? '+' : ''}${Number(preview.valueDelta.toPrecision(4))} across ${keyDrag.channels.length} visible channel${keyDrag.channels.length === 1 ? '' : 's'} · release to apply, cancel to restore.`
+        : preview.reason;
+    } else if (keyDrag.mode === 'time') {
+      const timeSpan = keyDrag.scale.frameMax - keyDrag.scale.frameMin;
+      const graphPerPixel = keyDrag.scale.view.width / Math.max(1, keyDrag.bounds.width);
+      const plotWidth = keyDrag.scale.view.right - keyDrag.scale.view.left;
+      keyDrag.deltaFrames = Math.round((deltaX * graphPerPixel / plotWidth) * timeSpan);
+      if (status) status.textContent = `Moving ${keyDrag.frames.length} key${keyDrag.frames.length === 1 ? '' : 's'} by ${keyDrag.deltaFrames > 0 ? '+' : ''}${keyDrag.deltaFrames} frame${Math.abs(keyDrag.deltaFrames) === 1 ? '' : 's'} · release to apply, cancel to restore.`;
+    }
     event.preventDefault();
     return;
   }
@@ -1293,7 +1344,13 @@ async function finishAnimationGraphHandleDrag(event, cancel = false) {
   const keyDrag = animationGraphKeyDrag;
   if (keyDrag && keyDrag.pointerId === event.pointerId) {
     animationGraphKeyDrag = null;
-    if (!cancel && keyDrag.deltaFrames) {
+    if (!cancel && keyDrag.mode === 'value' && Math.abs(keyDrag.deltaValue) > 1e-12) {
+      const track = getSelectedAnimationGraphTrack();
+      if (track && track.id === keyDrag.trackId) await run('animation.graph.keys.value_transform', {
+        object: track.object, slotIndex: track.slotIndex, frames: keyDrag.frames,
+        channels: keyDrag.channels, valueDelta: keyDrag.deltaValue
+      });
+    } else if (!cancel && keyDrag.mode === 'time' && keyDrag.deltaFrames) {
       const track = getSelectedAnimationGraphTrack();
       if (track && track.id === keyDrag.trackId) await run('animation.graph.keys.move', {
         object: track.object, slotIndex: track.slotIndex, frames: keyDrag.frames, deltaFrames: keyDrag.deltaFrames
@@ -2538,6 +2595,18 @@ function registerCommands() {
     refreshAnimatedMaterialControls();
     const sign = result.frameDelta > 0 ? '+' : '';
     notify(`Moved ${result.sourceFrames.length} ${result.kind === 'material' ? 'material ' : ''}keys by ${sign}${result.frameDelta} frame${Math.abs(result.frameDelta) === 1 ? '' : 's'}.`, 'success');
+    return true;
+  });
+
+  commandBus.register('animation.graph.keys.value_transform', ({ object, slotIndex = null, frames = [], channels = [], valueDelta = 0 } = {}) => {
+    const result = sceneDocument.transformAnimationGraphKeyValues(object, { slotIndex, frames, channels, valueDelta });
+    if (!result.changed) { notify(result.reason || 'The selected graph key values could not be changed.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    const sign = result.valueDelta > 0 ? '+' : '';
+    const delta = Number(result.valueDelta.toPrecision(4));
+    notify(`Shifted ${result.changedCount} selected key${result.changedCount === 1 ? '' : 's'} by ${sign}${delta} across ${result.channels.length} ${result.kind === 'material' ? 'material ' : ''}channel${result.channels.length === 1 ? '' : 's'}.`, 'success');
     return true;
   });
 
@@ -7146,6 +7215,8 @@ $('#animation-graph-key-tools').addEventListener('click', event => {
   if (duplicate && !duplicate.disabled) { void duplicateSelectedAnimationGraphKeys(); return; }
   const remove = event.target.closest?.('#animation-graph-delete');
   if (remove && !remove.disabled) { void deleteSelectedAnimationGraphKeys(); return; }
+  const valueControl = event.target.closest?.('[data-graph-value-step]');
+  if (valueControl && !valueControl.disabled) { void nudgeSelectedAnimationGraphKeyValues(Number(valueControl.dataset.graphValueStep)); return; }
   const control = event.target.closest?.('[data-graph-key-step]');
   if (!control || control.disabled) return;
   void moveSelectedAnimationGraphKeys(Number(control.dataset.graphKeyStep));
