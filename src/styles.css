@@ -527,6 +527,14 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 .animation-frame-label b{color:var(--text);font-size:10px;letter-spacing:0;font-variant-numeric:tabular-nums}
 .animation-frame-slider{margin:0 0 4px}
 .animation-keyframe-strip{position:relative;height:18px;margin:0 7px 6px;border-bottom:1px solid #59616e;background:linear-gradient(90deg,#ffffff08,#ffffff02)}
+.animation-motion-paths{display:grid;gap:6px;margin:8px 0;padding:9px;border:1px solid var(--line);border-radius:6px;background:#171b22}
+.animation-motion-path-heading{font-size:9px;font-weight:800;letter-spacing:.8px;color:var(--muted)}
+.animation-motion-paths>label{display:grid;grid-template-columns:1fr 1.25fr;align-items:center;gap:8px;color:var(--muted);font-size:10px}
+.animation-motion-paths select{width:100%;min-width:0;height:32px;padding:4px 7px;background:#171a20;border:1px solid #3b414c;border-radius:5px;color:var(--text);font-size:11px}
+.animation-motion-path-buttons{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.animation-motion-path-buttons button{min-height:36px;font-size:10px}
+.animation-motion-paths button:disabled,.animation-motion-paths select:disabled{opacity:.45}
+@media(max-width:650px){.animation-motion-paths select{height:40px}.animation-motion-path-buttons button{min-height:42px;font-size:11px}}
 .animation-key-marker{position:absolute;bottom:-4px;width:9px;height:9px;min-height:0;padding:0;transform:translateX(-50%) rotate(45deg);border:1px solid #ffcb9f;border-radius:1px;background:#d98542;box-shadow:0 0 5px #ed9b5266}
 .animation-key-marker[aria-current="true"]{background:#ffe1bf;border-color:#fff2e3;box-shadow:0 0 0 3px #ed9b5233}
 .animation-key-actions{margin-top:7px}

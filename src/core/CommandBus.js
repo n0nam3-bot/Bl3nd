@@ -39,7 +39,7 @@ export class CommandBus {
       this.status?.(`${name.replaceAll('.', ' ')}${undoRecorded ? '' : ' · Undo step not retained (device history limit)'}`);
       const normalizedResult = result ?? true;
       if (result !== false) {
-        try { this.onCommand?.({ name, payload, result: normalizedResult }); }
+        try { this.onCommand?.({ name, payload, result: normalizedResult, recordUndo: entry.recordUndo, branchSensitive: entry.branchSensitive }); }
         catch { /* Persistence/UI observers must not turn a successful command into a failure. */ }
       }
       return normalizedResult;

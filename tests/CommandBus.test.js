@@ -16,11 +16,11 @@ test('CommandBus notifies the observer after a successful command and undo snaps
   const document = documentStub();
   const bus = new CommandBus({
     undoManager: { async record(name, before, after) { order.push(['undo', name, before.revision, after.revision]); } },
-    onCommand: detail => order.push(['change', detail.name, detail.result])
+    onCommand: detail => order.push(['change', detail.name, detail.result, detail.recordUndo, detail.branchSensitive])
   });
   bus.register('mesh.test', () => { document.change(); return true; });
   assert.equal(await bus.dispatch('mesh.test', { document }), true);
-  assert.deepEqual(order, [['undo', 'Mesh Test · Cube', 0, 1], ['change', 'mesh.test', true]]);
+  assert.deepEqual(order, [['undo', 'Mesh Test · Cube', 0, 1], ['change', 'mesh.test', true, true, true]]);
 });
 
 
@@ -43,6 +43,16 @@ test('CommandBus notifies the observer for successful non-undoable state changes
   bus.register('selection.test', () => undefined, { recordUndo: false });
   assert.equal(await bus.dispatch('selection.test'), true);
   assert.deepEqual(observed, ['selection.test']);
+});
+
+test('CommandBus observer receives undo and branch policy for non-undoable notifications', async () => {
+  let observed = null;
+  const bus = new CommandBus({ onCommand: detail => { observed = detail; } });
+  bus.register('selection.test', () => true, { recordUndo: false, branchSensitive: true });
+  await bus.dispatch('selection.test', { flag: 'kept' });
+  assert.equal(observed.recordUndo, false);
+  assert.equal(observed.branchSensitive, true);
+  assert.deepEqual(observed.payload, { flag: 'kept' });
 });
 
 test('CommandBus does not notify persistence observers when a command rejects', async () => {

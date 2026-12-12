@@ -44,6 +44,7 @@ import { ANIMATION_MAX_TRACKS, DEFAULT_ANIMATION_SETTINGS, evaluateTransformKeyf
 import { ANIMATION_ACTION_LIMITS, createAnimationActionRecord, deleteAnimationActionRecord, duplicateAnimationActionRecord, normalizeAnimationActions, renameAnimationActionRecord } from './AnimationActions.js';
 import { getAnimationActionPlaybackFrame, normalizeAnimationActionPlayback, normalizeMaterialActionPlaybacks } from './AnimationActionPlayback.js';
 import { ANIMATION_NLA_LIMITS, appendAnimationNLAStrip, countAnimationNLAStrips, getAnimationNLAStripActionFrame, getAnimationNLAStripTimelineEndFrame, blendAnimationNLATransform, blendAnimationNLAMaterial, normalizeAnimationNLATracks, removeAnimationNLAStrip, updateAnimationNLAStrip } from './AnimationNLA.js';
+import { ANIMATION_MOTION_PATH_LIMITS, buildAnimationMotionPathSamples, normalizeAnimationMotionPathSettings } from './AnimationMotionPaths.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -2774,6 +2775,91 @@ export class SceneDocument {
     const property = kind === 'camera' ? 'bl3ndCameraTransformKeyframes'
       : kind === 'light' ? 'bl3ndLightTransformKeyframes' : 'bl3ndTransformKeyframes';
     return normalizeTransformKeyframes(object.userData?.[property]);
+  }
+
+  getAnimationMotionPathSamples(object, settingsInput = {}) {
+    if (this.mode !== 'object') return { ok: false, reason: 'Switch to Object Mode before calculating Motion Paths.' };
+    const kind = this.getAnimationTargetKind(object);
+    if (!kind) return { ok: false, reason: 'Select a mesh, scene camera or light in this scene.' };
+    if (kind === 'mesh' && (!isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true)) {
+      return { ok: false, reason: 'Reveal and unlock the selected mesh before calculating its Motion Path.' };
+    }
+    const settings = normalizeAnimationMotionPathSettings({ ...this.getAnimationSettings(), ...settingsInput });
+    if (settings.endFrame <= settings.startFrame) return { ok: false, reason: 'Choose a frame range containing at least two frames.' };
+    const ancestors = [];
+    let parent = object.parent;
+    while (parent && parent !== this.scene && ancestors.length < 32) { ancestors.push(parent); parent = parent.parent; }
+    if (parent && parent !== this.scene) return { ok: false, reason: 'The selected target is nested too deeply to sample a safe Motion Path.' };
+    const chain = [...ancestors].reverse();
+    const animatedObjects = [...chain, object];
+    const transformTracks = new Map();
+    const keyframeFrameSet = new Set();
+    const addKeyframeFrame = frame => {
+      const value = Number(frame);
+      if (Number.isFinite(value) && keyframeFrameSet.size < 4096) keyframeFrameSet.add(Math.round(value));
+    };
+    let hasTransformAnimation = false;
+    for (const item of animatedObjects) {
+      const targetKind = this.getAnimationTargetKind(item);
+      const keyframes = targetKind ? this.getTransformKeyframes(item) : [];
+      const nlaTracks = targetKind ? this.getAnimationNLATracks(item).filter(track => track.kind === 'transform') : [];
+      const hasAnimation = keyframes.length > 0 || nlaTracks.some(track => track.strips.length > 0);
+      if (hasAnimation) hasTransformAnimation = true;
+      transformTracks.set(item, { keyframes, nlaTracks, playback: keyframes.length ? this.getAnimationActionPlayback(item) : null });
+      for (const key of keyframes) addKeyframeFrame(key.frame);
+      for (const track of nlaTracks) {
+        for (const strip of track.strips) {
+          const action = this.getAnimationActions().find(record => record.id === strip.actionId);
+          if (!action?.keyframes?.length) continue;
+          addKeyframeFrame(strip.startFrame);
+          addKeyframeFrame(getAnimationNLAStripTimelineEndFrame(strip));
+          const sourceStart = Number(strip.actionStartFrame);
+          const span = Math.max(1, Number(strip.actionEndFrame) - sourceStart);
+          const repeat = Math.max(1, Math.round(Number(strip.repeat) || 1));
+          const scale = Math.max(0.1, Number(strip.scale) || 1);
+          for (let cycle = 0; cycle < repeat; cycle++) {
+            for (const key of action.keyframes) {
+              const actionFrame = Number(key.frame);
+              if (actionFrame < sourceStart || actionFrame > Number(strip.actionEndFrame)) continue;
+              const offset = strip.reverse ? Number(strip.actionEndFrame) - actionFrame : actionFrame - sourceStart;
+              const sceneFrame = Number(strip.startFrame) + (cycle * span + offset) * scale;
+              if (sceneFrame >= settings.startFrame && sceneFrame <= settings.endFrame) addKeyframeFrame(sceneFrame);
+            }
+          }
+        }
+      }
+    }
+    if (!hasTransformAnimation) return { ok: false, reason: 'The selected target and its parents have no keyed Transform or Transform NLA animation.' };
+    this.scene.updateMatrixWorld(true);
+    const readTransformAt = (item, frame) => {
+      const record = transformTracks.get(item);
+      let base = null;
+      if (record?.keyframes.length) {
+        const localFrame = record.playback ? getAnimationActionPlaybackFrame(frame, record.playback, record.keyframes) : frame;
+        if (localFrame !== null) base = evaluateTransformKeyframes(record.keyframes, localFrame);
+      }
+      if (!base && record?.nlaTracks.length) {
+        const storedBase = record.nlaTracks.find(track => track.baseTransform)?.baseTransform;
+        base = storedBase || { position: item.position.toArray(), quaternion: item.quaternion.toArray(), scale: item.scale.toArray() };
+      }
+      if (!base) base = { position: item.position.toArray(), quaternion: item.quaternion.toArray(), scale: item.scale.toArray() };
+      return record?.nlaTracks.length ? this.evaluateNlaTransformTracks(record.nlaTracks, base, frame) : base;
+    };
+    return buildAnimationMotionPathSamples(settings, frame => {
+      const parentWorld = new THREE.Matrix4();
+      for (const ancestor of chain) {
+        const transform = readTransformAt(ancestor, frame);
+        const local = new THREE.Matrix4().compose(
+          new THREE.Vector3(...transform.position),
+          new THREE.Quaternion(...transform.quaternion),
+          new THREE.Vector3(...transform.scale)
+        );
+        parentWorld.multiply(local);
+      }
+      const targetTransform = readTransformAt(object, frame);
+      const point = new THREE.Vector3(...targetTransform.position).applyMatrix4(parentWorld);
+      return point.toArray();
+    }, [...keyframeFrameSet]);
   }
 
   setTransformKeyframes(object, keyframes) {

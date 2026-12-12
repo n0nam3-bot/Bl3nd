@@ -3,6 +3,7 @@ import { detectCapabilities } from './core/DeviceCapabilities.js';
 import { materialColorInputValue } from './core/MaterialSettings.js';
 import { getDefaultRenderOutputPreset, getRenderOutputPresets, resolveRenderOutputPreset, buildRenderOutputFilename } from './core/RenderOutput.js';
 import { normalizeTransformKeyframes } from './core/AnimationTimeline.js';
+import { ANIMATION_MOTION_PATH_LIMITS } from './core/AnimationMotionPaths.js';
 import { buildAnimationDopeSheetTracks, filterAnimationDopeSheetTracks, getAnimationDopeSheetMarkerPosition, ANIMATION_DOPE_SHEET_MAX_VISIBLE_TRACKS } from './core/AnimationDopeSheet.js';
 import { evaluateAnimationGraphChannel, fitAnimationGraphView, normalizeAnimationGraphView, panAnimationGraphView, zoomAnimationGraphView, getAnimationGraphChannelDefinitions, getAnimationGraphChannelGroup, getAnimationGraphChannelsInGroup, getAnimationGraphChannelKeys, getAnimationGraphOverlayValueRange, getAnimationGraphSegmentHandles, selectAnimationGraphKeysInBox, copyAnimationGraphKeyframes, transformAnimationGraphKeyframeValues, setAnimationGraphCurveHandle as buildAnimationGraphCurveHandle } from './core/AnimationGraphEditor.js';
 import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
@@ -609,6 +610,7 @@ let animationCurrentFrame = 1;
 let animationPlaybackActive = false;
 let animationPlaybackRaf = 0;
 let animationPlaybackTimestamp = 0;
+let animationMotionPathStatus = 'No Motion Paths calculated.';
 const commandBus = new CommandBus({
   undoManager,
   status,
@@ -681,7 +683,16 @@ const commandBus = new CommandBus({
       refreshModifiers();
     }
   },
-  onCommand: () => { scheduleSceneAutosave(); scheduleInactiveMeshOffload(); }
+  onCommand: ({ name, recordUndo } = {}) => {
+    if (recordUndo && !String(name || '').startsWith('view.') && viewport.animationMotionPathGroup) {
+      viewport.clearAnimationMotionPaths();
+      animationMotionPathStatus = `Motion Paths cleared after ${String(name || 'scene edit').replaceAll('.', ' ')}. Recalculate to preview the updated animation.`;
+      const pathStatus = $('#animation-motion-path-status');
+      if (pathStatus) pathStatus.textContent = animationMotionPathStatus;
+    }
+    scheduleSceneAutosave();
+    scheduleInactiveMeshOffload();
+  }
 });
 viewport.onTransformGizmoStart = ({ handle, point, event }) => {
   if (!modalTransform.active) return false;
@@ -2198,6 +2209,64 @@ function refreshAnimationActionsUI() {
   refreshAnimationNlaUI();
 }
 
+function calculateAnimationMotionPaths() {
+  if (animationPlaybackActive) pauseAnimationPlayback();
+  const targets = sceneDocument.getSelectedAnimationTargets();
+  if (!targets.length) {
+    notify('Select one or more animated mesh objects, a camera or a light before calculating Motion Paths.', 'error');
+    return false;
+  }
+  if (targets.length > ANIMATION_MOTION_PATH_LIMITS.maxTargets) {
+    notify(`Motion Paths are limited to ${ANIMATION_MOTION_PATH_LIMITS.maxTargets} selected targets at a time.`, 'error');
+    return false;
+  }
+  const timeline = sceneDocument.getAnimationSettings();
+  const sampleStep = Number($('#animation-motion-path-step')?.value ?? 4);
+  const paths = [];
+  const skipped = [];
+  let totalSamples = 0;
+  for (const object of targets) {
+    const result = sceneDocument.getAnimationMotionPathSamples(object, {
+      startFrame: timeline.startFrame,
+      endFrame: timeline.endFrame,
+      sampleStep
+    });
+    if (!result.ok) {
+      skipped.push(`${object.name || 'Target'}: ${result.reason}`);
+      continue;
+    }
+    if (totalSamples + result.sampleCount > ANIMATION_MOTION_PATH_LIMITS.maxSamplesTotal) {
+      skipped.push(`${object.name || 'Target'}: the ${ANIMATION_MOTION_PATH_LIMITS.maxSamplesTotal}-point scene preview budget was reached`);
+      continue;
+    }
+    totalSamples += result.sampleCount;
+    paths.push({ uuid: object.uuid, name: object.name || sceneDocument.getAnimationTargetKind(object), points: result.points });
+  }
+  const count = viewport.setAnimationMotionPaths(paths);
+  const status = $('#animation-motion-path-status');
+  if (!count) {
+    animationMotionPathStatus = skipped[0] || 'No selected target has a Transform animation path to display.';
+    if (status) status.textContent = animationMotionPathStatus;
+    notify(animationMotionPathStatus, 'error');
+    return false;
+  }
+  animationMotionPathStatus = `${count} Motion Path${count === 1 ? '' : 's'} · ${totalSamples} sampled positions · frames ${timeline.startFrame}–${timeline.endFrame}. Recalculate after changing keys, Actions, NLA or parenting.`;
+  if (skipped.length) animationMotionPathStatus += ` Skipped ${skipped.length}: ${skipped.slice(0, 2).join(' · ')}`;
+  if (status) status.textContent = animationMotionPathStatus;
+  const clear = $('#animation-motion-path-clear');
+  if (clear) clear.disabled = false;
+  return true;
+}
+
+function clearAnimationMotionPaths() {
+  viewport.clearAnimationMotionPaths();
+  animationMotionPathStatus = 'Motion Paths cleared. They are temporary viewport guides and are not saved with the scene.';
+  const status = $('#animation-motion-path-status');
+  if (status) status.textContent = animationMotionPathStatus;
+  const clear = $('#animation-motion-path-clear');
+  if (clear) clear.disabled = true;
+}
+
 function refreshAnimationTimelineUI() {
   const settings = sceneDocument.getAnimationSettings();
   const interactionBlocked = sceneDocument.mode !== 'object' || Boolean(viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive);
@@ -2265,6 +2334,12 @@ function refreshAnimationTimelineUI() {
   if (insertButton) insertButton.disabled = !targets.length || interactionBlocked || animationPlaybackActive;
   const removeButton = $('#animation-keyframe-remove');
   if (removeButton) removeButton.disabled = !targets.length || interactionBlocked || animationPlaybackActive || !sceneDocument.hasSelectedTransformKeyframe(Math.round(animationCurrentFrame));
+  const motionPathButton = $('#animation-motion-path-calculate');
+  if (motionPathButton) motionPathButton.disabled = !targets.length || targets.length > ANIMATION_MOTION_PATH_LIMITS.maxTargets || interactionBlocked || animationPlaybackActive;
+  const motionPathClear = $('#animation-motion-path-clear');
+  if (motionPathClear) motionPathClear.disabled = !viewport.animationMotionPathGroup;
+  const motionPathStatus = $('#animation-motion-path-status');
+  if (motionPathStatus && !viewport.animationMotionPathGroup) motionPathStatus.textContent = animationMotionPathStatus;
   const materialKeyInsert = $('#material-animation-key-insert');
   const materialKeyRemove = $('#material-animation-key-remove');
   const materialCapabilities = materialMesh && sceneDocument.objects.includes(materialMesh)
@@ -8017,6 +8092,8 @@ $('#animation-fps').addEventListener('change', event => run('animation.settings.
 $('#animation-end-frame').addEventListener('change', event => run('animation.settings.set', { settings: { endFrame: Number(event.target.value) } }));
 $('#animation-keyframe-insert').addEventListener('click', () => run('animation.keyframe.insert'));
 $('#animation-keyframe-remove').addEventListener('click', () => run('animation.keyframe.remove'));
+$('#animation-motion-path-calculate').addEventListener('click', () => calculateAnimationMotionPaths());
+$('#animation-motion-path-clear').addEventListener('click', () => clearAnimationMotionPaths());
 $('#animation-interpolation').addEventListener('change', event => run('animation.keyframe.interpolation.set', { interpolation: event.target.value }));
 $('#material-animation-interpolation').addEventListener('change', event => run('animation.material_keyframe.interpolation.set', { interpolation: event.target.value }));
 $('#material-animation-key-insert').addEventListener('click', () => run('animation.material_keyframe.insert'));

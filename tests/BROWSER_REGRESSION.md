@@ -3530,3 +3530,21 @@ Search while the list is expanded, clear the search, refresh the scene, switch t
 - Edit one assigned target’s key values and verify another target plus the reusable Action asset are unchanged. Delete the source library Action and verify assigned target tracks continue playing.
 - Save, Undo/Redo, reload/restore and clear/recover a scene containing mesh, camera, light and material-slot assignments. Confirm settings persist, restore rollback retains the previous scene and no assignment is left pointing to missing target data. Duplicate an assigned mesh and Separate Selection from one; confirm independent track/playback copies and correct Action timing.
 - Verify the 64-Action, 120-key-per-track and 256-track limits, phone tap target sizes, playback control focus/keyboard use, and no Help content outside the existing Animation Help disclosure.
+
+
+## v0.1.299 — Animation Motion Paths
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create Transform keys on one mesh across several frames, then calculate Motion Paths with every-frame, 2-frame, 4-frame and 8-frame sampling. Confirm the world-space trajectory follows playback through each keyed position, exact endpoints and authored keyframe ticks. Scrub the timeline; the live object moves while the path guide remains fixed in world space.
+2. Repeat with a scene camera and a Point/Spot/Area light. Parent one animated mesh beneath a static transformed parent and then beneath an animated parent. Confirm the path includes complete parent-space motion without changing live transforms. Include a target with no local keys that inherits an animated parent's path.
+3. Create a reusable Transform Action, assign it with per-target speed/offset/loop settings, then add one or more NLA strips with scale, repeat and reverse. Calculate paths and compare their sampled trajectory to playback across strip boundaries, repeated segments and inactive ranges. Confirm Material-only animation does not create a Transform Motion Path.
+4. Select up to eight animated targets and calculate paths. Verify the 2,048-point scene cap, 256-point per-target cap, adaptive downsampling, finite-coordinate rejection and readable skipped-target status. Test empty selection, unkeyed targets, hidden/locked meshes, collapsed frame range and maximum 1–1000 timeline bounds.
+5. Change a key, Action assignment/playback setting, NLA strip or track setting, parent transform, object transform, and scene content. Confirm cached paths are cleared and status asks for recalculation. Clear Paths manually, reload/restore the scene and verify paths are not serialized or recreated automatically. Camera still PNG output must omit viewport-only path guides; path geometry must not appear in Scene Explorer, picking, GLB export or saved scene geometry.
+6. Test mouse, touch and pen use of the sampling selector and both buttons. Confirm controls remain inside the Animation Timeline, help stays nested in the existing Animation Help topic, and calculating/clearing guides creates no Undo entry or autosave mutation. Record target family/count, range, sample step/count, parent nesting, Action/NLA configuration, renderer/backend, path readability, frame rate and still-render exclusion.
+
+### Scope boundaries
+
+- Motion Paths are transient world-space viewport guides sampled from the same Transform, assigned Action and Transform-NLA evaluators used by playback. They do not modify object transforms, geometry, keyframes, selection or scene serialization.
+- Maximum eight targets, 256 samples per target and 2,048 samples total. Sampling is bounded and deterministic, retaining frame endpoints and a representative subset of authored keyframe/strip boundary ticks. Recalculate after changing keys, Actions, NLA, transforms or parenting; successful scene commands clear the cached path preview.
+- This first pass has no editable path handles, frame labels, path baking, pose markers, auto-key, scalar rotation channels, drivers, constraints, rigging, bones, shape keys, audio sync or animation export. Live browser/device acceptance remains required.

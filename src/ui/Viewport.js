@@ -184,6 +184,7 @@ export class Viewport {
     this.onSelectionGestureStart = null;
     this.onBeforePick = null;
     this.scene = new THREE.Scene(); this.scene.background = new THREE.Color(0x252a33);
+    this.animationMotionPathGroup = null;
     this.camera = new THREE.PerspectiveCamera(this.perspectiveFov, 1, 0.05, 2000); this.camera.up.set(0,0,1); this.camera.position.set(7, -9, 7);
     this.cameraView = null;
     this.cameraNavigationState = null;
@@ -1136,8 +1137,71 @@ export class Viewport {
     this.updateTransformGuide(this.transformGuideState);
   }
 
+  clearAnimationMotionPaths() {
+    const group = this.animationMotionPathGroup;
+    if (!group) return false;
+    group.parent?.remove(group);
+    group.traverse?.(child => {
+      child.geometry?.dispose?.();
+      if (Array.isArray(child.material)) child.material.forEach(material => material?.dispose?.());
+      else child.material?.dispose?.();
+    });
+    this.animationMotionPathGroup = null;
+    return true;
+  }
+
+  setAnimationMotionPaths(records = []) {
+    this.clearAnimationMotionPaths();
+    if (!Array.isArray(records) || !records.length) return 0;
+    const palette = [0xffcc66, 0x79c6ff, 0x9ce6b0, 0xe2a2ff, 0xff9f91, 0x8ee4dc, 0xd7dc89, 0xb8baff];
+    const group = new THREE.Group();
+    group.name = 'Bl3nd Animation Motion Paths';
+    group.userData.bl3ndViewportOnly = true;
+    group.renderOrder = 1000;
+    let added = 0;
+    records.slice(0, 8).forEach((record, index) => {
+      const points = Array.isArray(record?.points) ? record.points.filter(point => Array.isArray(point.position) && point.position.length === 3 && point.position.every(Number.isFinite)) : [];
+      if (points.length < 2) return;
+      const color = palette[index % palette.length];
+      const positions = new Float32Array(points.length * 3);
+      points.forEach((point, pointIndex) => positions.set(point.position, pointIndex * 3));
+      const lineGeometry = new THREE.BufferGeometry();
+      lineGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      lineGeometry.computeBoundingSphere();
+      const lineMaterial = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false });
+      const line = new THREE.Line(lineGeometry, lineMaterial);
+      line.name = `Motion Path · ${String(record.name || 'Target').slice(0, 64)}`;
+      line.frustumCulled = false;
+      line.renderOrder = 1000;
+      line.userData.bl3ndViewportOnly = true;
+      group.add(line);
+
+      const markers = points.filter(point => point.keyframe || point.endpoint);
+      if (markers.length) {
+        const markerPositions = new Float32Array(markers.length * 3);
+        markers.forEach((point, markerIndex) => markerPositions.set(point.position, markerIndex * 3));
+        const markerGeometry = new THREE.BufferGeometry();
+        markerGeometry.setAttribute('position', new THREE.BufferAttribute(markerPositions, 3));
+        markerGeometry.computeBoundingSphere();
+        const markerMaterial = new THREE.PointsMaterial({ color, size: 8, sizeAttenuation: false, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
+        const markerPoints = new THREE.Points(markerGeometry, markerMaterial);
+        markerPoints.name = `Motion Path Keys · ${String(record.name || 'Target').slice(0, 64)}`;
+        markerPoints.frustumCulled = false;
+        markerPoints.renderOrder = 1001;
+        markerPoints.userData.bl3ndViewportOnly = true;
+        group.add(markerPoints);
+      }
+      added++;
+    });
+    if (!added) return 0;
+    this.animationMotionPathGroup = group;
+    this.scene.add(group);
+    return added;
+  }
+
   setContent(group) {
     this.clearEditOverlay();
+    this.clearAnimationMotionPaths();
     if (this.contentGroup) this.scene.remove(this.contentGroup);
     this.contentGroup = group; this.scene.add(group);
   }
@@ -2514,6 +2578,7 @@ export class Viewport {
       hide(this.gridFine);
       hide(this.gridCoarse);
       hide(this.axes);
+      hide(this.animationMotionPathGroup);
       for (const overlay of this.editOverlays.values()) hide(overlay?.group);
       this.scene.traverse(object => {
         const data = object?.userData || {};
@@ -2584,6 +2649,7 @@ export class Viewport {
 
   dispose() {
     this.exitLocalView({ notify: false });
+    this.clearAnimationMotionPaths();
     this.setCursorSnapMode(false);
     this.setSurfaceAlignModeEnabled(false);
     this.running = false;
