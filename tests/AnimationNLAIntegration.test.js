@@ -42,12 +42,21 @@ test('NLA composition is separate from target-owned live Action playback and has
   assert.match(scene, /getAnimationNLATracks\(object\)\.filter\(track => track\.kind === 'transform'\)/);
   assert.match(scene, /getAnimationNLATracks\(mesh\)\.filter\(track => track\.kind === 'material'\)/);
   assert.match(scene, /getAnimationNLAStripInfluence\(stripFrame, strip\)/);
-  assert.match(scene, /blendAnimationNLATransform\(result, sample, reference, influence, strip\.blendMode\)/);
-  assert.match(scene, /blendAnimationNLAMaterial\(result, sample, reference, influence, strip\.blendMode\)/);
+  assert.match(scene, /getAnimationNLATransitionProgress\(stripFrame, transition\)/);
+  assert.match(scene, /mixAnimationNLATransform\(fromLayer, toLayer, progress\)/);
+  assert.match(scene, /mixAnimationNLAMaterial\(fromLayer, toLayer, progress\)/);
+  assert.equal((scene.match(/!strips\.get\(transition\.fromStripId\)\?\.muted && !strips\.get\(transition\.toStripId\)\?\.muted/g) || []).length, 2, 'muted transition children must fall back to ordinary strip evaluation in both Transform and Material lanes');
+  assert.match(scene, /blendAnimationNLATransform\(base, sample, reference, influence, strip\.blendMode\)/);
+  assert.match(scene, /blendAnimationNLAMaterial\(base, sample, reference, influence, strip\.blendMode\)/);
   assert.match(scene, /blendInFrames > 0[\s\S]*blendOutFrames > 0/);
   assert.match(scene, /track\.muted/);
   assert.match(scene, /getAnimationNLAMetaStripSourceFrame\(frame, track\)/);
   assert.match(scene, /getAnimationNLAMetaStripSceneFrame\(value, track\)/);
+  assert.match(scene, /createAnimationNLATransition\(/);
+  assert.match(scene, /updateAnimationNLATransition\(/);
+  assert.match(scene, /removeAnimationNLATransition\(/);
+  assert.match(scene, /addTransitionEvent\(transition\.startFrame\)/);
+  assert.match(model, /losesTransitionPrecision[\s\S]*fractional transition frames/);
   assert.match(model, /minScale: 0\.1/);
   assert.match(model, /maxScale: 10/);
   assert.match(model, /maxRepeat: 16/);
@@ -64,7 +73,11 @@ test('NLA controls are directly accessible and update through one CommandBus ope
     'animation-nla-track-muted', 'animation-nla-strip-muted', 'animation-nla-update', 'animation-nla-remove',
     'animation-nla-meta-name', 'animation-nla-meta-start', 'animation-nla-meta-scale',
     'animation-nla-meta-reverse', 'animation-nla-meta-muted', 'animation-nla-meta-create',
-    'animation-nla-meta-update', 'animation-nla-meta-ungroup', 'animation-nla-status'
+    'animation-nla-meta-update', 'animation-nla-meta-ungroup',
+    'animation-nla-transition-from', 'animation-nla-transition-to', 'animation-nla-transition-start',
+    'animation-nla-transition-end', 'animation-nla-transition-curve', 'animation-nla-transition-create',
+    'animation-nla-transition-select', 'animation-nla-transition-muted', 'animation-nla-transition-update',
+    'animation-nla-transition-remove', 'animation-nla-status'
   ]) assert.ok(html.includes(`id="${id}"`), `missing ${id}`);
   assert.match(html, /NLA TRACKS &amp; STRIPS/);
   assert.match(html, /separate non-destructive composition layer/);
@@ -74,6 +87,10 @@ test('NLA controls are directly accessible and update through one CommandBus ope
   assert.match(main, /animation\.nla\.meta\.create/);
   assert.match(main, /animation\.nla\.meta\.update/);
   assert.match(main, /animation\.nla\.meta\.ungroup/);
+  assert.match(main, /animation\.nla\.transition\.create/);
+  assert.match(main, /animation\.nla\.transition\.update/);
+  assert.match(main, /animation\.nla\.transition\.remove/);
+  assert.match(main, /const pairIsValid = \(from, to\) => Boolean\([\s\S]*getAnimationNLAStripTimelineEndFrame\(to\) >= getAnimationNLAStripTimelineEndFrame\(from\)/);
   assert.match(main, /trackMuted: \$\('#animation-nla-track-muted'\)/);
   assert.match(main, /blendInFrames: Number/);
   assert.match(main, /blendOutFrames: Number/);
@@ -84,8 +101,8 @@ test('NLA module is cached offline and release markers agree', () => {
   const html = read('index.html');
   const version = JSON.parse(read('version.json'));
   assert.match(worker, /\.\/src\/core\/AnimationNLA\.js/);
-  assert.match(worker, /0\.1\.305/);
-  assert.match(html, /app-release" content="0\.1\.305"/);
-  assert.equal(version.version, '0.1.305');
-  assert.match(worker, /0\.1\.305/);
+  assert.match(worker, /0\.1\.306/);
+  assert.match(html, /app-release" content="0\.1\.306"/);
+  assert.equal(version.version, '0.1.306');
+  assert.match(worker, /0\.1\.306/);
 });

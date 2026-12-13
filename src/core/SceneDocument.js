@@ -43,7 +43,7 @@ import { resolveEditModeMeshes } from './MultiObjectEditMode.js';
 import { ANIMATION_MAX_TRACKS, DEFAULT_ANIMATION_SETTINGS, evaluateTransformKeyframes, getTransformKeyframeAt, insertTransformKeyframe, moveTransformKeyframe, normalizeAnimationSettings, normalizeTransformKeyframes, removeTransformKeyframe, setTransformKeyframeInterpolation } from './AnimationTimeline.js';
 import { ANIMATION_ACTION_LIMITS, createAnimationActionRecord, deleteAnimationActionRecord, duplicateAnimationActionRecord, normalizeAnimationActions, renameAnimationActionRecord } from './AnimationActions.js';
 import { getAnimationActionPlaybackFrame, normalizeAnimationActionPlayback, normalizeMaterialActionPlaybacks } from './AnimationActionPlayback.js';
-import { ANIMATION_NLA_LIMITS, appendAnimationNLAStrip, countAnimationNLAStrips, createAnimationNLAMetaStrip, getAnimationNLAMetaStripSceneFrame, getAnimationNLAMetaStripSourceFrame, getAnimationNLAMetaStripTimelineEndFrame, getAnimationNLAStripActionFrame, getAnimationNLAStripInfluence, getAnimationNLAStripTimelineEndFrame, blendAnimationNLATransform, blendAnimationNLAMaterial, normalizeAnimationNLATracks, removeAnimationNLAStrip, ungroupAnimationNLAMetaStrip, updateAnimationNLAMetaStrip, updateAnimationNLAStrip } from './AnimationNLA.js';
+import { ANIMATION_NLA_LIMITS, appendAnimationNLAStrip, countAnimationNLAStrips, createAnimationNLAMetaStrip, createAnimationNLATransition, getAnimationNLAMetaStripSceneFrame, getAnimationNLAMetaStripSourceFrame, getAnimationNLAMetaStripTimelineEndFrame, getAnimationNLAStripActionFrame, getAnimationNLAStripInfluence, getAnimationNLAStripTimelineEndFrame, getAnimationNLATransitionProgress, blendAnimationNLATransform, blendAnimationNLAMaterial, mixAnimationNLATransform, mixAnimationNLAMaterial, normalizeAnimationNLATracks, removeAnimationNLAStrip, removeAnimationNLATransition, ungroupAnimationNLAMetaStrip, updateAnimationNLAMetaStrip, updateAnimationNLAStrip, updateAnimationNLATransition } from './AnimationNLA.js';
 import { ANIMATION_MOTION_PATH_LIMITS, buildAnimationMotionPathSamples, normalizeAnimationMotionPathSettings } from './AnimationMotionPaths.js';
 import { ANIMATION_BAKE_LIMITS, buildAnimationBakeFrames } from './AnimationBake.js';
 
@@ -2628,23 +2628,83 @@ export class SceneDocument {
     return { changed: true, object, trackId: String(trackId), stripCount: result.stripCount, track: this.getAnimationNLATracks(object).find(track => track.id === String(trackId)) };
   }
 
+  createAnimationNLATransition(object, trackId, settings = {}) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before creating an NLA transition.' };
+    if (!this.getAnimationTargetKind(object)) return { changed: false, reason: 'Select a valid scene target with NLA data.' };
+    if (this.objects.includes(object) && (!isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true)) {
+      return { changed: false, reason: 'Reveal and unlock the mesh before editing its NLA transition.' };
+    }
+    const slotCount = this.objects.includes(object) ? materialTargets(object.material).length : 0;
+    const result = createAnimationNLATransition(this.getAnimationNLATracks(object), this.getAnimationActions(), trackId, settings, slotCount);
+    if (!result.changed) return result;
+    this.setAnimationNLATracks(object, result.tracks);
+    return { changed: true, object, trackId: result.trackId, transition: result.transition, track: this.getAnimationNLATracks(object).find(track => track.id === String(trackId)) };
+  }
+
+  updateAnimationNLATransition(object, trackId, transitionId, settings = {}) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before editing an NLA transition.' };
+    if (!this.getAnimationTargetKind(object)) return { changed: false, reason: 'Select a valid scene target with NLA data.' };
+    const slotCount = this.objects.includes(object) ? materialTargets(object.material).length : 0;
+    const result = updateAnimationNLATransition(this.getAnimationNLATracks(object), this.getAnimationActions(), trackId, transitionId, settings, slotCount);
+    if (!result.changed) return result;
+    this.setAnimationNLATracks(object, result.tracks);
+    return { changed: true, object, trackId: result.trackId, transition: result.transition, track: this.getAnimationNLATracks(object).find(track => track.id === String(trackId)) };
+  }
+
+  removeAnimationNLATransition(object, trackId, transitionId) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before removing an NLA transition.' };
+    if (!this.getAnimationTargetKind(object)) return { changed: false, reason: 'Select a valid scene target with NLA data.' };
+    const slotCount = this.objects.includes(object) ? materialTargets(object.material).length : 0;
+    const result = removeAnimationNLATransition(this.getAnimationNLATracks(object), this.getAnimationActions(), trackId, transitionId, slotCount);
+    if (!result.changed) return result;
+    this.setAnimationNLATracks(object, result.tracks);
+    return { changed: true, object, trackId: result.trackId, track: this.getAnimationNLATracks(object).find(track => track.id === String(trackId)) };
+  }
+
   evaluateNlaTransformTracks(tracks, baseTransform, frame) {
     let result = { position: baseTransform.position.slice(), quaternion: baseTransform.quaternion.slice(), scale: baseTransform.scale.slice() };
+    const actions = this.getAnimationActions();
     const layers = tracks.filter(track => !track.muted);
     for (const track of layers) {
-      for (const strip of track.strips) {
-        const grouped = track.metaStrip?.stripIds?.includes(strip.id) === true;
-        if (grouped && track.metaStrip.muted) continue;
-        const stripFrame = grouped ? getAnimationNLAMetaStripSourceFrame(frame, track) : frame;
-        if (stripFrame === null) continue;
-        const action = this.getAnimationActions().find(item => item.id === strip.actionId);
+      const grouped = new Set(track.metaStrip?.stripIds || []);
+      if (track.metaStrip?.muted) continue;
+      const stripFrame = track.metaStrip ? getAnimationNLAMetaStripSourceFrame(frame, track) : frame;
+      if (stripFrame === null) continue;
+      const strips = new Map(track.strips.map(strip => [strip.id, strip]));
+      const transitionByStrip = new Map();
+      for (const transition of track.transitions || []) {
+        transitionByStrip.set(transition.fromStripId, transition);
+        transitionByStrip.set(transition.toStripId, transition);
+      }
+      const handledTransitions = new Set();
+      const evaluateLayer = (strip, base) => {
+        const action = actions.find(item => item.id === strip.actionId);
         const localFrame = getAnimationNLAStripActionFrame(stripFrame, strip);
         const influence = getAnimationNLAStripInfluence(stripFrame, strip);
-        if (!action || localFrame === null || influence <= 0) continue;
+        if (!action || localFrame === null || influence <= 0) return base;
         const sample = evaluateTransformKeyframes(action.keyframes, localFrame);
         const reference = evaluateTransformKeyframes(action.keyframes, strip.actionStartFrame);
-        if (!sample || !reference) continue;
-        result = blendAnimationNLATransform(result, sample, reference, influence, strip.blendMode) || result;
+        return sample && reference ? (blendAnimationNLATransform(base, sample, reference, influence, strip.blendMode) || base) : base;
+      };
+      for (const strip of track.strips) {
+        const transition = transitionByStrip.get(strip.id);
+        if (transition && !transition.muted && !strips.get(transition.fromStripId)?.muted && !strips.get(transition.toStripId)?.muted) {
+          const progress = getAnimationNLATransitionProgress(stripFrame, transition);
+          if (progress !== null) {
+            if (handledTransitions.has(transition.id)) continue;
+            handledTransitions.add(transition.id);
+            const from = strips.get(transition.fromStripId);
+            const to = strips.get(transition.toStripId);
+            if (!from || !to) continue;
+            const fromLayer = evaluateLayer(from, result);
+            const toLayer = evaluateLayer(to, result);
+            result = mixAnimationNLATransform(fromLayer, toLayer, progress) || result;
+            continue;
+          }
+          if (strip.id === transition.toStripId && stripFrame < transition.startFrame) continue;
+          if (strip.id === transition.fromStripId && stripFrame > transition.endFrame) continue;
+        }
+        result = evaluateLayer(strip, result) || result;
       }
     }
     return result;
@@ -2652,21 +2712,47 @@ export class SceneDocument {
 
   evaluateNlaMaterialTracks(tracks, baseSettings, frame) {
     let result = { ...baseSettings };
+    const actions = this.getAnimationActions();
     const layers = tracks.filter(track => !track.muted);
     for (const track of layers) {
-      for (const strip of track.strips) {
-        const grouped = track.metaStrip?.stripIds?.includes(strip.id) === true;
-        if (grouped && track.metaStrip.muted) continue;
-        const stripFrame = grouped ? getAnimationNLAMetaStripSourceFrame(frame, track) : frame;
-        if (stripFrame === null) continue;
-        const action = this.getAnimationActions().find(item => item.id === strip.actionId);
+      if (track.metaStrip?.muted) continue;
+      const stripFrame = track.metaStrip ? getAnimationNLAMetaStripSourceFrame(frame, track) : frame;
+      if (stripFrame === null) continue;
+      const strips = new Map(track.strips.map(strip => [strip.id, strip]));
+      const transitionByStrip = new Map();
+      for (const transition of track.transitions || []) {
+        transitionByStrip.set(transition.fromStripId, transition);
+        transitionByStrip.set(transition.toStripId, transition);
+      }
+      const handledTransitions = new Set();
+      const evaluateLayer = (strip, base) => {
+        const action = actions.find(item => item.id === strip.actionId);
         const localFrame = getAnimationNLAStripActionFrame(stripFrame, strip);
         const influence = getAnimationNLAStripInfluence(stripFrame, strip);
-        if (!action || localFrame === null || influence <= 0) continue;
+        if (!action || localFrame === null || influence <= 0) return base;
         const sample = evaluateMaterialKeyframes(action.keyframes, localFrame);
         const reference = evaluateMaterialKeyframes(action.keyframes, strip.actionStartFrame);
-        if (!sample || !reference) continue;
-        result = blendAnimationNLAMaterial(result, sample, reference, influence, strip.blendMode) || result;
+        return sample && reference ? (blendAnimationNLAMaterial(base, sample, reference, influence, strip.blendMode) || base) : base;
+      };
+      for (const strip of track.strips) {
+        const transition = transitionByStrip.get(strip.id);
+        if (transition && !transition.muted && !strips.get(transition.fromStripId)?.muted && !strips.get(transition.toStripId)?.muted) {
+          const progress = getAnimationNLATransitionProgress(stripFrame, transition);
+          if (progress !== null) {
+            if (handledTransitions.has(transition.id)) continue;
+            handledTransitions.add(transition.id);
+            const from = strips.get(transition.fromStripId);
+            const to = strips.get(transition.toStripId);
+            if (!from || !to) continue;
+            const fromLayer = evaluateLayer(from, result);
+            const toLayer = evaluateLayer(to, result);
+            result = mixAnimationNLAMaterial(fromLayer, toLayer, progress) || result;
+            continue;
+          }
+          if (strip.id === transition.toStripId && stripFrame < transition.startFrame) continue;
+          if (strip.id === transition.fromStripId && stripFrame > transition.endFrame) continue;
+        }
+        result = evaluateLayer(strip, result) || result;
       }
     }
     return result;
@@ -2900,6 +2986,17 @@ export class SceneDocument {
           addSourceFrame(track.metaStrip.startFrame);
           addSourceFrame(getAnimationNLAMetaStripTimelineEndFrame(track));
         }
+        for (const transition of track.transitions || []) {
+          const groupedTransition = track.metaStrip?.stripIds?.includes(transition.fromStripId) === true &&
+            track.metaStrip?.stripIds?.includes(transition.toStripId) === true;
+          const addTransitionEvent = value => {
+            const mapped = groupedTransition ? getAnimationNLAMetaStripSceneFrame(value, track) : value;
+            if (mapped !== null && mapped !== undefined) addSourceFrame(mapped);
+          };
+          addTransitionEvent(transition.startFrame);
+          addTransitionEvent(transition.endFrame);
+          addTransitionEvent((transition.startFrame + transition.endFrame) / 2);
+        }
         for (const strip of track.strips) {
           if (strip.muted || strip.influence <= 0) continue;
           const grouped = track.metaStrip?.stripIds?.includes(strip.id) === true;
@@ -3098,6 +3195,17 @@ export class SceneDocument {
           addSourceFrame(track.metaStrip.startFrame);
           addSourceFrame(getAnimationNLAMetaStripTimelineEndFrame(track));
         }
+        for (const transition of track.transitions || []) {
+          const groupedTransition = track.metaStrip?.stripIds?.includes(transition.fromStripId) === true &&
+            track.metaStrip?.stripIds?.includes(transition.toStripId) === true;
+          const addTransitionEvent = value => {
+            const mapped = groupedTransition ? getAnimationNLAMetaStripSceneFrame(value, track) : value;
+            if (mapped !== null && mapped !== undefined) addSourceFrame(mapped);
+          };
+          addTransitionEvent(transition.startFrame);
+          addTransitionEvent(transition.endFrame);
+          addTransitionEvent((transition.startFrame + transition.endFrame) / 2);
+        }
         for (const strip of track.strips) {
           if (strip.muted || strip.influence <= 0) continue;
           const grouped = track.metaStrip?.stripIds?.includes(strip.id) === true;
@@ -3257,6 +3365,17 @@ export class SceneDocument {
         if (track.metaStrip && !track.metaStrip.muted) {
           addKeyframeFrame(track.metaStrip.startFrame);
           addKeyframeFrame(getAnimationNLAMetaStripTimelineEndFrame(track));
+        }
+        for (const transition of track.transitions || []) {
+          const groupedTransition = track.metaStrip?.stripIds?.includes(transition.fromStripId) === true &&
+            track.metaStrip?.stripIds?.includes(transition.toStripId) === true;
+          const addTransitionEvent = value => {
+            const mapped = groupedTransition ? getAnimationNLAMetaStripSceneFrame(value, track) : value;
+            if (mapped !== null && mapped !== undefined) addKeyframeFrame(mapped);
+          };
+          addTransitionEvent(transition.startFrame);
+          addTransitionEvent(transition.endFrame);
+          addTransitionEvent((transition.startFrame + transition.endFrame) / 2);
         }
         for (const strip of track.strips) {
           const grouped = track.metaStrip?.stripIds?.includes(strip.id) === true;

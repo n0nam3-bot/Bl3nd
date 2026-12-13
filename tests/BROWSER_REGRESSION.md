@@ -1,3 +1,24 @@
+## v0.1.306 — Editable NLA Transition / Crossfade Strips
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create two Transform Actions and add their NLA strips to the same Transform lane. Place the outgoing strip first and the incoming strip so it overlaps the outgoing strip. Create a transition, then verify its default interval uses the overlap and its From/To selectors identify the intended child strips.
+2. Scrub before, through and after the transition. Confirm the incoming pose is suppressed before the transition, both independently evaluated poses crossfade during it, and the incoming strip continues after the transition. Test Linear, Smooth, Ease In and Ease Out, plus boundary frames and a transition interval narrower than the full strip overlap.
+3. Test both Replace and Add child blend modes, child influence envelopes, reverse strips and animation layered with ordinary keyed tracks. Confirm the transition blends the two child results over the same prior lane result, rather than applying the second Action on top of the first.
+4. Mute the transition and verify ordinary strip-layer behavior resumes. Separately mute either child strip and verify the transition disengages without blending against an inactive pose. Remove a transition and verify both child Actions/strips remain. Attempt to retime either child so the overlap becomes invalid; the edit must reject before mutation.
+5. Create a Meta Strip containing the transition's two child strips. Verify grouped playback preserves crossfade order, reversing the Meta Strip reverses the crossfade direction, and retiming preserves the mapped transition window. Ungroup only when all resulting child and transition frames remain representable; unsafe fractional conversions must reject without data loss.
+6. Repeat with a Material NLA lane on a valid mesh slot. Verify Base Color, Roughness, Metalness and Normal Detail Strength crossfade together, including Material child influence envelopes and track/child mute behavior.
+7. Bake Transform NLA and Material NLA through the transition. Confirm transition start, end and midpoint are mandatory source events and sampled values agree with live playback. Motion Paths must retain the same transition events. Confirm reusable Actions, ordinary keys, other material slots and unrelated NLA strips remain intact.
+8. Test transition create/update/mute/remove with Undo/Redo, save/reload and local recovery. Verify the transition list restores the selected transition, default From/To controls choose a valid overlapping pair, touch targets remain usable on a phone, and all instructions remain inside the existing Animation Help disclosure.
+
+### Scope boundaries
+
+- A transition is a bounded, persisted reference between exactly two sequential overlapping child strips on one Transform or Material NLA track. It crossfades their independently evaluated results with one of four curves; it does not duplicate Actions or Dope Sheet keys. Each child may belong to only one transition.
+- Muting the transition restores ordinary strip composition. Muting either child disengages the crossfade and leaves the other child to evaluate normally. Child timing edits that invalidate the overlap are rejected; transition event start/end/midpoint are retained by bake and Motion Path schedulers. Meta Strip time mapping and reverse are applied to the transition.
+- Per-channel influence curves, full Blender NLA editor parity, drivers, constraints, bones, shape keys, audio synchronization and animation export remain future work. Browser/device acceptance remains owner-pending until performed on target devices.
+
+---
+
 ## v0.1.304 — NLA Strip Blend Envelopes
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

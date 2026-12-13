@@ -5,17 +5,23 @@ import {
   appendAnimationNLAStrip,
   countAnimationNLAStrips,
   createAnimationNLAMetaStrip,
+  createAnimationNLATransition,
   getAnimationNLAMetaStripSceneFrame,
   getAnimationNLAMetaStripSourceFrame,
   getAnimationNLAMetaStripTimelineEndFrame,
   getAnimationNLAStripActionFrame,
   getAnimationNLAStripInfluence,
   getAnimationNLAStripTimelineEndFrame,
+  getAnimationNLATransitionProgress,
+  mixAnimationNLATransform,
+  mixAnimationNLAMaterial,
   normalizeAnimationNLATracks,
   removeAnimationNLAStrip,
+  removeAnimationNLATransition,
   ungroupAnimationNLAMetaStrip,
   updateAnimationNLAMetaStrip,
-  updateAnimationNLAStrip
+  updateAnimationNLAStrip,
+  updateAnimationNLATransition
 } from '../src/core/AnimationNLA.js';
 
 const transformAction = (id = 'action-1', name = 'Move') => ({
@@ -341,4 +347,128 @@ test('NLA Meta Strip rejects one-child groups, duplicate grouping and unsafe ung
   assert.equal(fadeGroup.changed, true);
   const ungrouped = ungroupAnimationNLAMetaStrip(fadeGroup.tracks, [fadeA, fadeB], fadeTwo.track.id, 0);
   assert.equal(ungrouped.changed, false);
+});
+
+
+test('NLA Transition creates a bounded crossfade between sequential overlapping strips without copying Actions', () => {
+  const first = transformAction('action-1', 'Depart');
+  const second = transformAction('action-3', 'Arrive');
+  const one = appendAnimationNLAStrip([], first, { startFrame: 10 }, baseTransform, 0, [first, second]);
+  const two = appendAnimationNLAStrip(one.tracks, second, { startFrame: 15 }, baseTransform, 0, [first, second]);
+  const created = createAnimationNLATransition(two.tracks, [first, second], two.track.id, {
+    fromStripId: one.strip.id, toStripId: two.strip.id, curve: 'linear'
+  }, 0);
+  assert.equal(created.changed, true);
+  assert.deepEqual(created.transition, {
+    id: 'nla-transition-1', fromStripId: one.strip.id, toStripId: two.strip.id,
+    startFrame: 15, endFrame: 20, curve: 'linear', muted: false
+  });
+  assert.equal(created.tracks[0].strips.length, 2);
+  assert.equal(created.tracks[0].transitions.length, 1);
+  assert.equal(created.tracks[0].strips[0].actionId, first.id);
+  assert.equal(created.tracks[0].strips[1].actionId, second.id);
+  assert.equal(getAnimationNLATransitionProgress(15, created.transition), 0);
+  assert.equal(getAnimationNLATransitionProgress(17.5, created.transition), 0.5);
+  assert.equal(getAnimationNLATransitionProgress(20, created.transition), 1);
+  assert.equal(getAnimationNLATransitionProgress(14, created.transition), null);
+});
+
+test('NLA Transition validates order, overlap, ownership and one-transition-per-child limits', () => {
+  const first = transformAction('action-1', 'First');
+  const second = transformAction('action-3', 'Second');
+  const third = transformAction('action-4', 'Third');
+  const one = appendAnimationNLAStrip([], first, { startFrame: 10 }, baseTransform, 0, [first, second, third]);
+  const two = appendAnimationNLAStrip(one.tracks, second, { startFrame: 15 }, baseTransform, 0, [first, second, third]);
+  const three = appendAnimationNLAStrip(two.tracks, third, { startFrame: 40 }, baseTransform, 0, [first, second, third]);
+  assert.equal(createAnimationNLATransition(three.tracks, [first, second, third], three.track.id, {
+    fromStripId: two.strip.id, toStripId: one.strip.id
+  }, 0).changed, false);
+  assert.equal(createAnimationNLATransition(three.tracks, [first, second, third], three.track.id, {
+    fromStripId: one.strip.id, toStripId: three.strip.id
+  }, 0).changed, false);
+  const valid = createAnimationNLATransition(three.tracks, [first, second, third], three.track.id, {
+    fromStripId: one.strip.id, toStripId: two.strip.id
+  }, 0);
+  assert.equal(valid.changed, true);
+  assert.equal(createAnimationNLATransition(valid.tracks, [first, second, third], three.track.id, {
+    fromStripId: two.strip.id, toStripId: three.strip.id
+  }, 0).changed, false);
+});
+
+test('NLA Transition curve edits and child timing edits are safe; removing a child removes its transition', () => {
+  const first = transformAction('action-1', 'Depart');
+  const second = transformAction('action-3', 'Arrive');
+  const one = appendAnimationNLAStrip([], first, { startFrame: 10 }, baseTransform, 0, [first, second]);
+  const two = appendAnimationNLAStrip(one.tracks, second, { startFrame: 15 }, baseTransform, 0, [first, second]);
+  const created = createAnimationNLATransition(two.tracks, [first, second], two.track.id, {
+    fromStripId: one.strip.id, toStripId: two.strip.id
+  }, 0);
+  const transitionId = created.transition.id;
+  const updated = updateAnimationNLATransition(created.tracks, [first, second], two.track.id, transitionId, {
+    curve: 'ease-in', muted: true, startFrame: 16
+  }, 0);
+  assert.equal(updated.changed, true);
+  assert.equal(updated.transition.curve, 'ease-in');
+  assert.equal(updated.transition.muted, true);
+  assert.equal(getAnimationNLATransitionProgress(16, updated.transition), null);
+  assert.equal(updateAnimationNLAStrip(updated.tracks, [first, second], two.track.id, one.strip.id, { startFrame: 16 }, 0).changed, false);
+  const removed = removeAnimationNLAStrip(updated.tracks, [first, second], two.track.id, one.strip.id, 0);
+  assert.equal(removed.changed, true);
+  assert.equal(removed.tracks[0].transitions, undefined);
+  const noOp = removeAnimationNLATransition(removed.tracks, [first, second], two.track.id, transitionId, 0);
+  assert.equal(noOp.changed, false);
+});
+
+test('NLA Transition model survives Meta Strip reverse and ungroup maps direction and timing', () => {
+  const first = transformAction('action-1', 'Depart');
+  const second = transformAction('action-3', 'Arrive');
+  const one = appendAnimationNLAStrip([], first, { startFrame: 10 }, baseTransform, 0, [first, second]);
+  const two = appendAnimationNLAStrip(one.tracks, second, { startFrame: 15 }, baseTransform, 0, [first, second]);
+  const transition = createAnimationNLATransition(two.tracks, [first, second], two.track.id, {
+    fromStripId: one.strip.id, toStripId: two.strip.id, curve: 'linear'
+  }, 0);
+  const grouped = createAnimationNLAMetaStrip(transition.tracks, two.track.id,
+    { name: 'Group', startFrame: 100, scale: 1, reverse: true }, [first, second]);
+  assert.equal(grouped.changed, true);
+  const ungrouped = ungroupAnimationNLAMetaStrip(grouped.tracks, [first, second], two.track.id, 0);
+  assert.equal(ungrouped.changed, true);
+  const restored = ungrouped.tracks[0].transitions[0];
+  assert.equal(restored.fromStripId, two.strip.id);
+  assert.equal(restored.toStripId, one.strip.id);
+  assert.equal(restored.startFrame, 105);
+  assert.equal(restored.endFrame, 110);
+  assert.equal(restored.curve, 'linear');
+});
+
+test('NLA Meta Strip refuses to round fractional transition frames while ungrouping', () => {
+  const first = transformAction('action-1', 'Depart');
+  const second = transformAction('action-3', 'Arrive');
+  const one = appendAnimationNLAStrip([], first, { startFrame: 10 }, baseTransform, 0, [first, second]);
+  const two = appendAnimationNLAStrip(one.tracks, second, { startFrame: 14 }, baseTransform, 0, [first, second]);
+  const transition = createAnimationNLATransition(two.tracks, [first, second], two.track.id, {
+    fromStripId: one.strip.id, toStripId: two.strip.id, startFrame: 17, endFrame: 19
+  }, 0);
+  assert.equal(transition.changed, true);
+  const grouped = createAnimationNLAMetaStrip(transition.tracks, two.track.id,
+    { startFrame: 100, scale: 1.5, reverse: true }, [first, second]);
+  assert.equal(grouped.changed, true);
+  const ungrouped = ungroupAnimationNLAMetaStrip(grouped.tracks, [first, second], two.track.id, 0);
+  assert.equal(ungrouped.changed, false);
+  assert.match(ungrouped.reason, /fractional transition frames/);
+  assert.equal(grouped.tracks[0].transitions[0].startFrame, 17);
+});
+
+test('NLA Transition mixes evaluated Transform and Material poses with quaternion-safe interpolation', () => {
+  const fromTransform = { position: [0, 0, 0], quaternion: [0, 0, 0, 1], scale: [1, 1, 1] };
+  const toTransform = { position: [10, 4, 2], quaternion: [0, 0, Math.SQRT1_2, Math.SQRT1_2], scale: [3, 3, 3] };
+  const transform = mixAnimationNLATransform(fromTransform, toTransform, 0.5);
+  assert.deepEqual(transform.position, [5, 2, 1]);
+  assert.deepEqual(transform.scale, [2, 2, 2]);
+  assert.ok(Math.abs(transform.quaternion[2] - Math.sin(Math.PI / 8)) < 1e-6);
+
+  const fromMaterial = { color: 0x000000, roughness: 0.2, metalness: 0, detailStrength: 0 };
+  const toMaterial = { color: 0xffffff, roughness: 1, metalness: 1, detailStrength: 2 };
+  assert.deepEqual(mixAnimationNLAMaterial(fromMaterial, toMaterial, 0.5), {
+    color: 0x808080, roughness: 0.6, metalness: 0.5, detailStrength: 1
+  });
 });

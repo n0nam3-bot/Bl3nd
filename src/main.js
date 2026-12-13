@@ -404,6 +404,7 @@ let selectedAnimationGraphGroupSelection = [];
 let animationGraphClipboard = null;
 let selectedAnimationActionId = null;
 let selectedAnimationNlaStripKey = null;
+let selectedAnimationNlaTransitionKey = null;
 let animationGraphBoxSelectMode = false;
 let animationGraphKeyDrag = null;
 let animationGraphBoxDrag = null;
@@ -2053,6 +2054,16 @@ function getSelectedAnimationNlaStripRecord() {
   return track && strip ? { object, track, strip } : null;
 }
 
+function getSelectedAnimationNlaTransitionRecord() {
+  if (!selectedAnimationNlaTransitionKey) return null;
+  const [uuid, trackId, transitionId] = selectedAnimationNlaTransitionKey.split('::');
+  const object = [...sceneDocument.objects, ...sceneDocument.cameras, ...sceneDocument.lights].find(item => item.uuid === uuid);
+  if (!object) return null;
+  const track = sceneDocument.getAnimationNLATracks(object).find(item => item.id === trackId);
+  const transition = track?.transitions?.find(item => item.id === transitionId);
+  return track && transition ? { object, track, transition } : null;
+}
+
 function refreshAnimationNlaUI() {
   const select = $('#animation-nla-strip-select');
   if (!select) return;
@@ -2112,7 +2123,11 @@ function refreshAnimationNlaUI() {
     blendIn: $('#animation-nla-blend-in'), blendOut: $('#animation-nla-blend-out'), blendCurve: $('#animation-nla-blend-curve'),
     trackMuted: $('#animation-nla-track-muted'), stripMuted: $('#animation-nla-strip-muted'),
     metaName: $('#animation-nla-meta-name'), metaStart: $('#animation-nla-meta-start'), metaScale: $('#animation-nla-meta-scale'),
-    metaReverse: $('#animation-nla-meta-reverse'), metaMuted: $('#animation-nla-meta-muted')
+    metaReverse: $('#animation-nla-meta-reverse'), metaMuted: $('#animation-nla-meta-muted'),
+    transitionFrom: $('#animation-nla-transition-from'), transitionTo: $('#animation-nla-transition-to'),
+    transitionStart: $('#animation-nla-transition-start'), transitionEnd: $('#animation-nla-transition-end'),
+    transitionCurve: $('#animation-nla-transition-curve'), transitionSelect: $('#animation-nla-transition-select'),
+    transitionMuted: $('#animation-nla-transition-muted')
   };
   const canEdit = Boolean(selected && !blocked);
   const hasMetaStrip = Boolean(selected?.track.metaStrip);
@@ -2148,6 +2163,92 @@ function refreshAnimationNlaUI() {
     if (activeElement !== inputs.metaReverse) inputs.metaReverse.checked = meta?.reverse === true;
     if (activeElement !== inputs.metaMuted) inputs.metaMuted.checked = meta?.muted === true;
   }
+  const transitionOptions = selected?.track.strips || [];
+  const transitionLabels = new Map(transitionOptions.map(strip => {
+    const action = sceneDocument.getAnimationActions().find(item => item.id === strip.actionId);
+    const end = getAnimationNLAStripTimelineEndFrame(strip);
+    return [strip.id, `${action?.name || strip.name} · ${strip.startFrame}–${end}`];
+  }));
+  const transitionOptionsList = selected?.track.transitions || [];
+  const transitionChildIds = new Set(transitionOptionsList.flatMap(item => [item.fromStripId, item.toStripId]));
+  const defaultTransitionPair = transitionOptions.flatMap(from => transitionOptions
+    .filter(to => !transitionChildIds.has(from.id) && !transitionChildIds.has(to.id) &&
+      Number(from.startFrame) < Number(to.startFrame) &&
+      getAnimationNLAStripTimelineEndFrame(from) > Number(to.startFrame) &&
+      getAnimationNLAStripTimelineEndFrame(to) >= getAnimationNLAStripTimelineEndFrame(from))
+    .map(to => ({ from, to })))[0] || null;
+  for (const control of [inputs.transitionFrom, inputs.transitionTo]) {
+    if (!control) continue;
+    const current = control.value;
+    control.replaceChildren();
+    for (const strip of transitionOptions) {
+      const option = document.createElement('option');
+      option.value = strip.id;
+      option.textContent = transitionLabels.get(strip.id) || strip.name;
+      control.append(option);
+    }
+    if (transitionOptions.some(strip => strip.id === current)) control.value = current;
+    else if (control === inputs.transitionFrom) control.value = defaultTransitionPair?.from.id || transitionOptions[0]?.id || '';
+    else control.value = defaultTransitionPair?.to.id || transitionOptions[1]?.id || transitionOptions[0]?.id || '';
+  }
+  let fromStrip = transitionOptions.find(strip => strip.id === inputs.transitionFrom?.value) || null;
+  let toStrip = transitionOptions.find(strip => strip.id === inputs.transitionTo?.value) || null;
+  const pairIsValid = (from, to) => Boolean(from && to && from.id !== to.id &&
+    Number(from.startFrame) < Number(to.startFrame) &&
+    getAnimationNLAStripTimelineEndFrame(from) > Number(to.startFrame) &&
+    getAnimationNLAStripTimelineEndFrame(to) >= getAnimationNLAStripTimelineEndFrame(from) &&
+    !transitionChildIds.has(from.id) && !transitionChildIds.has(to.id));
+  if (!pairIsValid(fromStrip, toStrip)) {
+    if (activeElement !== inputs.transitionFrom) inputs.transitionFrom.value = defaultTransitionPair?.from.id || '';
+    if (activeElement !== inputs.transitionTo) inputs.transitionTo.value = defaultTransitionPair?.to.id || '';
+    fromStrip = transitionOptions.find(strip => strip.id === inputs.transitionFrom?.value) || null;
+    toStrip = transitionOptions.find(strip => strip.id === inputs.transitionTo?.value) || null;
+  }
+  const defaultOverlapStart = fromStrip && toStrip ? Math.max(fromStrip.startFrame, toStrip.startFrame) : 1;
+  const defaultOverlapEnd = fromStrip && toStrip ? Math.min(getAnimationNLAStripTimelineEndFrame(fromStrip), getAnimationNLAStripTimelineEndFrame(toStrip)) : 2;
+  if (inputs.transitionSelect) {
+    const current = inputs.transitionSelect.value;
+    inputs.transitionSelect.replaceChildren();
+    for (const transition of transitionOptionsList) {
+      const option = document.createElement('option');
+      option.value = transition.id;
+      option.textContent = `${transitionLabels.get(transition.fromStripId) || transition.fromStripId} → ${transitionLabels.get(transition.toStripId) || transition.toStripId} · ${transition.startFrame}–${transition.endFrame}`;
+      inputs.transitionSelect.append(option);
+    }
+    if (transitionOptionsList.some(item => `${selected?.object.uuid}::${selected?.track.id}::${item.id}` === selectedAnimationNlaTransitionKey)) {
+      inputs.transitionSelect.value = selectedAnimationNlaTransitionKey.split('::').at(-1);
+    } else if (transitionOptionsList.some(item => item.id === current)) inputs.transitionSelect.value = current;
+    else inputs.transitionSelect.value = transitionOptionsList[0]?.id || '';
+  }
+  const selectedTransition = transitionOptionsList.find(item => item.id === inputs.transitionSelect?.value) || null;
+  selectedAnimationNlaTransitionKey = selected && selectedTransition
+    ? `${selected.object.uuid}::${selected.track.id}::${selectedTransition.id}` : null;
+  const canEditTransition = Boolean(canEdit && transitionOptions.length >= 2);
+  const canCreateTransition = Boolean(canEditTransition && pairIsValid(fromStrip, toStrip));
+  if (inputs.transitionFrom) inputs.transitionFrom.disabled = !canEditTransition;
+  if (inputs.transitionTo) inputs.transitionTo.disabled = !canEditTransition;
+  if (inputs.transitionStart) inputs.transitionStart.disabled = !canEditTransition;
+  if (inputs.transitionEnd) inputs.transitionEnd.disabled = !canEditTransition;
+  if (inputs.transitionCurve) inputs.transitionCurve.disabled = !canEditTransition;
+  if (inputs.transitionSelect) inputs.transitionSelect.disabled = !transitionOptionsList.length || !canEdit;
+  if (inputs.transitionMuted) inputs.transitionMuted.disabled = !selectedTransition || !canEdit;
+  const transitionCreate = $('#animation-nla-transition-create');
+  const transitionUpdate = $('#animation-nla-transition-update');
+  const transitionRemove = $('#animation-nla-transition-remove');
+  if (transitionCreate) transitionCreate.disabled = !canCreateTransition;
+  if (transitionUpdate) transitionUpdate.disabled = !selectedTransition || !canEdit;
+  if (transitionRemove) transitionRemove.disabled = !selectedTransition || !canEdit;
+  if (selectedTransition) {
+    if (activeElement !== inputs.transitionStart) inputs.transitionStart.value = String(selectedTransition.startFrame);
+    if (activeElement !== inputs.transitionEnd) inputs.transitionEnd.value = String(selectedTransition.endFrame);
+    if (activeElement !== inputs.transitionCurve) inputs.transitionCurve.value = selectedTransition.curve;
+    if (activeElement !== inputs.transitionMuted) inputs.transitionMuted.checked = selectedTransition.muted === true;
+  } else {
+    if (activeElement !== inputs.transitionStart) inputs.transitionStart.value = String(Math.max(1, Math.round(defaultOverlapStart)));
+    if (activeElement !== inputs.transitionEnd) inputs.transitionEnd.value = String(Math.max(Math.round(defaultOverlapStart) + 1, Math.round(defaultOverlapEnd)));
+    if (activeElement !== inputs.transitionCurve) inputs.transitionCurve.value = 'smooth';
+    if (activeElement !== inputs.transitionMuted) inputs.transitionMuted.checked = false;
+  }
   const status = $('#animation-nla-status');
   const laneCount = targets.reduce((sum, target) => sum + sceneDocument.getAnimationNLATracks(target).length, 0);
   const stripCount = entries.length;
@@ -2155,7 +2256,7 @@ function refreshAnimationNlaUI() {
     const meta = selected?.track.metaStrip;
     const metaEnd = meta ? getAnimationNLAMetaStripTimelineEndFrame(selected.track) : null;
     status.textContent = selected
-      ? `${laneCount} selected-target NLA track${laneCount === 1 ? '' : 's'} · ${stripCount} strip${stripCount === 1 ? '' : 's'} · ${selected.object.name || 'Target'} / ${selected.track.name} / ${selected.action?.name || 'Missing Action'} · ${selected.strip.blendMode.toUpperCase()} · ${selected.strip.influence * 100}% influence · fade ${selected.strip.blendInFrames}/${selected.strip.blendOutFrames}f ${selected.strip.blendCurve}${selected.strip.muted || selected.track.muted ? ' · muted' : ''}${meta ? ` · Meta “${meta.name}” ${meta.startFrame}–${metaEnd} @ ${meta.scale}×${meta.reverse ? ' reversed' : ''}${meta.muted ? ' · muted' : ''}` : ''}.`
+      ? `${laneCount} selected-target NLA track${laneCount === 1 ? '' : 's'} · ${stripCount} strip${stripCount === 1 ? '' : 's'} · ${selected.object.name || 'Target'} / ${selected.track.name} / ${selected.action?.name || 'Missing Action'} · ${selected.strip.blendMode.toUpperCase()} · ${selected.strip.influence * 100}% influence · fade ${selected.strip.blendInFrames}/${selected.strip.blendOutFrames}f ${selected.strip.blendCurve}${selected.strip.muted || selected.track.muted ? ' · muted' : ''}${meta ? ` · Meta “${meta.name}” ${meta.startFrame}–${metaEnd} @ ${meta.scale}×${meta.reverse ? ' reversed' : ''}${meta.muted ? ' · muted' : ''}` : ''}${selectedTransition ? ` · Crossfade ${selectedTransition.startFrame}–${selectedTransition.endFrame} (${selectedTransition.curve})${selectedTransition.muted ? ' · muted' : ''}` : ` · ${transitionOptionsList.length} transition${transitionOptionsList.length === 1 ? '' : 's'}`}.`
       : `${laneCount} selected-target NLA track${laneCount === 1 ? '' : 's'} · ${stripCount} strips. Add a library Action as a non-destructive strip; NLA data is stored separately from keyframe tracks.`;
   }
   if (select) select.disabled = !entries.length || blocked;
@@ -3408,6 +3509,39 @@ function registerCommands() {
     refreshAnimationTimelineUI();
     refreshAnimatedMaterialControls();
     notify(`Ungrouped Meta Strip · restored ${result.stripCount} editable child strips.`, 'success');
+    return true;
+  });
+
+  commandBus.register('animation.nla.transition.create', ({ object, trackId, settings = {} } = {}) => {
+    const result = sceneDocument.createAnimationNLATransition(object, trackId, settings);
+    if (!result.changed) { notify(result.reason || 'The NLA transition could not be created.', 'error'); return false; }
+    selectedAnimationNlaTransitionKey = `${object.uuid}::${trackId}::${result.transition.id}`;
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationNlaUI();
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    notify(`Created ${result.transition.curve} NLA crossfade · frames ${result.transition.startFrame}–${result.transition.endFrame}.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.nla.transition.update', ({ object, trackId, transitionId, settings = {} } = {}) => {
+    const result = sceneDocument.updateAnimationNLATransition(object, trackId, transitionId, settings);
+    if (!result.changed) { notify(result.reason || 'The NLA transition could not be updated.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationNlaUI();
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    notify(`Updated NLA crossfade · ${result.transition.curve}${result.transition.muted ? ' · muted' : ''}.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.nla.transition.remove', ({ object, trackId, transitionId } = {}) => {
+    const result = sceneDocument.removeAnimationNLATransition(object, trackId, transitionId);
+    if (!result.changed) { notify(result.reason || 'The NLA transition could not be removed.', 'error'); return false; }
+    selectedAnimationNlaTransitionKey = null;
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationNlaUI();
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    notify('Removed NLA crossfade. Both child Action strips remain intact.', 'success');
     return true;
   });
 
@@ -8374,6 +8508,41 @@ $('#animation-nla-meta-ungroup').addEventListener('click', () => {
   const selected = getSelectedAnimationNlaStripRecord();
   if (!selected) return;
   void run('animation.nla.meta.ungroup', { object: selected.object, trackId: selected.track.id });
+});
+$('#animation-nla-transition-select').addEventListener('change', event => {
+  const selected = getSelectedAnimationNlaStripRecord();
+  const transitionId = event.target.value || null;
+  selectedAnimationNlaTransitionKey = selected && transitionId
+    ? `${selected.object.uuid}::${selected.track.id}::${transitionId}` : null;
+  refreshAnimationNlaUI();
+});
+$('#animation-nla-transition-create').addEventListener('click', () => {
+  const selected = getSelectedAnimationNlaStripRecord();
+  if (!selected) return;
+  const settings = {
+    fromStripId: $('#animation-nla-transition-from')?.value,
+    toStripId: $('#animation-nla-transition-to')?.value,
+    startFrame: Number($('#animation-nla-transition-start')?.value),
+    endFrame: Number($('#animation-nla-transition-end')?.value),
+    curve: $('#animation-nla-transition-curve')?.value || 'smooth'
+  };
+  void run('animation.nla.transition.create', { object: selected.object, trackId: selected.track.id, settings });
+});
+$('#animation-nla-transition-update').addEventListener('click', () => {
+  const selected = getSelectedAnimationNlaTransitionRecord();
+  if (!selected) return;
+  const settings = {
+    startFrame: Number($('#animation-nla-transition-start')?.value),
+    endFrame: Number($('#animation-nla-transition-end')?.value),
+    curve: $('#animation-nla-transition-curve')?.value || 'smooth',
+    muted: $('#animation-nla-transition-muted')?.checked === true
+  };
+  void run('animation.nla.transition.update', { object: selected.object, trackId: selected.track.id, transitionId: selected.transition.id, settings });
+});
+$('#animation-nla-transition-remove').addEventListener('click', () => {
+  const selected = getSelectedAnimationNlaTransitionRecord();
+  if (!selected) return;
+  void run('animation.nla.transition.remove', { object: selected.object, trackId: selected.track.id, transitionId: selected.transition.id });
 });
 $('#animation-action-rename').addEventListener('click', () => {
   if (!selectedAnimationActionId) return;

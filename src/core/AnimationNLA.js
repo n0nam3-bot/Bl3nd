@@ -14,12 +14,14 @@ export const ANIMATION_NLA_LIMITS = Object.freeze({
   maxScale: 10,
   minRepeat: 1,
   maxRepeat: 16,
-  maxBlendFrames: 240
+  maxBlendFrames: 240,
+  maxTransitionsPerTrack: 32
 });
 
 const TRACK_ID = /^nla-track-[a-zA-Z0-9_-]{1,48}$/;
 const STRIP_ID = /^nla-strip-[a-zA-Z0-9_-]{1,48}$/;
 const META_STRIP_ID = /^nla-meta-[a-zA-Z0-9_-]{1,48}$/;
+const TRANSITION_ID = /^nla-transition-[a-zA-Z0-9_-]{1,48}$/;
 const finite = (value, fallback, min = -1e7, max = 1e7) => {
   const number = Number(value);
   return Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : fallback;
@@ -135,6 +137,8 @@ export function normalizeAnimationNLATracks(input, actions, materialSlotCount = 
     };
     const metaStrip = normalizeAnimationNLAMetaStrip(source.metaStrip, strips);
     if (metaStrip) track.metaStrip = metaStrip;
+    const transitions = normalizeAnimationNLATransitions(source.transitions, strips, metaStrip);
+    if (transitions.length) track.transitions = transitions;
     if (kind === 'transform') {
       const baseTransform = normalizeTransformBase(source.baseTransform);
       if (baseTransform) track.baseTransform = baseTransform;
@@ -225,8 +229,13 @@ export function updateAnimationNLAStrip(inputTracks, actions, trackId, stripId, 
   const action = actionIndex(actions).get(strip.actionId);
   const updated = normalizeStrip({ ...strip, ...settings, id: strip.id, actionId: strip.actionId }, action);
   if (!updated) return { changed: false, reason: 'The updated NLA strip settings are invalid.' };
+  const candidateStrips = track.strips.map(entry => entry.id === strip.id ? updated : entry);
+  const validTransitions = normalizeAnimationNLATransitions(track.transitions, candidateStrips, track.metaStrip);
+  if (validTransitions.length !== (track.transitions || []).length) {
+    return { changed: false, reason: 'This strip is part of an NLA transition. Adjust or remove that transition before changing its overlap timing.' };
+  }
   const next = tracks.map(item => item.id === track.id
-    ? { ...item, strips: item.strips.map(entry => entry.id === strip.id ? updated : entry) }
+    ? { ...item, strips: candidateStrips, ...(validTransitions.length ? { transitions: validTransitions } : {}) }
     : item);
   return { changed: true, tracks: next, trackId: track.id, strip: { ...updated } };
 }
@@ -242,7 +251,14 @@ export function removeAnimationNLAStrip(inputTracks, actions, trackId, stripId, 
     ? tracks.map(item => {
       if (item.id !== track.id) return item;
       const metaStrip = item.metaStrip ? normalizeAnimationNLAMetaStrip(item.metaStrip, remaining) : null;
-      return { ...item, strips: remaining, ...(metaStrip ? { metaStrip } : {}) };
+      const transitions = normalizeAnimationNLATransitions(
+        (item.transitions || []).filter(transition => transition.fromStripId !== String(stripId) && transition.toStripId !== String(stripId)),
+        remaining, metaStrip
+      );
+      const next = { ...item, strips: remaining };
+      if (metaStrip) next.metaStrip = metaStrip; else delete next.metaStrip;
+      if (transitions.length) next.transitions = transitions; else delete next.transitions;
+      return next;
     })
     : tracks.filter(item => item.id !== track.id);
   return { changed: true, tracks: next, removedTrack: remaining.length === 0 };
@@ -335,6 +351,113 @@ function normalizeAnimationNLAMetaStrip(input, strips) {
   };
 }
 
+function normalizeAnimationNLATransition(input, strips, metaStrip, occupiedStripIds = new Set(), usedTransitionIds = new Set()) {
+  if (!input || typeof input !== 'object') return null;
+  const id = String(input.id ?? '').trim();
+  const fromStripId = String(input.fromStripId ?? '').trim();
+  const toStripId = String(input.toStripId ?? '').trim();
+  if (!TRANSITION_ID.test(id) || usedTransitionIds.has(id) || fromStripId === toStripId ||
+      occupiedStripIds.has(fromStripId) || occupiedStripIds.has(toStripId)) return null;
+  const byId = new Map(strips.map(strip => [strip.id, strip]));
+  const from = byId.get(fromStripId);
+  const to = byId.get(toStripId);
+  if (!from || !to || Number(from.startFrame) >= Number(to.startFrame)) return null;
+  const fromEnd = getAnimationNLAStripTimelineEndFrame(from);
+  const toEnd = getAnimationNLAStripTimelineEndFrame(to);
+  if (!Number.isFinite(fromEnd) || !Number.isFinite(toEnd) || fromEnd <= Number(to.startFrame) || toEnd < fromEnd) return null;
+  const fromGrouped = metaStrip?.stripIds?.includes(fromStripId) === true;
+  const toGrouped = metaStrip?.stripIds?.includes(toStripId) === true;
+  if (fromGrouped !== toGrouped) return null;
+  const overlapStart = Number(to.startFrame);
+  const overlapEnd = Number(fromEnd);
+  const startFrame = Math.round(clamp(input.startFrame, overlapStart, overlapEnd - 1, overlapStart));
+  const endFrame = Math.round(clamp(input.endFrame, startFrame + 1, overlapEnd, overlapEnd));
+  if (endFrame <= startFrame) return null;
+  const curve = String(input.curve || 'smooth').toLowerCase();
+  return {
+    id,
+    fromStripId,
+    toStripId,
+    startFrame,
+    endFrame,
+    curve: ['linear', 'smooth', 'ease-in', 'ease-out'].includes(curve) ? curve : 'smooth',
+    muted: input.muted === true
+  };
+}
+
+function normalizeAnimationNLATransitions(input, strips, metaStrip = null) {
+  if (!Array.isArray(input) || !strips.length) return [];
+  const result = [];
+  const occupiedStripIds = new Set();
+  const usedTransitionIds = new Set();
+  for (const item of input) {
+    if (result.length >= ANIMATION_NLA_LIMITS.maxTransitionsPerTrack) break;
+    const transition = normalizeAnimationNLATransition(item, strips, metaStrip, occupiedStripIds, usedTransitionIds);
+    if (!transition) continue;
+    occupiedStripIds.add(transition.fromStripId);
+    occupiedStripIds.add(transition.toStripId);
+    usedTransitionIds.add(transition.id);
+    result.push(transition);
+  }
+  return result;
+}
+
+export function createAnimationNLATransition(inputTracks, actions, trackId, options = {}, materialSlotCount = 0) {
+  const tracks = normalizeAnimationNLATracks(inputTracks, actions, materialSlotCount);
+  const track = tracks.find(item => item.id === String(trackId));
+  if (!track) return { changed: false, reason: 'Select an existing NLA track before adding a transition.' };
+  if ((track.transitions || []).length >= ANIMATION_NLA_LIMITS.maxTransitionsPerTrack) {
+    return { changed: false, reason: `An NLA track can contain at most ${ANIMATION_NLA_LIMITS.maxTransitionsPerTrack} transitions.` };
+  }
+  const id = String(options.id || nextId('nla-transition', new Set((track.transitions || []).map(item => item.id))));
+  const candidate = normalizeAnimationNLATransition({
+    id,
+    fromStripId: options.fromStripId,
+    toStripId: options.toStripId,
+    startFrame: options.startFrame,
+    endFrame: options.endFrame,
+    curve: options.curve,
+    muted: options.muted
+  }, track.strips, track.metaStrip, new Set((track.transitions || []).flatMap(item => [item.fromStripId, item.toStripId])), new Set((track.transitions || []).map(item => item.id)));
+  if (!candidate) return { changed: false, reason: 'Choose two unused, sequentially overlapping strips on this track. The outgoing strip must start first and end inside the incoming strip.' };
+  const transitions = [...(track.transitions || []), candidate];
+  const next = tracks.map(item => item.id === track.id ? { ...item, transitions } : item);
+  return { changed: true, tracks: next, trackId: track.id, transition: { ...candidate } };
+}
+
+export function updateAnimationNLATransition(inputTracks, actions, trackId, transitionId, settings = {}, materialSlotCount = 0) {
+  const tracks = normalizeAnimationNLATracks(inputTracks, actions, materialSlotCount);
+  const track = tracks.find(item => item.id === String(trackId));
+  const transition = track?.transitions?.find(item => item.id === String(transitionId));
+  if (!track || !transition) return { changed: false, reason: 'Select an existing NLA transition.' };
+  const updated = normalizeAnimationNLATransition({ ...transition, ...settings, id: transition.id,
+    fromStripId: transition.fromStripId, toStripId: transition.toStripId }, track.strips, track.metaStrip,
+  new Set((track.transitions || []).filter(item => item.id !== transition.id).flatMap(item => [item.fromStripId, item.toStripId])),
+  new Set((track.transitions || []).filter(item => item.id !== transition.id).map(item => item.id)));
+  if (!updated) return { changed: false, reason: 'The transition interval must remain inside the two strips’ overlap.' };
+  const next = tracks.map(item => item.id === track.id
+    ? { ...item, transitions: item.transitions.map(entry => entry.id === transition.id ? updated : entry) }
+    : item);
+  return { changed: true, tracks: next, trackId: track.id, transition: { ...updated } };
+}
+
+export function removeAnimationNLATransition(inputTracks, actions, trackId, transitionId, materialSlotCount = 0) {
+  const tracks = normalizeAnimationNLATracks(inputTracks, actions, materialSlotCount);
+  const track = tracks.find(item => item.id === String(trackId));
+  if (!track?.transitions?.some(item => item.id === String(transitionId))) {
+    return { changed: false, reason: 'Select an existing NLA transition to remove.' };
+  }
+  const transitions = track.transitions.filter(item => item.id !== String(transitionId));
+  const next = tracks.map(item => {
+    if (item.id !== track.id) return item;
+    const value = { ...item };
+    if (transitions.length) value.transitions = transitions;
+    else delete value.transitions;
+    return value;
+  });
+  return { changed: true, tracks: next, trackId: track.id };
+}
+
 export function createAnimationNLAMetaStrip(inputTracks, trackId, options = {}, actions = [], materialSlotCount = 0) {
   const tracks = normalizeAnimationNLATracks(inputTracks, actions, materialSlotCount);
   const track = tracks.find(item => item.id === String(trackId));
@@ -411,9 +534,33 @@ export function ungroupAnimationNLAMetaStrip(inputTracks, actions, trackId, mate
     if (!updated) return { changed: false, reason: 'A child strip could not be restored from the Meta Strip.' };
     updatedStrips.push(updated);
   }
+  const updatedTransitions = [];
+  for (const transition of track.transitions || []) {
+    const mappedStart = getAnimationNLAMetaStripSceneFrame(transition.startFrame, track);
+    const mappedEnd = getAnimationNLAMetaStripSceneFrame(transition.endFrame, track);
+    const startFrame = Math.min(mappedStart, mappedEnd);
+    const endFrame = Math.max(mappedStart, mappedEnd);
+    const losesTransitionPrecision = !Number.isFinite(startFrame) || !Number.isFinite(endFrame) ||
+      Math.abs(startFrame - Math.round(startFrame)) > 1e-8 || Math.abs(endFrame - Math.round(endFrame)) > 1e-8;
+    if (losesTransitionPrecision) {
+      return { changed: false, reason: 'Ungrouping would require fractional transition frames that NLA transitions cannot store. Adjust the Meta Strip before ungrouping.' };
+    }
+    updatedTransitions.push({
+      ...transition,
+      fromStripId: meta.reverse ? transition.toStripId : transition.fromStripId,
+      toStripId: meta.reverse ? transition.fromStripId : transition.toStripId,
+      startFrame: Math.round(startFrame),
+      endFrame: Math.round(endFrame)
+    });
+  }
+  const checkedTransitions = normalizeAnimationNLATransitions(updatedTransitions, updatedStrips, null);
+  if (checkedTransitions.length !== updatedTransitions.length) {
+    return { changed: false, reason: 'Ungrouping would make an NLA transition invalid or require fractional transition timing. Adjust the Meta Strip before ungrouping.' };
+  }
   const nextTracks = tracks.map(item => {
     if (item.id !== track.id) return item;
     const next = { ...item, strips: updatedStrips };
+    if (checkedTransitions.length) next.transitions = checkedTransitions; else delete next.transitions;
     delete next.metaStrip;
     return next;
   });
@@ -427,6 +574,17 @@ function evaluateAnimationNLABlendCurve(progress, curve) {
   if (curve === 'ease-out') return 1 - (1 - t) * (1 - t);
   if (curve === 'smooth') return t * t * (3 - 2 * t);
   return t;
+}
+
+export function getAnimationNLATransitionProgress(sceneFrame, transitionInput) {
+  const frame = Number(sceneFrame);
+  const start = Number(transitionInput?.startFrame);
+  const end = Number(transitionInput?.endFrame);
+  if (!Number.isFinite(frame) || !Number.isFinite(start) || !Number.isFinite(end) ||
+      end <= start || frame < start || frame > end || transitionInput?.muted === true) return null;
+  const curve = ['linear', 'smooth', 'ease-in', 'ease-out'].includes(String(transitionInput.curve))
+    ? String(transitionInput.curve) : 'smooth';
+  return Math.round(evaluateAnimationNLABlendCurve((frame - start) / (end - start), curve) * 1e6) / 1e6;
 }
 
 export function getAnimationNLAStripInfluence(sceneFrame, stripInput) {
@@ -507,6 +665,35 @@ function quaternionSlerp(aInput, bInput, amountInput) {
   const wa = Math.sin((1 - amount) * theta) / sinTheta;
   const wb = Math.sin(amount * theta) / sinTheta;
   return normalizedQuaternion(a.map((value, index) => value * wa + b[index] * wb));
+}
+
+export function mixAnimationNLATransform(fromInput, toInput, amountInput = 0.5) {
+  const from = normalizeTransformBase(fromInput);
+  const to = normalizeTransformBase(toInput);
+  if (!from || !to) return fromInput ? { ...fromInput } : (toInput ? { ...toInput } : null);
+  const amount = clamp(amountInput, 0, 1, 0.5);
+  return {
+    position: from.position.map((value, index) => value + (to.position[index] - value) * amount),
+    quaternion: quaternionSlerp(from.quaternion, to.quaternion, amount),
+    scale: from.scale.map((value, index) => value + (to.scale[index] - value) * amount)
+  };
+}
+
+export function mixAnimationNLAMaterial(fromInput, toInput, amountInput = 0.5) {
+  const from = normalizeMaterialBase(fromInput);
+  const to = normalizeMaterialBase(toInput);
+  if (!from || !to) return fromInput ? { ...fromInput } : (toInput ? { ...toInput } : null);
+  const amount = clamp(amountInput, 0, 1, 0.5);
+  const channels = [16, 8, 0].map(shift => {
+    const a = (from.color >> shift) & 255;
+    const b = (to.color >> shift) & 255;
+    return Math.round(a + (b - a) * amount);
+  });
+  const result = { color: (channels[0] << 16) | (channels[1] << 8) | channels[2] };
+  for (const key of ['roughness', 'metalness', 'detailStrength']) {
+    result[key] = Number((from[key] + (to[key] - from[key]) * amount).toFixed(6));
+  }
+  return result;
 }
 
 export function blendAnimationNLATransform(baseInput, sampleInput, referenceInput, influenceInput = 1, blendMode = 'replace') {
