@@ -53,6 +53,7 @@ import { assignVertexGroupWeights, createVertexGroupRecord, getVertexGroupTopolo
 import { deformVertexPositionsCPU, getSkinningBindingKey, normalizeInverseBindMatrix } from './Skinning.js';
 import { createTwoBoneIKConstraintRecord, removeTwoBoneIKConstraintRecord, solveTwoBoneIK, updateTwoBoneIKConstraintRecord } from './BoneIK.js';
 import { BONE_ANIMATION_LIMITS, evaluateBoneAnimationKeyframes, insertBoneAnimationKeyframe, removeBoneAnimationKeyframe } from './BoneAnimation.js';
+import { BONE_ANIMATION_NLA_LIMITS, appendBoneAnimationNLAStrip, createBoneAnimationActionRecord, deleteBoneAnimationActionRecord, evaluateBoneAnimationNLA, removeBoneAnimationNLAStrip, renameBoneAnimationActionRecord, updateBoneAnimationNLAStrip } from './BoneAnimationNLA.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -2528,6 +2529,107 @@ export class SceneDocument {
     return normalized;
   }
 
+  getArmatureBoneActions(armatureId = this.activeArmatureId) {
+    const armature = this.getArmature(armatureId);
+    return (armature?.boneActions || []).map(action => ({
+      ...action,
+      tracks: action.tracks.map(track => ({
+        boneId: track.boneId,
+        keyframes: track.keyframes.map(keyframe => ({ ...keyframe, pose: {
+          location: keyframe.pose.location.slice(), rotation: keyframe.pose.rotation.slice(), scale: keyframe.pose.scale.slice()
+        } }))
+      }))
+    }));
+  }
+
+  getArmatureBoneNLAStrips(armatureId = this.activeArmatureId) {
+    return (this.getArmature(armatureId)?.boneNlaStrips || []).map(strip => ({ ...strip }));
+  }
+
+  createArmatureBoneAction(armatureId = this.activeArmatureId, name = 'Bone Action') {
+    const current = this.getArmature(armatureId);
+    if (!current) return { changed: false, reason: 'Select an armature before creating a Bone Action.' };
+    const result = createBoneAnimationActionRecord(current, current.boneActions || [], name);
+    if (!result.ok) return { changed: false, reason: result.reason };
+    const updated = this.replaceArmatureRecord({ ...current, boneActions: result.actions });
+    if (!updated) return { changed: false, reason: 'The Bone Action could not be saved on the armature.' };
+    this.activeArmatureId = updated.id;
+    return { changed: true, armature: updated, action: result.action };
+  }
+
+  renameArmatureBoneAction(armatureId = this.activeArmatureId, actionId, name) {
+    const current = this.getArmature(armatureId);
+    if (!current) return { changed: false, reason: 'Select an armature before renaming a Bone Action.' };
+    const result = renameBoneAnimationActionRecord(current.boneActions || [], current.bones, actionId, name);
+    if (!result.changed) return result;
+    const updated = this.replaceArmatureRecord({ ...current, boneActions: result.actions });
+    if (!updated) return { changed: false, reason: 'The Bone Action rename could not be saved.' };
+    return { changed: true, armature: updated, action: result.action };
+  }
+
+  deleteArmatureBoneAction(armatureId = this.activeArmatureId, actionId) {
+    const current = this.getArmature(armatureId);
+    if (!current) return { changed: false, reason: 'Select an armature before deleting a Bone Action.' };
+    const result = deleteBoneAnimationActionRecord(current.boneActions || [], current.bones, current.boneNlaStrips || [], actionId);
+    if (!result.changed) return result;
+    const updated = this.replaceArmatureRecord({ ...current, boneActions: result.actions });
+    if (!updated) return { changed: false, reason: 'The Bone Action could not be deleted.' };
+    return { changed: true, armature: updated, removedActionId: result.removedActionId };
+  }
+
+  getArmatureBoneNLAStripCount() {
+    return (this.armatures || []).reduce((count, armature) => count + (armature.boneNlaStrips || []).length, 0);
+  }
+
+  appendArmatureBoneNLAStrip(armatureId = this.activeArmatureId, actionId, settings = {}) {
+    const current = this.getArmature(armatureId);
+    if (!current) return { changed: false, reason: 'Select an armature before adding a Bone NLA strip.' };
+    if (this.getArmatureBoneNLAStripCount() >= BONE_ANIMATION_NLA_LIMITS.stripsPerScene) {
+      return { changed: false, reason: `The scene supports at most ${BONE_ANIMATION_NLA_LIMITS.stripsPerScene} Bone NLA strips.` };
+    }
+    const result = appendBoneAnimationNLAStrip(current.boneNlaStrips || [], current.boneActions || [], actionId, settings);
+    if (!result.changed) return result;
+    const beforeTracks = [];
+    for (const armature of this.armatures || []) {
+      for (const bone of armature.bones || []) {
+        if ((bone.keyframes || []).length) beforeTracks.push(`${armature.id}:${bone.id}`);
+      }
+      const actionMap = new Map((armature.boneActions || []).map(action => [action.id, action]));
+      for (const strip of armature.boneNlaStrips || []) {
+        const action = actionMap.get(strip.actionId);
+        for (const track of action?.tracks || []) beforeTracks.push(`${armature.id}:${track.boneId}`);
+      }
+    }
+    const before = new Set(beforeTracks);
+    const after = new Set([...before, ...(result.strip ? (current.boneActions.find(item => item.id === result.strip.actionId)?.tracks || []).map(track => `${current.id}:${track.boneId}`) : [])]);
+    if (this.getAnimationTrackCount() + after.size - before.size > ANIMATION_MAX_TRACKS) {
+      return { changed: false, reason: `Bone NLA would exceed the ${ANIMATION_MAX_TRACKS}-track scene animation limit.` };
+    }
+    const updated = this.replaceArmatureRecord({ ...current, boneNlaStrips: result.strips });
+    if (!updated) return { changed: false, reason: 'The Bone NLA strip could not be added.' };
+    return { changed: true, armature: updated, strip: result.strip };
+  }
+
+  updateArmatureBoneNLAStrip(armatureId = this.activeArmatureId, stripId, settings = {}) {
+    const current = this.getArmature(armatureId);
+    if (!current) return { changed: false, reason: 'Select an armature before editing a Bone NLA strip.' };
+    const result = updateBoneAnimationNLAStrip(current.boneNlaStrips || [], current.boneActions || [], stripId, settings);
+    if (!result.changed) return result;
+    const updated = this.replaceArmatureRecord({ ...current, boneNlaStrips: result.strips });
+    if (!updated) return { changed: false, reason: 'The Bone NLA strip update could not be saved.' };
+    return { changed: true, armature: updated, strip: result.strip };
+  }
+
+  removeArmatureBoneNLAStrip(armatureId = this.activeArmatureId, stripId) {
+    const current = this.getArmature(armatureId);
+    if (!current) return { changed: false, reason: 'Select an armature before removing a Bone NLA strip.' };
+    const result = removeBoneAnimationNLAStrip(current.boneNlaStrips || [], current.boneActions || [], stripId);
+    if (!result.changed) return result;
+    const updated = this.replaceArmatureRecord({ ...current, boneNlaStrips: result.strips });
+    if (!updated) return { changed: false, reason: 'The Bone NLA strip could not be removed.' };
+    return { changed: true, armature: updated, removedStripId: result.removedStripId };
+  }
+
   getArmature(armatureId = this.activeArmatureId) {
     return this.armatures.find(item => item.id === String(armatureId || '')) || null;
   }
@@ -2596,7 +2698,7 @@ export class SceneDocument {
     const poseChanged = requestedPose && JSON.stringify(requestedPose) !== JSON.stringify(displayedPose);
     const hasTrack = (currentBone.keyframes || []).length > 0;
     const writeKey = Boolean(poseChanged && (autoKey === true || hasTrack));
-    if (writeKey && !hasTrack && (this.getArmatureBoneAnimationTrackCount() >= BONE_ANIMATION_LIMITS.maxTracksPerScene || this.getAnimationTrackCount() >= ANIMATION_MAX_TRACKS)) {
+    if (writeKey && !this.hasArmatureBoneAnimationTrack(armatureId, boneId) && (this.getArmatureBoneAnimationTrackCount() >= BONE_ANIMATION_LIMITS.maxTracksPerScene || this.getAnimationTrackCount() >= ANIMATION_MAX_TRACKS)) {
       return { changed: false, reason: `The scene has reached its animated-track limit (${Math.min(BONE_ANIMATION_LIMITS.maxTracksPerScene, ANIMATION_MAX_TRACKS)}).` };
     }
     const safeSettings = { ...(settings || {}) };
@@ -2646,7 +2748,7 @@ export class SceneDocument {
     const bone = current?.bones.find(item => item.id === String(boneId || ''));
     if (!current || !bone) return { changed: false, reason: 'Select an existing armature bone before inserting a key.' };
     const keyframes = bone.keyframes || [];
-    if (!keyframes.length && (this.getArmatureBoneAnimationTrackCount() >= BONE_ANIMATION_LIMITS.maxTracksPerScene || this.getAnimationTrackCount() >= ANIMATION_MAX_TRACKS)) {
+    if (!this.hasArmatureBoneAnimationTrack(armatureId, boneId) && (this.getArmatureBoneAnimationTrackCount() >= BONE_ANIMATION_LIMITS.maxTracksPerScene || this.getAnimationTrackCount() >= ANIMATION_MAX_TRACKS)) {
       return { changed: false, reason: `The scene has reached its animated-track limit (${Math.min(BONE_ANIMATION_LIMITS.maxTracksPerScene, ANIMATION_MAX_TRACKS)}).` };
     }
     const value = pose || this.getArmatureBonePoseAtFrame(armatureId, boneId, frame);
@@ -2672,6 +2774,17 @@ export class SceneDocument {
     if (!updated) return { changed: false, reason: 'The bone key removal could not rebuild its guide.' };
     this.activeArmatureId = updated.id; this.activeArmatureBoneId = String(boneId);
     return { changed: true, armature: updated, bone: updated.bones.find(item => item.id === String(boneId)), frame: result.frame };
+  }
+
+  hasArmatureBoneAnimationTrack(armatureId, boneId) {
+    const armature = this.getArmature(armatureId);
+    const bone = armature?.bones.find(item => item.id === String(boneId || ''));
+    if (!armature || !bone) return false;
+    if ((bone.keyframes || []).length) return true;
+    const actions = new Map((armature.boneActions || []).map(action => [action.id, action]));
+    return (armature.boneNlaStrips || []).some(strip =>
+      (actions.get(strip.actionId)?.tracks || []).some(track => track.boneId === bone.id)
+    );
   }
 
   getArmatureIKConstraints(armatureId = this.activeArmatureId) {
@@ -2790,7 +2903,16 @@ export class SceneDocument {
   }
 
   getArmatureBoneAnimationTrackCount() {
-    return (this.armatures || []).reduce((count, armature) => count + (armature.bones || []).filter(bone => (bone.keyframes || []).length > 0).length, 0);
+    const animated = new Set();
+    for (const armature of this.armatures || []) {
+      for (const bone of armature.bones || []) if ((bone.keyframes || []).length) animated.add(`${armature.id}:${bone.id}`);
+      const actions = new Map((armature.boneActions || []).map(action => [action.id, action]));
+      for (const strip of armature.boneNlaStrips || []) {
+        const action = actions.get(strip.actionId);
+        for (const track of action?.tracks || []) animated.add(`${armature.id}:${track.boneId}`);
+      }
+    }
+    return animated.size;
   }
 
   applyArmatureBoneAnimation(frame = this.currentAnimationFrame) {
@@ -2805,7 +2927,8 @@ export class SceneDocument {
       for (const bone of armature.bones || []) {
         const poseGroup = groups.get(bone.id);
         if (!poseGroup) continue;
-        const pose = evaluateBoneAnimationKeyframes(bone.keyframes, value) || bone.pose;
+        const basePose = evaluateBoneAnimationKeyframes(bone.keyframes, value) || bone.pose;
+        const pose = evaluateBoneAnimationNLA(armature, bone.id, value, basePose);
         poseGroup.position.fromArray(pose.location);
         poseGroup.rotation.order = 'XYZ';
         poseGroup.rotation.set(...pose.rotation);

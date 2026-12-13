@@ -4672,6 +4672,60 @@ function registerCommands() {
     status(`Removed ${result.bone.name} pose key · frame ${result.frame}`);
     return result;
   });
+  commandBus.register('armature.bone.action.create', ({ armatureId = sceneDocument.activeArmatureId, name = 'Bone Action' } = {}) => {
+    const result = sceneDocument.createArmatureBoneAction(armatureId, name);
+    if (!result.changed) { notify(result.reason, 'error'); return false; }
+    refresh();
+    const selector = $('#armature-bone-action-select');
+    if (selector) selector.value = result.action.id;
+    refreshArmatureRigUI();
+    status(`Created Bone Action · ${result.action.name} · ${result.action.tracks.length} bone tracks`);
+    return result;
+  });
+  commandBus.register('armature.bone.action.rename', ({ armatureId = sceneDocument.activeArmatureId, actionId, name } = {}) => {
+    const result = sceneDocument.renameArmatureBoneAction(armatureId, actionId, name);
+    if (!result.changed) { if (result.reason) notify(result.reason, 'error'); return false; }
+    refresh();
+    const selector = $('#armature-bone-action-select');
+    if (selector) selector.value = result.action.id;
+    refreshArmatureRigUI();
+    status(`Renamed Bone Action · ${result.action.name}`);
+    return result;
+  });
+  commandBus.register('armature.bone.action.delete', ({ armatureId = sceneDocument.activeArmatureId, actionId } = {}) => {
+    const result = sceneDocument.deleteArmatureBoneAction(armatureId, actionId);
+    if (!result.changed) { notify(result.reason, 'error'); return false; }
+    refresh();
+    status('Deleted Bone Action');
+    return result;
+  });
+  commandBus.register('armature.bone.nla.add', ({ armatureId = sceneDocument.activeArmatureId, actionId, settings = {} } = {}) => {
+    const result = sceneDocument.appendArmatureBoneNLAStrip(armatureId, actionId, settings);
+    if (!result.changed) { notify(result.reason, 'error'); return false; }
+    refresh();
+    const selector = $('#armature-bone-nla-strip-select');
+    if (selector) selector.value = result.strip.id;
+    refreshArmatureRigUI();
+    status(`Added Bone NLA strip · ${result.strip.name}`);
+    return result;
+  });
+  commandBus.register('armature.bone.nla.update', ({ armatureId = sceneDocument.activeArmatureId, stripId, settings = {} } = {}) => {
+    const result = sceneDocument.updateArmatureBoneNLAStrip(armatureId, stripId, settings);
+    if (!result.changed) { if (result.reason && !/already has those settings/i.test(result.reason)) notify(result.reason, 'error'); return false; }
+    refresh();
+    const selector = $('#armature-bone-nla-strip-select');
+    if (selector) selector.value = result.strip.id;
+    refreshArmatureRigUI();
+    status(`Updated Bone NLA strip · ${result.strip.name}`);
+    return result;
+  });
+  commandBus.register('armature.bone.nla.remove', ({ armatureId = sceneDocument.activeArmatureId, stripId } = {}) => {
+    const result = sceneDocument.removeArmatureBoneNLAStrip(armatureId, stripId);
+    if (!result.changed) { notify(result.reason, 'error'); return false; }
+    refresh();
+    status('Removed Bone NLA strip');
+    return result;
+  });
   commandBus.register('armature.ik.select', ({ armatureId = sceneDocument.activeArmatureId, constraintId = null } = {}) => {
     if (sceneDocument.mode !== 'object' || viewport.renderCaptureActive || animationPlaybackActive) return false;
     const selected = sceneDocument.setActiveArmatureIKConstraint(armatureId, constraintId);
@@ -7991,6 +8045,57 @@ function refreshArmatureRigUI() {
   if (status) status.textContent = !armature
     ? 'Add an armature to begin. Armature guides are visible in the viewport but are not exported.'
     : `${armature.name} · ${armature.bones.length}/64 bones · ${armatures.length}/16 armatures · ${bone ? `Active: ${bone.name}` : 'No active bone'}. Pose transforms are hierarchical; two-bone IK solves before eligible weighted meshes deform with CPU skinning.`;
+  const actionSelect = $('#armature-bone-action-select');
+  const actionName = $('#armature-bone-action-name');
+  const actionRecords = armature?.boneActions || [];
+  const previousActionId = actionSelect?.value || '';
+  if (actionSelect) {
+    actionSelect.replaceChildren();
+    const empty = document.createElement('option'); empty.value = ''; empty.textContent = actionRecords.length ? 'Choose Bone Action…' : 'No Bone Actions'; actionSelect.append(empty);
+    for (const action of actionRecords) { const option = document.createElement('option'); option.value = action.id; option.textContent = `${action.name} · ${action.tracks.length} bones`; actionSelect.append(option); }
+    const chosen = actionRecords.some(item => item.id === previousActionId) ? previousActionId : (actionRecords[0]?.id || '');
+    actionSelect.value = chosen;
+  }
+  const selectedAction = actionRecords.find(item => item.id === actionSelect?.value) || null;
+  if (actionName && document.activeElement !== actionName) actionName.value = selectedAction?.name || '';
+  if (actionSelect) actionSelect.disabled = blocked || !armature || !actionRecords.length;
+  if (actionName) actionName.disabled = blocked || !armature;
+  const captureReady = Boolean(armature?.bones.some(item => (item.keyframes || []).length));
+  $('#armature-bone-action-create').disabled = blocked || !armature || !captureReady || actionRecords.length >= 32;
+  $('#armature-bone-action-rename').disabled = blocked || !selectedAction;
+  $('#armature-bone-action-delete').disabled = blocked || !selectedAction || (armature?.boneNlaStrips || []).some(strip => strip.actionId === selectedAction.id);
+
+  const stripSelect = $('#armature-bone-nla-strip-select');
+  const strips = armature?.boneNlaStrips || [];
+  const previousStripId = stripSelect?.value || '';
+  if (stripSelect) {
+    stripSelect.replaceChildren();
+    const empty = document.createElement('option'); empty.value = ''; empty.textContent = strips.length ? 'Choose NLA Strip…' : 'No NLA strips'; stripSelect.append(empty);
+    for (const strip of strips) { const action = actionRecords.find(item => item.id === strip.actionId); const option = document.createElement('option'); option.value = strip.id; option.textContent = `${strip.name} · ${action?.name || 'Missing Action'}`; stripSelect.append(option); }
+    stripSelect.value = strips.some(item => item.id === previousStripId) ? previousStripId : (strips[0]?.id || '');
+  }
+  const selectedStrip = strips.find(item => item.id === stripSelect?.value) || null;
+  const setField = (selector, value) => { const field = $(selector); if (field && document.activeElement !== field) field.value = value; if (field) field.disabled = blocked || !selectedAction; };
+  setField('#armature-bone-nla-start', selectedStrip?.startFrame ?? Math.round(animationCurrentFrame));
+  setField('#armature-bone-nla-scale', selectedStrip?.scale ?? 1);
+  setField('#armature-bone-nla-repeat', selectedStrip?.repeat ?? 1);
+  setField('#armature-bone-nla-influence', selectedStrip?.influence ?? 1);
+  setField('#armature-bone-nla-blend-in', selectedStrip?.blendInFrames ?? 0);
+  setField('#armature-bone-nla-blend-out', selectedStrip?.blendOutFrames ?? 0);
+  const blendSelect = $('#armature-bone-nla-blend');
+  if (blendSelect) { if (document.activeElement !== blendSelect) blendSelect.value = selectedStrip?.blendMode || 'replace'; blendSelect.disabled = blocked || !selectedAction; }
+  const reverse = $('#armature-bone-nla-reverse');
+  if (reverse) { reverse.checked = selectedStrip?.reverse === true; reverse.disabled = blocked || !selectedAction; }
+  const muted = $('#armature-bone-nla-muted');
+  if (muted) { muted.checked = selectedStrip?.muted === true; muted.disabled = blocked || !selectedAction; }
+  if (stripSelect) stripSelect.disabled = blocked || !strips.length;
+  $('#armature-bone-nla-add').disabled = blocked || !selectedAction || strips.length >= 64 || sceneDocument.getArmatureBoneNLAStripCount() >= 512;
+  $('#armature-bone-nla-update').disabled = blocked || !selectedStrip;
+  $('#armature-bone-nla-remove').disabled = blocked || !selectedStrip;
+  const nlaStatus = $('#armature-bone-nla-status');
+  if (nlaStatus) nlaStatus.textContent = armature
+    ? `${actionRecords.length}/32 Actions · ${strips.length}/64 NLA strips · ${sceneDocument.getArmatureBoneNLAStripCount()}/512 scene strips. Original Dope Sheet keys remain untouched; enabled strips evaluate before IK and skinning.`
+    : 'Create an Action from keyed bones, then add it as an NLA strip.';
   refreshArmatureBoneAnimationUI();
 }
 
@@ -10370,6 +10475,49 @@ $('#armature-bone-key-insert').addEventListener('click', () => run('armature.bon
 }));
 $('#armature-bone-key-remove').addEventListener('click', () => run('armature.bone.key_remove', {
   armatureId: sceneDocument.activeArmatureId, boneId: sceneDocument.activeArmatureBoneId, frame: animationCurrentFrame
+}));
+$('#armature-bone-action-select').addEventListener('change', refreshArmatureRigUI);
+$('#armature-bone-action-create').addEventListener('click', () => run('armature.bone.action.create', {
+  armatureId: sceneDocument.activeArmatureId, name: $('#armature-bone-action-name')?.value || 'Bone Action'
+}));
+$('#armature-bone-action-rename').addEventListener('click', () => run('armature.bone.action.rename', {
+  armatureId: sceneDocument.activeArmatureId, actionId: $('#armature-bone-action-select')?.value || null,
+  name: $('#armature-bone-action-name')?.value || ''
+}));
+$('#armature-bone-action-delete').addEventListener('click', () => run('armature.bone.action.delete', {
+  armatureId: sceneDocument.activeArmatureId, actionId: $('#armature-bone-action-select')?.value || null
+}));
+$('#armature-bone-nla-strip-select').addEventListener('change', refreshArmatureRigUI);
+$('#armature-bone-nla-add').addEventListener('click', () => run('armature.bone.nla.add', {
+  armatureId: sceneDocument.activeArmatureId, actionId: $('#armature-bone-action-select')?.value || null,
+  settings: {
+    startFrame: Number($('#armature-bone-nla-start')?.value ?? animationCurrentFrame),
+    scale: Number($('#armature-bone-nla-scale')?.value ?? 1),
+    repeat: Number($('#armature-bone-nla-repeat')?.value ?? 1),
+    influence: Number($('#armature-bone-nla-influence')?.value ?? 1),
+    blendInFrames: Number($('#armature-bone-nla-blend-in')?.value ?? 0),
+    blendOutFrames: Number($('#armature-bone-nla-blend-out')?.value ?? 0),
+    blendMode: $('#armature-bone-nla-blend')?.value || 'replace',
+    reverse: Boolean($('#armature-bone-nla-reverse')?.checked),
+    muted: Boolean($('#armature-bone-nla-muted')?.checked)
+  }
+}));
+$('#armature-bone-nla-update').addEventListener('click', () => run('armature.bone.nla.update', {
+  armatureId: sceneDocument.activeArmatureId, stripId: $('#armature-bone-nla-strip-select')?.value || null,
+  settings: {
+    startFrame: Number($('#armature-bone-nla-start')?.value),
+    scale: Number($('#armature-bone-nla-scale')?.value),
+    repeat: Number($('#armature-bone-nla-repeat')?.value),
+    influence: Number($('#armature-bone-nla-influence')?.value),
+    blendInFrames: Number($('#armature-bone-nla-blend-in')?.value),
+    blendOutFrames: Number($('#armature-bone-nla-blend-out')?.value),
+    blendMode: $('#armature-bone-nla-blend')?.value || 'replace',
+    reverse: Boolean($('#armature-bone-nla-reverse')?.checked),
+    muted: Boolean($('#armature-bone-nla-muted')?.checked)
+  }
+}));
+$('#armature-bone-nla-remove').addEventListener('click', () => run('armature.bone.nla.remove', {
+  armatureId: sceneDocument.activeArmatureId, stripId: $('#armature-bone-nla-strip-select')?.value || null
 }));
 $('#armature-ik-select').addEventListener('change', event => run('armature.ik.select', {
   armatureId: sceneDocument.activeArmatureId, constraintId: event.target.value || null

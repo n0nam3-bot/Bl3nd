@@ -49,7 +49,7 @@ test('Motion Paths are documented inside Animation Help and cached offline', () 
   const worker = read('sw.js');
   assert.match(html, /<summary>Animation timeline and transform keyframes<\/summary>[\s\S]*Motion Paths adds transient world-space trajectory guides/);
   assert.match(worker, /\.\/src\/core\/AnimationMotionPaths\.js/);
-  assert.match(worker, /0\.1\.321/);
-  assert.match(html, /app-release" content="0\.1\.321"/);
-  assert.equal(JSON.parse(read('version.json')).version, '0.1.322');
+  assert.match(worker, /0\.1\.323/);
+  assert.match(html, /app-release" content="0\.1\.323"/);
+  assert.equal(JSON.parse(read('version.json')).version, '0.1.323');
 });

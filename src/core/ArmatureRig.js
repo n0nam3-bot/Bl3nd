@@ -1,5 +1,6 @@
 import { normalizeBoneAnimationKeyframes } from './BoneAnimation.js';
 import { normalizeBoneIKConstraintRecords } from './BoneIK.js';
+import { BONE_ANIMATION_NLA_LIMITS, normalizeBoneAnimationActions, normalizeBoneAnimationNLAStrips } from './BoneAnimationNLA.js';
 /** Bounded editable armature/bone hierarchy records and pose channels for CPU skinning. */
 export const ARMATURE_LIMITS = Object.freeze({
   armatures: 16,
@@ -150,6 +151,8 @@ export function normalizeArmatureRecord(input, fallbackId = 'armature-1') {
     bone.name = name;
     names.add(name.toLowerCase());
   }
+  const boneActions = normalizeBoneAnimationActions(input.boneActions, bones);
+  const boneNlaStrips = normalizeBoneAnimationNLAStrips(input.boneNlaStrips, boneActions);
   return {
     id,
     name: cleanText(input.name, 'Armature', ARMATURE_LIMITS.nameLength),
@@ -158,7 +161,9 @@ export function normalizeArmatureRecord(input, fallbackId = 'armature-1') {
     scale: vector3(input.scale, [1, 1, 1], ARMATURE_LIMITS.minimumPoseScale, ARMATURE_LIMITS.maximumPoseScale),
     visible: input.visible !== false,
     bones,
-    ikConstraints: normalizeBoneIKConstraintRecords(input.ikConstraints, bones)
+    ikConstraints: normalizeBoneIKConstraintRecords(input.ikConstraints, bones),
+    boneActions,
+    boneNlaStrips
   };
 }
 
@@ -166,10 +171,14 @@ export function normalizeArmatureRecords(input) {
   if (!Array.isArray(input)) return [];
   const result = [];
   const ids = new Set();
+  let sceneStripCount = 0;
   for (const source of input) {
     if (result.length >= ARMATURE_LIMITS.armatures) break;
     const record = normalizeArmatureRecord(source, `armature-${result.length + 1}`);
     if (!record || ids.has(record.id)) continue;
+    const availableStrips = Math.max(0, BONE_ANIMATION_NLA_LIMITS.stripsPerScene - sceneStripCount);
+    if (record.boneNlaStrips.length > availableStrips) record.boneNlaStrips = record.boneNlaStrips.slice(0, availableStrips);
+    sceneStripCount += record.boneNlaStrips.length;
     ids.add(record.id);
     result.push(record);
   }
