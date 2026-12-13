@@ -2108,6 +2108,7 @@ function refreshAnimationNlaUI() {
   const inputs = {
     start: $('#animation-nla-start'), scale: $('#animation-nla-scale'), repeat: $('#animation-nla-repeat'),
     influence: $('#animation-nla-influence'), blend: $('#animation-nla-blend'), reverse: $('#animation-nla-reverse'),
+    blendIn: $('#animation-nla-blend-in'), blendOut: $('#animation-nla-blend-out'), blendCurve: $('#animation-nla-blend-curve'),
     trackMuted: $('#animation-nla-track-muted'), stripMuted: $('#animation-nla-strip-muted')
   };
   const canEdit = Boolean(selected && !blocked);
@@ -2120,6 +2121,9 @@ function refreshAnimationNlaUI() {
     if (activeElement !== inputs.repeat) inputs.repeat.value = String(selected.strip.repeat);
     if (activeElement !== inputs.influence) inputs.influence.value = String(selected.strip.influence);
     if (activeElement !== inputs.blend) inputs.blend.value = selected.strip.blendMode;
+    if (activeElement !== inputs.blendIn) inputs.blendIn.value = String(selected.strip.blendInFrames);
+    if (activeElement !== inputs.blendOut) inputs.blendOut.value = String(selected.strip.blendOutFrames);
+    if (activeElement !== inputs.blendCurve) inputs.blendCurve.value = selected.strip.blendCurve;
     if (activeElement !== inputs.reverse) inputs.reverse.checked = selected.strip.reverse;
     if (activeElement !== inputs.trackMuted) inputs.trackMuted.checked = selected.track.muted;
     if (activeElement !== inputs.stripMuted) inputs.stripMuted.checked = selected.strip.muted;
@@ -2129,7 +2133,7 @@ function refreshAnimationNlaUI() {
   const stripCount = entries.length;
   if (status) {
     status.textContent = selected
-      ? `${laneCount} selected-target NLA track${laneCount === 1 ? '' : 's'} · ${stripCount} strip${stripCount === 1 ? '' : 's'} · ${selected.object.name || 'Target'} / ${selected.track.name} / ${selected.action?.name || 'Missing Action'} · ${selected.strip.blendMode.toUpperCase()} · ${selected.strip.influence * 100}% influence${selected.strip.muted || selected.track.muted ? ' · muted' : ''}.`
+      ? `${laneCount} selected-target NLA track${laneCount === 1 ? '' : 's'} · ${stripCount} strip${stripCount === 1 ? '' : 's'} · ${selected.object.name || 'Target'} / ${selected.track.name} / ${selected.action?.name || 'Missing Action'} · ${selected.strip.blendMode.toUpperCase()} · ${selected.strip.influence * 100}% influence · fade ${selected.strip.blendInFrames}/${selected.strip.blendOutFrames}f ${selected.strip.blendCurve}${selected.strip.muted || selected.track.muted ? ' · muted' : ''}.`
       : `${laneCount} selected-target NLA track${laneCount === 1 ? '' : 's'} · ${stripCount} strips. Add a library Action as a non-destructive strip; NLA data is stored separately from keyframe tracks.`;
   }
   if (select) select.disabled = !entries.length || blocked;
@@ -8254,6 +8258,9 @@ $('#animation-nla-assign').addEventListener('click', () => {
     repeat: Number($('#animation-nla-repeat')?.value ?? 1),
     influence: Number($('#animation-nla-influence')?.value ?? 1),
     blendMode: $('#animation-nla-blend')?.value || 'replace',
+    blendInFrames: Number($('#animation-nla-blend-in')?.value ?? 0),
+    blendOutFrames: Number($('#animation-nla-blend-out')?.value ?? 0),
+    blendCurve: $('#animation-nla-blend-curve')?.value || 'smooth',
     reverse: $('#animation-nla-reverse')?.checked === true
   };
   void run('animation.nla.strip.assign', { actionId, objects, slotIndex: action.kind === 'material' ? activeMaterialSlotIndex : null, settings });
@@ -8271,6 +8278,9 @@ $('#animation-nla-update').addEventListener('click', () => {
     repeat: Number($('#animation-nla-repeat')?.value),
     influence: Number($('#animation-nla-influence')?.value),
     blendMode: $('#animation-nla-blend')?.value || 'replace',
+    blendInFrames: Number($('#animation-nla-blend-in')?.value ?? 0),
+    blendOutFrames: Number($('#animation-nla-blend-out')?.value ?? 0),
+    blendCurve: $('#animation-nla-blend-curve')?.value || 'smooth',
     reverse: $('#animation-nla-reverse')?.checked === true,
     muted: $('#animation-nla-strip-muted')?.checked === true,
     trackMuted: $('#animation-nla-track-muted')?.checked === true

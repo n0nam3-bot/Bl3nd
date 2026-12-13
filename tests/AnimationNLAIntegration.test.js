@@ -41,8 +41,10 @@ test('NLA composition is separate from target-owned live Action playback and has
   const model = read('src/core/AnimationNLA.js');
   assert.match(scene, /getAnimationNLATracks\(object\)\.filter\(track => track\.kind === 'transform'\)/);
   assert.match(scene, /getAnimationNLATracks\(mesh\)\.filter\(track => track\.kind === 'material'\)/);
-  assert.match(scene, /blendAnimationNLATransform\(result, sample, reference, strip\.influence, strip\.blendMode\)/);
-  assert.match(scene, /blendAnimationNLAMaterial\(result, sample, reference, strip\.influence, strip\.blendMode\)/);
+  assert.match(scene, /getAnimationNLAStripInfluence\(frame, strip\)/);
+  assert.match(scene, /blendAnimationNLATransform\(result, sample, reference, influence, strip\.blendMode\)/);
+  assert.match(scene, /blendAnimationNLAMaterial\(result, sample, reference, influence, strip\.blendMode\)/);
+  assert.match(scene, /blendInFrames > 0[\s\S]*blendOutFrames > 0/);
   assert.match(scene, /track\.muted/);
   assert.match(model, /minScale: 0\.1/);
   assert.match(model, /maxScale: 10/);
@@ -55,7 +57,8 @@ test('NLA controls are directly accessible and update through one CommandBus ope
   const main = read('src/main.js');
   for (const id of [
     'animation-nla-start', 'animation-nla-scale', 'animation-nla-repeat', 'animation-nla-influence',
-    'animation-nla-blend', 'animation-nla-reverse', 'animation-nla-assign', 'animation-nla-strip-select',
+    'animation-nla-blend', 'animation-nla-blend-in', 'animation-nla-blend-out', 'animation-nla-blend-curve',
+    'animation-nla-reverse', 'animation-nla-assign', 'animation-nla-strip-select',
     'animation-nla-track-muted', 'animation-nla-strip-muted', 'animation-nla-update', 'animation-nla-remove',
     'animation-nla-status'
   ]) assert.ok(html.includes(`id="${id}"`), `missing ${id}`);
@@ -65,6 +68,8 @@ test('NLA controls are directly accessible and update through one CommandBus ope
   assert.match(main, /animation\.nla\.strip\.update/);
   assert.match(main, /animation\.nla\.strip\.remove/);
   assert.match(main, /trackMuted: \$\('#animation-nla-track-muted'\)/);
+  assert.match(main, /blendInFrames: Number/);
+  assert.match(main, /blendOutFrames: Number/);
 });
 
 test('NLA module is cached offline and release markers agree', () => {
@@ -72,7 +77,7 @@ test('NLA module is cached offline and release markers agree', () => {
   const html = read('index.html');
   const version = JSON.parse(read('version.json'));
   assert.match(worker, /\.\/src\/core\/AnimationNLA\.js/);
-  assert.match(worker, /0\.1\.303/);
-  assert.match(html, /app-release" content="0\.1\.303"/);
-  assert.equal(version.version, '0.1.303');
+  assert.match(worker, /0\.1\.304/);
+  assert.match(html, /app-release" content="0\.1\.304"/);
+  assert.equal(version.version, '0.1.304');
 });

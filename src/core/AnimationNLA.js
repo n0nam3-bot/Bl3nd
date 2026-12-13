@@ -13,7 +13,8 @@ export const ANIMATION_NLA_LIMITS = Object.freeze({
   minScale: 0.1,
   maxScale: 10,
   minRepeat: 1,
-  maxRepeat: 16
+  maxRepeat: 16,
+  maxBlendFrames: 240
 });
 
 const TRACK_ID = /^nla-track-[a-zA-Z0-9_-]{1,48}$/;
@@ -72,17 +73,24 @@ function normalizeStrip(input, action) {
   const scale = Math.round(clamp(input.scale, ANIMATION_NLA_LIMITS.minScale, ANIMATION_NLA_LIMITS.maxScale, 1) * 1000) / 1000;
   const repeat = Math.round(clamp(input.repeat, ANIMATION_NLA_LIMITS.minRepeat, ANIMATION_NLA_LIMITS.maxRepeat, 1));
   const blendMode = String(input.blendMode || 'replace').toLowerCase();
+  const startFrame = Math.round(clamp(input.startFrame, ANIMATION_NLA_LIMITS.minFrame, ANIMATION_NLA_LIMITS.maxFrame, 1));
+  const timelineEnd = Math.min(ANIMATION_NLA_LIMITS.maxFrame, Math.round(startFrame + Math.max(1, actionEndFrame - actionStartFrame) * scale * repeat));
+  const stripDuration = Math.max(0, timelineEnd - startFrame);
+  const blendCurve = String(input.blendCurve || 'smooth').toLowerCase();
   return {
     id,
     actionId: action.id,
     name: cleanName(input.name, action.name || 'NLA Strip'),
-    startFrame: Math.round(clamp(input.startFrame, ANIMATION_NLA_LIMITS.minFrame, ANIMATION_NLA_LIMITS.maxFrame, 1)),
+    startFrame,
     actionStartFrame,
     actionEndFrame,
     scale,
     repeat,
     reverse: input.reverse === true,
     influence: Math.round(clamp(input.influence, 0, 1, 1) * 1000) / 1000,
+    blendInFrames: Math.round(clamp(input.blendInFrames, 0, Math.min(ANIMATION_NLA_LIMITS.maxBlendFrames, stripDuration), 0)),
+    blendOutFrames: Math.round(clamp(input.blendOutFrames, 0, Math.min(ANIMATION_NLA_LIMITS.maxBlendFrames, stripDuration), 0)),
+    blendCurve: ['linear', 'smooth', 'ease-in', 'ease-out'].includes(blendCurve) ? blendCurve : 'smooth',
     blendMode: blendMode === 'add' ? 'add' : 'replace',
     muted: input.muted === true
   };
@@ -193,6 +201,9 @@ export function appendAnimationNLAStrip(inputTracks, action, options = {}, baseV
     repeat: options.repeat,
     reverse: options.reverse,
     influence: options.influence,
+    blendInFrames: options.blendInFrames,
+    blendOutFrames: options.blendOutFrames,
+    blendCurve: options.blendCurve,
     blendMode: options.blendMode,
     muted: options.muted
   }, action);
@@ -238,6 +249,38 @@ export function getAnimationNLAStripTimelineEndFrame(stripInput) {
   const repeat = Math.round(clamp(stripInput.repeat, ANIMATION_NLA_LIMITS.minRepeat, ANIMATION_NLA_LIMITS.maxRepeat, 1));
   if (!Number.isFinite(start)) return null;
   return Math.min(ANIMATION_NLA_LIMITS.maxFrame, Math.round(start + sourceSpan * scale * repeat));
+}
+
+/** Evaluate a strip-wide scene-time fade envelope. Zero-width fades preserve legacy influence. */
+function evaluateAnimationNLABlendCurve(progress, curve) {
+  const t = clamp(progress, 0, 1, 0);
+  if (curve === 'ease-in') return t * t;
+  if (curve === 'ease-out') return 1 - (1 - t) * (1 - t);
+  if (curve === 'smooth') return t * t * (3 - 2 * t);
+  return t;
+}
+
+export function getAnimationNLAStripInfluence(sceneFrame, stripInput) {
+  const frame = Number(sceneFrame);
+  if (!Number.isFinite(frame) || !stripInput || typeof stripInput !== 'object' || stripInput.muted === true) return 0;
+  const start = Number(stripInput.startFrame);
+  const end = getAnimationNLAStripTimelineEndFrame(stripInput);
+  const base = clamp(stripInput.influence, 0, 1, 1);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || frame < start || frame > end || base <= 0) return 0;
+  const duration = Math.max(0, end - start);
+  if (duration <= 0) return base;
+  const fadeIn = Math.min(duration, ANIMATION_NLA_LIMITS.maxBlendFrames, Math.max(0, Math.round(Number(stripInput.blendInFrames) || 0)));
+  const fadeOut = Math.min(duration, ANIMATION_NLA_LIMITS.maxBlendFrames, Math.max(0, Math.round(Number(stripInput.blendOutFrames) || 0)));
+  if (fadeIn <= 0 && fadeOut <= 0) return base;
+  const curve = ['linear', 'smooth', 'ease-in', 'ease-out'].includes(String(stripInput.blendCurve)) ? String(stripInput.blendCurve) : 'smooth';
+  const elapsed = frame - start;
+  let envelope = 1;
+  if (fadeIn > 0 && elapsed < fadeIn) envelope *= evaluateAnimationNLABlendCurve(elapsed / fadeIn, curve);
+  if (fadeOut > 0) {
+    const fadeOutStart = duration - fadeOut;
+    if (elapsed > fadeOutStart) envelope *= 1 - evaluateAnimationNLABlendCurve((elapsed - fadeOutStart) / fadeOut, curve);
+  }
+  return Math.round(clamp(base * envelope, 0, 1, 0) * 1e6) / 1e6;
 }
 
 /** Map the shared scene timeline into the Action's source-frame interval. */

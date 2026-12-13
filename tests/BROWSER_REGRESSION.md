@@ -1,3 +1,23 @@
+## v0.1.304 — NLA Strip Blend Envelopes
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create a Transform Action with multiple keys, add it as an NLA strip, and test Blend In / Blend Out at 0, short values and the 240-frame limit. Confirm the selected strip UI restores its own values after switching strips and refreshing the panel.
+2. Test Linear, Smooth, Ease In and Ease Out independently. Scrub the shared scene timeline through the start, fade-in completion, middle, fade-out start and strip end. Confirm the configured base Influence is multiplied by the envelope, and zero-width fades exactly preserve the previous constant-influence behavior.
+3. Use a repeated, time-scaled strip and confirm the envelope spans the full scene-time duration rather than restarting at each Action repeat. Test overlapping fade-in/fade-out widths, both Replace and Add, reverse playback, strip/track mute and layer ordering.
+4. Repeat with a Material Action on a valid material slot. Confirm Base Color, Roughness, Metalness and Normal Detail Strength use the same envelope as Transform playback.
+5. Update the selected strip's fade widths and curve; verify one normal Undo/Redo transaction, save/reload and local recovery. Confirm older scene strips with no envelope fields normalize to zero-width Smooth defaults.
+6. Bake Transform NLA and Material NLA with multiple sample intervals. Confirm each in-range fade-in completion and fade-out start is retained as a mandatory authored event, values follow the live envelope evaluator, and unrelated tracks/slots/actions remain intact.
+7. Exercise short strips, frame-1000 clipping, negative/non-finite/over-limit widths, invalid curve values, overlapping envelopes and the 120-key bake cap. Fade values must clamp to the effective strip duration and 0–240 frame safety bound.
+8. Verify touch targets and responsive layout on a phone; all explanations remain nested in the existing Animation Help disclosure. Test playback/scrubbing while render capture, modifier work and modal transforms are active.
+
+### Scope boundaries
+
+- Each strip owns one persisted scene-time envelope shared by Transform and Material NLA evaluation. Fade widths are integer scene frames across the full repeated strip duration; the supported curves are Linear, Smooth, Ease In and Ease Out. Zero widths preserve the earlier constant Influence result.
+- This does not add editable transition-strip objects, meta-strips, per-channel influence curves, constraints/drivers or animation export. Live device/browser acceptance remains owner-pending until performed on the target devices.
+
+---
+
 ## v0.1.296 — Split Graph Editor Panes
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

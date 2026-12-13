@@ -5,6 +5,7 @@ import {
   appendAnimationNLAStrip,
   countAnimationNLAStrips,
   getAnimationNLAStripActionFrame,
+  getAnimationNLAStripInfluence,
   getAnimationNLAStripTimelineEndFrame,
   normalizeAnimationNLATracks,
   removeAnimationNLAStrip,
@@ -53,6 +54,58 @@ test('NLA Material lanes are slot-specific and normalize their own base PBR sett
   assert.equal(result.track.slotIndex, 2);
   assert.deepEqual(result.track.baseMaterial, baseMaterial);
   assert.equal(appendAnimationNLAStrip([], materialAction, { slotIndex: 3 }, baseMaterial, 3, [materialAction]).changed, false);
+});
+
+
+test('NLA blend envelopes keep zero-width legacy influence and fade across the full repeated scene strip', () => {
+  const legacy = { startFrame: 20, actionStartFrame: 5, actionEndFrame: 15, scale: 2, repeat: 2, influence: 0.8 };
+  assert.equal(getAnimationNLAStripInfluence(20, legacy), 0.8);
+  assert.equal(getAnimationNLAStripInfluence(40, legacy), 0.8);
+  assert.equal(getAnimationNLAStripInfluence(60, legacy), 0.8);
+  assert.equal(getAnimationNLAStripInfluence(61, legacy), 0);
+
+  const strip = { ...legacy, blendInFrames: 10, blendOutFrames: 10, blendCurve: 'linear' };
+  assert.equal(getAnimationNLAStripTimelineEndFrame(strip), 60);
+  assert.equal(getAnimationNLAStripInfluence(20, strip), 0);
+  assert.equal(getAnimationNLAStripInfluence(25, strip), 0.4);
+  assert.equal(getAnimationNLAStripInfluence(30, strip), 0.8);
+  assert.equal(getAnimationNLAStripInfluence(50, strip), 0.8);
+  assert.equal(getAnimationNLAStripInfluence(55, strip), 0.4);
+  assert.equal(getAnimationNLAStripInfluence(60, strip), 0);
+});
+
+test('NLA envelopes support Linear, Smooth, Ease In and Ease Out curves', () => {
+  const base = { startFrame: 20, actionStartFrame: 5, actionEndFrame: 15, scale: 1, repeat: 1, blendInFrames: 10, influence: 1 };
+  assert.equal(getAnimationNLAStripInfluence(25, { ...base, blendCurve: 'linear' }), 0.5);
+  assert.equal(getAnimationNLAStripInfluence(25, { ...base, blendCurve: 'smooth' }), 0.5);
+  assert.equal(getAnimationNLAStripInfluence(25, { ...base, blendCurve: 'ease-in' }), 0.25);
+  assert.equal(getAnimationNLAStripInfluence(25, { ...base, blendCurve: 'ease-out' }), 0.75);
+});
+
+test('NLA envelope widths and curve normalize safely and persist through strip updates', () => {
+  const action = transformAction();
+  const created = appendAnimationNLAStrip([], action, {
+    startFrame: 20, blendInFrames: 999, blendOutFrames: -9, blendCurve: 'invalid'
+  }, baseTransform);
+  assert.equal(created.changed, true);
+  assert.equal(created.strip.blendInFrames, 10);
+  assert.equal(created.strip.blendOutFrames, 0);
+  assert.equal(created.strip.blendCurve, 'smooth');
+  const updated = updateAnimationNLAStrip(created.tracks, [action], created.track.id, created.strip.id, {
+    blendInFrames: 3, blendOutFrames: 4, blendCurve: 'ease-out'
+  }, 0);
+  assert.equal(updated.changed, true);
+  assert.equal(updated.strip.blendInFrames, 3);
+  assert.equal(updated.strip.blendOutFrames, 4);
+  assert.equal(updated.strip.blendCurve, 'ease-out');
+});
+
+test('NLA envelope clamps fade widths to the effective strip duration', () => {
+  const strip = { startFrame: 998, actionStartFrame: 5, actionEndFrame: 15, scale: 1, repeat: 1, blendInFrames: 240, blendOutFrames: 0, influence: 1, blendCurve: 'linear' };
+  assert.equal(getAnimationNLAStripTimelineEndFrame(strip), 1000);
+  assert.equal(getAnimationNLAStripInfluence(998, strip), 0);
+  assert.equal(getAnimationNLAStripInfluence(999, strip), 0.5);
+  assert.equal(getAnimationNLAStripInfluence(1000, strip), 1);
 });
 
 test('NLA source time maps through start, scale, repeat and reverse with an inclusive end hold', () => {
