@@ -83,14 +83,17 @@ test('Scene panel exposes direct touch controls and nests constraint guidance in
   assert.match(main, /data-constraint-move/);
   assert.match(main, /object\.constraint\.capture_base/);
   assert.match(main, /refreshObjectConstraintsUI\(\)/);
+  const constraintUI = main.slice(main.indexOf('function refreshObjectConstraintsUI()'), main.indexOf('function refreshObjectPropertyDriversUI()'));
+  assert.match(constraintUI, /getObjectConstraintTargets\(owner\)/);
+  assert.doesNotMatch(constraintUI, /getPropertyDriverSources\(owner\)/);
 });
 
 test('constraint model is included in offline app shell and current release markers agree', () => {
   assert.match(worker, /\.\/src\/core\/AnimationConstraints\.js/);
-  assert.match(worker, /0\.1\.314/);
-  assert.match(index, /app-release" content="0\.1\.314"/);
-  assert.match(index, /APP_RELEASE = '0\.1\.314'/);
-  assert.equal(JSON.parse(version).version, '0.1.314');
+  assert.match(worker, /0\.1\.315/);
+  assert.match(index, /app-release" content="0\.1\.315"/);
+  assert.match(index, /APP_RELEASE = '0\.1\.315'/);
+  assert.equal(JSON.parse(version).version, '0.1.315');
   assert.match(handoff, /## v0\.1\.313 — Limit and Child Of Object Constraints/);
   assert.match(browser, /Object Constraints \(v0\.1\.313\)/);
 });

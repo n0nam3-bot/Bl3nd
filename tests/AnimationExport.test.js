@@ -118,6 +118,30 @@ test('animated export follows chained material-to-transform and transform-to-mat
   assert.deepEqual(result.map(item => item.materialSlots), [[0], [], [1]]);
 });
 
+test('animated export includes camera and light transform sources driving mesh outputs', () => {
+  const mesh = { userData: { bl3ndConstraintObjectId: 'object-driven' } };
+  const camera = { userData: { bl3ndCameraId: 'camera-001' } };
+  const light = { userData: { bl3ndLightId: 'light-001' } };
+  const drivers = new Map([[mesh, [
+    { sourceObjectId: 'camera-001', sourceProperty: 'location_x', targetProperty: 'location_y', enabled: true, influence: 1 },
+    { sourceObjectId: 'light-001', sourceProperty: 'rotation_z', targetProperty: 'location_z', enabled: true, influence: 1 }
+  ]]]);
+  const doc = {
+    objects: [mesh], cameras: [camera], lights: [light],
+    getConstraintObjectId: object => object.userData?.bl3ndConstraintObjectId || null,
+    getPropertyDriverSourceId: object => object.userData?.bl3ndConstraintObjectId || object.userData?.bl3ndCameraId || object.userData?.bl3ndLightId || null,
+    getObjectConstraints: () => [],
+    getObjectPropertyDrivers: object => drivers.get(object) || [],
+    getTransformKeyframes: object => object === camera || object === light ? [{ frame: 1 }, { frame: 24 }] : [],
+    getAnimationActionPlayback: () => null,
+    getAnimationNLATracks: () => [],
+    getMaterialAnimationTracks: () => []
+  };
+  const result = collectAnimationExportTargets(doc);
+  assert.deepEqual(result.map(item => item.object), [mesh, camera, light]);
+  assert.deepEqual(result.map(item => item.transform), [true, true, true]);
+});
+
 test('animated export target discovery excludes hidden objects and hidden parents', () => {
   const visible = { visible: true };
   const hidden = { visible: false };

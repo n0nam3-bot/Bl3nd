@@ -1,3 +1,18 @@
+## Startup smoke check (v0.1.315)
+
+- Confirm the header reports `APP v0.1.315`; System reports the same running/repository release after the version check.
+- Confirm the new service-worker cache namespace replaces v0.1.314 and startup completes without module/export errors.
+
+## Property Driver Scene Sources (v0.1.315)
+
+- Select an editable mesh as the driver owner. Add another mesh, a scene Camera, and Point/Spot/Area Lights; verify all appear in the Source Scene Object selector with their type labels.
+- Drive mesh Location/Rotation/Scale from Camera Location X/Y/Z and Rotation X/Y/Z. Repeat with Light transform sources. The values are local TRS; cameras/lights are scene-root items so their local transforms are their authored scene transforms.
+- With a Camera or Light selected as source, verify the Material Slot property group is disabled and no material-slot selector is shown. Mesh sources retain Roughness, Metalness and Normal Detail Strength bindings.
+- Animate a camera or light transform using the existing Timeline/Action/NLA paths and verify the driven mesh updates during playback/scrubbing. Try two-level dependency chains where a camera/light drives one mesh and that mesh drives another mesh.
+- Export animated GLB and glTF and verify camera/light transform channels remain present and driven mesh dependent channels are included. Confirm sampling limits remain enforced.
+- Delete a Camera/Light used as a source: its driver records must be removed, not reconnected to a later scene item with a reused ID. Undo the deletion and verify the source and driver return together.
+- Verify driver records survive scene refresh/local recovery, Undo/Redo, source visibility changes, owner Duplicate/Separate Selection, and continue to use one normal CommandBus history step. Check mesh material-source drivers and existing mesh-to-mesh driver chains remain unchanged.
+
 ## Startup smoke check (v0.1.314)
 
 - Load the deployed app in a new tab and confirm the workspace reaches the viewport without a module-linking error.

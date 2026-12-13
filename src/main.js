@@ -7794,16 +7794,16 @@ function refreshObjectPropertyDriversUI() {
   const blocked = sceneDocument.mode !== 'object' || !validOwner || (validOwner && (!isObjectHierarchyVisible(owner) || owner.userData?.selectionLocked === true)) ||
     modifierStack.busy || modifierStack.isPreviewing || viewport.renderCaptureActive || modalTransform.active ||
     loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive || animationPlaybackActive;
-  const targets = validOwner ? sceneDocument.getObjectConstraintTargets(owner) : [];
+  const targets = validOwner ? sceneDocument.getPropertyDriverSources(owner) : [];
   const sourceSelect = $('#property-driver-source');
   const previousSource = sourceSelect?.value || '';
   if (sourceSelect) {
     sourceSelect.replaceChildren();
     const placeholder = document.createElement('option');
-    placeholder.value = ''; placeholder.textContent = targets.length ? 'Choose source mesh…' : 'No other mesh sources';
+    placeholder.value = ''; placeholder.textContent = targets.length ? 'Choose source object…' : 'No other scene sources';
     sourceSelect.append(placeholder);
     for (const target of targets) {
-      const option = document.createElement('option'); option.value = target.id; option.textContent = target.name;
+      const option = document.createElement('option'); option.value = target.id; option.textContent = `${target.kind} · ${target.name}`;
       sourceSelect.append(option);
     }
     sourceSelect.value = targets.some(item => item.id === previousSource) ? previousSource : (targets[0]?.id || '');
@@ -7811,7 +7811,11 @@ function refreshObjectPropertyDriversUI() {
   const source = targets.find(item => item.id === sourceSelect?.value)?.object || null;
   const sourceProperty = $('#property-driver-source-property');
   const targetProperty = $('#property-driver-target-property');
-  const sourceMaterial = ['roughness', 'metalness', 'detail_strength'].includes(sourceProperty?.value);
+  const sourceIsMesh = Boolean(source && sceneDocument.objects.includes(source));
+  const materialSourceGroup = sourceProperty?.querySelector('optgroup[label="Material Slot"]');
+  if (materialSourceGroup) materialSourceGroup.disabled = !sourceIsMesh;
+  if (!sourceIsMesh && ['roughness', 'metalness', 'detail_strength'].includes(sourceProperty?.value)) sourceProperty.value = 'location_x';
+  const sourceMaterial = sourceIsMesh && ['roughness', 'metalness', 'detail_strength'].includes(sourceProperty?.value);
   const targetMaterial = ['roughness', 'metalness', 'detail_strength'].includes(targetProperty?.value);
   const fillSlots = (select, mesh, previous) => {
     if (!select) return;
@@ -7848,12 +7852,12 @@ function refreshObjectPropertyDriversUI() {
   if (status) status.textContent = !validOwner
     ? 'Select an editable mesh in Object Mode to inspect its property drivers.'
     : blocked ? 'Property drivers are locked during playback, rendering and modal operations.'
-      : `${drivers.length}/8 drivers · source and destination bindings are local mesh TRS or numeric PBR material-slot values. One driver per destination property.`;
+      : `${drivers.length}/8 drivers · sources: mesh/camera/light local TRS or mesh PBR material slots; destinations: this mesh’s local TRS or PBR material slots. One driver per destination property.`;
   const list = $('#property-driver-list');
   if (!list) return;
   list.replaceChildren();
   if (!drivers.length) { const empty = document.createElement('div'); empty.className = 'empty-state'; empty.textContent = 'No property drivers.'; list.append(empty); return; }
-  const names = new Map(targets.map(item => [item.id, item.name]));
+  const names = new Map(targets.map(item => [item.id, `${item.kind} · ${item.name}`]));
   const propertyLabels = {
     location_x:'Location X', location_y:'Location Y', location_z:'Location Z',
     rotation_x:'Rotation X · rad', rotation_y:'Rotation Y · rad', rotation_z:'Rotation Z · rad',

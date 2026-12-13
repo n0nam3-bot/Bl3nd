@@ -42,6 +42,16 @@ test('normalization bounds scalar formula, slots, IDs and rejects self-reference
   assert.equal(normalizePropertyDriver({ ...driver('bad'), sourceProperty: 'constructor' }), null);
 });
 
+test('mesh, camera and light IDs are valid source namespaces while unknown object kinds are rejected', () => {
+  assert.equal(normalizePropertyDriver(driver('camera-source', 'camera-001'))?.sourceObjectId, 'camera-001');
+  assert.equal(normalizePropertyDriver(driver('light-source', 'light-key-main'))?.sourceObjectId, 'light-key-main');
+  assert.equal(normalizePropertyDriver(driver('unknown-source', 'lamp-001')), null);
+  assert.equal(normalizePropertyDriver(driver('material-camera', 'camera-001', { sourceProperty: 'roughness' }))?.sourceProperty, 'roughness');
+  const created = createPropertyDriverRecord(driver('light-created', 'light-001'), [], 'object-owner');
+  assert.equal(created.ok, true);
+  assert.equal(created.driver.sourceObjectId, 'light-001');
+});
+
 test('material slot indices are retained only for material properties', () => {
   const transform = normalizePropertyDriver(driver('transform', 'object-2', { sourceSlotIndex: 7, targetSlotIndex: 9 }));
   assert.equal(transform.sourceSlotIndex, 0);

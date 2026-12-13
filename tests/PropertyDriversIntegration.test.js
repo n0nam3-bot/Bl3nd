@@ -34,6 +34,15 @@ test('SceneDocument persists, validates, evaluates and edits bounded property-dr
   assert.match(scene, /hasMaterialSlotPropertyDriverReferences\(mesh\)/);
   assert.match(scene, /Remove or retarget this mesh’s material-slot property drivers/);
   assert.match(scene, /getPropertyDriverDependencies\(mesh\)/);
+  assert.match(scene, /getPropertyDriverSourceId\(/);
+  assert.match(scene, /getPropertyDriverSourceById\(/);
+  assert.match(scene, /getPropertyDriverSources\(/);
+  assert.match(scene, /\[\.\.\.this\.objects, \.\.\.this\.cameras, \.\.\.this\.lights\]/);
+  assert.match(scene, /removePropertyDriverSourceReferences\(/);
+  assert.match(scene, /removePropertyDriverSourceReferences\([\s\S]*?applyTransformConstraints\(\)/);
+  assert.match(scene, /Keep the previous evaluation baseline until applyTransformConstraints/);
+  assert.match(scene, /bl3ndCameraId/);
+  assert.match(scene, /bl3ndLightId/);
   assert.match(constraints, /getAdditionalDependencies/);
   assert.match(scene, /Join Objects is unavailable while a participating mesh owns property drivers/);
 });
@@ -43,22 +52,29 @@ test('property-driver UI exposes direct supported bindings and uses existing Com
     assert.ok(index.includes(`id="${id}"`), `missing ${id}`);
   }
   assert.match(index, /<summary>Property Drivers<\/summary>/);
+  assert.match(index, /Source Scene Object/);
+  assert.match(index, /mesh, camera or light transform/);
   assert.match(index, /id="scene-help-hub"[\s\S]*?<summary>Property Drivers<\/summary>/);
   for (const command of ['object\.driver\.add', 'object\.driver\.update', 'object\.driver\.move', 'object\.driver\.remove']) assert.match(main, new RegExp(command));
+  assert.match(main, /getPropertyDriverSources\(owner\)/);
+  const driverUI = main.slice(main.indexOf('function refreshObjectPropertyDriversUI()'), main.indexOf('function ' , main.indexOf('function refreshObjectPropertyDriversUI()') + 10));
+  assert.match(driverUI, /getPropertyDriverSources\(owner\)/);
+  assert.match(main, /target\.kind/);
+  assert.match(main, /Material Slot/);
   assert.match(main, /refreshObjectPropertyDriversUI\(\)/);
   assert.match(main, /data-driver-number/);
   assert.match(main, /data-driver-enabled/);
   assert.match(styles, /\.property-driver-tools/);
 });
 
-test('driver helper is precached and v0.1.314 release markers agree', () => {
+test('driver helper is precached and v0.1.315 release markers agree', () => {
   assert.match(worker, /\.\/src\/core\/PropertyDrivers\.js/);
-  assert.match(worker, /0\.1\.314/);
-  assert.match(index, /app-release" content="0\.1\.314"/);
-  assert.match(index, /APP_RELEASE = '0\.1\.314'/);
-  assert.equal(JSON.parse(version).version, '0.1.314');
-  assert.match(handoff, /## v0\.1\.314 — Scene Property Drivers/);
-  assert.match(browser, /Property Drivers \(v0\.1\.314\)/);
+  assert.match(worker, /0\.1\.315/);
+  assert.match(index, /app-release" content="0\.1\.315"/);
+  assert.match(index, /APP_RELEASE = '0\.1\.315'/);
+  assert.equal(JSON.parse(version).version, '0.1.315');
+  assert.match(handoff, /## v0\.1\.315 — Camera & Light Property Driver Sources/);
+  assert.match(browser, /Property Driver Scene Sources \(v0\.1\.315\)/);
 });
 
 test('animated export follows transform and material property-driver dependency chains', () => {

@@ -142,7 +142,8 @@ export function collectAnimationExportTargets(document) {
       if (track.kind !== 'material' || track.muted === true || track.metaStrip?.muted === true) continue;
       if (track.strips.some(strip => strip.muted !== true && Number(strip.influence) > 0)) activeMaterialSlots.add(track.slotIndex);
     }
-    const objectId = document.getConstraintObjectId?.(object) || object.userData?.bl3ndConstraintObjectId || null;
+    const objectId = document.getPropertyDriverSourceId?.(object) || document.getConstraintObjectId?.(object) ||
+      object.userData?.bl3ndConstraintObjectId || object.userData?.bl3ndCameraId || object.userData?.bl3ndLightId || null;
     const constraints = document.getObjectConstraints?.(object) || object.userData?.bl3ndObjectConstraints || [];
     const drivers = document.getObjectPropertyDrivers?.(object) || object.userData?.bl3ndPropertyDrivers || [];
     const record = {

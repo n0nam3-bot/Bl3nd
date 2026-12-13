@@ -438,15 +438,70 @@ export class SceneDocument {
     return records;
   }
 
+  getPropertyDriverSourceId(source) {
+    if (!source) return null;
+    if (this.objects.includes(source)) return this.getConstraintObjectId(source);
+    if (this.cameras.includes(source)) {
+      const id = String(source.userData?.bl3ndCameraId || '').trim();
+      return /^camera-[a-zA-Z0-9_-]{1,48}$/.test(id) && this.cameras.filter(item => item !== source && item.userData?.bl3ndCameraId === id).length === 0 ? id : null;
+    }
+    if (this.lights.includes(source)) {
+      const id = String(source.userData?.bl3ndLightId || '').trim();
+      return /^light-[a-zA-Z0-9_-]{1,48}$/.test(id) && this.lights.filter(item => item !== source && item.userData?.bl3ndLightId === id).length === 0 ? id : null;
+    }
+    return null;
+  }
+
+  getPropertyDriverSourceById(sourceObjectId) {
+    const id = String(sourceObjectId || '').trim();
+    if (!id) return null;
+    return [...this.objects, ...this.cameras, ...this.lights].find(source => this.getPropertyDriverSourceId(source) === id) || null;
+  }
+
+  getPropertyDriverSources(owner = this.activeObject) {
+    if (!owner || !this.objects.includes(owner)) return [];
+    const sources = [];
+    const add = (object, kind) => {
+      const id = this.getPropertyDriverSourceId(object);
+      if (!id || sources.some(item => item.id === id)) return;
+      sources.push({ id, name: object.name || kind, kind, object });
+    };
+    for (const object of this.objects) if (object !== owner) add(object, 'Mesh');
+    for (const camera of this.cameras) add(camera, 'Camera');
+    for (const light of this.lights) add(light, 'Light');
+    return sources;
+  }
+
   getObjectPropertyDrivers(object = this.activeObject) {
     if (!object || !this.objects.includes(object)) return [];
     const objectId = this.getConstraintObjectId(object);
-    const available = new Set(this.objects.filter(item => item !== object).map(item => this.getConstraintObjectId(item)));
+    const available = new Map(this.getPropertyDriverSources(object).map(item => [item.id, item.object]));
     const records = normalizePropertyDrivers(object.userData?.bl3ndPropertyDrivers, objectId)
-      .filter(record => available.has(record.sourceObjectId));
+      .filter(record => {
+        const source = available.get(record.sourceObjectId);
+        return Boolean(source) && (getPropertyDriverPropertyInfo(record.sourceProperty)?.kind !== 'material' || this.objects.includes(source));
+      });
     if (records.length) object.userData.bl3ndPropertyDrivers = records;
     else delete object.userData.bl3ndPropertyDrivers;
     return records;
+  }
+
+  removePropertyDriverSourceReferences(sourceObjectId) {
+    const id = String(sourceObjectId || '').trim();
+    if (!id) return 0;
+    let removed = 0;
+    for (const owner of this.objects) {
+      const stored = Array.isArray(owner.userData?.bl3ndPropertyDrivers) ? owner.userData.bl3ndPropertyDrivers : [];
+      const next = stored.filter(record => String(record?.sourceObjectId || '') !== id);
+      if (next.length === stored.length) continue;
+      removed += stored.length - next.length;
+      if (next.length) owner.userData.bl3ndPropertyDrivers = normalizePropertyDrivers(next, this.getConstraintObjectId(owner));
+      else delete owner.userData.bl3ndPropertyDrivers;
+      // Keep the previous evaluation baseline until applyTransformConstraints()
+      // sees the missing driver and restores its last authored destination value.
+    }
+    if (removed) this.applyTransformConstraints();
+    return removed;
   }
 
   getPropertyDriverDependencies(object) {
@@ -501,12 +556,14 @@ export class SceneDocument {
   addObjectPropertyDriver({ object = this.activeObject, source = null, sourceObjectId = '', sourceProperty = 'location_x', sourceSlotIndex = 0, targetProperty = 'location_x', targetSlotIndex = 0, multiplier = 1, offset = 0, influence = 1, clampEnabled = false, min = -1e7, max = 1e7, name = '' } = {}) {
     if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before adding a property driver.' };
     if (!object || !this.objects.includes(object) || !isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true) return { changed: false, reason: 'Select a visible, unlocked mesh to receive the driver.' };
-    const resolvedSource = source || this.objects.find(item => this.getConstraintObjectId(item) === String(sourceObjectId));
-    if (!resolvedSource || !this.objects.includes(resolvedSource) || resolvedSource === object || !isObjectHierarchyVisible(resolvedSource)) return { changed: false, reason: 'Choose another visible mesh as the driver source.' };
-    if (getPropertyDriverPropertyInfo(sourceProperty)?.kind === 'material' && sourceSlotIndex >= materialTargets(resolvedSource.material).length) return { changed: false, reason: 'The source material slot does not exist.' };
+    const resolvedSource = source || this.getPropertyDriverSourceById(sourceObjectId);
+    const sourceId = this.getPropertyDriverSourceId(resolvedSource);
+    if (!resolvedSource || !sourceId || resolvedSource === object || !isObjectHierarchyVisible(resolvedSource)) return { changed: false, reason: 'Choose another visible mesh, camera or light as the driver source.' };
+    const sourcePropertyInfo = getPropertyDriverPropertyInfo(sourceProperty);
+    if (sourcePropertyInfo?.kind === 'material' && !this.objects.includes(resolvedSource)) return { changed: false, reason: 'Material properties can only be read from mesh sources.' };
+    if (sourcePropertyInfo?.kind === 'material' && sourceSlotIndex >= materialTargets(resolvedSource.material).length) return { changed: false, reason: 'The source material slot does not exist.' };
     if (getPropertyDriverPropertyInfo(targetProperty)?.kind === 'material' && targetSlotIndex >= materialTargets(object.material).length) return { changed: false, reason: 'The driven material slot does not exist.' };
     const ownerId = this.getConstraintObjectId(object);
-    const sourceId = this.getConstraintObjectId(resolvedSource);
     const current = this.getObjectPropertyDrivers(object);
     const result = createPropertyDriverRecord({ sourceObjectId: sourceId, sourceProperty, sourceSlotIndex, targetProperty, targetSlotIndex, multiplier, offset, influence, clampEnabled, min, max, name }, current, ownerId);
     if (!result.ok) return { changed: false, reason: result.reason };
@@ -525,12 +582,13 @@ export class SceneDocument {
     if (!existing) return { changed: false, reason: 'Select an existing property driver before updating it.' };
     const prepared = { ...settings };
     const nextSourceId = String(settings.sourceObjectId || existing.sourceObjectId);
-    const source = this.objects.find(item => this.getConstraintObjectId(item) === nextSourceId);
-    if (!source || source === object || !isObjectHierarchyVisible(source)) return { changed: false, reason: 'Choose another visible mesh as the driver source.' };
+    const source = this.getPropertyDriverSourceById(nextSourceId);
+    if (!source || source === object || !isObjectHierarchyVisible(source)) return { changed: false, reason: 'Choose another visible mesh, camera or light as the driver source.' };
     const nextSourceProperty = settings.sourceProperty || existing.sourceProperty;
     const nextTargetProperty = settings.targetProperty || existing.targetProperty;
     const nextSourceSlot = Number.isInteger(settings.sourceSlotIndex) ? settings.sourceSlotIndex : existing.sourceSlotIndex;
     const nextTargetSlot = Number.isInteger(settings.targetSlotIndex) ? settings.targetSlotIndex : existing.targetSlotIndex;
+    if (getPropertyDriverPropertyInfo(nextSourceProperty)?.kind === 'material' && !this.objects.includes(source)) return { changed: false, reason: 'Material properties can only be read from mesh sources.' };
     if (getPropertyDriverPropertyInfo(nextSourceProperty)?.kind === 'material' && nextSourceSlot >= materialTargets(source.material).length) return { changed: false, reason: 'The source material slot does not exist.' };
     if (getPropertyDriverPropertyInfo(nextTargetProperty)?.kind === 'material' && nextTargetSlot >= materialTargets(object.material).length) return { changed: false, reason: 'The driven material slot does not exist.' };
     prepared.sourceObjectId = nextSourceId;
@@ -786,7 +844,9 @@ export class SceneDocument {
       mesh => this.getPropertyDriverDependencies(mesh)
     );
     if (!order.ok) return { changed: false, reason: order.reason };
-    const byId = new Map(this.objects.map(mesh => [this.getConstraintObjectId(mesh), mesh]));
+    const byId = new Map([...this.objects, ...this.cameras, ...this.lights]
+      .map(source => [this.getPropertyDriverSourceId(source), source])
+      .filter(([id, source]) => Boolean(id && source)));
     this.content.updateMatrixWorld(true);
     let applied = 0;
     for (const object of order.order) {
@@ -2367,7 +2427,9 @@ export class SceneDocument {
     helper?.geometry?.dispose?.();
     for (const material of Array.isArray(helper?.material) ? helper.material : [helper?.material]) material?.dispose?.();
     this.cameraHelpers.delete(camera);
+    const removedSourceId = String(camera.userData?.bl3ndCameraId || '');
     this.cameras.splice(index, 1);
+    this.removePropertyDriverSourceReferences(removedSourceId);
     this.activeCamera = this.cameras[Math.min(index, this.cameras.length - 1)] || null;
     if (wasActive && this.activeSelectionKind === 'camera') this.activeSelectionKind = this.activeCamera ? 'camera' : 'mesh';
     this.syncLightSelectionAppearance();
@@ -2502,7 +2564,9 @@ export class SceneDocument {
     }
     this.lightHelpers.delete(light);
     this.lightTargets.delete(light);
+    const removedSourceId = String(light.userData?.bl3ndLightId || '');
     this.lights.splice(index, 1);
+    this.removePropertyDriverSourceReferences(removedSourceId);
     this.activeLight = this.lights[Math.min(index, this.lights.length - 1)] || null;
     if (this.activeSelectionKind === 'light' && light !== this.activeLight) this.activeSelectionKind = this.activeLight ? 'light' : 'mesh';
     this.syncLightSelectionAppearance();

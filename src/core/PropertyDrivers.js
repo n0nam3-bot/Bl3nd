@@ -18,6 +18,7 @@ const TRANSFORM_PROPERTIES = Object.freeze([
 ]);
 const MATERIAL_PROPERTIES = Object.freeze(['roughness', 'metalness', 'detail_strength']);
 const PROPERTY_SET = new Set([...TRANSFORM_PROPERTIES, ...MATERIAL_PROPERTIES]);
+const SOURCE_OBJECT_ID = /^(?:object|camera|light)-[a-zA-Z0-9_-]{1,48}$/;
 
 function finite(value, fallback = 0) {
   const number = Number(value);
@@ -57,7 +58,7 @@ function targetKey(record) {
 export function normalizePropertyDriver(input, fallbackId = 'driver-1', ownerObjectId = null) {
   if (!input || typeof input !== 'object') return null;
   const sourceObjectId = String(input.sourceObjectId ?? '').trim();
-  if (!/^object-[a-zA-Z0-9_-]{1,48}$/.test(sourceObjectId)) return null;
+  if (!SOURCE_OBJECT_ID.test(sourceObjectId)) return null;
   if (ownerObjectId && sourceObjectId === String(ownerObjectId)) return null;
   const sourceProperty = String(input.sourceProperty ?? '').trim().toLowerCase();
   const targetProperty = String(input.targetProperty ?? '').trim().toLowerCase();
@@ -109,8 +110,8 @@ export function createPropertyDriverRecord(input = {}, existingInput = [], owner
     return { ok: false, reason: `An object can have at most ${PROPERTY_DRIVER_LIMITS.perObject} property drivers.` };
   }
   const sourceObjectId = String(input.sourceObjectId ?? '').trim();
-  if (!/^object-[a-zA-Z0-9_-]{1,48}$/.test(sourceObjectId) || (ownerObjectId && sourceObjectId === ownerObjectId)) {
-    return { ok: false, reason: 'Choose another scene mesh as the driver source.' };
+  if (!SOURCE_OBJECT_ID.test(sourceObjectId) || (ownerObjectId && sourceObjectId === ownerObjectId)) {
+    return { ok: false, reason: 'Choose another scene object as the driver source.' };
   }
   if (!getPropertyDriverPropertyInfo(input.sourceProperty) || !getPropertyDriverPropertyInfo(input.targetProperty)) {
     return { ok: false, reason: 'Choose supported source and driven properties.' };
