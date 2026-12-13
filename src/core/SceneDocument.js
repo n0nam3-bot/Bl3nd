@@ -46,7 +46,7 @@ import { getAnimationActionPlaybackFrame, normalizeAnimationActionPlayback, norm
 import { ANIMATION_NLA_LIMITS, appendAnimationNLAStrip, countAnimationNLAStrips, createAnimationNLAMetaStrip, createAnimationNLATransition, getAnimationNLAMetaStripSceneFrame, getAnimationNLAMetaStripSourceFrame, getAnimationNLAMetaStripTimelineEndFrame, getAnimationNLAStripActionFrame, getAnimationNLAStripChannelInfluences, getAnimationNLAStripInfluence, getAnimationNLAStripTimelineEndFrame, getAnimationNLATransitionProgress, blendAnimationNLATransform, blendAnimationNLAMaterial, mixAnimationNLATransform, mixAnimationNLAMaterial, normalizeAnimationNLATracks, removeAnimationNLAStrip, removeAnimationNLAStripInfluenceKey as removeNlaStripInfluenceKey, removeAnimationNLATransition, setAnimationNLAStripInfluenceKey as setNlaStripInfluenceKey, setAnimationNLAStripInfluenceHandle as setNlaStripInfluenceHandle, setAnimationNLAStripInfluenceHandleMode as setNlaStripInfluenceHandleMode, ungroupAnimationNLAMetaStrip, updateAnimationNLAMetaStrip, updateAnimationNLAStrip, updateAnimationNLATransition } from './AnimationNLA.js';
 import { ANIMATION_MOTION_PATH_LIMITS, buildAnimationMotionPathSamples, normalizeAnimationMotionPathSettings } from './AnimationMotionPaths.js';
 import { ANIMATION_BAKE_LIMITS, buildAnimationBakeFrames } from './AnimationBake.js';
-import { OBJECT_CONSTRAINT_TYPES, applyObjectCopyConstraint as applyObjectCopyConstraintTransform, buildObjectConstraintEvaluationOrder, createObjectConstraintRecord, normalizeConstraintTransform, normalizeObjectConstraints, moveObjectConstraintRecord, removeObjectConstraintRecord, updateObjectConstraintRecord } from './AnimationConstraints.js';
+import { OBJECT_CONSTRAINT_TYPES, applyObjectCopyConstraint as applyObjectCopyConstraintTransform, applyObjectTrackToConstraint, deriveObjectCopyConstraintOffset, buildObjectConstraintEvaluationOrder, createObjectConstraintRecord, normalizeConstraintTransform, normalizeObjectConstraints, moveObjectConstraintRecord, removeObjectConstraintRecord, updateObjectConstraintRecord } from './AnimationConstraints.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -445,7 +445,23 @@ export class SceneDocument {
     }));
   }
 
-  addObjectConstraint({ object = this.activeObject, target = null, type = OBJECT_CONSTRAINT_TYPES.COPY_TRANSFORMS, space = 'world', influence = 1, axes = null } = {}) {
+  getConstraintSpaceTransform(object, space = 'world') {
+    if (!object || !this.objects.includes(object)) return null;
+    if (space !== 'world') return normalizeConstraintTransform({
+      position: object.position.toArray(), quaternion: object.quaternion.toArray(), scale: object.scale.toArray()
+    });
+    object.updateMatrixWorld(true);
+    const position = new THREE.Vector3();
+    const quaternion = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    object.matrixWorld.decompose(position, quaternion, scale);
+    const reconstructed = new THREE.Matrix4().compose(position, quaternion, scale);
+    const matrixError = reconstructed.elements.reduce((largest, value, index) => Math.max(largest, Math.abs(value - object.matrixWorld.elements[index])), 0);
+    if (!Number.isFinite(matrixError) || matrixError > 1e-5) return null;
+    return normalizeConstraintTransform({ position: position.toArray(), quaternion: quaternion.toArray(), scale: scale.toArray() });
+  }
+
+  addObjectConstraint({ object = this.activeObject, target = null, type = OBJECT_CONSTRAINT_TYPES.COPY_TRANSFORMS, space = 'world', influence = 1, axes = null, maintainOffset = false, trackAxis = '-z', upAxis = 'y' } = {}) {
     if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before adding an object constraint.' };
     if (!object || !this.objects.includes(object) || !isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true) {
       return { changed: false, reason: 'Select a visible, unlocked mesh to receive the constraint.' };
@@ -456,7 +472,16 @@ export class SceneDocument {
     this.getConstraintObjectId(object);
     const targetObjectId = this.getConstraintObjectId(target);
     const current = this.getObjectConstraints(object);
-    const result = createObjectConstraintRecord({ type, targetObjectId, space, influence, axes }, current);
+    const constraintSpace = type === OBJECT_CONSTRAINT_TYPES.TRACK_TO ? 'world' : space;
+    let offset = null;
+    if (maintainOffset && type !== OBJECT_CONSTRAINT_TYPES.TRACK_TO) {
+      this.content.updateMatrixWorld(true);
+      const ownerPose = this.getConstraintSpaceTransform(object, constraintSpace);
+      const targetPose = this.getConstraintSpaceTransform(target, constraintSpace);
+      offset = deriveObjectCopyConstraintOffset(ownerPose, targetPose);
+      if (!offset) return { changed: false, reason: 'Maintain Offset could not represent the current owner/target transforms in the selected space.' };
+    }
+    const result = createObjectConstraintRecord({ type, targetObjectId, space: constraintSpace, influence, axes, maintainOffset, offset, trackAxis, upAxis }, current);
     if (!result.ok) return { changed: false, reason: result.reason };
     const order = buildObjectConstraintEvaluationOrder(
       this.objects,
@@ -480,7 +505,25 @@ export class SceneDocument {
       return { changed: false, reason: 'Select a mesh in Object Mode before updating its constraints.' };
     }
     const current = this.getObjectConstraints(object);
-    const result = updateObjectConstraintRecord(current, constraintId, settings);
+    const existing = current.find(record => record.id === String(constraintId));
+    if (!existing) return { changed: false, reason: 'Select an existing object constraint before updating it.' };
+    const preparedSettings = { ...settings };
+    const nextSpace = settings.space === 'local' || settings.space === 'world' ? settings.space : existing.space;
+    const nextMaintainOffset = typeof settings.maintainOffset === 'boolean' ? settings.maintainOffset : existing.maintainOffset;
+    if (existing.type !== OBJECT_CONSTRAINT_TYPES.TRACK_TO && nextMaintainOffset &&
+        (typeof settings.maintainOffset === 'boolean' || settings.space === 'local' || settings.space === 'world')) {
+      this.content.updateMatrixWorld(true);
+      const target = this.objects.find(mesh => this.getConstraintObjectId(mesh) === existing.targetObjectId);
+      const ownerPose = this.getConstraintSpaceTransform(object, nextSpace);
+      const targetPose = this.getConstraintSpaceTransform(target, nextSpace);
+      const offset = deriveObjectCopyConstraintOffset(ownerPose, targetPose);
+      if (!offset) return { changed: false, reason: 'Maintain Offset could not represent the current owner/target transforms in the selected space.' };
+      preparedSettings.offset = offset;
+    } else if (settings.maintainOffset === false) preparedSettings.offset = null;
+    if (existing.type === OBJECT_CONSTRAINT_TYPES.TRACK_TO && (settings.trackAxis || settings.upAxis)) {
+      preparedSettings.space = 'world';
+    }
+    const result = updateObjectConstraintRecord(current, constraintId, preparedSettings);
     if (!result.changed) return result;
     const order = buildObjectConstraintEvaluationOrder(this.objects, mesh => this.getConstraintObjectId(mesh), mesh => mesh === object ? result.constraints : this.getObjectConstraints(mesh));
     if (!order.ok) return { changed: false, reason: order.reason };
@@ -607,7 +650,9 @@ export class SceneDocument {
           currentTransform = { position: object.position.toArray(), quaternion: object.quaternion.toArray(), scale: object.scale.toArray() };
           targetTransform = { position: target.position.toArray(), quaternion: target.quaternion.toArray(), scale: target.scale.toArray() };
         }
-        const next = applyObjectCopyConstraintTransform(currentTransform, targetTransform, constraint);
+        const next = constraint.type === OBJECT_CONSTRAINT_TYPES.TRACK_TO
+          ? applyObjectTrackToConstraint(currentTransform, targetTransform, constraint)
+          : applyObjectCopyConstraintTransform(currentTransform, targetTransform, constraint);
         if (!next) continue;
         if (constraint.space === 'world') {
           const worldMatrix = new THREE.Matrix4().compose(
@@ -5022,7 +5067,7 @@ export class SceneDocument {
       duplicate.visible = true;
       duplicate.userData.bl3ndConstraintObjectId = this.allocateConstraintObjectId();
       const duplicateConstraints = this.getObjectConstraints(source);
-      if (duplicateConstraints.length) duplicate.userData.bl3ndObjectConstraints = duplicateConstraints.map(record => ({ ...record, axes: { ...record.axes } }));
+      if (duplicateConstraints.length) duplicate.userData.bl3ndObjectConstraints = duplicateConstraints.map(record => ({ ...record, axes: { ...record.axes }, offset: record.offset ? { position: record.offset.position.slice(), quaternion: record.offset.quaternion.slice(), scale: record.offset.scale.slice() } : null }));
       const duplicateConstraintBase = normalizeConstraintTransform(source.userData?.bl3ndConstraintBaseTransform);
       if (duplicateConstraintBase) duplicate.userData.bl3ndConstraintBaseTransform = duplicateConstraintBase;
       duplicate.userData.bl3ndTextureScale = normalizeEnvironmentTextureScale(source.userData.bl3ndTextureScale, 1);
@@ -5271,7 +5316,7 @@ export class SceneDocument {
         separated.userData.hem = split.separated;
         separated.userData.bl3ndConstraintObjectId = this.allocateConstraintObjectId();
         const inheritedConstraints = this.getObjectConstraints(source);
-        if (inheritedConstraints.length) separated.userData.bl3ndObjectConstraints = inheritedConstraints.map(record => ({ ...record, axes: { ...record.axes } }));
+        if (inheritedConstraints.length) separated.userData.bl3ndObjectConstraints = inheritedConstraints.map(record => ({ ...record, axes: { ...record.axes }, offset: record.offset ? { position: record.offset.position.slice(), quaternion: record.offset.quaternion.slice(), scale: record.offset.scale.slice() } : null }));
         const inheritedConstraintBase = normalizeConstraintTransform(source.userData?.bl3ndConstraintBaseTransform);
         if (inheritedConstraintBase) separated.userData.bl3ndConstraintBaseTransform = inheritedConstraintBase;
         const inheritedTransformKeyframes = normalizeTransformKeyframes(source.userData?.bl3ndTransformKeyframes);

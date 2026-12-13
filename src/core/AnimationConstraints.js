@@ -12,12 +12,15 @@ export const OBJECT_CONSTRAINT_TYPES = Object.freeze({
   COPY_LOCATION: 'copy_location',
   COPY_ROTATION: 'copy_rotation',
   COPY_SCALE: 'copy_scale',
-  COPY_TRANSFORMS: 'copy_transforms'
+  COPY_TRANSFORMS: 'copy_transforms',
+  TRACK_TO: 'track_to'
 });
 
 const VALID_TYPES = new Set(Object.values(OBJECT_CONSTRAINT_TYPES));
 const VALID_SPACES = new Set(['local', 'world']);
 const AXES = Object.freeze(['x', 'y', 'z']);
+const SIGNED_AXES = new Set(['x', 'y', 'z', '-x', '-y', '-z']);
+const ZERO_OFFSET = Object.freeze({ position: [0, 0, 0], quaternion: [0, 0, 0, 1], scale: [0, 0, 0] });
 
 function finite(value, fallback = 0) {
   const number = Number(value);
@@ -61,6 +64,11 @@ export function normalizeObjectConstraint(input, fallbackId = 'constraint-1') {
   const id = cleanText(input.id, fallbackId, OBJECT_CONSTRAINT_LIMITS.idLength);
   if (!/^[a-zA-Z0-9_-]{1,48}$/.test(id)) return null;
   const axesInput = input.axes && typeof input.axes === 'object' ? input.axes : {};
+  const trackAxis = SIGNED_AXES.has(String(input.trackAxis).toLowerCase()) ? String(input.trackAxis).toLowerCase() : '-z';
+  let upAxis = AXES.includes(String(input.upAxis).toLowerCase()) ? String(input.upAxis).toLowerCase() : 'y';
+  if (trackAxis.replace('-', '') === upAxis) upAxis = trackAxis.replace('-', '') === 'y' ? 'z' : 'y';
+  const maintainOffset = type !== OBJECT_CONSTRAINT_TYPES.TRACK_TO && input.maintainOffset === true;
+  const offset = maintainOffset ? (normalizeConstraintTransform(input.offset) || normalizeConstraintTransform(ZERO_OFFSET)) : null;
   return {
     id,
     name: cleanText(input.name, type.replaceAll('_', ' ').replace(/\b\w/g, char => char.toUpperCase()), OBJECT_CONSTRAINT_LIMITS.nameLength),
@@ -68,8 +76,12 @@ export function normalizeObjectConstraint(input, fallbackId = 'constraint-1') {
     targetObjectId,
     enabled: input.enabled !== false,
     influence: Math.round(clamp(input.influence, 0, 1, 1) * 1e6) / 1e6,
-    space: VALID_SPACES.has(String(input.space).toLowerCase()) ? String(input.space).toLowerCase() : 'world',
-    axes: Object.fromEntries(AXES.map(axis => [axis, axesInput[axis] !== false]))
+    space: type === OBJECT_CONSTRAINT_TYPES.TRACK_TO ? 'world' : (VALID_SPACES.has(String(input.space).toLowerCase()) ? String(input.space).toLowerCase() : 'world'),
+    axes: Object.fromEntries(AXES.map(axis => [axis, axesInput[axis] !== false])),
+    maintainOffset,
+    offset,
+    trackAxis,
+    upAxis
   };
 }
 
@@ -107,7 +119,7 @@ export function createObjectConstraintRecord(input = {}, existingInput = []) {
     do { id = `constraint-${suffix++}`; } while (usedIds.has(id) && suffix < 1000);
   }
   const record = normalizeObjectConstraint({ ...input, id, name, targetObjectId: targetId });
-  if (!record) return { ok: false, reason: 'Choose Copy Location, Copy Rotation, Copy Scale or Copy Transforms and a valid target.' };
+  if (!record) return { ok: false, reason: 'Choose a supported object constraint and a valid target.' };
   if (record.influence <= 0) return { ok: false, reason: 'Constraint Influence must be greater than zero when adding a constraint.' };
   return { ok: true, constraint: record, constraints: [...existing, record] };
 }
@@ -245,6 +257,104 @@ function shortestAngleDelta(from, to) {
   return delta;
 }
 
+function multiplyQuaternion(aInput, bInput) {
+  const [ax, ay, az, aw] = normalizeQuaternion(aInput);
+  const [bx, by, bz, bw] = normalizeQuaternion(bInput);
+  return normalizeQuaternion([
+    aw * bx + ax * bw + ay * bz - az * by,
+    aw * by - ax * bz + ay * bw + az * bx,
+    aw * bz + ax * by - ay * bx + az * bw,
+    aw * bw - ax * bx - ay * by - az * bz
+  ]);
+}
+
+function inverseQuaternion(input) {
+  const [x, y, z, w] = normalizeQuaternion(input);
+  return [-x, -y, -z, w];
+}
+
+/** Store the owner's current pose relative to a target for non-snapping Copy constraints. */
+export function deriveObjectCopyConstraintOffset(ownerInput, targetInput) {
+  const owner = normalizeConstraintTransform(ownerInput);
+  const target = normalizeConstraintTransform(targetInput);
+  if (!owner || !target) return null;
+  return {
+    position: owner.position.map((value, index) => value - target.position[index]),
+    quaternion: multiplyQuaternion(inverseQuaternion(target.quaternion), owner.quaternion),
+    scale: owner.scale.map((value, index) => value - target.scale[index])
+  };
+}
+
+function axisVector(axis) {
+  const token = String(axis || '').toLowerCase();
+  const sign = token.startsWith('-') ? -1 : 1;
+  const name = token.replace('-', '');
+  const index = AXES.indexOf(name);
+  if (index < 0) return null;
+  const vector = [0, 0, 0];
+  vector[index] = sign;
+  return vector;
+}
+
+function dotVector(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+function crossVector(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+function normalizeVector3(value) {
+  const length = Math.hypot(...value);
+  return Number.isFinite(length) && length > 1e-10 ? value.map(component => component / length) : null;
+}
+
+function quaternionFromBasis(localRight, localUp, localTrack, worldRight, worldUp, worldTrack) {
+  // R = [worldRight worldUp worldTrack] * transpose([localRight localUp localTrack]).
+  const local = [localRight, localUp, localTrack];
+  const world = [worldRight, worldUp, worldTrack];
+  const m = Array.from({ length: 3 }, (_, row) => Array.from({ length: 3 }, (_, column) =>
+    world.reduce((sum, basis, index) => sum + basis[row] * local[index][column], 0)));
+  const trace = m[0][0] + m[1][1] + m[2][2];
+  let x, y, z, w;
+  if (trace > 0) {
+    const s = Math.sqrt(trace + 1) * 2;
+    w = 0.25 * s; x = (m[2][1] - m[1][2]) / s; y = (m[0][2] - m[2][0]) / s; z = (m[1][0] - m[0][1]) / s;
+  } else if (m[0][0] > m[1][1] && m[0][0] > m[2][2]) {
+    const s = Math.sqrt(Math.max(0, 1 + m[0][0] - m[1][1] - m[2][2])) * 2;
+    x = 0.25 * s; y = (m[0][1] + m[1][0]) / s; z = (m[0][2] + m[2][0]) / s; w = (m[2][1] - m[1][2]) / s;
+  } else if (m[1][1] > m[2][2]) {
+    const s = Math.sqrt(Math.max(0, 1 + m[1][1] - m[0][0] - m[2][2])) * 2;
+    x = (m[0][1] + m[1][0]) / s; y = 0.25 * s; z = (m[1][2] + m[2][1]) / s; w = (m[0][2] - m[2][0]) / s;
+  } else {
+    const s = Math.sqrt(Math.max(0, 1 + m[2][2] - m[0][0] - m[1][1])) * 2;
+    x = (m[0][2] + m[2][0]) / s; y = (m[1][2] + m[2][1]) / s; z = 0.25 * s; w = (m[1][0] - m[0][1]) / s;
+  }
+  if (![x, y, z, w].every(Number.isFinite)) return null;
+  return normalizeQuaternion([x, y, z, w]);
+}
+
+/** Aim a chosen local mesh axis at a world-space target while maintaining a deterministic roll/up basis. */
+export function applyObjectTrackToConstraint(currentInput, targetInput, constraintInput) {
+  const current = normalizeConstraintTransform(currentInput);
+  const target = normalizeConstraintTransform(targetInput);
+  const constraint = normalizeObjectConstraint(constraintInput);
+  if (!current || !target || !constraint || constraint.type !== OBJECT_CONSTRAINT_TYPES.TRACK_TO || !constraint.enabled || constraint.influence <= 0) return current;
+  const direction = normalizeVector3(target.position.map((value, index) => value - current.position[index]));
+  if (!direction) return current;
+  const track = axisVector(constraint.trackAxis);
+  const up = axisVector(constraint.upAxis);
+  if (!track || !up || Math.abs(dotVector(track, up)) > 1e-9) return current;
+  const localRight = normalizeVector3(crossVector(up, track));
+  const localUp = localRight && normalizeVector3(crossVector(track, localRight));
+  let referenceUp = [0, 0, 1];
+  if (Math.abs(dotVector(referenceUp, direction)) > 0.999) referenceUp = [0, 1, 0];
+  const worldRight = normalizeVector3(crossVector(referenceUp, direction));
+  const worldUp = worldRight && normalizeVector3(crossVector(direction, worldRight));
+  if (!localRight || !localUp || !worldRight || !worldUp) return current;
+  const desired = quaternionFromBasis(localRight, localUp, track, worldRight, worldUp, direction);
+  if (!desired) return current;
+  return {
+    position: current.position.slice(),
+    quaternion: slerpQuaternion(current.quaternion, desired, constraint.influence),
+    scale: current.scale.slice()
+  };
+}
+
 /** Pure TRS copy evaluator used by SceneDocument after resolving local/world space. */
 export function applyObjectCopyConstraint(currentInput, targetInput, constraintInput) {
   const current = normalizeConstraintTransform(currentInput);
@@ -252,6 +362,12 @@ export function applyObjectCopyConstraint(currentInput, targetInput, constraintI
   const constraint = normalizeObjectConstraint(constraintInput);
   if (!current || !target || !constraint || !constraint.enabled || constraint.influence <= 0) return current;
   const amount = constraint.influence;
+  const offset = constraint.maintainOffset ? (normalizeConstraintTransform(constraint.offset) || ZERO_OFFSET) : ZERO_OFFSET;
+  const effectiveTarget = {
+    position: target.position.map((value, index) => value + offset.position[index]),
+    quaternion: constraint.maintainOffset ? multiplyQuaternion(target.quaternion, offset.quaternion) : target.quaternion,
+    scale: target.scale.map((value, index) => value + offset.scale[index])
+  };
   const next = {
     position: current.position.slice(),
     quaternion: current.quaternion.slice(),
@@ -262,17 +378,17 @@ export function applyObjectCopyConstraint(currentInput, targetInput, constraintI
   const copyScale = constraint.type === OBJECT_CONSTRAINT_TYPES.COPY_SCALE || constraint.type === OBJECT_CONSTRAINT_TYPES.COPY_TRANSFORMS;
   if (copyLocation) for (let axis = 0; axis < 3; axis++) {
     const key = AXES[axis];
-    if (constraint.axes[key]) next.position[axis] += (target.position[axis] - current.position[axis]) * amount;
+    if (constraint.axes[key]) next.position[axis] += (effectiveTarget.position[axis] - current.position[axis]) * amount;
   }
   if (copyScale) for (let axis = 0; axis < 3; axis++) {
     const key = AXES[axis];
-    if (constraint.axes[key]) next.scale[axis] += (target.scale[axis] - current.scale[axis]) * amount;
+    if (constraint.axes[key]) next.scale[axis] += (effectiveTarget.scale[axis] - current.scale[axis]) * amount;
   }
   if (copyRotation) {
-    if (AXES.every(axis => constraint.axes[axis])) next.quaternion = slerpQuaternion(current.quaternion, target.quaternion, amount);
+    if (AXES.every(axis => constraint.axes[axis])) next.quaternion = slerpQuaternion(current.quaternion, effectiveTarget.quaternion, amount);
     else {
       const from = quaternionToEulerXYZ(current.quaternion);
-      const to = quaternionToEulerXYZ(target.quaternion);
+      const to = quaternionToEulerXYZ(effectiveTarget.quaternion);
       for (let axis = 0; axis < 3; axis++) if (constraint.axes[AXES[axis]]) {
         from[axis] += shortestAngleDelta(from[axis], to[axis]) * amount;
       }

@@ -4,6 +4,8 @@ import {
   OBJECT_CONSTRAINT_LIMITS,
   OBJECT_CONSTRAINT_TYPES,
   applyObjectCopyConstraint,
+  applyObjectTrackToConstraint,
+  deriveObjectCopyConstraintOffset,
   buildObjectConstraintEvaluationOrder,
   createObjectConstraintRecord,
   normalizeObjectConstraint,
@@ -29,7 +31,10 @@ test('constraint normalization bounds IDs, influence, space, axes and the per-ob
   assert.equal(normalized.space, 'world');
   assert.deepEqual(normalized.axes, { x: false, y: true, z: true });
   assert.equal(normalizeObjectConstraint({ ...normalized, targetObjectId: 'not-an-object' }), null);
-  assert.equal(normalizeObjectConstraint({ ...normalized, type: 'track_to' }), null);
+  const track = normalizeObjectConstraint({ ...normalized, type: 'track_to', space: 'local', trackAxis: '-z', upAxis: 'z' });
+  assert.equal(track.space, 'world');
+  assert.equal(track.trackAxis, '-z');
+  assert.notEqual(track.trackAxis.replace('-', ''), track.upAxis);
   assert.equal(normalizeObjectConstraints(Array.from({ length: 12 }, (_, index) => constraint(`c${index}`, 'object-2'))).length, OBJECT_CONSTRAINT_LIMITS.perObject);
 });
 
@@ -122,4 +127,122 @@ test('constraint dependency cycles are rejected without a partial evaluation ord
   assert.equal(result.ok, false);
   assert.match(result.reason, /cycle/i);
   assert.equal(result.order, undefined);
+});
+
+
+test('Copy constraints preserve the original relative pose when Maintain Offset is enabled', () => {
+  const owner = pose([8, 4, 2], [0, 0, Math.SQRT1_2, Math.SQRT1_2], [2, 3, 4]);
+  const target = pose([3, 1, -2], [0, 0, 0, 1], [1, 1, 1]);
+  const offset = deriveObjectCopyConstraintOffset(owner, target);
+  assert.deepEqual(offset.position, [5, 3, 4]);
+  assert.deepEqual(offset.scale, [1, 2, 3]);
+  const record = {
+    ...constraint('offset', 'object-2', { maintainOffset: true, offset, type: 'copy_transforms' })
+  };
+  const initial = applyObjectCopyConstraint(owner, target, record);
+  assert.ok(initial.position.every((value, index) => Math.abs(value - owner.position[index]) < 1e-7));
+  assert.ok(initial.scale.every((value, index) => Math.abs(value - owner.scale[index]) < 1e-7));
+  assert.ok(Math.abs(Math.abs(initial.quaternion[2]) - Math.abs(owner.quaternion[2])) < 1e-7);
+  const movedTarget = pose([13, 6, 0], [0, 0, Math.SQRT1_2, Math.SQRT1_2], [2, 2, 2]);
+  const moved = applyObjectCopyConstraint(owner, movedTarget, record);
+  assert.deepEqual(moved.position, [18, 9, 4]);
+  assert.deepEqual(moved.scale, [3, 4, 5]);
+});
+
+test('Maintain Offset can be disabled without mutating its original source record', () => {
+  const offset = deriveObjectCopyConstraintOffset(pose([5, 0, 0]), pose([2, 0, 0]));
+  const original = constraint('offset', 'object-2', { maintainOffset: true, offset });
+  const updated = updateObjectConstraintRecord([original], 'offset', { maintainOffset: false, offset: null });
+  assert.equal(updated.changed, true);
+  assert.equal(updated.constraint.maintainOffset, false);
+  assert.equal(updated.constraint.offset, null);
+  assert.equal(original.maintainOffset, true);
+  assert.deepEqual(original.offset.position, [3, 0, 0]);
+});
+
+function rotateVectorByQuaternion(vector, quaternion) {
+  const [x, y, z, w] = quaternion;
+  const u = [x, y, z];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const uv = cross(u, vector), uuv = cross(u, uv);
+  return vector.map((value, index) => value + 2 * (w * uv[index] + uuv[index]));
+}
+
+test('Track To aims each selected local track axis at the target with a deterministic up basis', () => {
+  const current = pose([0, 0, 0]);
+  const target = pose([10, 0, 0]);
+  const result = applyObjectTrackToConstraint(current, target, constraint('track', 'object-2', {
+    type: 'track_to', space: 'world', trackAxis: '-z', upAxis: 'y'
+  }));
+  const aimed = rotateVectorByQuaternion([0, 0, -1], result.quaternion);
+  assert.ok(Math.abs(aimed[0] - 1) < 1e-6);
+  assert.ok(Math.abs(aimed[1]) < 1e-6);
+  assert.ok(Math.abs(aimed[2]) < 1e-6);
+  const up = rotateVectorByQuaternion([0, 1, 0], result.quaternion);
+  assert.ok(up[2] > 0.999);
+  assert.deepEqual(result.position, current.position);
+  assert.deepEqual(result.scale, current.scale);
+});
+
+test('Track To respects Influence, axis choices and degenerate target direction', () => {
+  const current = pose();
+  const target = pose([0, 5, 0]);
+  const full = applyObjectTrackToConstraint(current, target, constraint('track-full', 'object-2', {
+    type: 'track_to', trackAxis: 'x', upAxis: 'z'
+  }));
+  const half = applyObjectTrackToConstraint(current, target, constraint('track-half', 'object-2', {
+    type: 'track_to', trackAxis: 'x', upAxis: 'z', influence: 0.5
+  }));
+  assert.ok(Math.abs(rotateVectorByQuaternion([1, 0, 0], full.quaternion)[1] - 1) < 1e-6);
+  assert.notDeepEqual(half.quaternion, full.quaternion);
+  assert.deepEqual(applyObjectTrackToConstraint(current, current, constraint('track-zero', 'object-2', { type: 'track_to' })), current);
+  assert.deepEqual(applyObjectTrackToConstraint(current, target, constraint('track-off', 'object-2', { type: 'track_to', enabled: false })), current);
+});
+
+test('Maintain Offset composes target rotation with the captured relative quaternion', () => {
+  const quarter = [0, 0, Math.sin(Math.PI / 4), Math.cos(Math.PI / 4)];
+  const eighth = [0, 0, Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)];
+  const owner = pose([4, 2, 0], quarter, [1, 1, 1]);
+  const target = pose([1, 1, 0], eighth, [1, 1, 1]);
+  const offset = deriveObjectCopyConstraintOffset(owner, target);
+  const result = applyObjectCopyConstraint(owner, pose([5, 2, 0], quarter, [1, 1, 1]), constraint('relative-rotation', 'object-2', {
+    type: 'copy_rotation', maintainOffset: true, offset
+  }));
+  const expectedAngle = Math.PI * 3 / 4;
+  assert.ok(Math.abs(result.quaternion[2] - Math.sin(expectedAngle / 2)) < 1e-6);
+  assert.ok(Math.abs(result.quaternion[3] - Math.cos(expectedAngle / 2)) < 1e-6);
+});
+
+test('Track To supports every signed local axis and all independent Up Axis choices', () => {
+  const current = pose();
+  const targetPosition = [1, 2, 3];
+  const directionLength = Math.hypot(...targetPosition);
+  const direction = targetPosition.map(value => value / directionLength);
+  const signedAxes = ['-x', 'x', '-y', 'y', '-z', 'z'];
+  const vectorFor = axis => {
+    const sign = axis.startsWith('-') ? -1 : 1;
+    const vector = [0, 0, 0]; vector[['x', 'y', 'z'].indexOf(axis.replace('-', ''))] = sign; return vector;
+  };
+  for (const trackAxis of signedAxes) {
+    const trackName = trackAxis.replace('-', '');
+    const upAxis = trackName === 'x' ? 'z' : trackName === 'y' ? 'x' : 'y';
+    const output = applyObjectTrackToConstraint(current, pose(targetPosition), constraint(`track-${trackAxis}`, 'object-2', {
+      type: 'track_to', trackAxis, upAxis
+    }));
+    const aimed = rotateVectorByQuaternion(vectorFor(trackAxis), output.quaternion);
+    const alignment = aimed.reduce((sum, value, index) => sum + value * direction[index], 0);
+    assert.ok(alignment > 0.999999, `${trackAxis} should point at the target`);
+    const referenceUp = [0, 0, 1];
+    const projection = referenceUp.map((value, index) => value - direction[index] * direction[2]);
+    const projectionLength = Math.hypot(...projection);
+    const expectedUp = projection.map(value => value / projectionLength);
+    const actualUp = rotateVectorByQuaternion(vectorFor(upAxis), output.quaternion);
+    const upAlignment = actualUp.reduce((sum, value, index) => sum + value * expectedUp[index], 0);
+    assert.ok(upAlignment > 0.999, `${trackAxis} should preserve the selected up basis`);
+  }
+  const vertical = applyObjectTrackToConstraint(current, pose([0, 0, 10]), constraint('track-vertical', 'object-2', {
+    type: 'track_to', trackAxis: '-z', upAxis: 'y'
+  }));
+  const verticalUp = rotateVectorByQuaternion([0, 1, 0], vertical.quaternion);
+  assert.ok(verticalUp[1] > 0.999, 'vertical singularity uses deterministic +Y world up');
 });

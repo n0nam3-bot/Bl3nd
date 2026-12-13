@@ -1,9 +1,26 @@
-## Startup smoke check (v0.1.311)
+## Startup smoke check (v0.1.312)
 
 - Load the deployed app in a new tab and confirm the workspace reaches the viewport without an ES-module export/import error.
-- Confirm the header reports `APP v0.1.311`; System reports the same running/repository release after the version check.
+- Confirm the header reports `APP v0.1.312`; System reports the same running/repository release after the version check.
 - Open DevTools Console where available and verify no `AnimationConstraints.js` missing named-export error appears. The Scene/Object Constraints panel must open normally.
-- For an existing install, allow the v0.1.311 service worker to activate or use the app's fresh-cache retry once; its release cache namespace must differ from v0.1.310.
+- For an existing install, allow the v0.1.312 service worker to activate or use the app's fresh-cache retry once; its release cache namespace must differ from v0.1.311.
+
+## Object Constraints (v0.1.312)
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create two or more ordinary editable meshes, place the receiver at a visibly offset/rotated/scaled pose, then add Copy Transforms with Maintain Offset enabled. Confirm adding the constraint does not snap the receiver. Move, rotate and scale the target; confirm the captured relative location, rotation and additive scale offset follows the target. Repeat with Copy Location, Copy Rotation and Copy Scale, plus World and Local space.
+2. Toggle Maintain Offset off and on from an existing stack card. Turning it on must capture the current visible owner/target relationship without a jump; turning it off returns to ordinary target-copy behavior. Change World/Local space with Maintain Offset active and confirm the offset is recaptured in the new space. Test partial influence, axes, disabled state, stack reordering, Undo/Redo and refresh/local recovery.
+3. Add Track To and aim each supported signed local axis (−Z, +Z, −X, +X, −Y, +Y) at a target in several octants and on the vertical axis. Change the Up Axis and confirm the chosen local tracking axis continues to point at the target while roll follows the selected up basis. Test zero-distance target positions, target movement, Influence 0/0.5/1, disable/re-enable and parented receiver meshes. Track To must remain World Space; incompatible local-space selection must be normalized back to World.
+4. Change Track Axis and Up Axis through the stack card, confirm invalid parallel axis choices are corrected/rejected safely, and verify the object position/scale are unchanged by Track To. Test moving targets through direct transform keys and Action/NLA playback; export animated GLB/glTF and compare sampled orientation. Confirm scene objects return to their source pose after export.
+5. Verify serialized constraint offset vectors/quaternions survive Duplicate, Separate Selection, Undo/Redo, refresh and local recovery without sharing mutable offset arrays between duplicated records. Deleting a target removes the relation; cycle guards, Join rejection and the eight-constraint limit remain intact.
+6. Confirm all guidance stays in Scene → Help & controls, controls are directly usable on touch and desktop, and no new Help panel or build/dependency step is introduced. Record browser/backend, target direction, Track/Up axes, Maintain Offset state, space, Influence, parent hierarchy, playback/export parity and recovery results. Automated regressions do not substitute for live device acceptance.
+
+### Scope boundaries
+
+- Maintain Offset is supported for Copy Location/Rotation/Scale/Transforms. Location and Scale offsets are additive; Rotation stores a relative quaternion. It captures the current evaluated owner/target relationship when enabled or when the coordinate space changes.
+- Track To supports mesh targets, World Space, signed local X/Y/Z track axes and a distinct positive local X/Y/Z up axis. Its world up reference is +Z with deterministic fallback near the vertical singularity. Camera/light targets, targetless constraints and roll-offset capture are not implemented.
+- Limit Location/Rotation/Scale, Child Of, drivers, bone rigs and shape keys remain future work. Parent-world shear/singular transforms remain fail-closed.
 
 ## Object Constraints (v0.1.310)
 

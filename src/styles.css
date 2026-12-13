@@ -511,14 +511,14 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 
 /* Bounded object constraint stack and touch-sized editing controls. */
 .object-constraint-tools{display:grid;gap:7px;margin:12px 0 18px;padding:10px;border:1px solid #4b5665;border-radius:7px;background:#1a2028}
-.object-constraint-tools>.panel-heading{margin:0;color:#e4c29f}
+.object-constraint-tools [hidden]{display:none}.object-constraint-tools>.panel-heading{margin:0;color:#e4c29f}
 .object-constraint-field{display:grid;grid-template-columns:1fr 1.2fr;align-items:center;gap:8px;color:var(--muted);font-size:10px}
 .object-constraint-field b{font:700 10px ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--text)}
 .object-constraint-tools>input[type=range],.object-constraint-card input[type=range]{width:100%;min-width:0;accent-color:var(--accent)}
 .object-constraint-axis-row{display:flex;align-items:center;gap:14px;min-height:30px;color:var(--muted);font-size:10px}
 .object-constraint-axis-row label,.object-constraint-enabled{display:inline-flex;align-items:center;gap:5px}
 .object-constraint-axis-row input,.object-constraint-enabled input{width:15px;height:15px;margin:0;accent-color:var(--accent)}
-.object-constraint-actions{gap:6px}
+.object-constraint-option-row{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:10px;min-height:26px}.object-constraint-option-row input{width:15px;height:15px;margin:0;accent-color:var(--accent)}.object-constraint-track-fields{display:grid;gap:5px;padding:6px;border-left:2px solid #65748a;background:#202731}.object-constraint-track-fields[hidden]{display:none}.object-constraint-actions{gap:6px}
 .object-constraint-actions button{min-height:34px;font-size:10px}
 .object-constraint-tools button:disabled,.object-constraint-tools select:disabled,.object-constraint-tools input:disabled{opacity:.45}
 .object-constraint-list{display:grid;gap:7px;margin-top:3px}
@@ -529,7 +529,7 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 .object-constraint-card header button{min-width:27px;min-height:26px;padding:3px 6px;font-size:9px}.object-constraint-card header button:disabled{opacity:.35}
 .object-constraint-inline-field{display:flex;align-items:center;justify-content:space-between;gap:9px;color:var(--muted);font-size:10px}
 .object-constraint-inline-field select{width:120px;height:29px}
-.object-constraint-influence{display:grid;gap:2px;color:var(--muted);font-size:9px}
+.object-constraint-influence{display:grid;gap:2px;color:var(--muted);font-size:9px}.object-constraint-card .object-constraint-option-row{justify-content:flex-start}.object-constraint-card .object-constraint-track-fields{padding:5px 7px}
 @media(max-width:650px){.object-constraint-tools{padding:9px}.object-constraint-card header button{min-height:32px}.object-constraint-inline-field select{height:36px}}
 
 .material-slot-actions .panel-note{grid-column:1/-1;margin-top:2px}

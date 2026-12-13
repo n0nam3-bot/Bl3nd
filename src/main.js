@@ -5423,11 +5423,11 @@ function registerCommands() {
     if (blocked) notify('Finish playback, rendering or the active operation before changing object constraints.', 'error');
     return blocked;
   };
-  commandBus.register('object.constraint.add', ({ object = sceneDocument.activeObject, targetObjectId, type = 'copy_transforms', space = 'world', influence = 1, axes = null } = {}) => {
+  commandBus.register('object.constraint.add', ({ object = sceneDocument.activeObject, targetObjectId, type = 'copy_transforms', space = 'world', influence = 1, axes = null, maintainOffset = false, trackAxis = '-z', upAxis = 'y' } = {}) => {
     if (sceneDocument.mode !== 'object') { notify('Switch to Object Mode before adding an object constraint.', 'error'); return false; }
     if (objectConstraintOperationBlocked()) return false;
     const target = sceneDocument.objects.find(mesh => sceneDocument.getConstraintObjectId(mesh) === String(targetObjectId));
-    const result = sceneDocument.addObjectConstraint({ object, target, type, space, influence, axes });
+    const result = sceneDocument.addObjectConstraint({ object, target, type, space, influence, axes, maintainOffset, trackAxis, upAxis });
     if (!result.changed) { notify(result.reason || 'The object constraint could not be added.', 'error'); return false; }
     refresh();
     notify(`Added ${result.constraint.name} · ${result.target.name || 'target mesh'} is evaluated before ${result.object.name || 'the constrained mesh'}.`, 'success');
@@ -7637,9 +7637,18 @@ function refreshObjectConstraintsUI() {
   const captureButton = $('#object-constraint-capture-base');
   const constraints = validOwner ? sceneDocument.getObjectConstraints(owner) : [];
   if (captureButton) captureButton.disabled = blocked || constraints.length === 0;
-  for (const selector of ['#object-constraint-type', '#object-constraint-space', '#object-constraint-influence', '[data-object-constraint-new-axis]']) {
+  for (const selector of ['#object-constraint-type', '#object-constraint-space', '#object-constraint-influence', '#object-constraint-track-axis', '#object-constraint-up-axis', '#object-constraint-maintain-offset', '[data-object-constraint-new-axis]']) {
     for (const element of $$(selector)) element.disabled = blocked;
   }
+  const createTrackTo = $('#object-constraint-type')?.value === 'track_to';
+  const createTrackFields = $('#object-constraint-track-fields');
+  if (createTrackFields) createTrackFields.hidden = !createTrackTo;
+  const createCopyAxes = $('#object-constraint-copy-axes');
+  if (createCopyAxes) createCopyAxes.hidden = createTrackTo;
+  const createOffset = $('#object-constraint-maintain-offset');
+  if (createOffset) createOffset.disabled = blocked || createTrackTo;
+  const createSpace = $('#object-constraint-space');
+  if (createSpace && createTrackTo) { createSpace.value = 'world'; createSpace.disabled = true; }
   const addInfluence = $('#object-constraint-influence');
   const addInfluenceValue = $('#object-constraint-influence-value');
   if (addInfluenceValue && addInfluence && document.activeElement !== addInfluence) addInfluenceValue.textContent = Number(addInfluence.value).toFixed(2);
@@ -7647,7 +7656,7 @@ function refreshObjectConstraintsUI() {
   if (status) {
     if (!validOwner) status.textContent = 'Select an editable mesh in Object Mode to inspect its constraint stack.';
     else if (blocked) status.textContent = 'Constraints are locked during playback, rendering and modal operations.';
-    else status.textContent = `${constraints.length}/8 constraints · target meshes evaluate before this object. Removing the final constraint restores its captured base pose.`;
+    else status.textContent = `${constraints.length}/8 constraints · Copy constraints support Maintain Offset; Track To aims a chosen local axis toward its target. Target meshes evaluate before this object.`;
   }
   const list = $('#object-constraint-list');
   if (!list) return;
@@ -7670,11 +7679,27 @@ function refreshObjectConstraintsUI() {
     const enabledLabel = document.createElement('label'); enabledLabel.className = 'object-constraint-enabled';
     const enabled = document.createElement('input'); enabled.type = 'checkbox'; enabled.checked = constraint.enabled; enabled.dataset.constraintEnabled = 'true'; enabled.disabled = blocked;
     enabledLabel.append(enabled, document.createTextNode('Enabled')); card.append(enabledLabel);
+    const offsetLabel = document.createElement('label'); offsetLabel.className = 'object-constraint-option-row';
+    const offsetInput = document.createElement('input'); offsetInput.type = 'checkbox'; offsetInput.checked = constraint.maintainOffset; offsetInput.dataset.constraintMaintainOffset = 'true';
+    offsetInput.disabled = blocked || constraint.type === 'track_to';
+    offsetLabel.append(offsetInput, document.createTextNode('Maintain Offset · preserve current relationship'));
+    if (constraint.type !== 'track_to') card.append(offsetLabel);
+    const trackFields = document.createElement('div'); trackFields.className = 'object-constraint-track-fields'; trackFields.hidden = constraint.type !== 'track_to';
+    for (const [kind, selected, choices] of [
+      ['trackAxis', constraint.trackAxis, [['-z', '−Z'], ['z', '+Z'], ['-x', '−X'], ['x', '+X'], ['-y', '−Y'], ['y', '+Y']]],
+      ['upAxis', constraint.upAxis, [['y', '+Y'], ['z', '+Z'], ['x', '+X']]]
+    ]) {
+      const label = document.createElement('label'); label.className = 'object-constraint-field'; label.append(document.createTextNode(kind === 'trackAxis' ? 'Track Axis' : 'Up Axis'));
+      const select = document.createElement('select'); select.dataset.constraintTrack = kind; select.disabled = blocked;
+      for (const [value, text] of choices) { const option = document.createElement('option'); option.value = value; option.textContent = text; select.append(option); }
+      select.value = selected; label.append(select); trackFields.append(label);
+    }
+    if (constraint.type === 'track_to') card.append(trackFields);
     const spaceLabel = document.createElement('label'); spaceLabel.className = 'object-constraint-inline-field';
     spaceLabel.append(document.createTextNode('Space'));
     const space = document.createElement('select'); space.dataset.constraintSpace = 'true'; space.disabled = blocked;
     for (const [value, label] of [['world', 'World'], ['local', 'Local']]) { const option = document.createElement('option'); option.value = value; option.textContent = label; space.append(option); }
-    space.value = constraint.space; spaceLabel.append(space); card.append(spaceLabel);
+    space.value = constraint.space; space.disabled = blocked || constraint.type === 'track_to'; spaceLabel.append(space); card.append(spaceLabel);
     const influenceLabel = document.createElement('label'); influenceLabel.className = 'object-constraint-influence';
     const influenceText = document.createElement('span'); influenceText.textContent = `Influence · ${constraint.influence.toFixed(2)}`;
     const influence = document.createElement('input'); influence.type = 'range'; influence.min = '0'; influence.max = '1'; influence.step = '0.01'; influence.value = String(constraint.influence); influence.dataset.constraintInfluence = 'true'; influence.disabled = blocked;
@@ -7686,7 +7711,8 @@ function refreshObjectConstraintsUI() {
       const input = document.createElement('input'); input.type = 'checkbox'; input.checked = constraint.axes[axis]; input.dataset.constraintAxis = axis; input.disabled = blocked;
       label.append(input, document.createTextNode(axis.toUpperCase())); axes.append(label);
     }
-    card.append(axes); list.append(card);
+    if (constraint.type !== 'track_to') card.append(axes);
+    list.append(card);
   }
 }
 
@@ -9540,8 +9566,33 @@ $('#object-constraint-add').addEventListener('click', () => {
     type: $('#object-constraint-type')?.value,
     space: $('#object-constraint-space')?.value,
     influence: Number($('#object-constraint-influence')?.value ?? 1),
-    axes
+    axes,
+    maintainOffset: Boolean($('#object-constraint-maintain-offset')?.checked),
+    trackAxis: $('#object-constraint-track-axis')?.value || '-z',
+    upAxis: $('#object-constraint-up-axis')?.value || 'y'
   });
+});
+$('#object-constraint-type').addEventListener('change', () => {
+  const isTrackTo = $('#object-constraint-type').value === 'track_to';
+  const trackFields = $('#object-constraint-track-fields');
+  const maintainOffset = $('#object-constraint-maintain-offset');
+  const space = $('#object-constraint-space');
+  if (trackFields) trackFields.hidden = !isTrackTo;
+  if (maintainOffset) maintainOffset.disabled = isTrackTo;
+  if (space) {
+    if (isTrackTo) space.value = 'world';
+    space.disabled = isTrackTo || sceneDocument.mode !== 'object';
+  }
+});
+$('#object-constraint-up-axis').addEventListener('change', () => {
+  const track = $('#object-constraint-track-axis');
+  const up = $('#object-constraint-up-axis');
+  if (track && up && track.value.replace('-', '') === up.value) up.value = up.value === 'y' ? 'z' : 'y';
+});
+$('#object-constraint-track-axis').addEventListener('change', () => {
+  const track = $('#object-constraint-track-axis');
+  const up = $('#object-constraint-up-axis');
+  if (track && up && track.value.replace('-', '') === up.value) up.value = up.value === 'y' ? 'z' : 'y';
 });
 $('#object-constraint-capture-base').addEventListener('click', () => run('object.constraint.capture_base'));
 $('#object-constraint-influence').addEventListener('input', event => {
@@ -9570,6 +9621,8 @@ $('#object-constraint-list').addEventListener('change', event => {
   else if (event.target.matches('[data-constraint-space]')) settings = { space: event.target.value };
   else if (event.target.matches('[data-constraint-influence]')) settings = { influence: Number(event.target.value) };
   else if (event.target.matches('[data-constraint-axis]')) settings = { axes: { ...current.axes, [event.target.dataset.constraintAxis]: event.target.checked } };
+  else if (event.target.matches('[data-constraint-maintain-offset]')) settings = { maintainOffset: event.target.checked };
+  else if (event.target.matches('[data-constraint-track]')) settings = { [event.target.dataset.constraintTrack]: event.target.value };
   if (settings) void run('object.constraint.update', { object: sceneDocument.activeObject, constraintId, settings });
 });
 $('#camera-name').addEventListener('change', event => {
