@@ -52,12 +52,12 @@ test('bone guides are viewport helpers hidden during still render and model expo
 
 test('armature core is included in the offline shell and current release markers agree', () => {
   assert.match(worker, /\.\/src\/core\/ArmatureRig\.js/);
-  assert.match(worker, /0\.1\.318/);
-  assert.match(index, /app-release" content="0\.1\.318"/);
-  assert.match(index, /APP_RELEASE = '0\.1\.318'/);
-  assert.equal(JSON.parse(version).version, '0.1.318');
-  assert.match(handoff, /## v0\.1\.318 — Viewport Bone Selection/);
-  assert.match(browser, /Armature Rigs & Viewport Bone Selection \(v0\.1\.318\)/);
+  assert.match(worker, /0\.1\.319/);
+  assert.match(index, /app-release" content="0\.1\.319"/);
+  assert.match(index, /APP_RELEASE = '0\.1\.319'/);
+  assert.equal(JSON.parse(version).version, '0.1.319');
+  assert.match(handoff, /## v0\.1\.317 — Viewport Bone Selection/);
+  assert.match(browser, /Armature Rigs & Viewport Bone Selection \(v0\.1\.317\)/);
 });
 
 test('armature core export names are explicit and do not evaluate user-authored code', () => {

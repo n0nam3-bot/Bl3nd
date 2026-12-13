@@ -1,9 +1,12 @@
+import { normalizeInverseBindMatrix } from './Skinning.js';
+
 /**
  * Bounded vertex-group and skin-weight records.
  *
- * This module stores authoring data only. Mesh deformation and skin export are
- * intentionally performed by a later stage; the records here are suitable for
- * snapshots, undo, duplication and topology-aware face splitting.
+ * Weight records are authoring data shared by the CPU skinning stage. They are
+ * detached and topology-aware so snapshots, undo, duplication and face splits
+ * do not silently redirect weights to unrelated vertices. Native skin export
+ * and GPU deformation remain separate future stages.
  */
 export const VERTEX_GROUP_LIMITS = Object.freeze({
   groupsPerMesh: 64,
@@ -121,7 +124,7 @@ export function normalizeVertexGroupState(input, vertexCount, topologySignature)
     totalWeights += weights.length;
     ids.add(id);
     names.add(name.toLowerCase());
-    groups.push({ id, name, armatureId: boneId ? armatureId : null, boneId, weights });
+    groups.push({ id, name, armatureId: boneId ? armatureId : null, boneId, inverseBindMatrix: boneId ? normalizeInverseBindMatrix(item.inverseBindMatrix) : null, weights });
   }
 
   if (totalWeights > VERTEX_GROUP_LIMITS.weightsPerMesh) {
@@ -150,7 +153,7 @@ export function createVertexGroupRecord(input, vertexCount, topologySignature, r
   for (let suffix = 2; usedNames.has(name.toLowerCase()) && suffix < 1000; suffix++) {
     name = `${baseName.slice(0, 58)}.${String(suffix).padStart(3, '0')}`;
   }
-  const group = { id, name, armatureId: null, boneId: null, weights: [] };
+  const group = { id, name, armatureId: null, boneId: null, inverseBindMatrix: null, weights: [] };
   return { changed: true, state: { ...state, groups: [...state.groups, group] }, group };
 }
 
@@ -168,7 +171,9 @@ export function updateVertexGroupRecord(input, groupId, settings = {}, vertexCou
     ...current,
     name: settings.name == null ? current.name : cleanText(settings.name, current.name),
     armatureId: armatureId && boneId ? armatureId : null,
-    boneId: armatureId && boneId ? boneId : null
+    boneId: armatureId && boneId ? boneId : null,
+    inverseBindMatrix: armatureId && boneId && armatureId === current.armatureId && boneId === current.boneId
+      ? normalizeInverseBindMatrix(current.inverseBindMatrix) : null
   };
   if (state.groups.some(group => group.id !== current.id && group.name.toLowerCase() === next.name.toLowerCase())) {
     return { changed: false, reason: 'Vertex group names must be unique on a mesh.' };

@@ -3839,3 +3839,19 @@ Run on Android Chrome/WebGPU and desktop Chrome/Edge WebGL2 after v0.1.318 is de
 8. Capture a still PNG and export GLB/glTF/OBJ/STL. Confirm this stage does not deform the rendered/exported mesh, add unexpected geometry or claim a glTF skin. Armature guides and invisible pick targets remain excluded.
 
 Scope check: v0.1.318 adds weight authoring records and selection/binding tools only. CPU/GPU skin deformation, inverse-bind matrices, bone animation, IK, B-Bones, bone constraints and glTF skin/skeleton export remain future work.
+
+
+## CPU Bone Skinning Foundation (v0.1.319)
+
+Run on Android Chrome/WebGPU and desktop Chrome/Edge WebGL2 after v0.1.319 is deployed. Confirm the APP meta tag, visible badge, inline marker, service-worker cache and `version.json` all report 0.1.319.
+
+1. Create a simple editable mesh and an armature with at least two bones. Add one vertex group per bone, bind each group to its matching armature/bone, assign weights to different vertex regions, and confirm the first Object Mode evaluation captures a stable inverse-bind matrix for each group.
+2. In Object Mode, rotate and translate a bone's Pose transform. Confirm fully weighted vertices follow that bone, partially weighted vertices blend smoothly between the pose and their rest position, and unweighted vertices remain fixed. Add a second group on selected shared vertices and confirm the two bone matrices blend deterministically; influence totals above one normalize and no vertex receives more than four influences.
+3. Switch to Edit Mode. Confirm the mesh returns to its undeformed rest topology before selection/editing; assign or remove weights, then return to Object Mode and confirm deformation is recomputed from the immutable Half-Edge rest positions rather than compounded from the previous rendered pose.
+4. Move/rotate/scale the mesh and armature together and confirm the bind relationship stays stable. Move only one and verify the expected relative rig-to-mesh relationship. Test parented bones, independent root branches and armature object transforms.
+5. Rename a bound group and confirm its inverse-bind matrix is retained. Rebind it to another bone and confirm the matrix is recaptured; unbind or delete the referenced bone/armature and confirm the mesh safely returns to rest. Undo/Redo each bind, weight and pose change; refresh and verify matrices and group memberships persist.
+6. Test UV-mapped meshes with Box/Cylinder/Sphere corner splits and edited UV-corner overrides. Confirm the per-render-vertex source map keeps split render vertices attached to the correct Half-Edge vertex, deformation has no index drift, and no internal `bl3ndSkinVertexId` attribute appears in GLB output.
+7. Confirm active/evaluated modifier meshes are intentionally skipped (and remain unmodified by this skinning pass); Edit Mode, local recovery, duplicate and Separate Selection must not accumulate deformation. Test the 250,000-vertex and four-influence caps, singular transforms and malformed/missing bind matrices.
+8. Capture a still PNG and export GLB/glTF/OBJ/STL. The current posed mesh may export as static geometry, but no glTF skin/skeleton, inverse-bind accessor, bone animation or IK is exported. Bone guides and invisible pick targets remain excluded.
+
+Scope check: v0.1.319 adds deterministic CPU linear-blend position deformation for bound vertex groups on eligible Object Mode base meshes. It does not add GPU skinning, modifier-stack integration, animated bones, IK, bone constraints, B-Bones or glTF skin/skeleton export. Modifier/evaluated meshes are deliberately skipped. Android/desktop browser acceptance remains pending owner testing.

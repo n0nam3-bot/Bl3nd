@@ -1,4 +1,4 @@
-/** Bounded editable armature/bone hierarchy records. Mesh skinning is a later stage. */
+/** Bounded editable armature/bone hierarchy records and pose channels for CPU skinning. */
 export const ARMATURE_LIMITS = Object.freeze({
   armatures: 16,
   bonesPerArmature: 64,

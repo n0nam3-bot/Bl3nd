@@ -93,8 +93,14 @@ test('bone binding is paired, rename is unique, and removal clears all group dat
   const halfBinding = updateVertexGroupRecord(bound.state, first.group.id, { boneId: null }, hem.positions.length, signature);
   assert.equal(halfBinding.changed, true);
   assert.deepEqual([halfBinding.group.armatureId, halfBinding.group.boneId], [null, null]);
-  const renamed = updateVertexGroupRecord(bound.state, first.group.id, { name: 'Hips' }, hem.positions.length, signature);
+  const inverseBindMatrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 3, 4, 1];
+  const boundWithMatrix = { ...bound.state, groups: bound.state.groups.map(group => ({ ...group, inverseBindMatrix })) };
+  const renamed = updateVertexGroupRecord(boundWithMatrix, first.group.id, { name: 'Hips' }, hem.positions.length, signature);
   assert.equal(renamed.group.name, 'Hips');
+  assert.deepEqual(renamed.group.inverseBindMatrix, inverseBindMatrix);
+  const rebound = updateVertexGroupRecord(renamed.state, first.group.id, { armatureId: 'armature-b', boneId: 'spine' }, hem.positions.length, signature);
+  assert.equal(rebound.changed, true);
+  assert.equal(rebound.group.inverseBindMatrix, null);
   const duplicate = addGroup(renamed.state, hem, 'Spine');
   const invalidRename = updateVertexGroupRecord(duplicate.state, duplicate.group.id, { name: 'hips' }, hem.positions.length, signature);
   assert.equal(invalidRename.changed, false);
@@ -150,4 +156,22 @@ test('malformed records and weights are bounded, deduplicated and normalized saf
   assert.equal(normalized.groups.length, 1);
   assert.equal(normalized.groups[0].name, 'Safe');
   assert.deepEqual(normalized.groups[0].weights, [[0, 0.8]]);
+});
+
+
+test('inverse-bind matrices are retained only for valid bone bindings and finite 4x4 data', () => {
+  const hem = mesh();
+  const signature = getVertexGroupTopologySignature(hem);
+  const matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1];
+  const normalized = normalizeVertexGroupState({
+    topologySignature: signature,
+    groups: [
+      { id: 'bound', name: 'Bound', armatureId: 'rig', boneId: 'bone', inverseBindMatrix: matrix },
+      { id: 'bad-matrix', name: 'Bad Matrix', armatureId: 'rig', boneId: 'bone', inverseBindMatrix: [...matrix.slice(0, 15), NaN] },
+      { id: 'unbound', name: 'Unbound', inverseBindMatrix: matrix }
+    ]
+  }, hem.positions.length, signature);
+  assert.deepEqual(normalized.groups[0].inverseBindMatrix, matrix);
+  assert.equal(normalized.groups[1].inverseBindMatrix, null);
+  assert.equal(normalized.groups[2].inverseBindMatrix, null);
 });

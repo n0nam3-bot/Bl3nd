@@ -50,6 +50,7 @@ import { OBJECT_CONSTRAINT_TYPES, applyObjectChildOfConstraint, applyObjectCopyC
 import { PROPERTY_DRIVER_LIMITS, createPropertyDriverRecord, evaluatePropertyDriver, getPropertyDriverPropertyInfo, normalizePropertyDrivers, movePropertyDriverRecord, removePropertyDriverRecord, updatePropertyDriverRecord } from './PropertyDrivers.js';
 import { ARMATURE_LIMITS, addArmatureBoneRecord, buildArmatureBoneEvaluationOrder, createArmatureRecord, normalizeArmatureRecord, normalizeArmatureRecords, reparentArmatureBoneRecord, removeArmatureBoneRecord, updateArmatureBoneRecord, updateArmatureRecord } from './ArmatureRig.js';
 import { assignVertexGroupWeights, createVertexGroupRecord, getVertexGroupTopologySignature, getVertexGroupWeightedVertices, normalizeVertexGroupState, remapVertexGroupStateForFaces, removeVertexGroupRecord, updateVertexGroupRecord } from './VertexGroups.js';
+import { deformVertexPositionsCPU, getSkinningBindingKey, normalizeInverseBindMatrix } from './Skinning.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -839,7 +840,10 @@ export class SceneDocument {
   applyTransformConstraints() {
     const affected = this.objects.filter(object => this.getObjectConstraints(object).length || this.getObjectPropertyDrivers(object).length);
     const hasCachedDriverState = this.objects.some(object => (this._propertyDriverState.get(object)?.size || 0) > 0);
-    if (!affected.length && !hasCachedDriverState) return { changed: false, count: 0 };
+    if (!affected.length && !hasCachedDriverState) {
+      this.scene.updateMatrixWorld(true);
+      return this.applyArmatureSkinning();
+    }
     const order = buildObjectConstraintEvaluationOrder(
       this.objects,
       mesh => this.getConstraintObjectId(mesh),
@@ -974,7 +978,8 @@ export class SceneDocument {
       this.content.updateMatrixWorld(true);
     }
     if (applied) this.scene.updateMatrixWorld(true);
-    return { changed: applied > 0, count: applied };
+    const skinning = this.applyArmatureSkinning();
+    return { changed: applied > 0 || skinning.changed, count: applied + skinning.count };
   }
 
   getSceneCollection(id = this.activeCollectionId) {
@@ -2006,6 +2011,7 @@ export class SceneDocument {
     const data = hem.toBufferGeometry(); let geometry = new THREE.BufferGeometry();
     const texturePositions = addTextureSpaceOffset(data.positions, textureSpaceOffset);
     geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
+    geometry.setAttribute('bl3ndSkinVertexId', new THREE.BufferAttribute(Uint32Array.from({ length: hem.positions.length }, (_, index) => index), 1));
     geometry.setIndex(new THREE.BufferAttribute(data.indices, 1));
     if (treeKind && Object.prototype.hasOwnProperty.call(TREE_DEFAULTS, treeKind)) {
       applyTreeMaterialGroups(geometry, data.positions, data.indices, treeKind);
@@ -2034,6 +2040,11 @@ export class SceneDocument {
     }
     if (Array.isArray(faceMaterialIndices)) applyFaceMaterialGroups(geometry, hem, faceMaterialIndices, materialCount);
     else if (materialCount > 1) applyFaceMaterialGroups(geometry, hem, new Array(hem.faces.length).fill(0), materialCount);
+    const skinVertexIds = geometry.getAttribute('bl3ndSkinVertexId');
+    if (skinVertexIds?.array?.length === geometry.getAttribute('position')?.count) {
+      geometry.userData.bl3ndSkinSourceVertices = Array.from(skinVertexIds.array, Number);
+      geometry.deleteAttribute('bl3ndSkinVertexId');
+    }
     if (!normalsPreservedBySeamSplit) geometry.computeVertexNormals();
     if (groundSurfaceLayers) {
       const colors = buildGroundSurfaceLayerColors(
@@ -2129,6 +2140,7 @@ export class SceneDocument {
     }
     if (mesh.userData.evaluatedGeometry === previous) delete mesh.userData.evaluatedGeometry;
     if (disposePrevious) previous?.dispose?.();
+    if (this.objects.includes(mesh)) this.applyArmatureSkinning(mesh);
   }
 
   removeSelectionHelper(mesh) {
@@ -2467,6 +2479,8 @@ export class SceneDocument {
       root.add(pickTargets);
       root.updateMatrixWorld(true);
     }
+    root.userData.bl3ndArmatureRestBoneMatrices = new Map([...restMatrices].map(([boneId, matrix]) => [boneId, matrix.clone()]));
+    root.userData.bl3ndArmatureBonePoseGroups = new Map(poseGroups);
     return root;
   }
 
@@ -2506,6 +2520,7 @@ export class SceneDocument {
     if (previous) this.disposeArmatureGuide(previous);
     if (!normalized.bones.some(bone => bone.id === this.activeArmatureBoneId)) this.activeArmatureBoneId = normalized.bones[0]?.id || null;
     this.syncArmatureSelectionAppearance();
+    this.applyArmatureSkinning();
     return normalized;
   }
 
@@ -2613,10 +2628,11 @@ export class SceneDocument {
         if (group.armatureId !== String(armatureId) || (boneId && group.boneId !== String(boneId))) return group;
         touched = true;
         changed++;
-        return { ...group, armatureId: null, boneId: null };
+        return { ...group, armatureId: null, boneId: null, inverseBindMatrix: null };
       });
       if (touched) this.setVertexGroupState(mesh, { ...state, groups });
     }
+    if (changed) this.applyArmatureSkinning();
     return changed;
   }
 
@@ -2635,7 +2651,7 @@ export class SceneDocument {
       const armature = this.getArmature(group.armatureId);
       if (armature?.bones.some(bone => bone.id === group.boneId)) return group;
       bindingsChanged = true;
-      return { ...group, armatureId: null, boneId: null };
+      return { ...group, armatureId: null, boneId: null, inverseBindMatrix: null };
     });
     const state = bindingsChanged ? { ...normalized, groups } : normalized;
     if (state.groups.length || state.invalidated) mesh.userData.bl3ndVertexGroups = state;
@@ -2661,6 +2677,164 @@ export class SceneDocument {
     if (sanitized.groups.length || sanitized.invalidated) mesh.userData.bl3ndVertexGroups = sanitized;
     else delete mesh.userData.bl3ndVertexGroups;
     return true;
+  }
+
+  getArmatureRestBoneWorldMatrix(armatureId, boneId) {
+    const guide = this.armatureGroups.get(String(armatureId || ''));
+    const restLocal = guide?.userData?.bl3ndArmatureRestBoneMatrices?.get?.(String(boneId || ''));
+    if (!guide || !restLocal) return null;
+    this.scene.updateMatrixWorld(true);
+    return guide.matrixWorld.clone().multiply(restLocal);
+  }
+
+  captureVertexGroupInverseBindMatrix(mesh, group) {
+    if (!mesh?.matrixWorld || !group?.armatureId || !group?.boneId) return null;
+    const restBoneWorld = this.getArmatureRestBoneWorldMatrix(group.armatureId, group.boneId);
+    if (!restBoneWorld) return null;
+    mesh.updateWorldMatrix(true, false);
+    const meshDeterminant = mesh.matrixWorld.determinant();
+    const boneDeterminant = restBoneWorld.determinant();
+    if (!Number.isFinite(meshDeterminant) || Math.abs(meshDeterminant) < 1e-12 ||
+        !Number.isFinite(boneDeterminant) || Math.abs(boneDeterminant) < 1e-12) return null;
+    const inverseBind = restBoneWorld.clone().invert().multiply(mesh.matrixWorld);
+    return normalizeInverseBindMatrix(inverseBind.elements);
+  }
+
+  applyArmatureSkinning(meshFilter = null) {
+    if (!this.scene || !Array.isArray(this.objects)) return { changed: false, count: 0, skipped: 0 };
+    this.scene.updateMatrixWorld(true);
+    const targets = meshFilter ? (this.objects.includes(meshFilter) ? [meshFilter] : []) : this.objects;
+    let changed = 0;
+    let skipped = 0;
+    for (const mesh of targets) {
+      const hem = mesh?.userData?.hem;
+      const attribute = mesh?.geometry?.getAttribute?.('position');
+      if (!hem?.positions?.length || !attribute || attribute.itemSize !== 3) continue;
+      // Runtime records are already normalized at every authoring, topology,
+      // restore and duplicate boundary. Avoid recomputing a full topology hash
+      // for every mesh on every animation tick.
+      const storedState = mesh.userData.bl3ndVertexGroups;
+      const sourceGroups = Array.isArray(storedState?.groups) ? storedState.groups : [];
+      const hasBoundWeights = sourceGroups.some(group => group.armatureId && group.boneId && group.weights?.length);
+      const sourceIds = mesh.geometry.userData?.bl3ndSkinSourceVertices;
+      let validMap = false;
+      if (sourceIds != null) {
+        validMap = sourceIds.length === attribute.count;
+        if (validMap) {
+          for (let index = 0; index < sourceIds.length; index++) {
+            const id = Number(sourceIds[index]);
+            if (!Number.isInteger(id) || id < 0 || id >= hem.positions.length) { validMap = false; break; }
+          }
+        }
+        if (!validMap) { skipped++; continue; }
+      } else if (attribute.count !== hem.positions.length) {
+        skipped++;
+        continue;
+      }
+      const sourceVertexAt = renderVertex => validMap ? Number(sourceIds[renderVertex]) : renderVertex;
+      const writeRestPositions = () => {
+        for (let renderVertex = 0; renderVertex < attribute.count; renderVertex++) {
+          const source = hem.positions[sourceVertexAt(renderVertex)];
+          if (!source) continue;
+          attribute.setXYZ(renderVertex, source[0], source[1], source[2]);
+        }
+        attribute.needsUpdate = true;
+        mesh.geometry.computeVertexNormals();
+        mesh.geometry.computeBoundingBox();
+        mesh.geometry.computeBoundingSphere();
+        delete mesh.userData.bl3ndSkinApplied;
+      };
+      const writeRestPositionsForEvaluation = () => {
+        for (let renderVertex = 0; renderVertex < attribute.count; renderVertex++) {
+          const source = hem.positions[sourceVertexAt(renderVertex)];
+          if (!source) continue;
+          attribute.setXYZ(renderVertex, source[0], source[1], source[2]);
+        }
+        attribute.needsUpdate = true;
+      };
+      const activeModifiers = (mesh.userData.modifiers || []).some(modifier => modifier?.enabled !== false);
+      // Evaluated and cold geometry is owned by another pipeline. Never write
+      // HEM coordinates into it, even when a stale skin flag remains on the object.
+      if (mesh.userData.bl3ndColdMeshRef || mesh.userData.evaluatedGeometry) {
+        skipped++;
+        continue;
+      }
+      if (this.mode !== 'object' || activeModifiers) {
+        if (mesh.userData.bl3ndSkinApplied === true) writeRestPositions();
+        continue;
+      }
+      if (!hasBoundWeights) {
+        if (mesh.userData.bl3ndSkinApplied === true) writeRestPositions();
+        continue;
+      }
+
+      // Always start from the immutable HalfEdgeMesh rest positions. This avoids
+      // cumulative drift on animation ticks and also makes duplicate/restore paths
+      // independent of whether Three.js cloned a previously deformed render mesh.
+      writeRestPositionsForEvaluation();
+      const groups = [];
+      const poses = new Map();
+      let stateChanged = false;
+      const nextGroups = sourceGroups.map(group => {
+        if (!group.armatureId || !group.boneId || !group.weights.length) return group;
+        const guide = this.armatureGroups.get(group.armatureId);
+        const poseGroup = guide?.userData?.bl3ndArmatureBonePoseGroups?.get?.(group.boneId);
+        if (!guide || !poseGroup) return group;
+        let inverseBind = normalizeInverseBindMatrix(group.inverseBindMatrix);
+        if (!inverseBind) {
+          inverseBind = this.captureVertexGroupInverseBindMatrix(mesh, group);
+          if (!inverseBind) { skipped++; return group; }
+          stateChanged = true;
+        }
+        mesh.updateWorldMatrix(true, false);
+        const determinant = mesh.matrixWorld.determinant();
+        if (!Number.isFinite(determinant) || Math.abs(determinant) < 1e-12) { skipped++; return group; }
+        poseGroup.updateWorldMatrix(true, false);
+        const poseInMeshSpace = mesh.matrixWorld.clone().invert().multiply(poseGroup.matrixWorld);
+        if (!poseInMeshSpace.elements.every(Number.isFinite)) { skipped++; return group; }
+        poses.set(getSkinningBindingKey(group.armatureId, group.boneId), poseInMeshSpace.elements.slice());
+        groups.push({ ...group, inverseBindMatrix: inverseBind });
+        return inverseBind === group.inverseBindMatrix ? group : { ...group, inverseBindMatrix: inverseBind };
+      });
+      if (stateChanged) this.setVertexGroupState(mesh, { ...storedState, groups: nextGroups });
+      if (!groups.length) {
+        mesh.geometry.computeVertexNormals();
+        mesh.geometry.computeBoundingBox();
+        mesh.geometry.computeBoundingSphere();
+        delete mesh.userData.bl3ndSkinApplied;
+        continue;
+      }
+      const sourcePositions = new Float32Array(hem.positions.length * 3);
+      for (let vertex = 0; vertex < hem.positions.length; vertex++) sourcePositions.set(hem.positions[vertex], vertex * 3);
+      const result = deformVertexPositionsCPU(sourcePositions, groups, poses);
+      if (!result.ok) {
+        mesh.geometry.computeVertexNormals();
+        mesh.geometry.computeBoundingBox();
+        mesh.geometry.computeBoundingSphere();
+        delete mesh.userData.bl3ndSkinApplied;
+        skipped++;
+        continue;
+      }
+      if (!result.influencedVertices) {
+        mesh.geometry.computeVertexNormals();
+        mesh.geometry.computeBoundingBox();
+        mesh.geometry.computeBoundingSphere();
+        delete mesh.userData.bl3ndSkinApplied;
+        continue;
+      }
+      for (let renderVertex = 0; renderVertex < attribute.count; renderVertex++) {
+        const sourceId = sourceVertexAt(renderVertex);
+        const offset = sourceId * 3;
+        attribute.setXYZ(renderVertex, result.positions[offset], result.positions[offset + 1], result.positions[offset + 2]);
+      }
+      attribute.needsUpdate = true;
+      mesh.geometry.computeVertexNormals();
+      mesh.geometry.computeBoundingBox();
+      mesh.geometry.computeBoundingSphere();
+      mesh.userData.bl3ndSkinApplied = true;
+      changed++;
+    }
+    return { changed: changed > 0, count: changed, skipped };
   }
 
   createVertexGroup(mesh = this.activeObject, name = 'Vertex Group') {
@@ -2691,6 +2865,7 @@ export class SceneDocument {
     const result = updateVertexGroupRecord(state, groupId, settings, hem.positions.length, getVertexGroupTopologySignature(hem));
     if (!result.changed) return result;
     this.setVertexGroupState(mesh, result.state);
+    this.applyArmatureSkinning(mesh);
     return { changed: true, group: result.group, state: result.state, mesh };
   }
 
@@ -2701,6 +2876,7 @@ export class SceneDocument {
     const result = removeVertexGroupRecord(state, groupId, hem.positions.length, getVertexGroupTopologySignature(hem));
     if (!result.changed) return result;
     this.setVertexGroupState(mesh, result.state);
+    this.applyArmatureSkinning(mesh);
     return { changed: true, removedGroupId: result.removedGroupId, state: result.state, mesh };
   }
 
@@ -2725,6 +2901,7 @@ export class SceneDocument {
     );
     if (!result.changed) return result;
     this.setVertexGroupState(mesh, result.state);
+    this.applyArmatureSkinning(mesh);
     return { ...result, mesh };
   }
 
@@ -2753,6 +2930,9 @@ export class SceneDocument {
     this.unbindVertexGroupsFromBone(removed.id);
     this.disposeArmatureGuide(this.armatureGroups.get(removed.id));
     this.armatureGroups.delete(removed.id);
+    // The state reader sanitizes now-orphaned bone links; explicitly refresh so
+    // meshes that were deformed by this rig return to their immutable rest data.
+    this.applyArmatureSkinning();
     if (this.activeArmatureId === removed.id) {
       const fallback = this.armatures[Math.min(index, this.armatures.length - 1)] || null;
       this.activeArmatureId = fallback?.id || null;
@@ -5972,6 +6152,7 @@ export class SceneDocument {
     this.selectedObjects = new Set(duplicates);
     this.activeObject = duplicates.at(-1) || null;
     this.syncObjectSelectionAppearance();
+    this.applyArmatureSkinning();
     return duplicates;
   }
 
@@ -6400,6 +6581,7 @@ export class SceneDocument {
       this.syncLightSelectionAppearance();
     }
     this.syncObjectSelectionAppearance();
+    this.applyArmatureSkinning();
   }
 
   async withSerializationQueue(operation) {
@@ -6714,6 +6896,7 @@ export class SceneDocument {
         const restoredTextureSpaceOffset = normalizeTextureSpaceOffset(item.textureSpaceOffset);
         const texturePositions = addTextureSpaceOffset(buffers.positions, restoredTextureSpaceOffset);
         geometry.setAttribute('position', new THREE.BufferAttribute(buffers.positions, 3));
+        geometry.setAttribute('bl3ndSkinVertexId', new THREE.BufferAttribute(Uint32Array.from({ length: hem.positions.length }, (_, index) => index), 1));
         geometry.setAttribute('normal', new THREE.BufferAttribute(buffers.normals, 3));
         geometry.setIndex(new THREE.BufferAttribute(buffers.indices, 1));
         const restoredTreeKind = item.environmentType === 'tree' && Object.prototype.hasOwnProperty.call(TREE_DEFAULTS, item.treeKind)
@@ -6752,6 +6935,11 @@ export class SceneDocument {
         if (restoredUVCornerOverrides && geometry.getAttribute('uv')) {
           const expanded = applyUVCornerOverrides(THREE, geometry, restoredUVCornerOverrides);
           if (expanded) { geometry.dispose(); geometry = expanded; }
+        }
+        const restoredSkinVertexIds = geometry.getAttribute('bl3ndSkinVertexId');
+        if (restoredSkinVertexIds?.array?.length === geometry.getAttribute('position')?.count) {
+          geometry.userData.bl3ndSkinSourceVertices = Array.from(restoredSkinVertexIds.array, Number);
+          geometry.deleteAttribute('bl3ndSkinVertexId');
         }
         if (item.environmentType === 'ground' && groundSurfaceLayers.profile !== 'off' && groundSurfaceLayers.strength > 0) {
           const colors = buildGroundSurfaceLayerColors(
@@ -7204,6 +7392,8 @@ export class SceneDocument {
       this.setActive(restored.activeObject, { preserveSelection: true });
       this.syncLightSelectionAppearance();
       if (this.mode === 'edit' && !this.activeObject) this.mode = 'object';
+      this.scene.updateMatrixWorld(true);
+      this.applyArmatureSkinning();
       committed = true;
 
       for (const mesh of previousState.objects) disposeObject(mesh);

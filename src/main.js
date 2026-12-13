@@ -7839,7 +7839,7 @@ function refreshArmatureRigUI() {
   const status = $('#armature-rig-status');
   if (status) status.textContent = !armature
     ? 'Add an armature to begin. Armature guides are visible in the viewport but are not exported.'
-    : `${armature.name} · ${armature.bones.length}/64 bones · ${armatures.length}/16 armatures · ${bone ? `Active: ${bone.name}` : 'No active bone'}. Pose transforms are hierarchical; skinning/vertex weights are not implemented yet.`;
+    : `${armature.name} · ${armature.bones.length}/64 bones · ${armatures.length}/16 armatures · ${bone ? `Active: ${bone.name}` : 'No active bone'}. Pose transforms are hierarchical; bound vertex groups deform eligible meshes with CPU skinning in Object Mode.`;
 }
 
 function refreshVertexGroupUI() {
@@ -7932,7 +7932,7 @@ function refreshVertexGroupUI() {
     if (!validMesh) statusNode.textContent = 'Select a loaded editable mesh to create vertex groups.';
     else if (!groups.length) statusNode.textContent = 'No groups on this mesh. Add a group, then optionally link it to an armature bone.';
     else if (state?.invalidated) statusNode.textContent = `${groups.length}/64 groups · Topology changed; previous vertex weights were safely cleared. Reassign weights to the new topology.`;
-    else statusNode.textContent = `${groups.length}/64 groups · ${group?.weights.length || 0} weighted vertices · ${group?.armatureId ? `Bound to ${selectedArmature?.name || 'Armature'} / ${selectedArmature?.bones.find(item => item.id === group.boneId)?.name || 'Bone'}` : 'Not bone-bound'} · ${inEdit ? `${selectedVertexCount} selected vertices from current component selection` : 'Enter Edit Mode to assign/select weights'}. Weights are stored only; no mesh deformation yet.`;
+    else statusNode.textContent = `${groups.length}/64 groups · ${group?.weights.length || 0} weighted vertices · ${group?.armatureId ? `Bound to ${selectedArmature?.name || 'Armature'} / ${selectedArmature?.bones.find(item => item.id === group.boneId)?.name || 'Bone'}` : 'Not bone-bound'} · ${inEdit ? `${selectedVertexCount} selected vertices from current component selection` : 'Enter Edit Mode to assign/select weights'}. Object Mode applies CPU bone skinning; Edit Mode shows rest geometry. Evaluated or active modifier meshes are skipped; bone animation, IK and glTF skin export are not included yet.`;
   }
 }
 
