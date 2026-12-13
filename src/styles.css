@@ -741,3 +741,21 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 .property-driver-card-formula[hidden]{display:none}
 .property-driver-card .object-constraint-option-row{justify-content:flex-start}
 @media(max-width:650px){.property-driver-tools{padding:9px}.property-driver-card header button{min-height:32px}.property-driver-field select{height:36px}}
+
+/* Editable armature hierarchy and pose controls (mesh skinning is a later stage). */
+.armature-rig-tools{display:grid;gap:7px;margin:12px 0 18px;padding:10px;border:1px solid #4b5665;border-radius:7px;background:#1a2028}
+.armature-rig-tools>.panel-heading{margin:0;color:#c5b5e7}
+.armature-rig-tools [hidden]{display:none}
+.armature-rig-field{display:grid;grid-template-columns:1fr minmax(0,1.2fr);align-items:center;gap:8px;color:var(--muted);font-size:10px}
+.armature-rig-field select,.armature-rig-field input{width:100%;min-width:0;height:31px}
+.armature-rig-field input{padding:4px 7px}
+.armature-rig-actions{gap:6px}
+.armature-rig-actions button,.armature-rig-tools>button{min-height:34px;font-size:10px}
+.armature-rig-option{display:flex;align-items:center;gap:7px;min-height:28px;color:var(--muted);font-size:10px}
+.armature-rig-option input{width:15px;height:15px;margin:0;accent-color:var(--accent)}
+.armature-rig-subheading{padding-top:5px;border-top:1px solid var(--line);color:#a8bdd8;font-size:9px;font-weight:700;letter-spacing:.06em}
+.armature-rig-vector-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.armature-rig-vector-grid label{display:grid;gap:3px;min-width:0;color:var(--muted);font-size:9px}
+.armature-rig-vector-grid input{width:100%;min-width:0;height:30px;padding:3px 5px;font-size:10px}
+.armature-rig-tools button:disabled,.armature-rig-tools select:disabled,.armature-rig-tools input:disabled{opacity:.45}
+@media(max-width:650px){.armature-rig-tools{padding:9px}.armature-rig-actions button{min-height:36px}.armature-rig-field select,.armature-rig-field input{height:36px}}

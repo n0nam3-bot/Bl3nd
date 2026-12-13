@@ -2582,7 +2582,7 @@ export class Viewport {
       for (const overlay of this.editOverlays.values()) hide(overlay?.group);
       this.scene.traverse(object => {
         const data = object?.userData || {};
-        if (data.bl3ndSelectionOutline || data.bl3ndCameraHelper === true || data.bl3ndLightHelper === true) hide(object);
+        if (data.bl3ndSelectionOutline || data.bl3ndCameraHelper === true || data.bl3ndLightHelper === true || data.bl3ndArmatureHelper === true) hide(object);
       });
 
       camera.aspect = outputWidth / outputHeight;

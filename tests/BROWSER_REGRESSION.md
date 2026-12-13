@@ -3808,3 +3808,18 @@ Search while the list is expanded, clear the search, refresh the scene, switch t
 - Open the Animation workspace with no material selected, then select a mesh with a supported material slot. Confirm the timeline refreshes without a `materialKeyEnabled` ReferenceError, Material Key controls reflect slot eligibility, and the Material Bake button enables only for a valid selected mesh target set.
 - Switch between mesh, camera and light selection, change material slots, and refresh the Animation workspace repeatedly. Confirm no `Command failed` message appears and the Material Bake button never enables for unsupported targets.
 - Confirm explicit Material keys and Material Bake still execute through their existing CommandBus paths; this hotfix only changes local UI-state initialization order.
+
+## Armature Rigs (v0.1.316)
+
+Run on Android Chrome/WebGPU and desktop Chrome/Edge WebGL2 after the release is deployed. Confirm the Scene → Armature & Bones section is accessible without changing the existing workspace layout and that APP/repository markers both report 0.1.316.
+
+1. Add two armatures. Confirm each begins with one visible bone guide at the 3D Cursor and that selecting the armature/bone in the panel changes only the editor target.
+2. Add a root branch and a connected child. Change the parent Tail and confirm the connected child Head follows while its own length and direction remain intact. Add an unconnected child and verify its rest endpoints are retained when reparented.
+3. Edit Head, Tail and Roll; confirm the viewport guide rebuilds and the bone remains finite/non-zero length. Try a zero-length bone, huge coordinates and invalid numeric fields; reject without changing the prior rig.
+4. Edit Pose Location, Rotation and Scale. Rotate/translate/scale a parent and confirm descendants inherit the pose while separate root branches remain fixed. Confirm the rest Head/Tail coordinates do not change when only pose fields change.
+5. Reparent into a different valid parent, clear the parent, enable/disable Connected, and attempt self-parenting, descendant parenting, a cycle and a missing parent. Invalid links must reject without partial hierarchy changes.
+6. Attempt to delete a parent that still has children; it must reject. Delete a leaf, then its former parent. Test 64 bones per armature, the 65th bone, 16 armatures, the 17th armature and a 33-level parent chain.
+7. Undo/Redo armature add/remove, bone add/update/reparent/remove, refresh the app and verify the complete rig/rest/pose records recover. Clear local saved work only on a disposable test scene, then verify a fresh starter scene contains no stale armature guides.
+8. Render a camera PNG and export GLB/glTF/OBJ/STL. Armature guides must stay hidden from these outputs, and no mesh geometry/material/modifier data may be changed. Confirm existing object transforms and mesh selection are unaffected.
+
+Scope check: v0.1.316 provides editable rig records and viewport pose guides only. There is no mesh binding, vertex weights/groups, skin deformation, IK, pose animation, bone picking or glTF skin export. Do not treat this acceptance as a skinning milestone.

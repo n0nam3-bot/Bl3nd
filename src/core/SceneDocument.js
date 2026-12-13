@@ -48,6 +48,7 @@ import { ANIMATION_MOTION_PATH_LIMITS, buildAnimationMotionPathSamples, normaliz
 import { ANIMATION_BAKE_LIMITS, buildAnimationBakeFrames } from './AnimationBake.js';
 import { OBJECT_CONSTRAINT_TYPES, applyObjectChildOfConstraint, applyObjectCopyConstraint as applyObjectCopyConstraintTransform, applyObjectLimitConstraint, applyObjectTrackToConstraint, deriveObjectCopyConstraintOffset, buildObjectConstraintEvaluationOrder, createObjectConstraintRecord, normalizeConstraintTransform, normalizeObjectConstraints, moveObjectConstraintRecord, removeObjectConstraintRecord, updateObjectConstraintRecord } from './AnimationConstraints.js';
 import { PROPERTY_DRIVER_LIMITS, createPropertyDriverRecord, evaluatePropertyDriver, getPropertyDriverPropertyInfo, normalizePropertyDrivers, movePropertyDriverRecord, removePropertyDriverRecord, updatePropertyDriverRecord } from './PropertyDrivers.js';
+import { ARMATURE_LIMITS, addArmatureBoneRecord, buildArmatureBoneEvaluationOrder, createArmatureRecord, normalizeArmatureRecord, normalizeArmatureRecords, reparentArmatureBoneRecord, removeArmatureBoneRecord, updateArmatureBoneRecord, updateArmatureRecord } from './ArmatureRig.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -398,6 +399,7 @@ export class SceneDocument {
     this._constraintLastApplied = new WeakMap();
     this._constraintEvaluationBase = new WeakMap();
     this._propertyDriverState = new WeakMap();
+    this.armatures = []; this.armatureCounter = 1; this.activeArmatureId = null; this.activeArmatureBoneId = null; this.armatureGroups = new Map();
     this.cameras = []; this.activeCamera = null; this.cameraHelpers = new Map(); this.cameraCounter = 1;
     this.lights = []; this.activeLight = null; this.lightHelpers = new Map(); this.lightTargets = new Map(); this.lightCounter = 1;
     this.activeSelectionKind = 'mesh';
@@ -2332,6 +2334,218 @@ export class SceneDocument {
     }
     this.syncObjectSelectionAppearance();
     return { changed: true, count: plans.length, mode };
+  }
+
+  createArmatureGuide(record) {
+    const normalized = normalizeArmatureRecord(record);
+    if (!normalized) throw new Error('Cannot build a guide for an invalid armature.');
+    const root = new THREE.Group();
+    root.name = `${normalized.name} · Armature`;
+    root.userData.bl3ndArmatureHelper = true;
+    root.userData.bl3ndArmatureId = normalized.id;
+    root.position.fromArray(normalized.position);
+    root.rotation.order = 'XYZ';
+    root.rotation.set(...normalized.rotation);
+    root.scale.fromArray(normalized.scale);
+    root.visible = normalized.visible !== false;
+
+    const order = buildArmatureBoneEvaluationOrder(normalized.bones);
+    if (!order.ok) throw new Error(order.reason);
+    const restMatrices = new Map();
+    const poseGroups = new Map();
+    const up = new THREE.Vector3(0, 1, 0);
+    const unitScale = new THREE.Vector3(1, 1, 1);
+    for (const bone of order.order) {
+      const head = new THREE.Vector3(...bone.head);
+      const tail = new THREE.Vector3(...bone.tail);
+      const direction = tail.clone().sub(head);
+      const length = direction.length();
+      if (!Number.isFinite(length) || length < ARMATURE_LIMITS.minimumBoneLength) continue;
+      const restQuaternion = new THREE.Quaternion().setFromUnitVectors(up, direction.normalize());
+      if (Math.abs(bone.roll) > 1e-12) restQuaternion.multiply(new THREE.Quaternion().setFromAxisAngle(up, bone.roll));
+      const restWorld = new THREE.Matrix4().compose(head, restQuaternion, unitScale);
+      let localRest = restWorld;
+      if (bone.parentId) {
+        const parentRest = restMatrices.get(bone.parentId);
+        if (!parentRest) throw new Error('Armature bone order references an unavailable parent.');
+        localRest = parentRest.clone().invert().multiply(restWorld);
+      }
+      const localPosition = new THREE.Vector3();
+      const localQuaternion = new THREE.Quaternion();
+      const localScale = new THREE.Vector3();
+      localRest.decompose(localPosition, localQuaternion, localScale);
+      const restGroup = new THREE.Group();
+      restGroup.name = `${bone.name} · Rest`;
+      restGroup.position.copy(localPosition);
+      restGroup.quaternion.copy(localQuaternion);
+      restGroup.scale.copy(localScale);
+      const parentGroup = bone.parentId ? poseGroups.get(bone.parentId) : root;
+      (parentGroup || root).add(restGroup);
+      const poseGroup = new THREE.Group();
+      poseGroup.name = `${bone.name} · Pose`;
+      poseGroup.position.fromArray(bone.pose.location);
+      poseGroup.rotation.order = 'XYZ';
+      poseGroup.rotation.set(...bone.pose.rotation);
+      poseGroup.scale.fromArray(bone.pose.scale);
+      restGroup.add(poseGroup);
+
+      const radius = Math.max(0.012, Math.min(0.09, length * 0.075));
+      const ringY = length * 0.22;
+      const positions = new Float32Array([
+        0, 0, 0,
+        -radius, ringY, -radius, radius, ringY, -radius,
+        radius, ringY, radius, -radius, ringY, radius,
+        0, length, 0
+      ]);
+      const indices = [0, 2, 1, 0, 3, 2, 0, 4, 3, 0, 1, 4, 5, 1, 2, 5, 2, 3, 5, 3, 4, 5, 5, 4, 1];
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setIndex(indices);
+      geometry.computeVertexNormals();
+      const material = new THREE.MeshBasicMaterial({
+        color: bone.parentId ? 0x8cc5ee : 0xf0c27a,
+        side: THREE.DoubleSide, depthTest: false, depthWrite: false,
+        transparent: true, opacity: 0.82
+      });
+      const visual = new THREE.Mesh(geometry, material);
+      visual.name = `${bone.name} · Bone Guide`;
+      visual.userData.bl3ndArmatureBoneId = bone.id;
+      visual.renderOrder = 20;
+      poseGroup.add(visual);
+      restMatrices.set(bone.id, restWorld);
+      poseGroups.set(bone.id, poseGroup);
+    }
+    root.updateMatrixWorld(true);
+    return root;
+  }
+
+  disposeArmatureGuide(root) {
+    if (!root) return;
+    root.traverse(node => {
+      node.geometry?.dispose?.();
+      for (const material of Array.isArray(node.material) ? node.material : [node.material]) material?.dispose?.();
+    });
+    root.removeFromParent();
+  }
+
+  replaceArmatureRecord(record) {
+    const normalized = normalizeArmatureRecord(record);
+    if (!normalized) return false;
+    const index = this.armatures.findIndex(item => item.id === normalized.id);
+    if (index < 0) return false;
+    const guide = this.createArmatureGuide(normalized);
+    const previous = this.armatureGroups.get(normalized.id);
+    this.scene.add(guide);
+    this.armatureGroups.set(normalized.id, guide);
+    this.armatures[index] = normalized;
+    if (previous) this.disposeArmatureGuide(previous);
+    if (!normalized.bones.some(bone => bone.id === this.activeArmatureBoneId)) this.activeArmatureBoneId = normalized.bones[0]?.id || null;
+    return normalized;
+  }
+
+  getArmature(armatureId = this.activeArmatureId) {
+    return this.armatures.find(item => item.id === String(armatureId || '')) || null;
+  }
+
+  setActiveArmature(armatureId, boneId = null) {
+    const armature = this.getArmature(armatureId);
+    if (!armature) return false;
+    this.activeArmatureId = armature.id;
+    const requested = boneId == null ? this.activeArmatureBoneId : String(boneId);
+    this.activeArmatureBoneId = armature.bones.some(bone => bone.id === requested) ? requested : (armature.bones[0]?.id || null);
+    return armature;
+  }
+
+  addArmature({ name = 'Armature' } = {}) {
+    const suffix = this.armatureCounter++;
+    const id = `armature-${suffix}`;
+    const result = createArmatureRecord({
+      id, name, position: this.cursor.toArray(), rotation: [0, 0, 0], scale: [1, 1, 1],
+      bone: { id: 'bone-1', name: 'Bone', head: [0, 0, 0], tail: [0, 1, 0], pose: {} }
+    }, this.armatures);
+    if (!result.ok) { this.armatureCounter = Math.max(1, this.armatureCounter - 1); return { changed: false, reason: result.reason }; }
+    const guide = this.createArmatureGuide(result.armature);
+    this.scene.add(guide);
+    this.armatures.push(result.armature);
+    this.armatureGroups.set(id, guide);
+    this.activeArmatureId = id;
+    this.activeArmatureBoneId = result.armature.bones[0]?.id || null;
+    return { changed: true, armature: result.armature };
+  }
+
+  updateArmature(armatureId, settings = {}) {
+    const current = this.getArmature(armatureId);
+    if (!current) return { changed: false, reason: 'Select an existing armature before editing it.' };
+    const nextName = settings.name == null ? current.name : makeUniqueObjectName(settings.name, [...this.objects, ...this.cameras, ...this.lights, ...this.armatures.filter(item => item.id !== current.id).map(item => ({ name: item.name }))]);
+    const result = updateArmatureRecord(current, { ...settings, name: nextName });
+    if (!result.changed) return result;
+    const updated = this.replaceArmatureRecord(result.armature);
+    return updated ? { changed: true, armature: updated } : { changed: false, reason: 'The armature guide could not be rebuilt.' };
+  }
+
+  addArmatureBone(armatureId = this.activeArmatureId, parentId = null, { connected = false, name = '' } = {}) {
+    const current = this.getArmature(armatureId);
+    if (!current) return { changed: false, reason: 'Add or select an armature first.' };
+    const parent = parentId ? current.bones.find(bone => bone.id === String(parentId)) : null;
+    const head = parent ? parent.tail.slice() : [0, 0, 0];
+    const tail = [head[0], head[1] + 1, head[2]];
+    const result = addArmatureBoneRecord(current, { parentId, connected, name: name || (parent ? `${parent.name} Child` : 'Bone'), head, tail });
+    if (!result.changed) return result;
+    const updated = this.replaceArmatureRecord(result.armature);
+    if (!updated) return { changed: false, reason: 'The armature guide could not be rebuilt.' };
+    this.activeArmatureId = updated.id;
+    this.activeArmatureBoneId = result.bone.id;
+    return { changed: true, armature: updated, bone: result.bone };
+  }
+
+  updateArmatureBone(armatureId, boneId, settings = {}) {
+    const current = this.getArmature(armatureId);
+    if (!current) return { changed: false, reason: 'Select an armature before editing a bone.' };
+    const result = updateArmatureBoneRecord(current, boneId, settings);
+    if (!result.changed) return result;
+    const updated = this.replaceArmatureRecord(result.armature);
+    if (!updated) return { changed: false, reason: 'The bone guide could not be rebuilt.' };
+    this.activeArmatureId = updated.id;
+    this.activeArmatureBoneId = String(boneId);
+    return { changed: true, armature: updated, bone: result.bone };
+  }
+
+  reparentArmatureBone(armatureId, boneId, parentId = null, connected = false) {
+    const current = this.getArmature(armatureId);
+    if (!current) return { changed: false, reason: 'Select an armature before changing bone parents.' };
+    const result = reparentArmatureBoneRecord(current, boneId, parentId, connected);
+    if (!result.changed) return result;
+    const updated = this.replaceArmatureRecord(result.armature);
+    if (!updated) return { changed: false, reason: 'The bone hierarchy could not be rebuilt.' };
+    this.activeArmatureId = updated.id;
+    this.activeArmatureBoneId = String(boneId);
+    return { changed: true, armature: updated, bone: result.bone };
+  }
+
+  removeArmatureBone(armatureId, boneId) {
+    const current = this.getArmature(armatureId);
+    if (!current) return { changed: false, reason: 'Select an armature before removing a bone.' };
+    const result = removeArmatureBoneRecord(current, boneId);
+    if (!result.changed) return result;
+    const updated = this.replaceArmatureRecord(result.armature);
+    if (!updated) return { changed: false, reason: 'The armature guide could not be rebuilt.' };
+    this.activeArmatureId = updated.id;
+    this.activeArmatureBoneId = updated.bones.find(bone => bone.id === this.activeArmatureBoneId)?.id || updated.bones[0]?.id || null;
+    return { changed: true, armature: updated, removedBoneId: result.removedBoneId };
+  }
+
+  removeArmature(armatureId = this.activeArmatureId) {
+    const index = this.armatures.findIndex(item => item.id === String(armatureId || ''));
+    if (index < 0) return { changed: false, reason: 'Select an armature to remove.' };
+    const [removed] = this.armatures.splice(index, 1);
+    this.disposeArmatureGuide(this.armatureGroups.get(removed.id));
+    this.armatureGroups.delete(removed.id);
+    if (this.activeArmatureId === removed.id) {
+      const fallback = this.armatures[Math.min(index, this.armatures.length - 1)] || null;
+      this.activeArmatureId = fallback?.id || null;
+      this.activeArmatureBoneId = fallback?.bones[0]?.id || null;
+    }
+    return { changed: true, armature: removed };
   }
 
   createCameraPair(record = {}) {
@@ -6154,6 +6368,10 @@ export class SceneDocument {
       })),
       activeLightIndex: this.lights.indexOf(this.activeLight),
       lightCounter: this.lightCounter,
+      armatures: normalizeArmatureRecords(this.armatures),
+      activeArmatureId: this.activeArmatureId,
+      activeArmatureBoneId: this.activeArmatureBoneId,
+      armatureCounter: this.armatureCounter,
       objects
     };
   }
@@ -6166,6 +6384,8 @@ export class SceneDocument {
     const stagedObjects = [];
     const stagedCameras = [];
     const stagedLights = [];
+    const stagedArmatures = [];
+    const stagedArmatureGroups = new Map();
     let committed = false;
     let commitStarted = false;
     let previousState = null;
@@ -6598,6 +6818,15 @@ export class SceneDocument {
         await yieldControl();
       }
 
+      const normalizedArmatures = normalizeArmatureRecords(data.armatures || []);
+      for (const armature of normalizedArmatures) {
+        checkAbort();
+        const guide = this.createArmatureGuide(armature);
+        stagedArmatures.push(armature);
+        stagedArmatureGroups.set(armature.id, guide);
+        await yieldControl();
+      }
+
       checkAbort();
       const restored = resolveRestoredObjectSelection({
         objects: stagedObjects,
@@ -6643,6 +6872,11 @@ export class SceneDocument {
         constraintLastApplied: this._constraintLastApplied,
         constraintEvaluationBase: this._constraintEvaluationBase,
         propertyDriverState: this._propertyDriverState,
+        armatures: this.armatures,
+        armatureGroups: this.armatureGroups,
+        activeArmatureId: this.activeArmatureId,
+        activeArmatureBoneId: this.activeArmatureBoneId,
+        armatureCounter: this.armatureCounter,
         activeSelectionKind: this.activeSelectionKind
       };
 
@@ -6662,12 +6896,14 @@ export class SceneDocument {
         const target = previousState.lightTargets.get(light);
         if (target) this.scene.remove(target);
       }
+      for (const guide of previousState.armatureGroups.values()) guide.removeFromParent();
       for (const mesh of stagedObjects) if (!stagedObjects.includes(mesh.parent)) this.content.add(mesh);
       for (const pair of stagedCameras) this.scene.add(pair.camera, pair.helper);
       for (const pair of stagedLights) {
         this.scene.add(pair.light, pair.helper);
         if (pair.target) this.scene.add(pair.target);
       }
+      for (const guide of stagedArmatureGroups.values()) this.scene.add(guide);
       this.objects = stagedObjects;
       this.collections = nextCollectionState.collections;
       this.collectionCounter = nextCollectionCounter;
@@ -6689,6 +6925,13 @@ export class SceneDocument {
       this.activeLight = this.lights[activeLightIndex] || this.lights.at(-1) || null;
       this.lightCounter = Math.max(1, Number.isSafeInteger(data.lightCounter) ? data.lightCounter : 1,
         ...this.lights.map(light => Number(light.userData?.bl3ndLightId?.match(/(\d+)$/)?.[1]) + 1).filter(Number.isSafeInteger));
+      this.armatures = stagedArmatures;
+      this.armatureGroups = stagedArmatureGroups;
+      this.activeArmatureId = this.armatures.some(item => item.id === data.activeArmatureId) ? data.activeArmatureId : (this.armatures.at(-1)?.id || null);
+      const activeArmature = this.getArmature(this.activeArmatureId);
+      this.activeArmatureBoneId = activeArmature?.bones.some(bone => bone.id === data.activeArmatureBoneId) ? data.activeArmatureBoneId : (activeArmature?.bones[0]?.id || null);
+      this.armatureCounter = Math.max(1, Number.isSafeInteger(data.armatureCounter) ? data.armatureCounter : 1,
+        ...this.armatures.map(item => Number(item.id.match(/^armature-(\d+)$/)?.[1]) + 1).filter(Number.isSafeInteger));
       this.cursor.copy(nextCursor);
       this.mode = nextMode;
       this.pivot = nextPivot;
@@ -6726,12 +6969,14 @@ export class SceneDocument {
           for (const material of Array.isArray(child.material) ? child.material : [child.material]) disposeResource(material);
         }
       }
+      for (const guide of previousState.armatureGroups.values()) this.disposeArmatureGuide(guide);
       return true;
     } catch (error) {
       if (!committed && commitStarted && previousState) {
         for (const mesh of stagedObjects) mesh.removeFromParent();
         for (const pair of stagedCameras) { this.scene.remove(pair.camera); this.scene.remove(pair.helper); }
         for (const pair of stagedLights) { this.scene.remove(pair.light, pair.helper); if (pair.target) this.scene.remove(pair.target); }
+        for (const guide of stagedArmatureGroups.values()) guide.removeFromParent();
         for (const mesh of previousState.objects) mesh.removeFromParent();
         for (const mesh of previousState.objects) {
           const parent = previousState.objectParents.get(mesh);
@@ -6744,6 +6989,7 @@ export class SceneDocument {
           const target = previousState.lightTargets.get(light);
           if (target) this.scene.add(target);
         }
+        for (const guide of previousState.armatureGroups.values()) this.scene.add(guide);
         this.objects = previousState.objects;
         this.collections = previousState.collections;
         this.collectionCounter = previousState.collectionCounter;
@@ -6761,6 +7007,11 @@ export class SceneDocument {
         this._constraintLastApplied = previousState.constraintLastApplied;
         this._constraintEvaluationBase = previousState.constraintEvaluationBase;
         this._propertyDriverState = previousState.propertyDriverState;
+        this.armatures = previousState.armatures;
+        this.armatureGroups = previousState.armatureGroups;
+        this.activeArmatureId = previousState.activeArmatureId;
+        this.activeArmatureBoneId = previousState.activeArmatureBoneId;
+        this.armatureCounter = previousState.armatureCounter;
         this.activeSelectionKind = previousState.activeSelectionKind;
         this.activeObject = previousState.activeObject;
         this.selectedObjects = previousState.selectedObjects;
@@ -6777,6 +7028,7 @@ export class SceneDocument {
         this.syncLightSelectionAppearance();
       }
       if (!committed) {
+        for (const guide of stagedArmatureGroups.values()) this.disposeArmatureGuide(guide);
         for (const mesh of stagedObjects) disposeObject(mesh);
         for (const pair of stagedCameras) {
           pair.helper?.geometry?.dispose?.();

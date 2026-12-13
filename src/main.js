@@ -4555,6 +4555,55 @@ function registerCommands() {
     }
   });
   commandBus.register('object.add_primitive', ({ primitive = 'cube' }) => { const mesh = sceneDocument.addPrimitive(primitive); refresh(); viewport.frame(mesh); return mesh; });
+  commandBus.register('armature.add', ({ name = 'Armature' } = {}) => {
+    const result = sceneDocument.addArmature({ name });
+    if (!result.changed) { notify(result.reason, 'error'); return false; }
+    refresh();
+    status(`Added ${result.armature.name} · editable rig guide`);
+    return result;
+  });
+  commandBus.register('armature.rename', ({ armatureId = sceneDocument.activeArmatureId, name = '' } = {}) => {
+    const result = sceneDocument.updateArmature(armatureId, { name });
+    if (!result.changed) { if (result.reason) notify(result.reason, 'error'); return false; }
+    refresh();
+    status(`Renamed armature · ${result.armature.name}`);
+    return result;
+  });
+  commandBus.register('armature.remove', ({ armatureId = sceneDocument.activeArmatureId } = {}) => {
+    const result = sceneDocument.removeArmature(armatureId);
+    if (!result.changed) { notify(result.reason, 'error'); return false; }
+    refresh();
+    status(`Removed ${result.armature.name}`);
+    return result;
+  });
+  commandBus.register('armature.bone.add', ({ armatureId = sceneDocument.activeArmatureId, parentId = null, connected = false, name = '' } = {}) => {
+    const result = sceneDocument.addArmatureBone(armatureId, parentId, { connected, name });
+    if (!result.changed) { notify(result.reason, 'error'); return false; }
+    refresh();
+    status(`Added bone ${result.bone.name}`);
+    return result;
+  });
+  commandBus.register('armature.bone.update', ({ armatureId = sceneDocument.activeArmatureId, boneId = sceneDocument.activeArmatureBoneId, settings = {} } = {}) => {
+    const result = sceneDocument.updateArmatureBone(armatureId, boneId, settings);
+    if (!result.changed) { if (result.reason && !/already has those settings/i.test(result.reason)) notify(result.reason, 'error'); return false; }
+    refresh();
+    status(`Updated bone ${result.bone.name} · pose guide rebuilt`);
+    return result;
+  });
+  commandBus.register('armature.bone.reparent', ({ armatureId = sceneDocument.activeArmatureId, boneId = sceneDocument.activeArmatureBoneId, parentId = null, connected = false } = {}) => {
+    const result = sceneDocument.reparentArmatureBone(armatureId, boneId, parentId, connected);
+    if (!result.changed) { notify(result.reason, 'error'); return false; }
+    refresh();
+    status(`Updated hierarchy for ${result.bone.name}`);
+    return result;
+  });
+  commandBus.register('armature.bone.remove', ({ armatureId = sceneDocument.activeArmatureId, boneId = sceneDocument.activeArmatureBoneId } = {}) => {
+    const result = sceneDocument.removeArmatureBone(armatureId, boneId);
+    if (!result.changed) { notify(result.reason, 'error'); return false; }
+    refresh();
+    status('Removed bone · remaining hierarchy preserved');
+    return result;
+  });
   commandBus.register('scene.ground.add', ({ size } = {}) => {
     if (modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive) {
       notify('Finish the active operation before adding a Ground surface.', 'error');
@@ -7656,6 +7705,91 @@ function uvPreviewPoint(event) {
   return { u: (px - inset) / size, v: 1 - (py - inset) / size };
 }
 
+function refreshArmatureRigUI() {
+  const armatureSelect = $('#armature-select');
+  const boneSelect = $('#armature-bone-select');
+  const parentSelect = $('#armature-parent-select');
+  if (!armatureSelect || !boneSelect || !parentSelect) return;
+  const blocked = sceneDocument.mode !== 'object' || viewport.renderCaptureActive || modifierStack.busy ||
+    modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active ||
+    viewport.modalOperationActive || animationPlaybackActive;
+  const armatures = sceneDocument.armatures || [];
+  const previousArmature = armatureSelect.value;
+  armatureSelect.replaceChildren();
+  const noArmature = document.createElement('option');
+  noArmature.value = ''; noArmature.textContent = armatures.length ? 'Choose armature…' : 'No armatures';
+  armatureSelect.append(noArmature);
+  for (const armature of armatures) {
+    const option = document.createElement('option'); option.value = armature.id; option.textContent = armature.name; armatureSelect.append(option);
+  }
+  const selectedArmatureId = armatures.some(item => item.id === sceneDocument.activeArmatureId)
+    ? sceneDocument.activeArmatureId
+    : armatures.some(item => item.id === previousArmature) ? previousArmature : (armatures[0]?.id || '');
+  if (selectedArmatureId) sceneDocument.setActiveArmature(selectedArmatureId);
+  armatureSelect.value = selectedArmatureId;
+  const armature = sceneDocument.getArmature(selectedArmatureId);
+  const boneOptions = armature?.bones || [];
+  const previousBone = boneSelect.value;
+  boneSelect.replaceChildren();
+  const noBone = document.createElement('option'); noBone.value = ''; noBone.textContent = boneOptions.length ? 'Choose bone…' : 'No bones'; boneSelect.append(noBone);
+  for (const bone of boneOptions) {
+    const depth = bone.parentId ? (() => { let d=1, current=bone, seen=new Set(); while(current?.parentId&&!seen.has(current.id)){seen.add(current.id);d++;current=boneOptions.find(item=>item.id===current.parentId);}return d; })() : 1;
+    const option = document.createElement('option'); option.value = bone.id; option.textContent = `${'　'.repeat(Math.min(8,depth-1))}${bone.name}`; boneSelect.append(option);
+  }
+  const selectedBoneId = boneOptions.some(item => item.id === sceneDocument.activeArmatureBoneId)
+    ? sceneDocument.activeArmatureBoneId : boneOptions.some(item => item.id === previousBone) ? previousBone : (boneOptions[0]?.id || '');
+  sceneDocument.activeArmatureBoneId = selectedBoneId || null;
+  boneSelect.value = selectedBoneId;
+  const bone = boneOptions.find(item => item.id === selectedBoneId) || null;
+  parentSelect.replaceChildren();
+  const rootOption = document.createElement('option'); rootOption.value = ''; rootOption.textContent = 'No Parent (Root)'; parentSelect.append(rootOption);
+  for (const candidate of boneOptions) {
+    if (candidate.id === selectedBoneId) continue;
+    const option = document.createElement('option'); option.value = candidate.id; option.textContent = candidate.name; parentSelect.append(option);
+  }
+  if (parentSelect !== document.activeElement) parentSelect.value = bone?.parentId || '';
+  const nameInput = $('#armature-name');
+  if (nameInput) { if (document.activeElement !== nameInput) nameInput.value = armature?.name || 'Armature'; nameInput.disabled = blocked || !armature; }
+  const boneName = $('#armature-bone-name');
+  if (boneName) { if (document.activeElement !== boneName) boneName.value = bone?.name || ''; boneName.disabled = blocked || !bone; }
+  const connected = $('#armature-connected');
+  if (connected) { connected.checked = bone?.connected === true; connected.disabled = blocked || !bone || !parentSelect.value; }
+  const parentField = $('#armature-parent-select');
+  if (parentField) parentField.disabled = blocked || !bone;
+  const writeVector = (selector, values, angleDegrees = false) => {
+    for (const input of $$(selector)) {
+      const axis = input.dataset.armatureHead || input.dataset.armatureTail || input.dataset.armaturePoseLocation || input.dataset.armaturePoseRotation || input.dataset.armaturePoseScale;
+      const index = ['x','y','z'].indexOf(axis);
+      if (document.activeElement !== input) {
+        const raw = values?.[index];
+        input.value = Number.isFinite(raw) ? (angleDegrees ? (raw * 180 / Math.PI).toFixed(2) : raw.toFixed(3)) : '';
+      }
+      input.disabled = blocked || !bone;
+    }
+  };
+  writeVector('[data-armature-head]', bone?.head);
+  writeVector('[data-armature-tail]', bone?.tail);
+  writeVector('[data-armature-pose-location]', bone?.pose?.location);
+  writeVector('[data-armature-pose-rotation]', bone?.pose?.rotation, true);
+  writeVector('[data-armature-pose-scale]', bone?.pose?.scale);
+  const roll = $('#armature-bone-roll');
+  if (roll) { if (document.activeElement !== roll) roll.value = bone ? (bone.roll * 180 / Math.PI).toFixed(2) : '0'; roll.disabled = blocked || !bone; }
+  armatureSelect.disabled = blocked || !armatures.length;
+  boneSelect.disabled = blocked || !armature || !boneOptions.length;
+  $('#armature-add').disabled = blocked || armatures.length >= 16;
+  $('#armature-remove').disabled = blocked || !armature;
+  $('#armature-rename').disabled = blocked || !armature;
+  $('#armature-add-root-bone').disabled = blocked || !armature || boneOptions.length >= 64;
+  $('#armature-add-child-bone').disabled = blocked || !armature || !bone || boneOptions.length >= 64;
+  $('#armature-remove-bone').disabled = blocked || !bone || boneOptions.some(item => item.parentId === bone.id);
+  $('#armature-reparent-bone').disabled = blocked || !bone || parentSelect.value === bone.id;
+  $('#armature-apply-bone').disabled = blocked || !bone;
+  const status = $('#armature-rig-status');
+  if (status) status.textContent = !armature
+    ? 'Add an armature to begin. Armature guides are visible in the viewport but are not exported.'
+    : `${armature.name} · ${armature.bones.length}/64 bones · ${armatures.length}/16 armatures · ${bone ? `Active: ${bone.name}` : 'No active bone'}. Pose transforms are hierarchical; skinning/vertex weights are not implemented yet.`;
+}
+
 function refreshObjectConstraintsUI() {
   const owner = sceneDocument.activeSelectionKind === 'mesh' ? sceneDocument.activeObject : null;
   const validOwner = Boolean(owner && sceneDocument.objects.includes(owner));
@@ -7900,6 +8034,7 @@ function refreshObjectPropertyDriversUI() {
 
 function refresh() {
   sceneDocument.applyTransformConstraints();
+  refreshArmatureRigUI();
   refreshObjectConstraintsUI();
   refreshObjectPropertyDriversUI();
   viewport.syncLocalView(sceneDocument.objects, sceneDocument.selectedObjects);
@@ -9875,6 +10010,46 @@ $('#property-driver-list').addEventListener('change', event => {
   }
   if (settings) void run('object.driver.update', { object: sceneDocument.activeObject, driverId, settings });
 });
+$('#armature-add').addEventListener('click', () => run('armature.add'));
+$('#armature-remove').addEventListener('click', () => run('armature.remove', { armatureId: sceneDocument.activeArmatureId }));
+$('#armature-rename').addEventListener('click', () => run('armature.rename', { armatureId: sceneDocument.activeArmatureId, name: $('#armature-name')?.value || '' }));
+$('#armature-select').addEventListener('change', event => {
+  if (event.target.value) sceneDocument.setActiveArmature(event.target.value);
+  else { sceneDocument.activeArmatureId = null; sceneDocument.activeArmatureBoneId = null; }
+  refreshArmatureRigUI();
+});
+$('#armature-bone-select').addEventListener('change', event => {
+  sceneDocument.setActiveArmature(sceneDocument.activeArmatureId, event.target.value || null);
+  refreshArmatureRigUI();
+});
+$('#armature-add-root-bone').addEventListener('click', () => run('armature.bone.add', { armatureId: sceneDocument.activeArmatureId, parentId: null }));
+$('#armature-add-child-bone').addEventListener('click', () => run('armature.bone.add', { armatureId: sceneDocument.activeArmatureId, parentId: sceneDocument.activeArmatureBoneId, connected: true }));
+$('#armature-remove-bone').addEventListener('click', () => run('armature.bone.remove', { armatureId: sceneDocument.activeArmatureId, boneId: sceneDocument.activeArmatureBoneId }));
+$('#armature-reparent-bone').addEventListener('click', () => run('armature.bone.reparent', {
+  armatureId: sceneDocument.activeArmatureId, boneId: sceneDocument.activeArmatureBoneId,
+  parentId: $('#armature-parent-select')?.value || null, connected: Boolean($('#armature-connected')?.checked)
+}));
+$('#armature-parent-select').addEventListener('change', refreshArmatureRigUI);
+$('#armature-apply-bone').addEventListener('click', () => {
+  const armature = sceneDocument.getArmature(sceneDocument.activeArmatureId);
+  const bone = armature?.bones.find(item => item.id === sceneDocument.activeArmatureBoneId);
+  if (!bone) { refreshArmatureRigUI(); return; }
+  const readTriplet = (attribute, fallback, degrees = false) => ['x','y','z'].map((axis,index) => {
+    const input = $(`[${attribute}="${axis}"]`); const value = Number(input?.value);
+    return Number.isFinite(value) ? (degrees ? value * Math.PI / 180 : value) : fallback[index];
+  });
+  const head = readTriplet('data-armature-head', bone.head);
+  const tail = readTriplet('data-armature-tail', bone.tail);
+  const pose = {
+    location: readTriplet('data-armature-pose-location', bone.pose.location),
+    rotation: readTriplet('data-armature-pose-rotation', bone.pose.rotation, true),
+    scale: readTriplet('data-armature-pose-scale', bone.pose.scale)
+  };
+  const rollDegrees = Number($('#armature-bone-roll')?.value);
+  const settings = { name: $('#armature-bone-name')?.value || bone.name, head, tail, pose, roll: Number.isFinite(rollDegrees) ? rollDegrees * Math.PI / 180 : bone.roll };
+  void run('armature.bone.update', { armatureId: armature.id, boneId: bone.id, settings });
+});
+
 $('#camera-name').addEventListener('change', event => {
   if (!sceneDocument.activeCamera) { refresh(); return; }
   run('scene.camera.set', { settings: { name: event.target.value } });
