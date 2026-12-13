@@ -1,3 +1,24 @@
+## v0.1.307 — NLA Per-Channel Influence Curves (includes the pending v0.1.306 transition delta)
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Upload the cumulative v0.1.307 package and confirm the deployed release marker shows `0.1.307`. Open the Animation panel and verify the existing NLA envelope, Meta Strip and Transition controls remain available, with all explanations nested in the existing Animation Help disclosure.
+2. Create a Transform Action and add it as an NLA strip. Select Location X, insert influence keys with values 0, 0.5 and 1 at three child-strip frames, and scrub the shared timeline. Confirm only Location X follows its curve while Location Y/Z, Rotation and Scale continue to use the strip-wide Influence × Blend In/Out fallback. Repeat for Location Y/Z, Rotation and Scale X/Y/Z. Rotation must weight the quaternion as one channel, not split it into Euler components.
+3. Test Linear and Smooth interpolation, endpoint holds, duplicate-frame update, current-key removal, invalid channel/value/frame rejection and the 64-key-per-channel limit. Verify a channel with no keys exactly retains the strip-wide influence and that setting a channel curve does not affect any other channel.
+4. Repeat on a Material NLA strip and a supported material slot. Key Base Color R/G/B, Roughness, Metalness and Normal Detail Strength independently. Confirm byte-channel values are clamped/rounded safely and PBR scalar channels remain within their supported domains. Test Replace and Add blend modes plus a non-default strip Influence and Blend In/Out envelope.
+5. Create a Meta Strip with multiple child strips, key channels on its children, and test grouped play, time scale and reverse. Ungroup only when all channel-key frames map to exact integer child frames; attempt fractional scale/reverse cases and confirm the operation rejects without modifying group or child keys. Attempt to retime a strip so an existing curve key would be clipped; the edit must reject before mutation.
+6. Create an overlapping two-strip transition and assign different channel influence curves to the outgoing/incoming strips. Verify both child poses use their own keyed channel weights during the crossfade, transition mute restores ordinary strip composition, and muting either child disengages the transition while the remaining child evaluates normally. Test all four transition curves and invalid child-overlap edits.
+7. Bake Transform and Material NLA across per-channel keyframes, transition boundaries and Blend In/Out boundaries. Confirm every per-channel influence key and every transition start/end/midpoint remains a mandatory bake event, values agree with live playback, and unrelated channels/tracks/material slots/actions/ordinary keyframes remain intact. Motion Paths must retain influence-key and transition events.
+8. Exercise insert/update/remove, strip timing changes, transition create/update/mute/remove, Meta Strip group/ungroup, Undo/Redo, save/reload and local recovery. Confirm all edits use one expected CommandBus undo boundary, no child Action or Dope Sheet keys are rewritten, mobile controls remain touch-usable, and no separate Help panel appears.
+
+### Scope boundaries
+
+- Per-channel influence curves are stored per NLA child strip in child-timeline scene frames. Transform supports Location XYZ, quaternion Rotation and Scale XYZ; Material supports Base Color RGB, Roughness, Metalness and Normal Detail Strength. Each channel is capped at 64 integer-frame keys and supports Linear or Smooth interpolation. Unkeyed channels keep the strip-wide Influence × Blend In/Out result.
+- The cumulative package includes v0.1.306 lane-level transitions/crossfades between two overlapping child strips. Meta Strip timing/reverse and transitions remain separate from Action assets and ordinary Dope Sheet keys. Bake and Motion Paths preserve curve and transition event frames.
+- Live Android Chrome/WebGPU and desktop Chrome/Edge WebGL2 acceptance remains owner-pending. Automated tests do not substitute for device testing. Graph Editor Bezier handles/overlays for NLA influence, drivers, constraints, bones, shape keys, audio sync, animation rendering and GLB/GLTF animation export remain future work.
+
+---
+
 ## v0.1.306 — Editable NLA Transition / Crossfade Strips
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

@@ -15,7 +15,13 @@ export const ANIMATION_NLA_LIMITS = Object.freeze({
   minRepeat: 1,
   maxRepeat: 16,
   maxBlendFrames: 240,
-  maxTransitionsPerTrack: 32
+  maxTransitionsPerTrack: 32,
+  maxInfluenceKeysPerChannel: 64
+});
+
+export const ANIMATION_NLA_CHANNELS = Object.freeze({
+  transform: Object.freeze(['location.x', 'location.y', 'location.z', 'rotation', 'scale.x', 'scale.y', 'scale.z']),
+  material: Object.freeze(['color.r', 'color.g', 'color.b', 'roughness', 'metalness', 'detailStrength'])
 });
 
 const TRACK_ID = /^nla-track-[a-zA-Z0-9_-]{1,48}$/;
@@ -64,6 +70,31 @@ function actionIndex(actions) {
   return new Map((Array.isArray(actions) ? actions : []).filter(item => item && typeof item.id === 'string').map(item => [item.id, item]));
 }
 
+function normalizeChannelInfluenceCurves(input, kind, startFrame, endFrame) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+  const allowed = new Set(ANIMATION_NLA_CHANNELS[kind] || []);
+  const result = {};
+  for (const [channel, rawKeys] of Object.entries(input)) {
+    if (!allowed.has(channel) || !Array.isArray(rawKeys)) continue;
+    const byFrame = new Map();
+    for (const key of rawKeys.slice(0, ANIMATION_NLA_LIMITS.maxInfluenceKeysPerChannel * 2)) {
+      const frame = Number(key?.frame);
+      const value = Number(key?.value);
+      if (!Number.isInteger(frame) || frame < startFrame || frame > endFrame || !Number.isFinite(value)) continue;
+      const interpolation = String(key?.interpolation || 'linear').toLowerCase();
+      byFrame.set(frame, {
+        frame,
+        value: Math.round(clamp(value, 0, 1, 1) * 1e6) / 1e6,
+        interpolation: interpolation === 'smooth' ? 'smooth' : 'linear'
+      });
+    }
+    const keys = [...byFrame.values()].sort((a, b) => a.frame - b.frame)
+      .slice(0, ANIMATION_NLA_LIMITS.maxInfluenceKeysPerChannel);
+    if (keys.length) result[channel] = keys;
+  }
+  return result;
+}
+
 function normalizeStrip(input, action) {
   if (!input || typeof input !== 'object' || !action) return null;
   const id = String(input.id ?? '').trim();
@@ -95,6 +126,9 @@ function normalizeStrip(input, action) {
     blendOutFrames: Math.round(clamp(input.blendOutFrames, 0, Math.min(ANIMATION_NLA_LIMITS.maxBlendFrames, stripDuration), 0)),
     blendCurve: ['linear', 'smooth', 'ease-in', 'ease-out'].includes(blendCurve) ? blendCurve : 'smooth',
     blendMode: blendMode === 'add' ? 'add' : 'replace',
+    ...(Object.keys(normalizeChannelInfluenceCurves(input.channelInfluenceCurves, action.kind, startFrame, timelineEnd)).length
+      ? { channelInfluenceCurves: normalizeChannelInfluenceCurves(input.channelInfluenceCurves, action.kind, startFrame, timelineEnd) }
+      : {}),
     muted: input.muted === true
   };
 }
@@ -211,6 +245,7 @@ export function appendAnimationNLAStrip(inputTracks, action, options = {}, baseV
     blendInFrames: options.blendInFrames,
     blendOutFrames: options.blendOutFrames,
     blendCurve: options.blendCurve,
+    channelInfluenceCurves: options.channelInfluenceCurves,
     blendMode: options.blendMode,
     muted: options.muted
   }, action);
@@ -229,6 +264,11 @@ export function updateAnimationNLAStrip(inputTracks, actions, trackId, stripId, 
   const action = actionIndex(actions).get(strip.actionId);
   const updated = normalizeStrip({ ...strip, ...settings, id: strip.id, actionId: strip.actionId }, action);
   if (!updated) return { changed: false, reason: 'The updated NLA strip settings are invalid.' };
+  if (settings.channelInfluenceCurves === undefined) {
+    const beforeCount = Object.values(strip.channelInfluenceCurves || {}).reduce((sum, keys) => sum + keys.length, 0);
+    const afterCount = Object.values(updated.channelInfluenceCurves || {}).reduce((sum, keys) => sum + keys.length, 0);
+    if (afterCount !== beforeCount) return { changed: false, reason: 'This timing change would move existing per-channel influence keys outside the strip. Retiming the curve keys is required first.' };
+  }
   const candidateStrips = track.strips.map(entry => entry.id === strip.id ? updated : entry);
   const validTransitions = normalizeAnimationNLATransitions(track.transitions, candidateStrips, track.metaStrip);
   if (validTransitions.length !== (track.transitions || []).length) {
@@ -238,6 +278,56 @@ export function updateAnimationNLAStrip(inputTracks, actions, trackId, stripId, 
     ? { ...item, strips: candidateStrips, ...(validTransitions.length ? { transitions: validTransitions } : {}) }
     : item);
   return { changed: true, tracks: next, trackId: track.id, strip: { ...updated } };
+}
+
+export function setAnimationNLAStripInfluenceKey(inputTracks, actions, trackId, stripId, channel, frameInput, valueInput, interpolationInput = 'linear', materialSlotCount = 0) {
+  const tracks = normalizeAnimationNLATracks(inputTracks, actions, materialSlotCount);
+  const track = tracks.find(item => item.id === String(trackId));
+  const strip = track?.strips.find(item => item.id === String(stripId));
+  if (!track || !strip) return { changed: false, reason: 'Select an existing NLA strip before keying channel influence.' };
+  if (!(ANIMATION_NLA_CHANNELS[track.kind] || []).includes(String(channel))) {
+    return { changed: false, reason: 'The selected influence channel does not belong to this NLA lane.' };
+  }
+  const frame = Number(frameInput);
+  const value = Number(valueInput);
+  const endFrame = getAnimationNLAStripTimelineEndFrame(strip);
+  if (!Number.isInteger(frame) || frame < strip.startFrame || frame > endFrame) {
+    return { changed: false, reason: `Influence keys must be whole frames inside this strip (${strip.startFrame}–${endFrame}).` };
+  }
+  if (!Number.isFinite(value)) return { changed: false, reason: 'Enter a finite channel influence between 0 and 1.' };
+  const curves = structuredClone(strip.channelInfluenceCurves || {});
+  const keys = Array.isArray(curves[channel]) ? curves[channel].slice() : [];
+  const existingIndex = keys.findIndex(key => key.frame === frame);
+  if (existingIndex < 0 && keys.length >= ANIMATION_NLA_LIMITS.maxInfluenceKeysPerChannel) {
+    return { changed: false, reason: `A channel influence curve can contain at most ${ANIMATION_NLA_LIMITS.maxInfluenceKeysPerChannel} keys.` };
+  }
+  const interpolation = String(interpolationInput).toLowerCase() === 'smooth' ? 'smooth' : 'linear';
+  const key = { frame, value: Math.round(clamp(value, 0, 1, 1) * 1e6) / 1e6, interpolation };
+  if (existingIndex >= 0) keys[existingIndex] = key; else keys.push(key);
+  keys.sort((a, b) => a.frame - b.frame);
+  curves[channel] = keys;
+  const updated = updateAnimationNLAStrip(tracks, actions, track.id, strip.id, { channelInfluenceCurves: curves }, materialSlotCount);
+  return updated.changed ? { ...updated, key, channel, updatedKey: existingIndex >= 0 } : updated;
+}
+
+export function removeAnimationNLAStripInfluenceKey(inputTracks, actions, trackId, stripId, channel, frameInput, materialSlotCount = 0) {
+  const tracks = normalizeAnimationNLATracks(inputTracks, actions, materialSlotCount);
+  const track = tracks.find(item => item.id === String(trackId));
+  const strip = track?.strips.find(item => item.id === String(stripId));
+  if (!track || !strip) return { changed: false, reason: 'Select an existing NLA strip before removing a channel influence key.' };
+  if (!(ANIMATION_NLA_CHANNELS[track.kind] || []).includes(String(channel))) {
+    return { changed: false, reason: 'The selected influence channel does not belong to this NLA lane.' };
+  }
+  const frame = Number(frameInput);
+  const keys = strip.channelInfluenceCurves?.[channel];
+  if (!Number.isInteger(frame) || !Array.isArray(keys) || !keys.some(key => key.frame === frame)) {
+    return { changed: false, reason: 'There is no influence key for this channel at the selected frame.' };
+  }
+  const curves = structuredClone(strip.channelInfluenceCurves || {});
+  const remaining = curves[channel].filter(key => key.frame !== frame);
+  if (remaining.length) curves[channel] = remaining; else delete curves[channel];
+  const updated = updateAnimationNLAStrip(tracks, actions, track.id, strip.id, { channelInfluenceCurves: curves }, materialSlotCount);
+  return updated.changed ? { ...updated, channel, frame } : updated;
 }
 
 export function removeAnimationNLAStrip(inputTracks, actions, trackId, stripId, materialSlotCount = 0) {
@@ -523,13 +613,27 @@ export function ungroupAnimationNLAMetaStrip(inputTracks, actions, trackId, mate
         blendInFrames > ANIMATION_NLA_LIMITS.maxBlendFrames || blendOutFrames > ANIMATION_NLA_LIMITS.maxBlendFrames) {
       return { changed: false, reason: 'Ungrouping would exceed a child-strip frame, time-scale or fade limit, or require fractional timing that child strips cannot store. Adjust the Meta Strip before ungrouping.' };
     }
+    const channelInfluenceCurves = {};
+    for (const [channel, keys] of Object.entries(strip.channelInfluenceCurves || {})) {
+      const mappedKeys = [];
+      for (const key of keys) {
+        const exactFrame = meta.startFrame + (meta.reverse ? range.endFrame - key.frame : key.frame - range.startFrame) * meta.scale;
+        const mappedFrame = Math.round(exactFrame);
+        if (Math.abs(exactFrame - mappedFrame) > 1e-8) {
+          return { changed: false, reason: 'Ungrouping would require fractional per-channel influence key frames. Adjust the Meta Strip scale or start frame first.' };
+        }
+        mappedKeys.push({ ...key, frame: mappedFrame });
+      }
+      channelInfluenceCurves[channel] = mappedKeys.sort((a, b) => a.frame - b.frame);
+    }
     const updated = normalizeStrip({
       ...strip,
       startFrame,
       scale,
       reverse: strip.reverse !== (meta.reverse === true),
       blendInFrames,
-      blendOutFrames
+      blendOutFrames,
+      channelInfluenceCurves
     }, action);
     if (!updated) return { changed: false, reason: 'A child strip could not be restored from the Meta Strip.' };
     updatedStrips.push(updated);
@@ -608,6 +712,42 @@ export function getAnimationNLAStripInfluence(sceneFrame, stripInput) {
     if (elapsed > fadeOutStart) envelope *= 1 - evaluateAnimationNLABlendCurve((elapsed - fadeOutStart) / fadeOut, curve);
   }
   return Math.round(clamp(base * envelope, 0, 1, 0) * 1e6) / 1e6;
+}
+
+function evaluateAnimationNLAInfluenceCurve(keys, frame) {
+  if (!Array.isArray(keys) || !keys.length) return 1;
+  if (frame <= keys[0].frame) return keys[0].value;
+  if (frame >= keys.at(-1).frame) return keys.at(-1).value;
+  let low = 0;
+  let high = keys.length - 1;
+  while (low + 1 < high) {
+    const middle = (low + high) >> 1;
+    if (keys[middle].frame <= frame) low = middle; else high = middle;
+  }
+  const from = keys[low];
+  const to = keys[high];
+  const t = (frame - from.frame) / Math.max(1, to.frame - from.frame);
+  const amount = from.interpolation === 'smooth' ? t * t * (3 - 2 * t) : t;
+  return from.value + (to.value - from.value) * amount;
+}
+
+export function getAnimationNLAStripChannelCurveValue(sceneFrame, stripInput, channel) {
+  const keys = stripInput?.channelInfluenceCurves?.[String(channel)];
+  if (!Array.isArray(keys) || !keys.length) return 1;
+  const frame = Number(sceneFrame);
+  return Number.isFinite(frame) ? Math.round(clamp(evaluateAnimationNLAInfluenceCurve(keys, frame), 0, 1, 1) * 1e6) / 1e6 : 1;
+}
+
+export function getAnimationNLAStripChannelInfluence(sceneFrame, stripInput, channel) {
+  const base = getAnimationNLAStripInfluence(sceneFrame, stripInput);
+  if (base <= 0) return 0;
+  return Math.round(clamp(base * getAnimationNLAStripChannelCurveValue(sceneFrame, stripInput, channel), 0, 1, 0) * 1e6) / 1e6;
+}
+
+export function getAnimationNLAStripChannelInfluences(sceneFrame, stripInput, kind) {
+  return Object.fromEntries((ANIMATION_NLA_CHANNELS[kind] || []).map(channel => [
+    channel, getAnimationNLAStripChannelInfluence(sceneFrame, stripInput, channel)
+  ]));
 }
 
 /** Map the shared scene timeline into the Action's source-frame interval. */
@@ -701,19 +841,27 @@ export function blendAnimationNLATransform(baseInput, sampleInput, referenceInpu
   const sample = normalizeTransformBase(sampleInput);
   const reference = normalizeTransformBase(referenceInput);
   if (!base || !sample || !reference) return baseInput ? { ...baseInput } : null;
-  const amount = clamp(influenceInput, 0, 1, 1);
+  const scalarAmount = clamp(typeof influenceInput === 'number' ? influenceInput : 1, 0, 1, 1);
+  const channelAmount = channel => clamp(
+    influenceInput && typeof influenceInput === 'object' ? influenceInput[channel] : scalarAmount,
+    0, 1, scalarAmount
+  );
   const additive = String(blendMode).toLowerCase() === 'add';
-  const position = base.position.map((value, index) => additive
-    ? value + (sample.position[index] - reference.position[index]) * amount
-    : value + (sample.position[index] - value) * amount);
+  const position = base.position.map((value, index) => {
+    const amount = channelAmount(['location.x', 'location.y', 'location.z'][index]);
+    return additive ? value + (sample.position[index] - reference.position[index]) * amount
+      : value + (sample.position[index] - value) * amount;
+  });
+  const rotationAmount = channelAmount('rotation');
   let quaternion;
   if (additive) {
     const inverseReference = [-reference.quaternion[0], -reference.quaternion[1], -reference.quaternion[2], reference.quaternion[3]];
     const delta = quaternionMultiply(inverseReference, sample.quaternion);
-    const weightedDelta = quaternionSlerp([0, 0, 0, 1], delta, amount);
+    const weightedDelta = quaternionSlerp([0, 0, 0, 1], delta, rotationAmount);
     quaternion = quaternionMultiply(base.quaternion, weightedDelta);
-  } else quaternion = quaternionSlerp(base.quaternion, sample.quaternion, amount);
+  } else quaternion = quaternionSlerp(base.quaternion, sample.quaternion, rotationAmount);
   const scale = base.scale.map((value, index) => {
+    const amount = channelAmount(['scale.x', 'scale.y', 'scale.z'][index]);
     if (!additive) return value + (sample.scale[index] - value) * amount;
     const origin = reference.scale[index];
     const delta = Math.abs(origin) > 1e-9 ? sample.scale[index] / origin - 1 : sample.scale[index] - origin;
@@ -727,10 +875,16 @@ export function blendAnimationNLAMaterial(baseInput, sampleInput, referenceInput
   const sample = normalizeMaterialBase(sampleInput);
   const reference = normalizeMaterialBase(referenceInput);
   if (!base || !sample || !reference) return baseInput ? { ...baseInput } : null;
-  const amount = clamp(influenceInput, 0, 1, 1);
+  const scalarAmount = clamp(typeof influenceInput === 'number' ? influenceInput : 1, 0, 1, 1);
+  const channelAmount = channel => clamp(
+    influenceInput && typeof influenceInput === 'object' ? influenceInput[channel] : scalarAmount,
+    0, 1, scalarAmount
+  );
   const additive = String(blendMode).toLowerCase() === 'add';
+  const colorNames = ['color.r', 'color.g', 'color.b'];
   const shifts = [16, 8, 0];
-  const channels = shifts.map(shift => {
+  const channels = shifts.map((shift, index) => {
+    const amount = channelAmount(colorNames[index]);
     const current = (base.color >> shift) & 255;
     const target = (sample.color >> shift) & 255;
     const origin = (reference.color >> shift) & 255;
@@ -739,6 +893,7 @@ export function blendAnimationNLAMaterial(baseInput, sampleInput, referenceInput
   });
   const result = { color: (channels[0] << 16) | (channels[1] << 8) | channels[2] };
   for (const channel of ['roughness', 'metalness', 'detailStrength']) {
+    const amount = channelAmount(channel);
     const next = additive
       ? base[channel] + (sample[channel] - reference[channel]) * amount
       : base[channel] + (sample[channel] - base[channel]) * amount;

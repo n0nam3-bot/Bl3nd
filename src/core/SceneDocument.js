@@ -43,7 +43,7 @@ import { resolveEditModeMeshes } from './MultiObjectEditMode.js';
 import { ANIMATION_MAX_TRACKS, DEFAULT_ANIMATION_SETTINGS, evaluateTransformKeyframes, getTransformKeyframeAt, insertTransformKeyframe, moveTransformKeyframe, normalizeAnimationSettings, normalizeTransformKeyframes, removeTransformKeyframe, setTransformKeyframeInterpolation } from './AnimationTimeline.js';
 import { ANIMATION_ACTION_LIMITS, createAnimationActionRecord, deleteAnimationActionRecord, duplicateAnimationActionRecord, normalizeAnimationActions, renameAnimationActionRecord } from './AnimationActions.js';
 import { getAnimationActionPlaybackFrame, normalizeAnimationActionPlayback, normalizeMaterialActionPlaybacks } from './AnimationActionPlayback.js';
-import { ANIMATION_NLA_LIMITS, appendAnimationNLAStrip, countAnimationNLAStrips, createAnimationNLAMetaStrip, createAnimationNLATransition, getAnimationNLAMetaStripSceneFrame, getAnimationNLAMetaStripSourceFrame, getAnimationNLAMetaStripTimelineEndFrame, getAnimationNLAStripActionFrame, getAnimationNLAStripInfluence, getAnimationNLAStripTimelineEndFrame, getAnimationNLATransitionProgress, blendAnimationNLATransform, blendAnimationNLAMaterial, mixAnimationNLATransform, mixAnimationNLAMaterial, normalizeAnimationNLATracks, removeAnimationNLAStrip, removeAnimationNLATransition, ungroupAnimationNLAMetaStrip, updateAnimationNLAMetaStrip, updateAnimationNLAStrip, updateAnimationNLATransition } from './AnimationNLA.js';
+import { ANIMATION_NLA_LIMITS, appendAnimationNLAStrip, countAnimationNLAStrips, createAnimationNLAMetaStrip, createAnimationNLATransition, getAnimationNLAMetaStripSceneFrame, getAnimationNLAMetaStripSourceFrame, getAnimationNLAMetaStripTimelineEndFrame, getAnimationNLAStripActionFrame, getAnimationNLAStripChannelInfluences, getAnimationNLAStripInfluence, getAnimationNLAStripTimelineEndFrame, getAnimationNLATransitionProgress, blendAnimationNLATransform, blendAnimationNLAMaterial, mixAnimationNLATransform, mixAnimationNLAMaterial, normalizeAnimationNLATracks, removeAnimationNLAStrip, removeAnimationNLAStripInfluenceKey as removeNlaStripInfluenceKey, removeAnimationNLATransition, setAnimationNLAStripInfluenceKey as setNlaStripInfluenceKey, ungroupAnimationNLAMetaStrip, updateAnimationNLAMetaStrip, updateAnimationNLAStrip, updateAnimationNLATransition } from './AnimationNLA.js';
 import { ANIMATION_MOTION_PATH_LIMITS, buildAnimationMotionPathSamples, normalizeAnimationMotionPathSettings } from './AnimationMotionPaths.js';
 import { ANIMATION_BAKE_LIMITS, buildAnimationBakeFrames } from './AnimationBake.js';
 
@@ -2661,6 +2661,29 @@ export class SceneDocument {
     return { changed: true, object, trackId: result.trackId, track: this.getAnimationNLATracks(object).find(track => track.id === String(trackId)) };
   }
 
+  setAnimationNLAStripInfluenceKey(object, trackId, stripId, channel, frame, value, interpolation = 'linear') {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before keying NLA channel influence.' };
+    if (!this.getAnimationTargetKind(object)) return { changed: false, reason: 'Select a valid scene target with NLA data.' };
+    if (this.objects.includes(object) && (!isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true)) {
+      return { changed: false, reason: 'Reveal and unlock the mesh before editing its NLA influence curve.' };
+    }
+    const slotCount = this.objects.includes(object) ? materialTargets(object.material).length : 0;
+    const result = setNlaStripInfluenceKey(this.getAnimationNLATracks(object), this.getAnimationActions(), trackId, stripId, channel, frame, value, interpolation, slotCount);
+    if (!result.changed) return result;
+    this.setAnimationNLATracks(object, result.tracks);
+    return { changed: true, object, trackId: result.trackId, strip: result.strip, key: result.key, channel: result.channel, updatedKey: result.updatedKey };
+  }
+
+  removeAnimationNLAStripInfluenceKey(object, trackId, stripId, channel, frame) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before removing an NLA influence key.' };
+    if (!this.getAnimationTargetKind(object)) return { changed: false, reason: 'Select a valid scene target with NLA data.' };
+    const slotCount = this.objects.includes(object) ? materialTargets(object.material).length : 0;
+    const result = removeNlaStripInfluenceKey(this.getAnimationNLATracks(object), this.getAnimationActions(), trackId, stripId, channel, frame, slotCount);
+    if (!result.changed) return result;
+    this.setAnimationNLATracks(object, result.tracks);
+    return { changed: true, object, trackId: result.trackId, strip: result.strip, channel: result.channel, frame: result.frame };
+  }
+
   evaluateNlaTransformTracks(tracks, baseTransform, frame) {
     let result = { position: baseTransform.position.slice(), quaternion: baseTransform.quaternion.slice(), scale: baseTransform.scale.slice() };
     const actions = this.getAnimationActions();
@@ -2680,11 +2703,11 @@ export class SceneDocument {
       const evaluateLayer = (strip, base) => {
         const action = actions.find(item => item.id === strip.actionId);
         const localFrame = getAnimationNLAStripActionFrame(stripFrame, strip);
-        const influence = getAnimationNLAStripInfluence(stripFrame, strip);
-        if (!action || localFrame === null || influence <= 0) return base;
+        const influences = getAnimationNLAStripChannelInfluences(stripFrame, strip, 'transform');
+        if (!action || localFrame === null || !Object.values(influences).some(value => value > 0)) return base;
         const sample = evaluateTransformKeyframes(action.keyframes, localFrame);
         const reference = evaluateTransformKeyframes(action.keyframes, strip.actionStartFrame);
-        return sample && reference ? (blendAnimationNLATransform(base, sample, reference, influence, strip.blendMode) || base) : base;
+        return sample && reference ? (blendAnimationNLATransform(base, sample, reference, influences, strip.blendMode) || base) : base;
       };
       for (const strip of track.strips) {
         const transition = transitionByStrip.get(strip.id);
@@ -2728,11 +2751,11 @@ export class SceneDocument {
       const evaluateLayer = (strip, base) => {
         const action = actions.find(item => item.id === strip.actionId);
         const localFrame = getAnimationNLAStripActionFrame(stripFrame, strip);
-        const influence = getAnimationNLAStripInfluence(stripFrame, strip);
-        if (!action || localFrame === null || influence <= 0) return base;
+        const influences = getAnimationNLAStripChannelInfluences(stripFrame, strip, 'material');
+        if (!action || localFrame === null || !Object.values(influences).some(value => value > 0)) return base;
         const sample = evaluateMaterialKeyframes(action.keyframes, localFrame);
         const reference = evaluateMaterialKeyframes(action.keyframes, strip.actionStartFrame);
-        return sample && reference ? (blendAnimationNLAMaterial(base, sample, reference, influence, strip.blendMode) || base) : base;
+        return sample && reference ? (blendAnimationNLAMaterial(base, sample, reference, influences, strip.blendMode) || base) : base;
       };
       for (const strip of track.strips) {
         const transition = transitionByStrip.get(strip.id);
@@ -3016,6 +3039,9 @@ export class SceneDocument {
           const blendOutFrames = Math.min(stripDuration, Math.max(0, Number(strip.blendOutFrames) || 0));
           if (blendInFrames > 0) addStripSourceFrame(stripStartFrame + blendInFrames);
           if (blendOutFrames > 0) addStripSourceFrame(Number(stripEndFrame) - blendOutFrames);
+          for (const keys of Object.values(strip.channelInfluenceCurves || {})) {
+            for (const key of keys) addStripSourceFrame(key.frame);
+          }
           const actionStart = Number(strip.actionStartFrame);
           const actionEnd = Number(strip.actionEndFrame);
           const span = Math.max(1, actionEnd - actionStart);
@@ -3225,6 +3251,9 @@ export class SceneDocument {
           const blendOutFrames = Math.min(stripDuration, Math.max(0, Number(strip.blendOutFrames) || 0));
           if (blendInFrames > 0) addStripSourceFrame(stripStartFrame + blendInFrames);
           if (blendOutFrames > 0) addStripSourceFrame(Number(stripEndFrame) - blendOutFrames);
+          for (const keys of Object.values(strip.channelInfluenceCurves || {})) {
+            for (const key of keys) addStripSourceFrame(key.frame);
+          }
           const actionStart = Number(strip.actionStartFrame);
           const actionEnd = Number(strip.actionEndFrame);
           const span = Math.max(1, actionEnd - actionStart);
@@ -3388,6 +3417,9 @@ export class SceneDocument {
           if (!action?.keyframes?.length) continue;
           addStripKeyframe(strip.startFrame);
           addStripKeyframe(getAnimationNLAStripTimelineEndFrame(strip));
+          for (const keys of Object.values(strip.channelInfluenceCurves || {})) {
+            for (const key of keys) addStripKeyframe(key.frame);
+          }
           const sourceStart = Number(strip.actionStartFrame);
           const span = Math.max(1, Number(strip.actionEndFrame) - sourceStart);
           const repeat = Math.max(1, Math.round(Number(strip.repeat) || 1));

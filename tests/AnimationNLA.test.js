@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ANIMATION_NLA_LIMITS,
+  ANIMATION_NLA_CHANNELS,
   appendAnimationNLAStrip,
   countAnimationNLAStrips,
   createAnimationNLAMetaStrip,
@@ -10,6 +11,8 @@ import {
   getAnimationNLAMetaStripSourceFrame,
   getAnimationNLAMetaStripTimelineEndFrame,
   getAnimationNLAStripActionFrame,
+  getAnimationNLAStripChannelCurveValue,
+  getAnimationNLAStripChannelInfluence,
   getAnimationNLAStripInfluence,
   getAnimationNLAStripTimelineEndFrame,
   getAnimationNLATransitionProgress,
@@ -17,10 +20,14 @@ import {
   mixAnimationNLAMaterial,
   normalizeAnimationNLATracks,
   removeAnimationNLAStrip,
+  removeAnimationNLAStripInfluenceKey,
   removeAnimationNLATransition,
   ungroupAnimationNLAMetaStrip,
   updateAnimationNLAMetaStrip,
   updateAnimationNLAStrip,
+  setAnimationNLAStripInfluenceKey,
+  blendAnimationNLATransform,
+  blendAnimationNLAMaterial,
   updateAnimationNLATransition
 } from '../src/core/AnimationNLA.js';
 
@@ -471,4 +478,116 @@ test('NLA Transition mixes evaluated Transform and Material poses with quaternio
   assert.deepEqual(mixAnimationNLAMaterial(fromMaterial, toMaterial, 0.5), {
     color: 0x808080, roughness: 0.6, metalness: 0.5, detailStrength: 1
   });
+});
+
+
+test('NLA per-channel influence curves normalize, clamp, sort and preserve only supported channels', () => {
+  const action = transformAction();
+  const created = appendAnimationNLAStrip([], action, { startFrame: 20, channelInfluenceCurves: {
+    'location.x': [
+      { frame: 25, value: 2, interpolation: 'smooth' },
+      { frame: 22, value: -1, interpolation: 'linear' },
+      { frame: 22, value: 0.4, interpolation: 'linear' },
+      { frame: 999, value: 0.2 },
+      { frame: 24.5, value: 0.5 }
+    ],
+    roughness: [{ frame: 22, value: 0.4 }],
+    'scale.x': [{ frame: 23, value: 0.75, interpolation: 'smooth' }]
+  } }, baseTransform);
+  assert.equal(created.changed, true);
+  assert.deepEqual(created.strip.channelInfluenceCurves, {
+    'location.x': [
+      { frame: 22, value: 0.4, interpolation: 'linear' },
+      { frame: 25, value: 1, interpolation: 'smooth' }
+    ],
+    'scale.x': [{ frame: 23, value: 0.75, interpolation: 'smooth' }]
+  });
+  assert.deepEqual(ANIMATION_NLA_CHANNELS.transform, ['location.x', 'location.y', 'location.z', 'rotation', 'scale.x', 'scale.y', 'scale.z']);
+});
+
+test('NLA per-channel influence curve evaluates linearly or smoothly and multiplies the strip envelope', () => {
+  const action = transformAction();
+  const created = appendAnimationNLAStrip([], action, { startFrame: 20, influence: 0.8, blendInFrames: 10, blendCurve: 'linear' }, baseTransform);
+  const keyed = setAnimationNLAStripInfluenceKey(created.tracks, [action], created.track.id, created.strip.id,
+    'location.x', 20, 0, 'linear', 0);
+  const middle = setAnimationNLAStripInfluenceKey(keyed.tracks, [action], created.track.id, created.strip.id,
+    'location.x', 30, 1, 'smooth', 0);
+  assert.equal(middle.changed, true);
+  assert.equal(getAnimationNLAStripChannelCurveValue(25, middle.strip, 'location.x'), 0.5);
+  assert.equal(getAnimationNLAStripChannelInfluence(25, middle.strip, 'location.x'), 0.2);
+  assert.equal(getAnimationNLAStripChannelInfluence(25, middle.strip, 'location.y'), 0.4);
+  assert.ok(Math.abs(getAnimationNLAStripChannelCurveValue(25, middle.strip, 'location.x') - 0.5) < 1e-9);
+});
+
+test('NLA per-channel influence keys insert, update and remove atomically with frame and key-count guards', () => {
+  const action = transformAction();
+  const created = appendAnimationNLAStrip([], action, { startFrame: 20 }, baseTransform);
+  const trackId = created.track.id;
+  const stripId = created.strip.id;
+  const inserted = setAnimationNLAStripInfluenceKey(created.tracks, [action], trackId, stripId, 'location.y', 24, 0.25, 'smooth', 0);
+  assert.equal(inserted.changed, true);
+  assert.equal(inserted.updatedKey, false);
+  const updated = setAnimationNLAStripInfluenceKey(inserted.tracks, [action], trackId, stripId, 'location.y', 24, 0.75, 'linear', 0);
+  assert.equal(updated.changed, true);
+  assert.equal(updated.updatedKey, true);
+  assert.deepEqual(updated.strip.channelInfluenceCurves['location.y'], [{ frame: 24, value: 0.75, interpolation: 'linear' }]);
+  assert.equal(setAnimationNLAStripInfluenceKey(updated.tracks, [action], trackId, stripId, 'roughness', 24, 0.5, 'linear', 0).changed, false);
+  assert.equal(setAnimationNLAStripInfluenceKey(updated.tracks, [action], trackId, stripId, 'location.y', 19, 0.5, 'linear', 0).changed, false);
+  const removed = removeAnimationNLAStripInfluenceKey(updated.tracks, [action], trackId, stripId, 'location.y', 24, 0);
+  assert.equal(removed.changed, true);
+  assert.equal(removed.strip.channelInfluenceCurves, undefined);
+});
+
+test('NLA Transform per-channel blending isolates Location, Rotation and Scale weights', () => {
+  const base = { position: [0, 0, 0], quaternion: [0, 0, 0, 1], scale: [1, 1, 1] };
+  const sample = { position: [10, 20, 30], quaternion: [0, 0, Math.SQRT1_2, Math.SQRT1_2], scale: [3, 4, 5] };
+  const blended = blendAnimationNLATransform(base, sample, base, {
+    'location.x': 0.5, 'location.y': 0, 'location.z': 1,
+    rotation: 0, 'scale.x': 1, 'scale.y': 0.5, 'scale.z': 0
+  }, 'replace');
+  assert.deepEqual(blended.position, [5, 0, 30]);
+  assert.deepEqual(blended.scale, [3, 2.5, 1]);
+  assert.deepEqual(blended.quaternion, base.quaternion);
+});
+
+test('NLA Material per-channel blending isolates RGB and PBR weights for Replace and Add', () => {
+  const base = { color: 0x000000, roughness: 0.2, metalness: 0.3, detailStrength: 0.5 };
+  const sample = { color: 0xffffff, roughness: 0.8, metalness: 0.9, detailStrength: 1.5 };
+  const blended = blendAnimationNLAMaterial(base, sample, base, {
+    'color.r': 1, 'color.g': 0.5, 'color.b': 0,
+    roughness: 0, metalness: 1, detailStrength: 0.5
+  }, 'replace');
+  assert.deepEqual(blended, { color: 0xff8000, roughness: 0.2, metalness: 0.9, detailStrength: 1 });
+  const added = blendAnimationNLAMaterial(base, sample, base, {
+    'color.r': 0, 'color.g': 1, 'color.b': 0,
+    roughness: 0.5, metalness: 0, detailStrength: 1
+  }, 'add');
+  assert.deepEqual(added, { color: 0x00ff00, roughness: 0.5, metalness: 0.3, detailStrength: 1.5 });
+});
+
+test('NLA Meta Strip ungroup maps influence curve keyframes through reverse and scale without rounding', () => {
+  const action = transformAction();
+  const secondAction = transformAction('action-3', 'Turn');
+  const created = appendAnimationNLAStrip([], action, { startFrame: 10 }, baseTransform, 0, [action, secondAction]);
+  const appended = appendAnimationNLAStrip(created.tracks, secondAction, { startFrame: 20 }, baseTransform, 0, [action, secondAction]);
+  const first = setAnimationNLAStripInfluenceKey(appended.tracks, [action, secondAction], created.track.id, created.strip.id, 'location.x', 13, 0.2, 'linear', 0);
+  const second = setAnimationNLAStripInfluenceKey(first.tracks, [action, secondAction], created.track.id, created.strip.id, 'location.x', 17, 0.9, 'smooth', 0);
+  const grouped = createAnimationNLAMetaStrip(second.tracks, created.track.id, { startFrame: 100, scale: 1, reverse: true }, [action, secondAction]);
+  const ungrouped = ungroupAnimationNLAMetaStrip(grouped.tracks, [action, secondAction], created.track.id, 0);
+  assert.equal(ungrouped.changed, true);
+  assert.deepEqual(ungrouped.tracks[0].strips[0].channelInfluenceCurves['location.x'].map(key => key.frame), [113, 117]);
+  const scaled = updateAnimationNLAMetaStrip(grouped.tracks, [action, secondAction], created.track.id, { scale: 1.5 }, 0);
+  assert.equal(scaled.changed, true);
+  const rejected = ungroupAnimationNLAMetaStrip(scaled.tracks, [action, secondAction], created.track.id, 0);
+  assert.equal(rejected.changed, false);
+  assert.match(rejected.reason, /fractional per-channel influence key frames/);
+});
+
+test('NLA timing updates cannot silently discard existing per-channel influence keys', () => {
+  const action = transformAction();
+  const created = appendAnimationNLAStrip([], action, { startFrame: 20 }, baseTransform);
+  const keyed = setAnimationNLAStripInfluenceKey(created.tracks, [action], created.track.id, created.strip.id, 'scale.x', 29, 0.3, 'linear', 0);
+  const changed = updateAnimationNLAStrip(keyed.tracks, [action], created.track.id, created.strip.id, { startFrame: 30 }, 0);
+  assert.equal(changed.changed, false);
+  assert.match(changed.reason, /per-channel influence keys outside the strip/);
 });

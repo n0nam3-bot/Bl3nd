@@ -3,7 +3,7 @@ import { detectCapabilities } from './core/DeviceCapabilities.js';
 import { materialColorInputValue } from './core/MaterialSettings.js';
 import { getDefaultRenderOutputPreset, getRenderOutputPresets, resolveRenderOutputPreset, buildRenderOutputFilename } from './core/RenderOutput.js';
 import { normalizeTransformKeyframes } from './core/AnimationTimeline.js';
-import { getAnimationNLAMetaStripTimelineEndFrame } from './core/AnimationNLA.js';
+import { ANIMATION_NLA_CHANNELS, getAnimationNLAMetaStripSourceFrame, getAnimationNLAMetaStripTimelineEndFrame, getAnimationNLAStripChannelCurveValue, getAnimationNLAStripTimelineEndFrame } from './core/AnimationNLA.js';
 import { ANIMATION_MOTION_PATH_LIMITS } from './core/AnimationMotionPaths.js';
 import { ANIMATION_BAKE_LIMITS } from './core/AnimationBake.js';
 import { buildAnimationDopeSheetTracks, filterAnimationDopeSheetTracks, getAnimationDopeSheetMarkerPosition, ANIMATION_DOPE_SHEET_MAX_VISIBLE_TRACKS } from './core/AnimationDopeSheet.js';
@@ -405,6 +405,7 @@ let animationGraphClipboard = null;
 let selectedAnimationActionId = null;
 let selectedAnimationNlaStripKey = null;
 let selectedAnimationNlaTransitionKey = null;
+let selectedAnimationNlaInfluenceChannel = 'location.x';
 let animationGraphBoxSelectMode = false;
 let animationGraphKeyDrag = null;
 let animationGraphBoxDrag = null;
@@ -2127,7 +2128,10 @@ function refreshAnimationNlaUI() {
     transitionFrom: $('#animation-nla-transition-from'), transitionTo: $('#animation-nla-transition-to'),
     transitionStart: $('#animation-nla-transition-start'), transitionEnd: $('#animation-nla-transition-end'),
     transitionCurve: $('#animation-nla-transition-curve'), transitionSelect: $('#animation-nla-transition-select'),
-    transitionMuted: $('#animation-nla-transition-muted')
+    transitionMuted: $('#animation-nla-transition-muted'),
+    influenceChannel: $('#animation-nla-influence-channel'), influenceValue: $('#animation-nla-influence-value'),
+    influenceInterpolation: $('#animation-nla-influence-interpolation'), influenceFrame: $('#animation-nla-influence-frame'),
+    influenceStatus: $('#animation-nla-influence-status')
   };
   const canEdit = Boolean(selected && !blocked);
   const hasMetaStrip = Boolean(selected?.track.metaStrip);
@@ -2248,6 +2252,64 @@ function refreshAnimationNlaUI() {
     if (activeElement !== inputs.transitionEnd) inputs.transitionEnd.value = String(Math.max(Math.round(defaultOverlapStart) + 1, Math.round(defaultOverlapEnd)));
     if (activeElement !== inputs.transitionCurve) inputs.transitionCurve.value = 'smooth';
     if (activeElement !== inputs.transitionMuted) inputs.transitionMuted.checked = false;
+  }
+  const influenceChannels = selected ? (ANIMATION_NLA_CHANNELS[selected.track.kind] || []) : [];
+  if (!influenceChannels.includes(selectedAnimationNlaInfluenceChannel)) {
+    selectedAnimationNlaInfluenceChannel = influenceChannels[0] || 'location.x';
+  }
+  if (inputs.influenceChannel) {
+    const currentChannel = inputs.influenceChannel.value;
+    const channelLabels = {
+      'location.x': 'Location X', 'location.y': 'Location Y', 'location.z': 'Location Z',
+      rotation: 'Rotation', 'scale.x': 'Scale X', 'scale.y': 'Scale Y', 'scale.z': 'Scale Z',
+      'color.r': 'Base Color Red', 'color.g': 'Base Color Green', 'color.b': 'Base Color Blue',
+      roughness: 'Roughness', metalness: 'Metalness', detailStrength: 'Detail Strength'
+    };
+    if (inputs.influenceChannel.options.length !== influenceChannels.length ||
+        [...inputs.influenceChannel.options].some((option, index) => option.value !== influenceChannels[index])) {
+      inputs.influenceChannel.replaceChildren();
+      for (const channel of influenceChannels) {
+        const option = document.createElement('option');
+        option.value = channel;
+        option.textContent = channelLabels[channel] || channel;
+        inputs.influenceChannel.append(option);
+      }
+    }
+    if (influenceChannels.includes(currentChannel) && document.activeElement === inputs.influenceChannel) {
+      selectedAnimationNlaInfluenceChannel = currentChannel;
+    }
+    inputs.influenceChannel.value = selectedAnimationNlaInfluenceChannel;
+  }
+  const influenceFrame = selected
+    ? (selected.track.metaStrip ? getAnimationNLAMetaStripSourceFrame(animationCurrentFrame, selected.track) : animationCurrentFrame)
+    : null;
+  const stripEndFrame = selected ? getAnimationNLAStripTimelineEndFrame(selected.strip) : null;
+  const influenceFrameValid = Boolean(selected && Number.isInteger(influenceFrame) &&
+    influenceFrame >= selected.strip.startFrame && influenceFrame <= stripEndFrame);
+  const influenceKeys = selected?.strip.channelInfluenceCurves?.[selectedAnimationNlaInfluenceChannel] || [];
+  const influenceKey = influenceKeys.find(key => key.frame === influenceFrame) || null;
+  const influenceCanEdit = Boolean(canEdit && influenceFrameValid);
+  for (const control of [inputs.influenceChannel, inputs.influenceValue, inputs.influenceInterpolation, $('#animation-nla-influence-key'), $('#animation-nla-influence-remove')]) {
+    if (control) control.disabled = !canEdit || !selected || (control !== inputs.influenceChannel && !influenceFrameValid);
+  }
+  if (inputs.influenceFrame) inputs.influenceFrame.textContent = influenceFrameValid ? `Child timeline frame ${influenceFrame}` : 'Playhead is outside this strip';
+  if (selected && inputs.influenceValue && document.activeElement !== inputs.influenceValue) {
+    inputs.influenceValue.value = String(getAnimationNLAStripChannelCurveValue(influenceFrameValid ? influenceFrame : selected.strip.startFrame, selected.strip, selectedAnimationNlaInfluenceChannel));
+  }
+  if (selected && inputs.influenceInterpolation && document.activeElement !== inputs.influenceInterpolation) {
+    inputs.influenceInterpolation.value = influenceKey?.interpolation || 'linear';
+  }
+  const influenceRemove = $('#animation-nla-influence-remove');
+  if (influenceRemove) influenceRemove.disabled = !influenceCanEdit || !influenceKey;
+  const influenceKeyButton = $('#animation-nla-influence-key');
+  if (influenceKeyButton) {
+    influenceKeyButton.disabled = !influenceCanEdit;
+    influenceKeyButton.textContent = influenceKey ? 'Update Influence Key' : 'Insert Influence Key';
+  }
+  if (inputs.influenceStatus) {
+    inputs.influenceStatus.textContent = selected
+      ? `${influenceKeys.length}/${64} ${selectedAnimationNlaInfluenceChannel} influence keys · ${influenceKey ? 'key exists at playhead' : 'no key at playhead'} · unkeyed channels use strip influence.`
+      : 'Select an NLA strip to edit per-channel influence.';
   }
   const status = $('#animation-nla-status');
   const laneCount = targets.reduce((sum, target) => sum + sceneDocument.getAnimationNLATracks(target).length, 0);
@@ -3542,6 +3604,26 @@ function registerCommands() {
     refreshAnimationTimelineUI();
     refreshAnimatedMaterialControls();
     notify('Removed NLA crossfade. Both child Action strips remain intact.', 'success');
+    return true;
+  });
+  commandBus.register('animation.nla.influence.key.set', ({ object, trackId, stripId, channel, frame, value, interpolation = 'linear' } = {}) => {
+    const result = sceneDocument.setAnimationNLAStripInfluenceKey(object, trackId, stripId, channel, frame, value, interpolation);
+    if (!result.changed) { notify(result.reason || 'The NLA channel influence key could not be saved.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationNlaUI();
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    notify(`${result.updatedKey ? 'Updated' : 'Inserted'} ${channel} NLA influence key · frame ${result.key.frame} · ${(result.key.value * 100).toFixed(0)}%.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.nla.influence.key.remove', ({ object, trackId, stripId, channel, frame } = {}) => {
+    const result = sceneDocument.removeAnimationNLAStripInfluenceKey(object, trackId, stripId, channel, frame);
+    if (!result.changed) { notify(result.reason || 'The NLA channel influence key could not be removed.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationNlaUI();
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    notify(`Removed ${channel} NLA influence key at frame ${frame}.`, 'success');
     return true;
   });
 
@@ -8543,6 +8625,30 @@ $('#animation-nla-transition-remove').addEventListener('click', () => {
   const selected = getSelectedAnimationNlaTransitionRecord();
   if (!selected) return;
   void run('animation.nla.transition.remove', { object: selected.object, trackId: selected.track.id, transitionId: selected.transition.id });
+});
+$('#animation-nla-influence-channel').addEventListener('change', event => {
+  selectedAnimationNlaInfluenceChannel = event.target.value || 'location.x';
+  refreshAnimationNlaUI();
+});
+$('#animation-nla-influence-key').addEventListener('click', () => {
+  const selected = getSelectedAnimationNlaStripRecord();
+  if (!selected) return;
+  const frame = selected.track.metaStrip ? getAnimationNLAMetaStripSourceFrame(animationCurrentFrame, selected.track) : animationCurrentFrame;
+  void run('animation.nla.influence.key.set', {
+    object: selected.object, trackId: selected.track.id, stripId: selected.strip.id,
+    channel: selectedAnimationNlaInfluenceChannel, frame,
+    value: Number($('#animation-nla-influence-value')?.value),
+    interpolation: $('#animation-nla-influence-interpolation')?.value || 'linear'
+  });
+});
+$('#animation-nla-influence-remove').addEventListener('click', () => {
+  const selected = getSelectedAnimationNlaStripRecord();
+  if (!selected) return;
+  const frame = selected.track.metaStrip ? getAnimationNLAMetaStripSourceFrame(animationCurrentFrame, selected.track) : animationCurrentFrame;
+  void run('animation.nla.influence.key.remove', {
+    object: selected.object, trackId: selected.track.id, stripId: selected.strip.id,
+    channel: selectedAnimationNlaInfluenceChannel, frame
+  });
 });
 $('#animation-action-rename').addEventListener('click', () => {
   if (!selectedAnimationActionId) return;
