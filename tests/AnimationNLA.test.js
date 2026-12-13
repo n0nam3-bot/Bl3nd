@@ -4,11 +4,17 @@ import {
   ANIMATION_NLA_LIMITS,
   appendAnimationNLAStrip,
   countAnimationNLAStrips,
+  createAnimationNLAMetaStrip,
+  getAnimationNLAMetaStripSceneFrame,
+  getAnimationNLAMetaStripSourceFrame,
+  getAnimationNLAMetaStripTimelineEndFrame,
   getAnimationNLAStripActionFrame,
   getAnimationNLAStripInfluence,
   getAnimationNLAStripTimelineEndFrame,
   normalizeAnimationNLATracks,
   removeAnimationNLAStrip,
+  ungroupAnimationNLAMetaStrip,
+  updateAnimationNLAMetaStrip,
   updateAnimationNLAStrip
 } from '../src/core/AnimationNLA.js';
 
@@ -214,4 +220,125 @@ test('NLA Material Replace and Add blend PBR/color channels by influence with cl
     { color: 0x808080, roughness: 0.5, metalness: 0.5, detailStrength: 1 }, 1, 'add'
   );
   assert.deepEqual(add, { color: 0xffffff, roughness: 1, metalness: 1, detailStrength: 2 });
+});
+
+
+test('NLA Meta Strip groups existing strip IDs and remaps the shared timeline without copying Actions', () => {
+  const first = transformAction('action-1', 'Move');
+  const second = transformAction('action-3', 'Turn');
+  const one = appendAnimationNLAStrip([], first, { startFrame: 10 }, baseTransform, 0, [first, second]);
+  const two = appendAnimationNLAStrip(one.tracks, second, { startFrame: 30, scale: 0.5 }, baseTransform, 0, [first, second]);
+  const childSnapshots = two.tracks[0].strips.map(strip => structuredClone(strip));
+  const grouped = createAnimationNLAMetaStrip(two.tracks, two.track.id, { name: 'Walk Cycle', startFrame: 100, scale: 2 }, [first, second]);
+  assert.equal(grouped.changed, true);
+  assert.deepEqual(grouped.metaStrip.stripIds, childSnapshots.map(strip => strip.id));
+  assert.equal(grouped.metaStrip.name, 'Walk Cycle');
+  assert.deepEqual(grouped.tracks[0].strips, childSnapshots);
+  assert.equal('keyframes' in grouped.metaStrip, false);
+  assert.equal(getAnimationNLAMetaStripTimelineEndFrame(grouped.tracks[0]), 150);
+  assert.equal(getAnimationNLAMetaStripSourceFrame(100, grouped.tracks[0]), 10);
+  assert.equal(getAnimationNLAMetaStripSourceFrame(110, grouped.tracks[0]), 15);
+  assert.equal(getAnimationNLAMetaStripSourceFrame(150, grouped.tracks[0]), 35);
+  assert.equal(getAnimationNLAMetaStripSceneFrame(25, grouped.tracks[0]), 130);
+});
+
+test('NLA Meta Strip supports reverse, mute, update, and safe normalization bounds', () => {
+  const first = transformAction('action-1', 'Move');
+  const second = transformAction('action-3', 'Turn');
+  const one = appendAnimationNLAStrip([], first, { startFrame: 10 }, baseTransform, 0, [first, second]);
+  const two = appendAnimationNLAStrip(one.tracks, second, { startFrame: 30 }, baseTransform, 0, [first, second]);
+  const grouped = createAnimationNLAMetaStrip(two.tracks, two.track.id, { startFrame: 100 }, [first, second]);
+  const reversed = updateAnimationNLAMetaStrip(grouped.tracks, [first, second], two.track.id,
+    { reverse: true, muted: true, startFrame: 500, scale: 3 }, 0);
+  assert.equal(reversed.changed, true);
+  assert.equal(reversed.metaStrip.reverse, true);
+  assert.equal(getAnimationNLAMetaStripSourceFrame(500, reversed.tracks[0]), null);
+  const unmuted = updateAnimationNLAMetaStrip(reversed.tracks, [first, second], two.track.id, { muted: false }, 0);
+  assert.equal(getAnimationNLAMetaStripSourceFrame(500, unmuted.tracks[0]), 40);
+  assert.equal(getAnimationNLAMetaStripTimelineEndFrame(unmuted.tracks[0]), 590);
+  const normalized = normalizeAnimationNLATracks(unmuted.tracks, [first, second], 0);
+  assert.deepEqual(normalized[0].metaStrip, unmuted.metaStrip);
+});
+
+test('NLA Meta Strip ungroup bakes group placement, scale, reverse and fade direction back to child strips', () => {
+  const first = transformAction('action-1', 'Move');
+  const second = transformAction('action-3', 'Turn');
+  const one = appendAnimationNLAStrip([], first, { startFrame: 10, blendInFrames: 2, blendOutFrames: 3 }, baseTransform, 0, [first, second]);
+  const two = appendAnimationNLAStrip(one.tracks, second, { startFrame: 30, scale: 0.5, blendInFrames: 1, blendOutFrames: 2 }, baseTransform, 0, [first, second]);
+  const grouped = createAnimationNLAMetaStrip(two.tracks, two.track.id,
+    { name: 'Reversed Group', startFrame: 100, scale: 2, reverse: true }, [first, second]);
+  assert.equal(grouped.changed, true);
+  const groupTrack = grouped.tracks[0];
+  const ungrouped = ungroupAnimationNLAMetaStrip(grouped.tracks, [first, second], two.track.id, 0);
+  assert.equal(ungrouped.changed, true);
+  assert.equal(ungrouped.stripCount, 2);
+  assert.equal('metaStrip' in ungrouped.tracks[0], false);
+  const restoredById = new Map(ungrouped.tracks[0].strips.map(strip => [strip.id, strip]));
+  for (const original of groupTrack.strips) {
+    const restored = restoredById.get(original.id);
+    for (const frame of [101, 111, 121, 131, 141, 151, 159]) {
+      const sourceFrame = getAnimationNLAMetaStripSourceFrame(frame, groupTrack);
+      const originalActionFrame = sourceFrame === null ? null : getAnimationNLAStripActionFrame(sourceFrame, original);
+      const restoredActionFrame = getAnimationNLAStripActionFrame(frame, restored);
+      assert.equal(restoredActionFrame, originalActionFrame, `action frame mismatch for ${original.id} at scene frame ${frame}`);
+      if (originalActionFrame !== null) {
+        const originalInfluence = getAnimationNLAStripInfluence(sourceFrame, original);
+        const restoredInfluence = getAnimationNLAStripInfluence(frame, restored);
+        assert.equal(restoredInfluence, originalInfluence, `influence mismatch for ${original.id} at scene frame ${frame}`);
+      }
+    }
+  }
+});
+
+test('NLA Meta Strip remains attached when one child is removed and disappears with its final child', () => {
+  const first = transformAction('action-1', 'Move');
+  const second = transformAction('action-3', 'Turn');
+  const one = appendAnimationNLAStrip([], first, { startFrame: 10 }, baseTransform, 0, [first, second]);
+  const two = appendAnimationNLAStrip(one.tracks, second, { startFrame: 30 }, baseTransform, 0, [first, second]);
+  const grouped = createAnimationNLAMetaStrip(two.tracks, two.track.id, { startFrame: 200, scale: 2 }, [first, second]);
+  const removed = removeAnimationNLAStrip(grouped.tracks, [first, second], two.track.id, grouped.tracks[0].strips[0].id, 0);
+  assert.equal(removed.changed, true);
+  assert.equal(removed.tracks[0].metaStrip.stripIds.length, 1);
+  assert.equal(getAnimationNLAMetaStripSourceFrame(200, removed.tracks[0]), 30);
+  const final = removeAnimationNLAStrip(removed.tracks, [first, second], two.track.id, removed.tracks[0].strips[0].id, 0);
+  assert.equal(final.removedTrack, true);
+  assert.deepEqual(final.tracks, []);
+});
+
+test('NLA Meta Strip refuses lossy ungrouping when integer child starts or fade widths cannot preserve group timing', () => {
+  const first = transformAction('action-1', 'Move');
+  const second = transformAction('action-3', 'Turn');
+  const one = appendAnimationNLAStrip([], first, { startFrame: 10 }, baseTransform, 0, [first, second]);
+  const two = appendAnimationNLAStrip(one.tracks, second, { startFrame: 13, blendInFrames: 1 }, baseTransform, 0, [first, second]);
+  const grouped = createAnimationNLAMetaStrip(two.tracks, two.track.id, { startFrame: 100, scale: 0.5 }, [first, second]);
+  assert.equal(grouped.changed, true);
+  const ungrouped = ungroupAnimationNLAMetaStrip(grouped.tracks, [first, second], two.track.id, 0);
+  assert.equal(ungrouped.changed, false);
+  assert.match(ungrouped.reason, /fractional timing/);
+});
+
+test('NLA Meta Strip rejects one-child groups, duplicate grouping and unsafe ungroup bounds', () => {
+  const shortFirst = transformAction('action-1', 'Move');
+  const shortSecond = transformAction('action-3', 'Turn');
+  const one = appendAnimationNLAStrip([], shortFirst, {}, baseTransform, 0, [shortFirst, shortSecond]);
+  assert.equal(createAnimationNLAMetaStrip(one.tracks, one.track.id, {}, [shortFirst, shortSecond]).changed, false);
+  const two = appendAnimationNLAStrip(one.tracks, shortSecond, { startFrame: 30 }, baseTransform, 0, [shortFirst, shortSecond]);
+  const grouped = createAnimationNLAMetaStrip(two.tracks, two.track.id, {}, [shortFirst, shortSecond]);
+  assert.equal(createAnimationNLAMetaStrip(grouped.tracks, two.track.id, {}, [shortFirst, shortSecond]).changed, false);
+
+  const longAction = id => ({
+    id, name: 'Long Fade', kind: 'transform',
+    keyframes: [
+      { frame: 1, position: [0, 0, 0], quaternion: [0, 0, 0, 1], scale: [1, 1, 1] },
+      { frame: 201, position: [10, 0, 0], quaternion: [0, 0, 0, 1], scale: [2, 2, 2] }
+    ]
+  });
+  const fadeA = longAction('action-4');
+  const fadeB = longAction('action-5');
+  const fadeOne = appendAnimationNLAStrip([], fadeA, { startFrame: 10, blendInFrames: 200 }, baseTransform, 0, [fadeA, fadeB]);
+  const fadeTwo = appendAnimationNLAStrip(fadeOne.tracks, fadeB, { startFrame: 10, blendInFrames: 200 }, baseTransform, 0, [fadeA, fadeB]);
+  const fadeGroup = createAnimationNLAMetaStrip(fadeTwo.tracks, fadeTwo.track.id, { startFrame: 100, scale: 2 }, [fadeA, fadeB]);
+  assert.equal(fadeGroup.changed, true);
+  const ungrouped = ungroupAnimationNLAMetaStrip(fadeGroup.tracks, [fadeA, fadeB], fadeTwo.track.id, 0);
+  assert.equal(ungrouped.changed, false);
 });

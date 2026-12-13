@@ -19,6 +19,7 @@ export const ANIMATION_NLA_LIMITS = Object.freeze({
 
 const TRACK_ID = /^nla-track-[a-zA-Z0-9_-]{1,48}$/;
 const STRIP_ID = /^nla-strip-[a-zA-Z0-9_-]{1,48}$/;
+const META_STRIP_ID = /^nla-meta-[a-zA-Z0-9_-]{1,48}$/;
 const finite = (value, fallback, min = -1e7, max = 1e7) => {
   const number = Number(value);
   return Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : fallback;
@@ -132,6 +133,8 @@ export function normalizeAnimationNLATracks(input, actions, materialSlotCount = 
       muted: source.muted === true,
       strips
     };
+    const metaStrip = normalizeAnimationNLAMetaStrip(source.metaStrip, strips);
+    if (metaStrip) track.metaStrip = metaStrip;
     if (kind === 'transform') {
       const baseTransform = normalizeTransformBase(source.baseTransform);
       if (baseTransform) track.baseTransform = baseTransform;
@@ -236,7 +239,11 @@ export function removeAnimationNLAStrip(inputTracks, actions, trackId, stripId, 
   }
   const remaining = track.strips.filter(item => item.id !== String(stripId));
   const next = remaining.length
-    ? tracks.map(item => item.id === track.id ? { ...item, strips: remaining } : item)
+    ? tracks.map(item => {
+      if (item.id !== track.id) return item;
+      const metaStrip = item.metaStrip ? normalizeAnimationNLAMetaStrip(item.metaStrip, remaining) : null;
+      return { ...item, strips: remaining, ...(metaStrip ? { metaStrip } : {}) };
+    })
     : tracks.filter(item => item.id !== track.id);
   return { changed: true, tracks: next, removedTrack: remaining.length === 0 };
 }
@@ -249,6 +256,168 @@ export function getAnimationNLAStripTimelineEndFrame(stripInput) {
   const repeat = Math.round(clamp(stripInput.repeat, ANIMATION_NLA_LIMITS.minRepeat, ANIMATION_NLA_LIMITS.maxRepeat, 1));
   if (!Number.isFinite(start)) return null;
   return Math.min(ANIMATION_NLA_LIMITS.maxFrame, Math.round(start + sourceSpan * scale * repeat));
+}
+
+/** Return the original scene-time span covered by the child strips in a meta strip. */
+export function getAnimationNLAMetaStripSourceRange(trackInput) {
+  const meta = trackInput?.metaStrip;
+  if (!meta || !Array.isArray(meta.stripIds) || !Array.isArray(trackInput?.strips)) return null;
+  const memberIds = new Set(meta.stripIds);
+  const members = trackInput.strips.filter(strip => memberIds.has(strip.id));
+  if (members.length < 1) return null;
+  const starts = members.map(strip => Number(strip.startFrame)).filter(Number.isFinite);
+  const ends = members.map(getAnimationNLAStripTimelineEndFrame).filter(Number.isFinite);
+  if (!starts.length || !ends.length) return null;
+  const startFrame = Math.min(...starts);
+  const endFrame = Math.max(...ends);
+  return { startFrame, endFrame, duration: Math.max(0, endFrame - startFrame), stripIds: members.map(strip => strip.id) };
+}
+
+export function getAnimationNLAMetaStripTimelineEndFrame(trackInput) {
+  const range = getAnimationNLAMetaStripSourceRange(trackInput);
+  const meta = trackInput?.metaStrip;
+  if (!range || !meta) return null;
+  return Math.min(ANIMATION_NLA_LIMITS.maxFrame,
+    Math.round(Number(meta.startFrame) + range.duration * Number(meta.scale)));
+}
+
+/** Map the scene playhead into a meta strip's original child-track timeline. */
+export function getAnimationNLAMetaStripSourceFrame(sceneFrame, trackInput) {
+  const frame = Number(sceneFrame);
+  const meta = trackInput?.metaStrip;
+  const range = getAnimationNLAMetaStripSourceRange(trackInput);
+  if (!Number.isFinite(frame) || !meta || meta.muted === true || !range) return null;
+  const start = Number(meta.startFrame);
+  const scale = Number(meta.scale);
+  const end = getAnimationNLAMetaStripTimelineEndFrame(trackInput);
+  if (!Number.isFinite(start) || !Number.isFinite(scale) || scale <= 0 || !Number.isFinite(end) || frame < start || frame > end) return null;
+  const elapsed = Math.min(range.duration, Math.max(0, frame - start) / scale);
+  const sourceFrame = meta.reverse === true ? range.endFrame - elapsed : range.startFrame + elapsed;
+  return Math.max(range.startFrame, Math.min(range.endFrame, sourceFrame));
+}
+
+/** Map one original child-strip event into the meta strip's scene-time timeline. */
+export function getAnimationNLAMetaStripSceneFrame(sourceFrame, trackInput) {
+  const source = Number(sourceFrame);
+  const meta = trackInput?.metaStrip;
+  const range = getAnimationNLAMetaStripSourceRange(trackInput);
+  if (!Number.isFinite(source) || !meta || !range || source < range.startFrame - 1e-9 || source > range.endFrame + 1e-9) return null;
+  const elapsed = meta.reverse === true ? range.endFrame - source : source - range.startFrame;
+  return Number(meta.startFrame) + elapsed * Number(meta.scale);
+}
+
+function normalizeAnimationNLAMetaStrip(input, strips) {
+  if (!input || typeof input !== 'object') return null;
+  const id = String(input.id ?? '').trim();
+  if (!META_STRIP_ID.test(id) || !Array.isArray(input.stripIds)) return null;
+  const byId = new Map(strips.map(strip => [strip.id, strip]));
+  const stripIds = [...new Set(input.stripIds.map(value => String(value)))].filter(value => byId.has(value));
+  if (stripIds.length < 1) return null;
+  const members = stripIds.map(value => byId.get(value));
+  const sourceStart = Math.min(...members.map(strip => Number(strip.startFrame)));
+  const sourceEnd = Math.max(...members.map(strip => getAnimationNLAStripTimelineEndFrame(strip)));
+  const duration = Math.max(0, sourceEnd - sourceStart);
+  const startFrame = Math.round(clamp(input.startFrame, ANIMATION_NLA_LIMITS.minFrame, ANIMATION_NLA_LIMITS.maxFrame, sourceStart));
+  const minScale = Math.max(ANIMATION_NLA_LIMITS.minScale, ...members.map(strip => ANIMATION_NLA_LIMITS.minScale / strip.scale));
+  const maxStripScale = Math.min(ANIMATION_NLA_LIMITS.maxScale, ...members.map(strip => ANIMATION_NLA_LIMITS.maxScale / strip.scale));
+  const maxTimelineScale = duration > 0 ? (ANIMATION_NLA_LIMITS.maxFrame - startFrame) / duration : ANIMATION_NLA_LIMITS.maxScale;
+  const maxScale = Math.min(maxStripScale, maxTimelineScale);
+  if (!Number.isFinite(maxScale) || maxScale < minScale) return null;
+  const scale = Math.round(clamp(input.scale, minScale, maxScale, 1) * 1000) / 1000;
+  return {
+    id,
+    name: cleanName(input.name, 'NLA Meta Strip'),
+    stripIds,
+    startFrame,
+    scale,
+    reverse: input.reverse === true,
+    muted: input.muted === true
+  };
+}
+
+export function createAnimationNLAMetaStrip(inputTracks, trackId, options = {}, actions = [], materialSlotCount = 0) {
+  const tracks = normalizeAnimationNLATracks(inputTracks, actions, materialSlotCount);
+  const track = tracks.find(item => item.id === String(trackId));
+  if (!track) return { changed: false, reason: 'Select an existing NLA track before grouping its strips.' };
+  if (track.metaStrip) return { changed: false, reason: 'This NLA track already has a Meta Strip. Ungroup it before creating another.' };
+  if (track.strips.length < 2) return { changed: false, reason: 'A Meta Strip requires at least two child strips on the same NLA track.' };
+  const usedIds = new Set(tracks.map(item => item.metaStrip?.id).filter(Boolean));
+  const id = String(options.id || nextId('nla-meta', usedIds));
+  if (!META_STRIP_ID.test(id) || usedIds.has(id)) return { changed: false, reason: 'Could not allocate a unique NLA Meta Strip ID.' };
+  const firstStart = Math.min(...track.strips.map(strip => strip.startFrame));
+  const metaStrip = normalizeAnimationNLAMetaStrip({
+    id,
+    name: options.name || `${track.name} Meta`,
+    stripIds: options.stripIds || track.strips.map(strip => strip.id),
+    startFrame: options.startFrame ?? firstStart,
+    scale: options.scale ?? 1,
+    reverse: options.reverse,
+    muted: options.muted
+  }, track.strips);
+  if (!metaStrip) return { changed: false, reason: 'The Meta Strip timing or child-strip selection exceeds the safe timeline bounds.' };
+  const nextTracks = tracks.map(item => item.id === track.id ? { ...item, metaStrip } : item);
+  return { changed: true, tracks: nextTracks, trackId: track.id, metaStrip: { ...metaStrip } };
+}
+
+export function updateAnimationNLAMetaStrip(inputTracks, actions, trackId, settings = {}, materialSlotCount = 0) {
+  const tracks = normalizeAnimationNLATracks(inputTracks, actions, materialSlotCount);
+  const track = tracks.find(item => item.id === String(trackId));
+  if (!track?.metaStrip) return { changed: false, reason: 'Select an existing NLA Meta Strip to update.' };
+  const metaStrip = normalizeAnimationNLAMetaStrip({ ...track.metaStrip, ...settings, id: track.metaStrip.id, stripIds: track.metaStrip.stripIds }, track.strips);
+  if (!metaStrip) return { changed: false, reason: 'The Meta Strip update would exceed the 1–1000 frame or child time-scale limits.' };
+  const nextTracks = tracks.map(item => item.id === track.id ? { ...item, metaStrip } : item);
+  return { changed: true, tracks: nextTracks, trackId: track.id, metaStrip: { ...metaStrip } };
+}
+
+export function ungroupAnimationNLAMetaStrip(inputTracks, actions, trackId, materialSlotCount = 0) {
+  const tracks = normalizeAnimationNLATracks(inputTracks, actions, materialSlotCount);
+  const track = tracks.find(item => item.id === String(trackId));
+  if (!track?.metaStrip) return { changed: false, reason: 'Select an existing NLA Meta Strip to ungroup.' };
+  const range = getAnimationNLAMetaStripSourceRange(track);
+  if (!range) return { changed: false, reason: 'The Meta Strip has no valid child strips to restore.' };
+  const meta = track.metaStrip;
+  const members = new Set(meta.stripIds);
+  const byId = actionIndex(actions);
+  const updatedStrips = [];
+  for (const strip of track.strips) {
+    if (!members.has(strip.id)) { updatedStrips.push(strip); continue; }
+    const sourceEnd = getAnimationNLAStripTimelineEndFrame(strip);
+    const exactStartFrame = meta.startFrame + (meta.reverse ? range.endFrame - sourceEnd : strip.startFrame - range.startFrame) * meta.scale;
+    const startFrame = Math.round(exactStartFrame);
+    const exactScale = strip.scale * meta.scale;
+    const scale = Math.round(exactScale * 1000) / 1000;
+    const exactBlendIn = (meta.reverse ? strip.blendOutFrames : strip.blendInFrames) * meta.scale;
+    const exactBlendOut = (meta.reverse ? strip.blendInFrames : strip.blendOutFrames) * meta.scale;
+    const blendInFrames = Math.round(exactBlendIn);
+    const blendOutFrames = Math.round(exactBlendOut);
+    const rawEnd = startFrame + Math.max(1, strip.actionEndFrame - strip.actionStartFrame) * scale * strip.repeat;
+    const action = byId.get(strip.actionId);
+    const losesTimingPrecision = Math.abs(exactStartFrame - startFrame) > 1e-8 ||
+      Math.abs(exactScale - scale) > 1e-8 || Math.abs(exactBlendIn - blendInFrames) > 1e-8 ||
+      Math.abs(exactBlendOut - blendOutFrames) > 1e-8;
+    if (!action || losesTimingPrecision || startFrame < ANIMATION_NLA_LIMITS.minFrame || startFrame > ANIMATION_NLA_LIMITS.maxFrame ||
+        scale < ANIMATION_NLA_LIMITS.minScale || scale > ANIMATION_NLA_LIMITS.maxScale || rawEnd > ANIMATION_NLA_LIMITS.maxFrame + 1e-9 ||
+        blendInFrames > ANIMATION_NLA_LIMITS.maxBlendFrames || blendOutFrames > ANIMATION_NLA_LIMITS.maxBlendFrames) {
+      return { changed: false, reason: 'Ungrouping would exceed a child-strip frame, time-scale or fade limit, or require fractional timing that child strips cannot store. Adjust the Meta Strip before ungrouping.' };
+    }
+    const updated = normalizeStrip({
+      ...strip,
+      startFrame,
+      scale,
+      reverse: strip.reverse !== (meta.reverse === true),
+      blendInFrames,
+      blendOutFrames
+    }, action);
+    if (!updated) return { changed: false, reason: 'A child strip could not be restored from the Meta Strip.' };
+    updatedStrips.push(updated);
+  }
+  const nextTracks = tracks.map(item => {
+    if (item.id !== track.id) return item;
+    const next = { ...item, strips: updatedStrips };
+    delete next.metaStrip;
+    return next;
+  });
+  return { changed: true, tracks: nextTracks, trackId: track.id, stripCount: members.size };
 }
 
 /** Evaluate a strip-wide scene-time fade envelope. Zero-width fades preserve legacy influence. */

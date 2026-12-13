@@ -3,6 +3,7 @@ import { detectCapabilities } from './core/DeviceCapabilities.js';
 import { materialColorInputValue } from './core/MaterialSettings.js';
 import { getDefaultRenderOutputPreset, getRenderOutputPresets, resolveRenderOutputPreset, buildRenderOutputFilename } from './core/RenderOutput.js';
 import { normalizeTransformKeyframes } from './core/AnimationTimeline.js';
+import { getAnimationNLAMetaStripTimelineEndFrame } from './core/AnimationNLA.js';
 import { ANIMATION_MOTION_PATH_LIMITS } from './core/AnimationMotionPaths.js';
 import { ANIMATION_BAKE_LIMITS } from './core/AnimationBake.js';
 import { buildAnimationDopeSheetTracks, filterAnimationDopeSheetTracks, getAnimationDopeSheetMarkerPosition, ANIMATION_DOPE_SHEET_MAX_VISIBLE_TRACKS } from './core/AnimationDopeSheet.js';
@@ -2109,11 +2110,24 @@ function refreshAnimationNlaUI() {
     start: $('#animation-nla-start'), scale: $('#animation-nla-scale'), repeat: $('#animation-nla-repeat'),
     influence: $('#animation-nla-influence'), blend: $('#animation-nla-blend'), reverse: $('#animation-nla-reverse'),
     blendIn: $('#animation-nla-blend-in'), blendOut: $('#animation-nla-blend-out'), blendCurve: $('#animation-nla-blend-curve'),
-    trackMuted: $('#animation-nla-track-muted'), stripMuted: $('#animation-nla-strip-muted')
+    trackMuted: $('#animation-nla-track-muted'), stripMuted: $('#animation-nla-strip-muted'),
+    metaName: $('#animation-nla-meta-name'), metaStart: $('#animation-nla-meta-start'), metaScale: $('#animation-nla-meta-scale'),
+    metaReverse: $('#animation-nla-meta-reverse'), metaMuted: $('#animation-nla-meta-muted')
   };
   const canEdit = Boolean(selected && !blocked);
+  const hasMetaStrip = Boolean(selected?.track.metaStrip);
+  const canEditMeta = Boolean(canEdit && (hasMetaStrip || selected.track.strips.length >= 2));
+  const metaCreate = $('#animation-nla-meta-create');
+  const metaUpdate = $('#animation-nla-meta-update');
+  const metaUngroup = $('#animation-nla-meta-ungroup');
+  if (metaCreate) metaCreate.disabled = !canEdit || hasMetaStrip || selected.track.strips.length < 2;
+  if (metaUpdate) metaUpdate.disabled = !canEdit || !hasMetaStrip;
+  if (metaUngroup) metaUngroup.disabled = !canEdit || !hasMetaStrip;
   for (const control of [inputs.trackMuted, inputs.stripMuted, $('#animation-nla-update'), $('#animation-nla-remove')]) {
     if (control) control.disabled = !canEdit;
+  }
+  for (const control of [inputs.metaName, inputs.metaStart, inputs.metaScale, inputs.metaReverse, inputs.metaMuted]) {
+    if (control) control.disabled = !canEditMeta;
   }
   if (selected) {
     if (activeElement !== inputs.start) inputs.start.value = String(selected.strip.startFrame);
@@ -2127,13 +2141,21 @@ function refreshAnimationNlaUI() {
     if (activeElement !== inputs.reverse) inputs.reverse.checked = selected.strip.reverse;
     if (activeElement !== inputs.trackMuted) inputs.trackMuted.checked = selected.track.muted;
     if (activeElement !== inputs.stripMuted) inputs.stripMuted.checked = selected.strip.muted;
+    const meta = selected.track.metaStrip;
+    if (activeElement !== inputs.metaName) inputs.metaName.value = meta?.name || `${selected.track.name} Meta`;
+    if (activeElement !== inputs.metaStart) inputs.metaStart.value = String(meta?.startFrame ?? Math.min(...selected.track.strips.map(strip => strip.startFrame)));
+    if (activeElement !== inputs.metaScale) inputs.metaScale.value = String(meta?.scale ?? 1);
+    if (activeElement !== inputs.metaReverse) inputs.metaReverse.checked = meta?.reverse === true;
+    if (activeElement !== inputs.metaMuted) inputs.metaMuted.checked = meta?.muted === true;
   }
   const status = $('#animation-nla-status');
   const laneCount = targets.reduce((sum, target) => sum + sceneDocument.getAnimationNLATracks(target).length, 0);
   const stripCount = entries.length;
   if (status) {
+    const meta = selected?.track.metaStrip;
+    const metaEnd = meta ? getAnimationNLAMetaStripTimelineEndFrame(selected.track) : null;
     status.textContent = selected
-      ? `${laneCount} selected-target NLA track${laneCount === 1 ? '' : 's'} · ${stripCount} strip${stripCount === 1 ? '' : 's'} · ${selected.object.name || 'Target'} / ${selected.track.name} / ${selected.action?.name || 'Missing Action'} · ${selected.strip.blendMode.toUpperCase()} · ${selected.strip.influence * 100}% influence · fade ${selected.strip.blendInFrames}/${selected.strip.blendOutFrames}f ${selected.strip.blendCurve}${selected.strip.muted || selected.track.muted ? ' · muted' : ''}.`
+      ? `${laneCount} selected-target NLA track${laneCount === 1 ? '' : 's'} · ${stripCount} strip${stripCount === 1 ? '' : 's'} · ${selected.object.name || 'Target'} / ${selected.track.name} / ${selected.action?.name || 'Missing Action'} · ${selected.strip.blendMode.toUpperCase()} · ${selected.strip.influence * 100}% influence · fade ${selected.strip.blendInFrames}/${selected.strip.blendOutFrames}f ${selected.strip.blendCurve}${selected.strip.muted || selected.track.muted ? ' · muted' : ''}${meta ? ` · Meta “${meta.name}” ${meta.startFrame}–${metaEnd} @ ${meta.scale}×${meta.reverse ? ' reversed' : ''}${meta.muted ? ' · muted' : ''}` : ''}.`
       : `${laneCount} selected-target NLA track${laneCount === 1 ? '' : 's'} · ${stripCount} strips. Add a library Action as a non-destructive strip; NLA data is stored separately from keyframe tracks.`;
   }
   if (select) select.disabled = !entries.length || blocked;
@@ -3355,6 +3377,37 @@ function registerCommands() {
     refreshAnimationTimelineUI();
     refreshAnimatedMaterialControls();
     notify(`Updated NLA track on ${object.name || 'target'}.`, 'success');
+    return true;
+  });
+
+  commandBus.register('animation.nla.meta.create', ({ object, trackId, settings = {} } = {}) => {
+    const result = sceneDocument.createAnimationNLAMetaStrip(object, trackId, settings);
+    if (!result.changed) { notify(result.reason || 'The NLA Meta Strip could not be created.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationNlaUI();
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    notify(`Grouped ${result.metaStrip.stripIds.length} child strips as “${result.metaStrip.name}”.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.nla.meta.update', ({ object, trackId, settings = {} } = {}) => {
+    const result = sceneDocument.updateAnimationNLAMetaStrip(object, trackId, settings);
+    if (!result.changed) { notify(result.reason || 'The NLA Meta Strip could not be updated.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationNlaUI();
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    notify(`Updated Meta Strip “${result.metaStrip.name}”.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.nla.meta.ungroup', ({ object, trackId } = {}) => {
+    const result = sceneDocument.ungroupAnimationNLAMetaStrip(object, trackId);
+    if (!result.changed) { notify(result.reason || 'The NLA Meta Strip could not be ungrouped.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationNlaUI();
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    notify(`Ungrouped Meta Strip · restored ${result.stripCount} editable child strips.`, 'success');
     return true;
   });
 
@@ -8291,6 +8344,36 @@ $('#animation-nla-remove').addEventListener('click', () => {
   const selected = getSelectedAnimationNlaStripRecord();
   if (!selected) return;
   void run('animation.nla.strip.remove', { object: selected.object, trackId: selected.track.id, stripId: selected.strip.id });
+});
+
+$('#animation-nla-meta-create').addEventListener('click', () => {
+  const selected = getSelectedAnimationNlaStripRecord();
+  if (!selected) return;
+  const settings = {
+    name: $('#animation-nla-meta-name')?.value || `${selected.track.name} Meta`,
+    startFrame: Number($('#animation-nla-meta-start')?.value ?? animationCurrentFrame),
+    scale: Number($('#animation-nla-meta-scale')?.value ?? 1),
+    reverse: $('#animation-nla-meta-reverse')?.checked === true,
+    muted: $('#animation-nla-meta-muted')?.checked === true
+  };
+  void run('animation.nla.meta.create', { object: selected.object, trackId: selected.track.id, settings });
+});
+$('#animation-nla-meta-update').addEventListener('click', () => {
+  const selected = getSelectedAnimationNlaStripRecord();
+  if (!selected) return;
+  const settings = {
+    name: $('#animation-nla-meta-name')?.value || `${selected.track.name} Meta`,
+    startFrame: Number($('#animation-nla-meta-start')?.value),
+    scale: Number($('#animation-nla-meta-scale')?.value),
+    reverse: $('#animation-nla-meta-reverse')?.checked === true,
+    muted: $('#animation-nla-meta-muted')?.checked === true
+  };
+  void run('animation.nla.meta.update', { object: selected.object, trackId: selected.track.id, settings });
+});
+$('#animation-nla-meta-ungroup').addEventListener('click', () => {
+  const selected = getSelectedAnimationNlaStripRecord();
+  if (!selected) return;
+  void run('animation.nla.meta.ungroup', { object: selected.object, trackId: selected.track.id });
 });
 $('#animation-action-rename').addEventListener('click', () => {
   if (!selectedAnimationActionId) return;
