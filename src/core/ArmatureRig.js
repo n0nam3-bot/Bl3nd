@@ -1,3 +1,4 @@
+import { normalizeBoneAnimationKeyframes } from './BoneAnimation.js';
 /** Bounded editable armature/bone hierarchy records and pose channels for CPU skinning. */
 export const ARMATURE_LIMITS = Object.freeze({
   armatures: 16,
@@ -89,6 +90,7 @@ function normalizeBone(input, fallbackId) {
   if (!Number.isFinite(length) || length < ARMATURE_LIMITS.minimumBoneLength || length > ARMATURE_LIMITS.maximumBoneLength) return null;
   const parentId = input.parentId == null || input.parentId === '' ? null : String(input.parentId).trim();
   if (parentId && !validId(parentId)) return null;
+  const keyframes = normalizeBoneAnimationKeyframes(input.keyframes);
   return {
     id,
     name: cleanText(input.name, 'Bone', ARMATURE_LIMITS.nameLength),
@@ -97,7 +99,8 @@ function normalizeBone(input, fallbackId) {
     head,
     tail,
     roll: Math.round(clamp(input.roll, -Math.PI * 20, Math.PI * 20, 0) * 1e6) / 1e6,
-    pose: normalizeBonePose(input.pose)
+    pose: normalizeBonePose(input.pose),
+    ...(keyframes.length ? { keyframes } : {})
   };
 }
 

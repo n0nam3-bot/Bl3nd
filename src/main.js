@@ -2934,6 +2934,13 @@ function refreshAnimationTimelineUI() {
       keyframesByFrame.set(keyframe.frame, (keyframesByFrame.get(keyframe.frame) || 0) + 1);
     }
   }
+  const activeArmature = sceneDocument.getArmature(sceneDocument.activeArmatureId);
+  const activeBone = activeArmature?.bones.find(item => item.id === sceneDocument.activeArmatureBoneId) || null;
+  const selectedBoneKeys = activeBone?.keyframes || [];
+  if (selectedBoneKeys.length) {
+    trackCount++;
+    for (const keyframe of selectedBoneKeys) keyframesByFrame.set(keyframe.frame, (keyframesByFrame.get(keyframe.frame) || 0) + 1);
+  }
   const strip = $('#animation-keyframe-strip');
   if (strip) {
     strip.replaceChildren();
@@ -2961,9 +2968,10 @@ function refreshAnimationTimelineUI() {
       : 'scene object';
     const materialLabel = selectedMaterialTrack
       ? ` · ${sceneDocument.getMaterialSlotLabels(materialMesh)[activeMaterialSlotIndex] || `Slot ${activeMaterialSlotIndex + 1}`} material slot` : '';
-    statusLine.textContent = targets.length || selectedMaterialTrack
-      ? `${targets.length ? `${targets.length} selected ${kindLabel}${targets.length === 1 ? '' : 's'}` : 'Material animation'} · ${trackCount} keyed track${trackCount === 1 ? '' : 's'}${targetLabel ? ` · ${targetLabel}` : ''}${materialLabel}`
-      : 'Select mesh objects, a scene camera or a light to create transform keys, or select a mesh material slot to key its PBR appearance.';
+    const boneLabel = selectedBoneKeys.length ? ` · ${activeArmature?.name || 'Armature'} / ${activeBone?.name || 'Bone'} · ${selectedBoneKeys.length} bone keys` : '';
+    statusLine.textContent = targets.length || selectedMaterialTrack || selectedBoneKeys.length
+      ? `${targets.length ? `${targets.length} selected ${kindLabel}${targets.length === 1 ? '' : 's'}` : selectedMaterialTrack ? 'Material animation' : 'Bone animation'} · ${trackCount} keyed track${trackCount === 1 ? '' : 's'}${targetLabel ? ` · ${targetLabel}` : ''}${materialLabel}${boneLabel}`
+      : 'Select mesh objects, a scene camera or a light to create transform keys, select a mesh material slot to key PBR appearance, or insert keys for the active armature bone.';
     statusLine.dataset.keyCount = String(markerCount);
   }
   const insertButton = $('#animation-keyframe-insert');
@@ -3025,6 +3033,7 @@ function setAnimationFrame(frame) {
   if (!Number.isFinite(next)) return false;
   animationCurrentFrame = Math.max(settings.startFrame, Math.min(settings.endFrame, next));
   sceneDocument.applyTransformAnimation(animationCurrentFrame);
+  refreshArmatureBoneAnimationUI();
   refreshAnimatedMaterialControls();
   viewport?.invalidateSelectionOutlines?.();
   syncAnimationPlayheadUI();
@@ -3038,6 +3047,7 @@ function pauseAnimationPlayback() {
   animationPlaybackRaf = 0;
   animationPlaybackTimestamp = 0;
   refreshAnimationTimelineUI();
+  refreshArmatureBoneAnimationUI();
   return true;
 }
 
@@ -3045,12 +3055,13 @@ function startAnimationPlayback() {
   if (sceneDocument.mode !== 'object' || viewport.renderCaptureActive || modifierStack.busy || modalTransform.active || viewport.modalOperationActive) { notify('Finish the active operation and return to Object Mode before playing the animation.', 'error'); return false; }
   const settings = sceneDocument.getAnimationSettings();
   if (!sceneDocument.hasAnyAnimationTracks()) {
-    notify('Insert at least one transform or material keyframe before playback.', 'error');
+    notify('Insert at least one transform, material or bone pose keyframe before playback.', 'error');
     return false;
   }
   if (animationCurrentFrame >= settings.endFrame) setAnimationFrame(settings.startFrame);
   animationPlaybackActive = true;
   animationPlaybackTimestamp = 0;
+  refreshArmatureBoneAnimationUI();
   const tick = timestamp => {
     if (!animationPlaybackActive) return;
     if (!animationPlaybackTimestamp) animationPlaybackTimestamp = timestamp;
@@ -4636,10 +4647,29 @@ function registerCommands() {
     return result;
   });
   commandBus.register('armature.bone.update', ({ armatureId = sceneDocument.activeArmatureId, boneId = sceneDocument.activeArmatureBoneId, settings = {} } = {}) => {
-    const result = sceneDocument.updateArmatureBone(armatureId, boneId, settings);
+    const result = sceneDocument.updateArmatureBone(armatureId, boneId, settings, {
+      frame: animationCurrentFrame,
+      autoKey: sceneDocument.getAnimationSettings().autoKey
+    });
     if (!result.changed) { if (result.reason && !/already has those settings/i.test(result.reason)) notify(result.reason, 'error'); return false; }
     refresh();
-    status(`Updated bone ${result.bone.name} · pose guide rebuilt`);
+    status(result.keyed
+      ? `Updated ${result.bone.name} · bone key at frame ${Math.round(animationCurrentFrame)}`
+      : `Updated bone ${result.bone.name} · pose guide rebuilt`);
+    return result;
+  });
+  commandBus.register('armature.bone.key_insert', ({ armatureId = sceneDocument.activeArmatureId, boneId = sceneDocument.activeArmatureBoneId, frame = animationCurrentFrame } = {}) => {
+    const result = sceneDocument.setArmatureBoneKeyframe(armatureId, boneId, frame);
+    if (!result.changed) { if (result.reason) notify(result.reason, 'error'); return false; }
+    refresh();
+    status(`Inserted ${result.bone.name} pose key · frame ${result.keyframe.frame}`);
+    return result;
+  });
+  commandBus.register('armature.bone.key_remove', ({ armatureId = sceneDocument.activeArmatureId, boneId = sceneDocument.activeArmatureBoneId, frame = animationCurrentFrame } = {}) => {
+    const result = sceneDocument.removeArmatureBoneKeyframe(armatureId, boneId, frame);
+    if (!result.changed) { if (result.reason) notify(result.reason, 'error'); return false; }
+    refresh();
+    status(`Removed ${result.bone.name} pose key · frame ${result.frame}`);
     return result;
   });
   commandBus.register('armature.bone.reparent', ({ armatureId = sceneDocument.activeArmatureId, boneId = sceneDocument.activeArmatureBoneId, parentId = null, connected = false } = {}) => {
@@ -7757,6 +7787,37 @@ function uvPreviewPoint(event) {
   return { u: (px - inset) / size, v: 1 - (py - inset) / size };
 }
 
+function refreshArmatureBoneAnimationUI() {
+  const armature = sceneDocument.getArmature(sceneDocument.activeArmatureId);
+  const bone = armature?.bones.find(item => item.id === sceneDocument.activeArmatureBoneId) || null;
+  const pose = bone ? sceneDocument.getArmatureBonePoseAtFrame(armature.id, bone.id, animationCurrentFrame) : null;
+  const write = (selector, values, angleDegrees = false) => {
+    for (const input of $$(selector)) {
+      if (document.activeElement === input) continue;
+      const axis = input.dataset.armaturePoseLocation || input.dataset.armaturePoseRotation || input.dataset.armaturePoseScale;
+      const index = ['x', 'y', 'z'].indexOf(axis);
+      const raw = values?.[index];
+      input.value = Number.isFinite(raw) ? (angleDegrees ? (raw * 180 / Math.PI).toFixed(2) : raw.toFixed(3)) : '';
+    }
+  };
+  write('[data-armature-pose-location]', pose?.location);
+  write('[data-armature-pose-rotation]', pose?.rotation, true);
+  write('[data-armature-pose-scale]', pose?.scale);
+  const blocked = sceneDocument.mode !== 'object' || viewport.renderCaptureActive || modifierStack.busy ||
+    modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active ||
+    viewport.modalOperationActive || animationPlaybackActive;
+  const keyframes = bone?.keyframes || [];
+  const currentKey = keyframes.some(keyframe => keyframe.frame === Math.round(animationCurrentFrame));
+  const insert = $('#armature-bone-key-insert');
+  const remove = $('#armature-bone-key-remove');
+  if (insert) insert.disabled = blocked || !bone;
+  if (remove) remove.disabled = blocked || !currentKey;
+  const statusNode = $('#armature-bone-animation-status');
+  if (statusNode) statusNode.textContent = bone
+    ? `${keyframes.length}/120 pose keys · frame ${Math.round(animationCurrentFrame)}${currentKey ? ' · key at playhead' : ''} · keys interpolate Location, Rotation and Scale; Auto Key inserts when enabled.`
+    : 'Select an armature bone to animate its local pose on the shared timeline.';
+}
+
 function refreshArmatureRigUI() {
   const armatureSelect = $('#armature-select');
   const boneSelect = $('#armature-bone-select');
@@ -7819,11 +7880,12 @@ function refreshArmatureRigUI() {
       input.disabled = blocked || !bone;
     }
   };
+  const displayedPose = bone ? sceneDocument.getArmatureBonePoseAtFrame(armature.id, bone.id, animationCurrentFrame) : null;
   writeVector('[data-armature-head]', bone?.head);
   writeVector('[data-armature-tail]', bone?.tail);
-  writeVector('[data-armature-pose-location]', bone?.pose?.location);
-  writeVector('[data-armature-pose-rotation]', bone?.pose?.rotation, true);
-  writeVector('[data-armature-pose-scale]', bone?.pose?.scale);
+  writeVector('[data-armature-pose-location]', displayedPose?.location || bone?.pose?.location);
+  writeVector('[data-armature-pose-rotation]', displayedPose?.rotation || bone?.pose?.rotation, true);
+  writeVector('[data-armature-pose-scale]', displayedPose?.scale || bone?.pose?.scale);
   const roll = $('#armature-bone-roll');
   if (roll) { if (document.activeElement !== roll) roll.value = bone ? (bone.roll * 180 / Math.PI).toFixed(2) : '0'; roll.disabled = blocked || !bone; }
   armatureSelect.disabled = blocked || !armatures.length;
@@ -7840,6 +7902,7 @@ function refreshArmatureRigUI() {
   if (status) status.textContent = !armature
     ? 'Add an armature to begin. Armature guides are visible in the viewport but are not exported.'
     : `${armature.name} · ${armature.bones.length}/64 bones · ${armatures.length}/16 armatures · ${bone ? `Active: ${bone.name}` : 'No active bone'}. Pose transforms are hierarchical; bound vertex groups deform eligible meshes with CPU skinning in Object Mode.`;
+  refreshArmatureBoneAnimationUI();
 }
 
 function refreshVertexGroupUI() {
@@ -10213,6 +10276,12 @@ $('#armature-reparent-bone').addEventListener('click', () => run('armature.bone.
   parentId: $('#armature-parent-select')?.value || null, connected: Boolean($('#armature-connected')?.checked)
 }));
 $('#armature-parent-select').addEventListener('change', refreshArmatureRigUI);
+$('#armature-bone-key-insert').addEventListener('click', () => run('armature.bone.key_insert', {
+  armatureId: sceneDocument.activeArmatureId, boneId: sceneDocument.activeArmatureBoneId, frame: animationCurrentFrame
+}));
+$('#armature-bone-key-remove').addEventListener('click', () => run('armature.bone.key_remove', {
+  armatureId: sceneDocument.activeArmatureId, boneId: sceneDocument.activeArmatureBoneId, frame: animationCurrentFrame
+}));
 $('#armature-apply-bone').addEventListener('click', () => {
   const armature = sceneDocument.getArmature(sceneDocument.activeArmatureId);
   const bone = armature?.bones.find(item => item.id === sceneDocument.activeArmatureBoneId);

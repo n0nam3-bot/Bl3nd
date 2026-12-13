@@ -51,6 +51,7 @@ import { PROPERTY_DRIVER_LIMITS, createPropertyDriverRecord, evaluatePropertyDri
 import { ARMATURE_LIMITS, addArmatureBoneRecord, buildArmatureBoneEvaluationOrder, createArmatureRecord, normalizeArmatureRecord, normalizeArmatureRecords, reparentArmatureBoneRecord, removeArmatureBoneRecord, updateArmatureBoneRecord, updateArmatureRecord } from './ArmatureRig.js';
 import { assignVertexGroupWeights, createVertexGroupRecord, getVertexGroupTopologySignature, getVertexGroupWeightedVertices, normalizeVertexGroupState, remapVertexGroupStateForFaces, removeVertexGroupRecord, updateVertexGroupRecord } from './VertexGroups.js';
 import { deformVertexPositionsCPU, getSkinningBindingKey, normalizeInverseBindMatrix } from './Skinning.js';
+import { BONE_ANIMATION_LIMITS, evaluateBoneAnimationKeyframes, insertBoneAnimationKeyframe, removeBoneAnimationKeyframe } from './BoneAnimation.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -395,6 +396,7 @@ export class SceneDocument {
     this.activeCollectionId = DEFAULT_SCENE_COLLECTION_ID;
     this.pivot = 'median'; this.selectionMode = 'face'; this.nameCounter = 1; this.lightingSettings = normalizeSceneLighting(DEFAULT_SCENE_LIGHTING);
     this.animationSettings = normalizeAnimationSettings(DEFAULT_ANIMATION_SETTINGS);
+    this.currentAnimationFrame = 1;
     this.animationActions = [];
     this.animationActionCounter = 1;
     this.constraintObjectCounter = 1;
@@ -2520,7 +2522,7 @@ export class SceneDocument {
     if (previous) this.disposeArmatureGuide(previous);
     if (!normalized.bones.some(bone => bone.id === this.activeArmatureBoneId)) this.activeArmatureBoneId = normalized.bones[0]?.id || null;
     this.syncArmatureSelectionAppearance();
-    this.applyArmatureSkinning();
+    this.applyArmatureBoneAnimation(this.currentAnimationFrame || 1);
     return normalized;
   }
 
@@ -2581,16 +2583,122 @@ export class SceneDocument {
     return { changed: true, armature: updated, bone: result.bone };
   }
 
-  updateArmatureBone(armatureId, boneId, settings = {}) {
+  updateArmatureBone(armatureId, boneId, settings = {}, { frame = this.currentAnimationFrame, autoKey = false } = {}) {
     const current = this.getArmature(armatureId);
     if (!current) return { changed: false, reason: 'Select an armature before editing a bone.' };
-    const result = updateArmatureBoneRecord(current, boneId, settings);
-    if (!result.changed) return result;
-    const updated = this.replaceArmatureRecord(result.armature);
+    const currentBone = current.bones.find(item => item.id === String(boneId));
+    if (!currentBone) return { changed: false, reason: 'Select an existing bone before editing its pose.' };
+    const requestedPose = settings?.pose && typeof settings.pose === 'object' ? settings.pose : null;
+    const displayedPose = this.getArmatureBonePoseAtFrame(armatureId, boneId, frame);
+    const poseChanged = requestedPose && JSON.stringify(requestedPose) !== JSON.stringify(displayedPose);
+    const hasTrack = (currentBone.keyframes || []).length > 0;
+    const writeKey = Boolean(poseChanged && (autoKey === true || hasTrack));
+    if (writeKey && !hasTrack && (this.getArmatureBoneAnimationTrackCount() >= BONE_ANIMATION_LIMITS.maxTracksPerScene || this.getAnimationTrackCount() >= ANIMATION_MAX_TRACKS)) {
+      return { changed: false, reason: `The scene has reached its animated-track limit (${Math.min(BONE_ANIMATION_LIMITS.maxTracksPerScene, ANIMATION_MAX_TRACKS)}).` };
+    }
+    const safeSettings = { ...(settings || {}) };
+    if (writeKey || hasTrack) delete safeSettings.pose;
+    let nextArmature = current;
+    let nextBone = currentBone;
+    if (Object.keys(safeSettings).length) {
+      const recordResult = updateArmatureBoneRecord(nextArmature, boneId, safeSettings);
+      if (recordResult.changed) { nextArmature = recordResult.armature; nextBone = recordResult.bone; }
+      else if (recordResult.reason && !/already has those settings/i.test(recordResult.reason)) return recordResult;
+    }
+    let keyframe = null;
+    if (writeKey) {
+      const inserted = insertBoneAnimationKeyframe(nextBone.keyframes || [], frame, requestedPose);
+      if (!inserted.ok) return { changed: false, reason: inserted.reason };
+      if (inserted.changed) {
+        const keyed = updateArmatureBoneRecord(nextArmature, boneId, { keyframes: inserted.keyframes });
+        if (!keyed.changed) return { changed: false, reason: keyed.reason || 'The bone key could not be stored.' };
+        nextArmature = keyed.armature; nextBone = keyed.bone; keyframe = inserted.keyframe;
+      }
+    }
+    if (nextArmature === current) return { changed: false, reason: 'The bone already has those settings.' };
+    const updated = this.replaceArmatureRecord(nextArmature);
     if (!updated) return { changed: false, reason: 'The bone guide could not be rebuilt.' };
     this.activeArmatureId = updated.id;
     this.activeArmatureBoneId = String(boneId);
-    return { changed: true, armature: updated, bone: result.bone };
+    return { changed: true, armature: updated, bone: updated.bones.find(item => item.id === String(boneId)), keyframe, keyed: writeKey };
+  }
+
+  getArmatureBoneKeyframes(armatureId = this.activeArmatureId, boneId = this.activeArmatureBoneId) {
+    const bone = this.getArmature(armatureId)?.bones.find(item => item.id === String(boneId || ''));
+    return (bone?.keyframes || []).map(keyframe => ({ ...keyframe, pose: {
+      location: keyframe.pose.location.slice(), rotation: keyframe.pose.rotation.slice(), scale: keyframe.pose.scale.slice()
+    } }));
+  }
+
+  getArmatureBonePoseAtFrame(armatureId = this.activeArmatureId, boneId = this.activeArmatureBoneId, frame = this.currentAnimationFrame) {
+    const bone = this.getArmature(armatureId)?.bones.find(item => item.id === String(boneId || ''));
+    if (!bone) return null;
+    return evaluateBoneAnimationKeyframes(bone.keyframes, frame) || {
+      location: bone.pose.location.slice(), rotation: bone.pose.rotation.slice(), scale: bone.pose.scale.slice()
+    };
+  }
+
+  setArmatureBoneKeyframe(armatureId = this.activeArmatureId, boneId = this.activeArmatureBoneId, frame = this.currentAnimationFrame, pose = null) {
+    const current = this.getArmature(armatureId);
+    const bone = current?.bones.find(item => item.id === String(boneId || ''));
+    if (!current || !bone) return { changed: false, reason: 'Select an existing armature bone before inserting a key.' };
+    const keyframes = bone.keyframes || [];
+    if (!keyframes.length && (this.getArmatureBoneAnimationTrackCount() >= BONE_ANIMATION_LIMITS.maxTracksPerScene || this.getAnimationTrackCount() >= ANIMATION_MAX_TRACKS)) {
+      return { changed: false, reason: `The scene has reached its animated-track limit (${Math.min(BONE_ANIMATION_LIMITS.maxTracksPerScene, ANIMATION_MAX_TRACKS)}).` };
+    }
+    const value = pose || this.getArmatureBonePoseAtFrame(armatureId, boneId, frame);
+    const result = insertBoneAnimationKeyframe(keyframes, frame, value);
+    if (!result.ok || !result.changed) return { changed: false, reason: result.reason || 'This bone already has the same pose at the current frame.' };
+    const record = updateArmatureBoneRecord(current, boneId, { keyframes: result.keyframes });
+    if (!record.changed) return { changed: false, reason: record.reason || 'The bone key could not be stored.' };
+    const updated = this.replaceArmatureRecord(record.armature);
+    if (!updated) return { changed: false, reason: 'The bone key was not committed because its guide could not be rebuilt.' };
+    this.activeArmatureId = updated.id; this.activeArmatureBoneId = String(boneId);
+    return { changed: true, armature: updated, bone: updated.bones.find(item => item.id === String(boneId)), keyframe: result.keyframe };
+  }
+
+  removeArmatureBoneKeyframe(armatureId = this.activeArmatureId, boneId = this.activeArmatureBoneId, frame = this.currentAnimationFrame) {
+    const current = this.getArmature(armatureId);
+    const bone = current?.bones.find(item => item.id === String(boneId || ''));
+    if (!current || !bone) return { changed: false, reason: 'Select an existing armature bone before removing a key.' };
+    const result = removeBoneAnimationKeyframe(bone.keyframes || [], frame);
+    if (!result.changed) return { changed: false, reason: `No bone key exists at frame ${Math.round(Number(frame))}.` };
+    const record = updateArmatureBoneRecord(current, boneId, { keyframes: result.keyframes });
+    if (!record.changed) return { changed: false, reason: record.reason || 'The bone key could not be removed.' };
+    const updated = this.replaceArmatureRecord(record.armature);
+    if (!updated) return { changed: false, reason: 'The bone key removal could not rebuild its guide.' };
+    this.activeArmatureId = updated.id; this.activeArmatureBoneId = String(boneId);
+    return { changed: true, armature: updated, bone: updated.bones.find(item => item.id === String(boneId)), frame: result.frame };
+  }
+
+  getArmatureBoneAnimationTrackCount() {
+    return (this.armatures || []).reduce((count, armature) => count + (armature.bones || []).filter(bone => (bone.keyframes || []).length > 0).length, 0);
+  }
+
+  applyArmatureBoneAnimation(frame = this.currentAnimationFrame) {
+    const value = Number(frame);
+    if (!Number.isFinite(value)) return { changed: false, bones: 0, skinning: { changed: false, count: 0, skipped: 0 } };
+    this.currentAnimationFrame = value;
+    let evaluated = 0;
+    for (const armature of this.armatures || []) {
+      const guide = this.armatureGroups.get(armature.id);
+      const groups = guide?.userData?.bl3ndArmatureBonePoseGroups;
+      if (!guide || !(groups instanceof Map)) continue;
+      for (const bone of armature.bones || []) {
+        const poseGroup = groups.get(bone.id);
+        if (!poseGroup) continue;
+        const pose = evaluateBoneAnimationKeyframes(bone.keyframes, value) || bone.pose;
+        poseGroup.position.fromArray(pose.location);
+        poseGroup.rotation.order = 'XYZ';
+        poseGroup.rotation.set(...pose.rotation);
+        poseGroup.scale.fromArray(pose.scale);
+        poseGroup.updateMatrix();
+        evaluated++;
+      }
+    }
+    this.scene.updateMatrixWorld(true);
+    const skinning = this.applyArmatureSkinning();
+    return { changed: evaluated > 0 || skinning.changed, bones: evaluated, skinning };
   }
 
   reparentArmatureBone(armatureId, boneId, parentId = null, connected = false) {
@@ -4787,7 +4895,7 @@ export class SceneDocument {
     const targets = [...this.objects, ...this.cameras, ...this.lights];
     const transformTracks = targets.reduce((count, object) => count + (this.getTransformKeyframes(object).length ? 1 : 0), 0);
     const nlaTracks = targets.reduce((count, object) => count + this.getAnimationNLATracks(object).length, 0);
-    return transformTracks + this.getMaterialAnimationTrackCount() + nlaTracks;
+    return transformTracks + this.getMaterialAnimationTrackCount() + nlaTracks + this.getArmatureBoneAnimationTrackCount();
   }
 
   hasAnyAnimationTracks() {
@@ -5451,6 +5559,7 @@ export class SceneDocument {
     if (applied) this.scene.updateMatrixWorld(true);
     this.applyMaterialAnimation(value);
     this.applyTransformConstraints();
+    this.applyArmatureBoneAnimation(value);
     return applied;
   }
 
@@ -7393,7 +7502,7 @@ export class SceneDocument {
       this.syncLightSelectionAppearance();
       if (this.mode === 'edit' && !this.activeObject) this.mode = 'object';
       this.scene.updateMatrixWorld(true);
-      this.applyArmatureSkinning();
+      this.applyArmatureBoneAnimation(1);
       committed = true;
 
       for (const mesh of previousState.objects) disposeObject(mesh);

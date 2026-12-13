@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
-const [scene, main, html, styles, worker, handoff, browser, version, groups, skin] = await Promise.all([
+const [scene, main, html, styles, worker, handoff, browser, version, groups, skin, boneAnimation] = await Promise.all([
   read('../src/core/SceneDocument.js'), read('../src/main.js'), read('../index.html'),
   read('../src/styles.css'), read('../sw.js'), read('../HANDOFF.md'),
-  read('./BROWSER_REGRESSION.md'), read('../version.json'), read('../src/core/VertexGroups.js'), read('../src/core/Skinning.js')
+  read('./BROWSER_REGRESSION.md'), read('../version.json'), read('../src/core/VertexGroups.js'), read('../src/core/Skinning.js'), read('../src/core/BoneAnimation.js')
 ]);
 
 test('SceneDocument owns weight data, edit selection, snapshots and safe topology invalidation', () => {
@@ -45,15 +45,16 @@ test('Scene UI exposes group creation, optional bone binding, assignment, remova
   assert.match(html, /<summary>Vertex groups &amp; bone weights<\/summary>/);
 });
 
-test('VertexGroups and Skinning cores are in the offline shell and v0.1.319 release markers agree', () => {
+test('VertexGroups, Skinning and BoneAnimation cores are in the offline shell and v0.1.320 release markers agree', () => {
   assert.match(worker, /\.\/src\/core\/VertexGroups\.js/);
   assert.match(worker, /\.\/src\/core\/Skinning\.js/);
-  assert.match(worker, /0\.1\.319/);
-  assert.match(html, /app-release" content="0\.1\.319"/);
-  assert.match(html, /APP v0\.1\.319/);
-  assert.match(html, /APP_RELEASE = '0\.1\.319'/);
-  assert.equal(JSON.parse(version).version, '0.1.319');
-  assert.match(handoff, /## v0\.1\.319 — CPU Bone Skinning Foundation/);
+  assert.match(worker, /\.\/src\/core\/BoneAnimation\.js/);
+  assert.match(worker, /0\.1\.320/);
+  assert.match(html, /app-release" content="0\.1\.320"/);
+  assert.match(html, /APP v0\.1\.320/);
+  assert.match(html, /APP_RELEASE = '0\.1\.320'/);
+  assert.equal(JSON.parse(version).version, '0.1.320');
+  assert.match(handoff, /## v0\.1\.320 — CPU Bone Skinning Foundation/);
   assert.match(browser, /Vertex Groups & Bone Weight Authoring \(v0\.1\.318\)/);
   assert.match(browser, /CPU Bone Skinning Foundation \(v0\.1\.319\)/);
 });
@@ -70,4 +71,8 @@ test('weight core is bounded, topology-aware and contains no dynamic code execut
     assert.match(skin, new RegExp(`export (?:const|function) ${name}\\b`));
   }
   assert.doesNotMatch(skin, /eval\s*\(|new Function\s*\(/);
+  for (const name of ['BONE_ANIMATION_LIMITS', 'normalizeBoneAnimationKeyframes', 'insertBoneAnimationKeyframe', 'evaluateBoneAnimationKeyframes']) {
+    assert.match(boneAnimation, new RegExp(`export (?:const|function) ${name}\\b`));
+  }
+  assert.doesNotMatch(boneAnimation, /eval\s*\(|new Function\s*\(/);
 });

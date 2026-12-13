@@ -55,11 +55,11 @@ test('Material Bake Help and Android/desktop regression steps explain slot-only 
   assert.match(browser, /disabled assigned Action track with an active Material NLA lane uses that lane's captured base pose/);
 });
 
-test('Material Bake retains offline shell coverage and the v0.1.319 release markers', () => {
+test('Material Bake retains offline shell coverage and the v0.1.320 release markers', () => {
   const worker = read('sw.js');
   const html = read('index.html');
-  assert.match(worker, /0\.1\.319/);
-  assert.match(html, /app-release" content="0\.1\.319"/);
-  assert.match(html, /APP_RELEASE = '0\.1\.319'/);
-  assert.equal(JSON.parse(read('version.json')).version, '0.1.319');
+  assert.match(worker, /0\.1\.320/);
+  assert.match(html, /app-release" content="0\.1\.320"/);
+  assert.match(html, /APP_RELEASE = '0\.1\.320'/);
+  assert.equal(JSON.parse(read('version.json')).version, '0.1.320');
 });

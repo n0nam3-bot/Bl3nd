@@ -24,7 +24,7 @@ test('SceneDocument owns armature guide lifecycle and rest/pose bone operations'
 });
 
 test('armature UI provides direct controls for creation, parenting, rest edits and pose transforms', () => {
-  for (const id of ['armature-select', 'armature-add', 'armature-remove', 'armature-bone-select', 'armature-add-root-bone', 'armature-add-child-bone', 'armature-remove-bone', 'armature-parent-select', 'armature-connected', 'armature-apply-bone']) {
+  for (const id of ['armature-select', 'armature-add', 'armature-remove', 'armature-bone-select', 'armature-add-root-bone', 'armature-add-child-bone', 'armature-remove-bone', 'armature-parent-select', 'armature-connected', 'armature-apply-bone', 'armature-bone-key-insert', 'armature-bone-key-remove', 'armature-bone-animation-status']) {
     assert.ok(index.includes(`id="${id}"`), `missing ${id}`);
   }
   assert.match(index, /data-armature-head="x"/);
@@ -35,6 +35,10 @@ test('armature UI provides direct controls for creation, parenting, rest edits a
   assert.match(index, /<summary>Armature rigs and bone hierarchy<\/summary>/);
   assert.match(main, /armature\.bone\.reparent/);
   assert.match(main, /armature\.bone\.update/);
+  assert.match(main, /armature\.bone\.key_insert/);
+  assert.match(main, /armature\.bone\.key_remove/);
+  assert.match(scene, /applyArmatureBoneAnimation\(value\)/);
+  assert.match(index, /per-bone Location\/Rotation\/Scale pose keys/);
   assert.match(main, /refreshArmatureRigUI\(\)/);
   assert.match(styles, /\.armature-rig-tools/);
 });
@@ -52,10 +56,10 @@ test('bone guides are viewport helpers hidden during still render and model expo
 
 test('armature core is included in the offline shell and current release markers agree', () => {
   assert.match(worker, /\.\/src\/core\/ArmatureRig\.js/);
-  assert.match(worker, /0\.1\.319/);
-  assert.match(index, /app-release" content="0\.1\.319"/);
-  assert.match(index, /APP_RELEASE = '0\.1\.319'/);
-  assert.equal(JSON.parse(version).version, '0.1.319');
+  assert.match(worker, /0\.1\.320/);
+  assert.match(index, /app-release" content="0\.1\.320"/);
+  assert.match(index, /APP_RELEASE = '0\.1\.320'/);
+  assert.equal(JSON.parse(version).version, '0.1.320');
   assert.match(handoff, /## v0\.1\.317 — Viewport Bone Selection/);
   assert.match(browser, /Armature Rigs & Viewport Bone Selection \(v0\.1\.317\)/);
 });
