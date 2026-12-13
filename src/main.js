@@ -2374,6 +2374,14 @@ function refreshAnimationTimelineUI() {
   if (bakeButton) bakeButton.disabled = !targets.length || targets.length > ANIMATION_BAKE_LIMITS.maxTargets || interactionBlocked || animationPlaybackActive;
   const bakeStep = $('#animation-bake-step');
   if (bakeStep) bakeStep.disabled = interactionBlocked || animationPlaybackActive;
+  const materialBakeButton = $('#animation-bake-material');
+  const materialBakeTargets = targets.filter(object => sceneDocument.objects.includes(object));
+  const materialBakeSelectionValid = materialBakeTargets.length > 0 && materialBakeTargets.length <= ANIMATION_BAKE_LIMITS.maxTargets &&
+    materialBakeTargets.every(object => {
+      const capabilities = sceneDocument.getMaterialCapabilities(object, activeMaterialSlotIndex);
+      return activeMaterialSlotIndex < capabilities.slots && capabilities.color && capabilities.pbr;
+    });
+  if (materialBakeButton) materialBakeButton.disabled = !materialKeyEnabled || !materialBakeSelectionValid || interactionBlocked || animationPlaybackActive;
   const materialKeyInsert = $('#material-animation-key-insert');
   const materialKeyRemove = $('#material-animation-key-remove');
   const materialCapabilities = materialMesh && sceneDocument.objects.includes(materialMesh)
@@ -3362,6 +3370,26 @@ function registerCommands() {
     if (result.skipped?.length) message += ` Skipped ${result.skipped.length}: ${result.skipped.slice(0, 2).join(' · ')}`;
     if (status) status.textContent = message;
     notify(`Baked ${result.keyCount} Transform keys · ${result.objectCount} target${result.objectCount === 1 ? '' : 's'}.`, 'success');
+    return true;
+  });
+
+  commandBus.register('animation.bake.material', ({ objects = [], slotIndex = activeMaterialSlotIndex, sampleStep = 4 } = {}) => {
+    const targets = (objects.length ? objects : sceneDocument.getSelectedAnimationTargets()).filter(object => sceneDocument.objects.includes(object));
+    const result = sceneDocument.bakeSelectedMaterialAnimationToKeyframes(targets, Number(slotIndex), {
+      ...sceneDocument.getAnimationSettings(), sampleStep
+    });
+    if (!result.changed) { notify(result.reason || 'The selected Material animation could not be baked.', 'error'); return false; }
+    sceneDocument.applyMaterialAnimation(animationCurrentFrame);
+    refresh();
+    refreshAnimationTimelineUI();
+    refreshAnimationActionsUI();
+    refreshAnimatedMaterialControls();
+    const status = $('#animation-bake-material-status');
+    let message = `Baked ${result.keyCount} Material keys across ${result.objectCount} mesh${result.objectCount === 1 ? '' : 'es'} · slot ${result.slotIndex + 1} · frames ${result.startFrame}–${result.endFrame} · every ${result.sampleStep} frame${result.sampleStep === 1 ? '' : 's'}. Material Action playback and matching NLA lanes were converted; Transform playback and other slots remain.`;
+    if (result.thinnedCount) message += ` ${result.thinnedCount} target schedule${result.thinnedCount === 1 ? ' was' : 's were'} thinned to fit the per-track key limit.`;
+    if (result.skipped?.length) message += ` Skipped ${result.skipped.length}: ${result.skipped.slice(0, 2).join(' · ')}`;
+    if (status) status.textContent = message;
+    notify(`Baked ${result.keyCount} Material keys · ${result.objectCount} mesh${result.objectCount === 1 ? '' : 'es'}.`, 'success');
     return true;
   });
 
@@ -8165,6 +8193,11 @@ $('#animation-bake-transform').addEventListener('click', () => {
   const targets = sceneDocument.getSelectedAnimationTargets();
   if (!targets.length) return;
   void run('animation.bake.transform', { objects: targets, sampleStep: Number($('#animation-bake-step')?.value ?? 4) });
+});
+$('#animation-bake-material').addEventListener('click', () => {
+  const targets = sceneDocument.getSelectedAnimationTargets().filter(object => sceneDocument.objects.includes(object));
+  if (!targets.length) return;
+  void run('animation.bake.material', { objects: targets, slotIndex: activeMaterialSlotIndex, sampleStep: Number($('#animation-bake-step')?.value ?? 4) });
 });
 $('#animation-interpolation').addEventListener('change', event => run('animation.keyframe.interpolation.set', { interpolation: event.target.value }));
 $('#material-animation-interpolation').addEventListener('change', event => run('animation.material_keyframe.interpolation.set', { interpolation: event.target.value }));

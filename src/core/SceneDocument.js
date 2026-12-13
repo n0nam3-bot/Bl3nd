@@ -2943,6 +2943,194 @@ export class SceneDocument {
     };
   }
 
+  bakeSelectedMaterialAnimationToKeyframes(objectsInput = this.getSelectedAnimationTargets(), slotIndexInput = 0, settingsInput = {}) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before baking material animation.' };
+    const targets = [...new Set((Array.isArray(objectsInput) ? objectsInput : []).filter(Boolean))];
+    if (!targets.length) return { changed: false, reason: 'Select one or more animated mesh material slots to bake.' };
+    if (targets.length > ANIMATION_BAKE_LIMITS.maxTargets) {
+      return { changed: false, reason: `Material Bake is limited to ${ANIMATION_BAKE_LIMITS.maxTargets} selected meshes at a time.` };
+    }
+    const slotIndex = Number(slotIndexInput);
+    if (!Number.isInteger(slotIndex) || slotIndex < 0) return { changed: false, reason: 'Choose a valid material slot before baking.' };
+    const timeline = this.getAnimationSettings();
+    const bakeSettings = {
+      startFrame: settingsInput.startFrame ?? timeline.startFrame,
+      endFrame: settingsInput.endFrame ?? timeline.endFrame,
+      sampleStep: settingsInput.sampleStep ?? 4
+    };
+    const actions = this.getAnimationActions();
+    const plans = [];
+    const skipped = [];
+
+    for (const mesh of targets) {
+      if (!this.objects.includes(mesh)) return { changed: false, reason: 'Material Bake accepts editable scene meshes only.' };
+      if (!isObjectHierarchyVisible(mesh) || mesh.userData?.selectionLocked === true) {
+        return { changed: false, reason: `Reveal and unlock “${mesh.name || 'the mesh'}” before baking material animation.` };
+      }
+      const capabilities = this.getMaterialCapabilities(mesh, slotIndex);
+      if (slotIndex >= capabilities.slots || !capabilities.color || !capabilities.pbr) {
+        return { changed: false, reason: `Material slot ${slotIndex + 1} on “${mesh.name || 'a selected mesh'}” must support Base Color, Roughness, Metalness and Normal Detail Strength.` };
+      }
+
+      const sourceTrack = this.getMaterialAnimationTracks(mesh).find(track => track.slotIndex === slotIndex) || null;
+      const source = sourceTrack?.keyframes || [];
+      const playback = source.length ? this.getAnimationActionPlayback(mesh, { slotIndex }) : null;
+      const allNlaTracks = this.getAnimationNLATracks(mesh);
+      const materialNlaTracks = allNlaTracks.filter(track => track.kind === 'material' && track.slotIndex === slotIndex);
+      const bakeStart = Number(bakeSettings.startFrame);
+      const bakeEnd = Number(bakeSettings.endFrame);
+      const hasActiveNla = materialNlaTracks.some(track => !track.muted && track.strips.some(strip =>
+        !strip.muted && strip.influence > 0 && Number(strip.startFrame) <= bakeEnd &&
+        getAnimationNLAStripTimelineEndFrame(strip) >= bakeStart
+      ));
+      const hasActivePlayback = playback?.enabled === true;
+      if (!hasActiveNla && !hasActivePlayback) {
+        skipped.push(`${mesh.name || 'mesh'} slot ${slotIndex + 1}: no enabled Material Action playback or active Material NLA strip`);
+        continue;
+      }
+
+      const sourceFrameSet = new Set();
+      let tooManySourceFrames = false;
+      const addSourceFrame = input => {
+        const value = Number(input);
+        if (!Number.isFinite(value)) return;
+        const frame = Math.round(value);
+        if (frame < bakeStart || frame > bakeEnd) return;
+        sourceFrameSet.add(frame);
+        if (sourceFrameSet.size > ANIMATION_BAKE_LIMITS.maxFramesPerTrack) tooManySourceFrames = true;
+      };
+      if (source.length) {
+        if (playback?.enabled) {
+          const first = source[0].frame;
+          const last = source.at(-1).frame;
+          const duration = last - first + 1;
+          for (const key of source) {
+            if (playback.loop && duration > 0) {
+              const minCycle = Math.floor(((bakeStart - playback.anchorFrame) * playback.speed + playback.offsetFrames + first - key.frame) / duration) - 1;
+              const maxCycle = Math.ceil(((bakeEnd - playback.anchorFrame) * playback.speed + playback.offsetFrames + first - key.frame) / duration) + 1;
+              for (let cycle = minCycle; cycle <= maxCycle && cycle - minCycle < 1100 && !tooManySourceFrames; cycle++) {
+                addSourceFrame(playback.anchorFrame + (key.frame + cycle * duration - first - playback.offsetFrames) / playback.speed);
+              }
+            } else addSourceFrame(playback.anchorFrame + (key.frame - first - playback.offsetFrames) / playback.speed);
+            if (tooManySourceFrames) break;
+          }
+        } else for (const key of source) addSourceFrame(key.frame);
+      }
+      for (const track of materialNlaTracks) {
+        if (tooManySourceFrames) break;
+        if (track.muted) continue;
+        for (const strip of track.strips) {
+          if (strip.muted || strip.influence <= 0) continue;
+          const action = actions.find(item => item.id === strip.actionId);
+          if (!action?.keyframes?.length) continue;
+          addSourceFrame(strip.startFrame);
+          addSourceFrame(getAnimationNLAStripTimelineEndFrame(strip));
+          const actionStart = Number(strip.actionStartFrame);
+          const actionEnd = Number(strip.actionEndFrame);
+          const span = Math.max(1, actionEnd - actionStart);
+          const scale = Math.max(0.1, Number(strip.scale) || 1);
+          const repeat = Math.max(1, Math.round(Number(strip.repeat) || 1));
+          for (let cycle = 0; cycle < repeat && !tooManySourceFrames; cycle++) {
+            addSourceFrame(Number(strip.startFrame) + cycle * span * scale);
+            for (const key of action.keyframes) {
+              const actionFrame = Number(key.frame);
+              if (actionFrame < actionStart || actionFrame > actionEnd) continue;
+              const offset = strip.reverse ? actionEnd - actionFrame : actionFrame - actionStart;
+              addSourceFrame(Number(strip.startFrame) + (cycle * span + offset) * scale);
+              if (tooManySourceFrames) break;
+            }
+          }
+          if (tooManySourceFrames) break;
+        }
+      }
+      if (tooManySourceFrames) {
+        return { changed: false, reason: `${mesh.name || 'mesh'} slot ${slotIndex + 1}: more than ${ANIMATION_BAKE_LIMITS.maxFramesPerTrack} authored source frames fall inside the bake range. Shorten the range or simplify the Action/NLA composition first.` };
+      }
+
+      const schedule = buildAnimationBakeFrames(bakeSettings, [...sourceFrameSet]);
+      if (!schedule.ok) return { changed: false, reason: `${mesh.name || 'mesh'} slot ${slotIndex + 1}: ${schedule.reason}` };
+      const keptOutsideRange = playback?.enabled && playback.actionId ? [] : source.filter(key => key.frame < schedule.startFrame || key.frame > schedule.endFrame);
+      if (keptOutsideRange.length + schedule.frames.length > ANIMATION_BAKE_LIMITS.maxFramesPerTrack) {
+        return { changed: false, reason: `${mesh.name || 'mesh'} slot ${slotIndex + 1}: preserving keys outside the bake range would exceed ${ANIMATION_BAKE_LIMITS.maxFramesPerTrack} Material keys. Widen the range or remove old keys first.` };
+      }
+
+      const fallbackBase = materialNlaTracks.find(track => track.baseMaterial)?.baseMaterial ||
+        readMaterialSlotSettings(mesh.material, slotIndex);
+      const samples = [];
+      for (const frame of schedule.frames) {
+        let base = null;
+        if (source.length) {
+          const localFrame = playback ? getAnimationActionPlaybackFrame(frame, playback, source) : frame;
+          if (localFrame !== null) base = evaluateMaterialKeyframes(source, localFrame);
+        }
+        if (!base) base = fallbackBase;
+        const evaluated = materialNlaTracks.length ? this.evaluateNlaMaterialTracks(materialNlaTracks, base, frame) : base;
+        if (!evaluated || ![evaluated.color, evaluated.roughness, evaluated.metalness, evaluated.detailStrength].every(Number.isFinite)) {
+          return { changed: false, reason: `${mesh.name || 'mesh'} slot ${slotIndex + 1}: a non-finite Material sample prevented the bake.` };
+        }
+        samples.push({
+          frame,
+          color: Math.max(0, Math.min(0xffffff, Math.round(evaluated.color))),
+          roughness: Math.max(0, Math.min(1, evaluated.roughness)),
+          metalness: Math.max(0, Math.min(1, evaluated.metalness)),
+          detailStrength: Math.max(0, Math.min(2, evaluated.detailStrength)),
+          interpolation: 'LINEAR'
+        });
+      }
+      plans.push({
+        mesh, source, playback, allNlaTracks, materialNlaTracks, schedule,
+        tracks: this.getMaterialAnimationTracks(mesh),
+        keyframes: [...keptOutsideRange, ...samples].sort((a, b) => a.frame - b.frame)
+      });
+    }
+    if (!plans.length) return { changed: false, reason: skipped[0] || 'No selected material slot has active Action playback or an active Material NLA strip.' };
+
+    const previous = plans.map(plan => ({
+      mesh: plan.mesh,
+      tracks: plan.tracks,
+      nlaTracks: plan.allNlaTracks,
+      actionPlayback: plan.mesh.userData?.bl3ndMaterialActionPlayback
+        ? structuredClone(plan.mesh.userData.bl3ndMaterialActionPlayback) : null
+    }));
+    try {
+      for (const plan of plans) {
+        const nextTracks = plan.tracks.filter(track => track.slotIndex !== slotIndex);
+        nextTracks.push({ slotIndex, keyframes: plan.keyframes });
+        if (!this.setMaterialAnimationTracks(plan.mesh, nextTracks)) {
+          throw new Error(`Could not write baked Material keys for “${plan.mesh.name || 'a mesh'}” slot ${slotIndex + 1}.`);
+        }
+        if (!this.setAnimationNLATracks(plan.mesh, plan.allNlaTracks.filter(track => !(track.kind === 'material' && track.slotIndex === slotIndex)))) throw new Error(`Could not remove baked Material NLA lanes from “${plan.mesh.name || 'a mesh'}”.`);
+        const remainingPlaybacks = normalizeMaterialActionPlaybacks(
+          plan.mesh.userData?.bl3ndMaterialActionPlayback,
+          materialTargets(plan.mesh.material).length,
+          this.getMaterialAnimationTracks(plan.mesh).map(track => track.slotIndex)
+        ).filter(item => item.slotIndex !== slotIndex);
+        if (remainingPlaybacks.length) plan.mesh.userData.bl3ndMaterialActionPlayback = remainingPlaybacks;
+        else delete plan.mesh.userData.bl3ndMaterialActionPlayback;
+      }
+    } catch (error) {
+      for (const state of previous) {
+        this.setMaterialAnimationTracks(state.mesh, state.tracks);
+        this.setAnimationNLATracks(state.mesh, state.nlaTracks);
+        if (state.actionPlayback) state.mesh.userData.bl3ndMaterialActionPlayback = state.actionPlayback;
+        else delete state.mesh.userData.bl3ndMaterialActionPlayback;
+      }
+      return { changed: false, reason: error?.message || 'The Material animation bake was rolled back.' };
+    }
+    return {
+      changed: true,
+      objects: plans.map(plan => plan.mesh),
+      objectCount: plans.length,
+      slotIndex,
+      keyCount: plans.reduce((sum, plan) => sum + plan.schedule.frames.length, 0),
+      sampleStep: plans[0].schedule.sampleStep,
+      startFrame: Math.min(...plans.map(plan => plan.schedule.startFrame)),
+      endFrame: Math.max(...plans.map(plan => plan.schedule.endFrame)),
+      thinnedCount: plans.filter(plan => plan.schedule.thinned).length,
+      skipped
+    };
+  }
+
   getAnimationMotionPathSamples(object, settingsInput = {}) {
     if (this.mode !== 'object') return { ok: false, reason: 'Switch to Object Mode before calculating Motion Paths.' };
     const kind = this.getAnimationTargetKind(object);
