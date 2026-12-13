@@ -2374,6 +2374,11 @@ function refreshAnimationTimelineUI() {
   if (bakeButton) bakeButton.disabled = !targets.length || targets.length > ANIMATION_BAKE_LIMITS.maxTargets || interactionBlocked || animationPlaybackActive;
   const bakeStep = $('#animation-bake-step');
   if (bakeStep) bakeStep.disabled = interactionBlocked || animationPlaybackActive;
+  const materialKeyInsert = $('#material-animation-key-insert');
+  const materialKeyRemove = $('#material-animation-key-remove');
+  const materialCapabilities = materialMesh && sceneDocument.objects.includes(materialMesh)
+    ? sceneDocument.getMaterialCapabilities(materialMesh, activeMaterialSlotIndex) : { color: false, pbr: false };
+  const materialKeyEnabled = Boolean(materialMesh && sceneDocument.objects.includes(materialMesh) && sceneDocument.activeSelectionKind === 'mesh' && materialCapabilities.color && materialCapabilities.pbr);
   const materialBakeButton = $('#animation-bake-material');
   const materialBakeTargets = targets.filter(object => sceneDocument.objects.includes(object));
   const materialBakeSelectionValid = materialBakeTargets.length > 0 && materialBakeTargets.length <= ANIMATION_BAKE_LIMITS.maxTargets &&
@@ -2382,11 +2387,6 @@ function refreshAnimationTimelineUI() {
       return activeMaterialSlotIndex < capabilities.slots && capabilities.color && capabilities.pbr;
     });
   if (materialBakeButton) materialBakeButton.disabled = !materialKeyEnabled || !materialBakeSelectionValid || interactionBlocked || animationPlaybackActive;
-  const materialKeyInsert = $('#material-animation-key-insert');
-  const materialKeyRemove = $('#material-animation-key-remove');
-  const materialCapabilities = materialMesh && sceneDocument.objects.includes(materialMesh)
-    ? sceneDocument.getMaterialCapabilities(materialMesh, activeMaterialSlotIndex) : { color: false, pbr: false };
-  const materialKeyEnabled = Boolean(materialMesh && sceneDocument.objects.includes(materialMesh) && sceneDocument.activeSelectionKind === 'mesh' && materialCapabilities.color && materialCapabilities.pbr);
   if (materialKeyInsert) materialKeyInsert.disabled = !materialKeyEnabled || interactionBlocked || animationPlaybackActive;
   if (materialKeyRemove) materialKeyRemove.disabled = !materialKeyEnabled || interactionBlocked || animationPlaybackActive || !sceneDocument.hasSelectedMaterialKeyframe(Math.round(animationCurrentFrame), activeMaterialSlotIndex);
   const materialStatus = $('#material-animation-status');

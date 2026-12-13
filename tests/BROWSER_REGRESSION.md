@@ -3593,7 +3593,7 @@ Search while the list is expanded, clear the search, refresh the scene, switch t
 - One CommandBus snapshot covers all selected targets. Reusable Action library assets are never modified or removed. No geometry, mesh topology, materials, parent links, cameras, lights, render settings or GLB source data are changed.
 
 
-## Material Animation baking (v0.1.302)
+## Material Animation baking (v0.1.303)
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
 
@@ -3613,3 +3613,10 @@ Search while the list is expanded, clear the search, refresh the scene, switch t
 - The bake samples the existing Material Action-local playback mapping and layered Material NLA evaluator, including strip timing/repeat/reverse/influence/blend/mute. It removes only the selected slot's Material playback metadata and Material NLA lanes. Transform keyframes/playback, other Material slot tracks/playback/NLA lanes and reusable Action assets remain.
 - New baked keys use Linear interpolation. Outside-range direct keys are retained unless the assigned Action-local track is being converted into scene time. No material maps, material slot ordering, face assignments, geometry, topology, transforms, render settings or GLB export structures are changed by the bake command.
 - One CommandBus snapshot covers all selected meshes. Undo restores the original keys and playback/strip composition; Redo restores the baked slot tracks.
+
+
+## Material Bake UI initialization hotfix (v0.1.303)
+
+- Open the Animation workspace with no material selected, then select a mesh with a supported material slot. Confirm the timeline refreshes without a `materialKeyEnabled` ReferenceError, Material Key controls reflect slot eligibility, and the Material Bake button enables only for a valid selected mesh target set.
+- Switch between mesh, camera and light selection, change material slots, and refresh the Animation workspace repeatedly. Confirm no `Command failed` message appears and the Material Bake button never enables for unsupported targets.
+- Confirm explicit Material keys and Material Bake still execute through their existing CommandBus paths; this hotfix only changes local UI-state initialization order.

@@ -22,6 +22,15 @@ test('SceneDocument bakes the evaluated selected Material slot into ordinary sce
   assert.match(scene, /preserving keys outside the bake range would exceed .* Material keys/);
 });
 
+test('Material Key enabled state is initialized before Material Bake button gating', () => {
+  const main = read('src/main.js');
+  const declaration = main.indexOf('const materialKeyEnabled = Boolean(');
+  const firstRead = main.indexOf('materialBakeButton.disabled = !materialKeyEnabled');
+  assert.ok(declaration >= 0, 'materialKeyEnabled declaration must exist');
+  assert.ok(firstRead >= 0, 'Material Bake button gating must exist');
+  assert.ok(declaration < firstRead, 'materialKeyEnabled must be initialized before its first use to avoid a temporal-dead-zone ReferenceError');
+});
+
 test('Material Bake control is direct, selected-slot scoped and routed through CommandBus', () => {
   const html = read('index.html');
   const main = read('src/main.js');
@@ -40,17 +49,17 @@ test('Material Bake Help and Android/desktop regression steps explain slot-only 
   const html = read('index.html');
   const browser = read('tests/BROWSER_REGRESSION.md');
   assert.match(html, /Bake Selected Material Animation to Keys performs the same conversion for the selected mesh material slot/);
-  assert.match(browser, /Material Animation baking \(v0\.1\.302\)/);
+  assert.match(browser, /Material Animation baking \(v0\.1\.303\)/);
   assert.match(browser, /only the selected slot's Material Action playback and Material NLA lane are removed/);
   assert.match(browser, /Transform playback, other material slots, other NLA lanes and reusable Action assets remain/);
   assert.match(browser, /disabled assigned Action track with an active Material NLA lane uses that lane's captured base pose/);
 });
 
-test('Material Bake retains offline shell coverage and the v0.1.302 release markers', () => {
+test('Material Bake retains offline shell coverage and the v0.1.303 release markers', () => {
   const worker = read('sw.js');
   const html = read('index.html');
-  assert.match(worker, /0\.1\.302/);
-  assert.match(html, /app-release" content="0\.1\.302"/);
-  assert.match(html, /APP_RELEASE = '0\.1\.302'/);
-  assert.equal(JSON.parse(read('version.json')).version, '0.1.302');
+  assert.match(worker, /0\.1\.303/);
+  assert.match(html, /app-release" content="0\.1\.303"/);
+  assert.match(html, /APP_RELEASE = '0\.1\.303'/);
+  assert.equal(JSON.parse(read('version.json')).version, '0.1.303');
 });
