@@ -107,8 +107,8 @@ export class Viewport {
     return new Viewport(container, { ...options, ...selection });
   }
 
-  constructor(container, { pixelRatio = 1.5, onSelect, onSelectLight, onCursor, onStatus, onProjectionChange, renderer, backend = 'WebGL2', fallbackReason = null } = {}) {
-    this.container = container; this.onSelect = onSelect; this.onSelectLight = onSelectLight; this.onCursor = onCursor; this.onStatus = onStatus; this.onProjectionChange = onProjectionChange;
+  constructor(container, { pixelRatio = 1.5, onSelect, onSelectLight, onSelectBone, canSelectBone, onCursor, onStatus, onProjectionChange, renderer, backend = 'WebGL2', fallbackReason = null } = {}) {
+    this.container = container; this.onSelect = onSelect; this.onSelectLight = onSelectLight; this.onSelectBone = onSelectBone; this.canSelectBone = canSelectBone; this.onCursor = onCursor; this.onStatus = onStatus; this.onProjectionChange = onProjectionChange;
     this.cursorSnapMode = false;
     this.cursorSnapPointerId = null;
     this.onCursorSnap = null;
@@ -2170,9 +2170,35 @@ export class Viewport {
     if (!this.contentGroup) return;
     this.onBeforePick?.({ x, y, event });
     this.pointer.copy(this.pointerToNdc(x,y)); this.raycaster.setFromCamera(this.pointer,this.camera);
-    const pickableObjects = this.getVisibleSceneMeshes({ selectableOnly: true });
+    const visibleSceneMeshes = this.getVisibleSceneMeshes();
+    const occlusionHit = this.raycaster.intersectObjects(visibleSceneMeshes, false)
+      .find(hit => hit.object?.isMesh) || null;
+    const pickableObjects = visibleSceneMeshes.filter(object => object.userData?.selectionLocked !== true);
     const meshHit = this.raycaster.intersectObjects(pickableObjects, false)
       .find(hit => hit.object?.isMesh && hit.object.userData?.hem) || null;
+
+    // Armature bone pick proxies live beside the mesh collection. They are
+    // deliberately excluded from editable meshes and use a wider invisible
+    // hit volume so touch/pen selection does not depend on a pixel-perfect tap.
+    const boneTargets = [];
+    if (this.canSelectBone?.() !== false) {
+      this.scene.traverse(object => {
+        if (object?.userData?.bl3ndArmatureBonePickTarget === true && this.isViewportObjectVisible(object)) {
+          boneTargets.push(object);
+        }
+      });
+    }
+    const boneCandidate = boneTargets.length
+      ? this.raycaster.intersectObjects(boneTargets, false).find(hit => hit.object?.userData?.bl3ndArmatureBonePickTarget === true) || null
+      : null;
+    const boneIds = boneCandidate?.object?.userData?.bl3ndArmatureBoneIds;
+    const boneHit = boneCandidate && Number.isInteger(boneCandidate.instanceId) && Array.isArray(boneIds)
+      ? {
+          ...boneCandidate,
+          armatureId: boneCandidate.object.userData.bl3ndArmatureId,
+          boneId: boneIds[boneCandidate.instanceId]
+        }
+      : null;
 
     // Light guides live beside the mesh collection, so they can be selected
     // without entering mesh selection counts or making the lights editable
@@ -2206,7 +2232,11 @@ export class Viewport {
       }
     }
 
-    const selected = resolveViewportScenePick({ meshHit, lightHit, occlusionSlack: 0.01 });
+    const selected = resolveViewportScenePick({ meshHit, occlusionHit, boneHit, lightHit, occlusionSlack: 0.01 });
+    if (selected.kind === 'bone') {
+      this.onSelectBone?.(selected.armatureId, selected.boneId, selected.hit, this.pointer, event);
+      return;
+    }
     if (selected.kind === 'light') {
       this.onSelectLight?.(selected.light, this.pointer, event);
       return;

@@ -381,7 +381,7 @@ $('#storage-profile').textContent = capabilities.storage ? 'OPFS available' : 'M
 
 let viewport;
 try {
-  viewport = await Viewport.create($('#viewport'), { pixelRatio: capabilities.pixelRatioCap, webgpuAvailable: capabilities.webgpu, webgl2Available: capabilities.webgl2, onStatus: status, onSelect: handleViewportSelection, onSelectLight: light => run('scene.light.select', { light }), onCursor: point => run('cursor.set', { point: point.toArray() }) });
+  viewport = await Viewport.create($('#viewport'), { pixelRatio: capabilities.pixelRatioCap, webgpuAvailable: capabilities.webgpu, webgl2Available: capabilities.webgl2, onStatus: status, onSelect: handleViewportSelection, onSelectLight: light => run('scene.light.select', { light }), onSelectBone: (armatureId, boneId) => run('armature.bone.select', { armatureId, boneId }), canSelectBone: () => sceneDocument.mode === 'object' && !viewport?.renderCaptureActive && !viewport?.modalOperationActive && !animationPlaybackActive, onCursor: point => run('cursor.set', { point: point.toArray() }) });
   $('#renderer-profile').textContent = viewport.rendererLabel;
 } catch (error) {
   loading?.fail(error);
@@ -4576,6 +4576,15 @@ function registerCommands() {
     status(`Removed ${result.armature.name}`);
     return result;
   });
+  commandBus.register('armature.bone.select', ({ armatureId = sceneDocument.activeArmatureId, boneId = null } = {}) => {
+    if (sceneDocument.mode !== 'object' || viewport.renderCaptureActive || modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive || animationPlaybackActive) return false;
+    const selected = sceneDocument.setActiveArmature(armatureId, boneId);
+    if (!selected) return false;
+    refreshArmatureRigUI();
+    const bone = selected.bones.find(item => item.id === sceneDocument.activeArmatureBoneId);
+    status(`Selected ${selected.name} · ${bone?.name || 'No active bone'}`);
+    return { armatureId: selected.id, boneId: sceneDocument.activeArmatureBoneId };
+  }, { recordUndo: false });
   commandBus.register('armature.bone.add', ({ armatureId = sceneDocument.activeArmatureId, parentId = null, connected = false, name = '' } = {}) => {
     const result = sceneDocument.addArmatureBone(armatureId, parentId, { connected, name });
     if (!result.changed) { notify(result.reason, 'error'); return false; }
@@ -10015,7 +10024,7 @@ $('#armature-remove').addEventListener('click', () => run('armature.remove', { a
 $('#armature-rename').addEventListener('click', () => run('armature.rename', { armatureId: sceneDocument.activeArmatureId, name: $('#armature-name')?.value || '' }));
 $('#armature-select').addEventListener('change', event => {
   if (event.target.value) sceneDocument.setActiveArmature(event.target.value);
-  else { sceneDocument.activeArmatureId = null; sceneDocument.activeArmatureBoneId = null; }
+  else { sceneDocument.activeArmatureId = null; sceneDocument.activeArmatureBoneId = null; sceneDocument.syncArmatureSelectionAppearance(); }
   refreshArmatureRigUI();
 });
 $('#armature-bone-select').addEventListener('change', event => {

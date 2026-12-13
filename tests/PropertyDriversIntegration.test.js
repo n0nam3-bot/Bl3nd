@@ -67,12 +67,12 @@ test('property-driver UI exposes direct supported bindings and uses existing Com
   assert.match(styles, /\.property-driver-tools/);
 });
 
-test('driver helper is precached and v0.1.316 release markers agree', () => {
+test('driver helper is precached and v0.1.317 release markers agree', () => {
   assert.match(worker, /\.\/src\/core\/PropertyDrivers\.js/);
-  assert.match(worker, /0\.1\.316/);
-  assert.match(index, /app-release" content="0\.1\.316"/);
-  assert.match(index, /APP_RELEASE = '0\.1\.316'/);
-  assert.equal(JSON.parse(version).version, '0.1.316');
+  assert.match(worker, /0\.1\.317/);
+  assert.match(index, /app-release" content="0\.1\.317"/);
+  assert.match(index, /APP_RELEASE = '0\.1\.317'/);
+  assert.equal(JSON.parse(version).version, '0.1.317');
   assert.match(handoff, /## v0\.1\.315 — Camera & Light Property Driver Sources/);
   assert.match(browser, /Property Driver Scene Sources \(v0\.1\.315\)/);
 });

@@ -2353,6 +2353,7 @@ export class SceneDocument {
     if (!order.ok) throw new Error(order.reason);
     const restMatrices = new Map();
     const poseGroups = new Map();
+    const bonePickRecords = [];
     const up = new THREE.Vector3(0, 1, 0);
     const unitScale = new THREE.Vector3(1, 1, 1);
     for (const bone of order.order) {
@@ -2402,20 +2403,62 @@ export class SceneDocument {
       geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       geometry.setIndex(indices);
       geometry.computeVertexNormals();
+      const baseColor = bone.parentId ? 0x8cc5ee : 0xf0c27a;
       const material = new THREE.MeshBasicMaterial({
-        color: bone.parentId ? 0x8cc5ee : 0xf0c27a,
-        side: THREE.DoubleSide, depthTest: false, depthWrite: false,
+        color: baseColor,
+        side: THREE.DoubleSide, depthTest: true, depthWrite: false,
         transparent: true, opacity: 0.82
       });
       const visual = new THREE.Mesh(geometry, material);
       visual.name = `${bone.name} · Bone Guide`;
       visual.userData.bl3ndArmatureBoneId = bone.id;
+      visual.userData.bl3ndArmatureId = normalized.id;
+      visual.userData.bl3ndArmatureBoneVisual = true;
+      visual.userData.bl3ndArmatureBaseColor = baseColor;
       visual.renderOrder = 20;
       poseGroup.add(visual);
+
+      // One instanced hit-volume mesh per armature keeps touch/pen picking
+      // forgiving without adding a draw call for every bone or changing its
+      // visible silhouette.
+      bonePickRecords.push({ id: bone.id, poseGroup, length });
       restMatrices.set(bone.id, restWorld);
       poseGroups.set(bone.id, poseGroup);
     }
     root.updateMatrixWorld(true);
+    if (bonePickRecords.length) {
+      const pickGeometry = new THREE.CylinderGeometry(1, 1, 1, 8, 1, false);
+      const pickMaterial = new THREE.MeshBasicMaterial({
+        colorWrite: false, depthWrite: false, depthTest: false,
+        side: THREE.DoubleSide
+      });
+      const pickTargets = new THREE.InstancedMesh(pickGeometry, pickMaterial, bonePickRecords.length);
+      pickTargets.name = `${normalized.name} · Bone Pick Targets`;
+      pickTargets.userData.bl3ndArmatureBonePickTarget = true;
+      pickTargets.userData.bl3ndArmatureId = normalized.id;
+      pickTargets.userData.bl3ndArmatureBoneIds = bonePickRecords.map(record => record.id);
+      pickTargets.frustumCulled = false;
+      const inverseRoot = root.matrixWorld.clone().invert();
+      const localPickTransform = new THREE.Matrix4();
+      const scale = new THREE.Vector3();
+      const translation = new THREE.Vector3();
+      const identityRotation = new THREE.Quaternion();
+      for (let index = 0; index < bonePickRecords.length; index++) {
+        const record = bonePickRecords[index];
+        record.poseGroup.updateWorldMatrix(true, false);
+        const boneLocal = inverseRoot.clone().multiply(record.poseGroup.matrixWorld);
+        const radius = Math.max(0.045, Math.min(0.16, record.length * 0.115));
+        translation.set(0, record.length * 0.5, 0);
+        scale.set(radius, record.length, radius);
+        localPickTransform.compose(translation, identityRotation, scale);
+        pickTargets.setMatrixAt(index, boneLocal.multiply(localPickTransform));
+      }
+      pickTargets.instanceMatrix.needsUpdate = true;
+      pickTargets.computeBoundingSphere();
+      pickTargets.renderOrder = 19;
+      root.add(pickTargets);
+      root.updateMatrixWorld(true);
+    }
     return root;
   }
 
@@ -2426,6 +2469,20 @@ export class SceneDocument {
       for (const material of Array.isArray(node.material) ? node.material : [node.material]) material?.dispose?.();
     });
     root.removeFromParent();
+  }
+
+  syncArmatureSelectionAppearance() {
+    for (const [armatureId, guide] of this.armatureGroups) {
+      if (!guide) continue;
+      const isActiveArmature = armatureId === this.activeArmatureId;
+      guide.traverse(node => {
+        if (node?.userData?.bl3ndArmatureBoneVisual !== true || !node.material?.color) return;
+        const isActiveBone = isActiveArmature && node.userData.bl3ndArmatureBoneId === this.activeArmatureBoneId;
+        node.material.color.setHex(isActiveBone ? 0xffdc75 : node.userData.bl3ndArmatureBaseColor);
+        node.material.opacity = isActiveBone ? 1 : 0.82;
+        node.material.needsUpdate = true;
+      });
+    }
   }
 
   replaceArmatureRecord(record) {
@@ -2440,6 +2497,7 @@ export class SceneDocument {
     this.armatures[index] = normalized;
     if (previous) this.disposeArmatureGuide(previous);
     if (!normalized.bones.some(bone => bone.id === this.activeArmatureBoneId)) this.activeArmatureBoneId = normalized.bones[0]?.id || null;
+    this.syncArmatureSelectionAppearance();
     return normalized;
   }
 
@@ -2453,6 +2511,7 @@ export class SceneDocument {
     this.activeArmatureId = armature.id;
     const requested = boneId == null ? this.activeArmatureBoneId : String(boneId);
     this.activeArmatureBoneId = armature.bones.some(bone => bone.id === requested) ? requested : (armature.bones[0]?.id || null);
+    this.syncArmatureSelectionAppearance();
     return armature;
   }
 
@@ -2470,6 +2529,7 @@ export class SceneDocument {
     this.armatureGroups.set(id, guide);
     this.activeArmatureId = id;
     this.activeArmatureBoneId = result.armature.bones[0]?.id || null;
+    this.syncArmatureSelectionAppearance();
     return { changed: true, armature: result.armature };
   }
 
@@ -2545,6 +2605,7 @@ export class SceneDocument {
       this.activeArmatureId = fallback?.id || null;
       this.activeArmatureBoneId = fallback?.bones[0]?.id || null;
     }
+    this.syncArmatureSelectionAppearance();
     return { changed: true, armature: removed };
   }
 
@@ -6930,6 +6991,7 @@ export class SceneDocument {
       this.activeArmatureId = this.armatures.some(item => item.id === data.activeArmatureId) ? data.activeArmatureId : (this.armatures.at(-1)?.id || null);
       const activeArmature = this.getArmature(this.activeArmatureId);
       this.activeArmatureBoneId = activeArmature?.bones.some(bone => bone.id === data.activeArmatureBoneId) ? data.activeArmatureBoneId : (activeArmature?.bones[0]?.id || null);
+      this.syncArmatureSelectionAppearance();
       this.armatureCounter = Math.max(1, Number.isSafeInteger(data.armatureCounter) ? data.armatureCounter : 1,
         ...this.armatures.map(item => Number(item.id.match(/^armature-(\d+)$/)?.[1]) + 1).filter(Number.isSafeInteger));
       this.cursor.copy(nextCursor);
@@ -7011,6 +7073,7 @@ export class SceneDocument {
         this.armatureGroups = previousState.armatureGroups;
         this.activeArmatureId = previousState.activeArmatureId;
         this.activeArmatureBoneId = previousState.activeArmatureBoneId;
+        this.syncArmatureSelectionAppearance();
         this.armatureCounter = previousState.armatureCounter;
         this.activeSelectionKind = previousState.activeSelectionKind;
         this.activeObject = previousState.activeObject;
