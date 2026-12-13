@@ -47,6 +47,7 @@ import { ANIMATION_NLA_LIMITS, appendAnimationNLAStrip, countAnimationNLAStrips,
 import { ANIMATION_MOTION_PATH_LIMITS, buildAnimationMotionPathSamples, normalizeAnimationMotionPathSettings } from './AnimationMotionPaths.js';
 import { ANIMATION_BAKE_LIMITS, buildAnimationBakeFrames } from './AnimationBake.js';
 import { OBJECT_CONSTRAINT_TYPES, applyObjectChildOfConstraint, applyObjectCopyConstraint as applyObjectCopyConstraintTransform, applyObjectLimitConstraint, applyObjectTrackToConstraint, deriveObjectCopyConstraintOffset, buildObjectConstraintEvaluationOrder, createObjectConstraintRecord, normalizeConstraintTransform, normalizeObjectConstraints, moveObjectConstraintRecord, removeObjectConstraintRecord, updateObjectConstraintRecord } from './AnimationConstraints.js';
+import { PROPERTY_DRIVER_LIMITS, createPropertyDriverRecord, evaluatePropertyDriver, getPropertyDriverPropertyInfo, normalizePropertyDrivers, movePropertyDriverRecord, removePropertyDriverRecord, updatePropertyDriverRecord } from './PropertyDrivers.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -396,6 +397,7 @@ export class SceneDocument {
     this.constraintObjectCounter = 1;
     this._constraintLastApplied = new WeakMap();
     this._constraintEvaluationBase = new WeakMap();
+    this._propertyDriverState = new WeakMap();
     this.cameras = []; this.activeCamera = null; this.cameraHelpers = new Map(); this.cameraCounter = 1;
     this.lights = []; this.activeLight = null; this.lightHelpers = new Map(); this.lightTargets = new Map(); this.lightCounter = 1;
     this.activeSelectionKind = 'mesh';
@@ -434,6 +436,164 @@ export class SceneDocument {
     if (records.length) object.userData.bl3ndObjectConstraints = records;
     else delete object.userData.bl3ndObjectConstraints;
     return records;
+  }
+
+  getObjectPropertyDrivers(object = this.activeObject) {
+    if (!object || !this.objects.includes(object)) return [];
+    const objectId = this.getConstraintObjectId(object);
+    const available = new Set(this.objects.filter(item => item !== object).map(item => this.getConstraintObjectId(item)));
+    const records = normalizePropertyDrivers(object.userData?.bl3ndPropertyDrivers, objectId)
+      .filter(record => available.has(record.sourceObjectId));
+    if (records.length) object.userData.bl3ndPropertyDrivers = records;
+    else delete object.userData.bl3ndPropertyDrivers;
+    return records;
+  }
+
+  getPropertyDriverDependencies(object) {
+    return this.getObjectPropertyDrivers(object).filter(record => record.enabled && record.influence > 0).map(record => record.sourceObjectId);
+  }
+
+  getPropertyDriverCount() {
+    return this.objects.reduce((count, object) => count + this.getObjectPropertyDrivers(object).length, 0);
+  }
+
+  hasMaterialSlotPropertyDriverReferences(mesh) {
+    if (!mesh || !this.objects.includes(mesh)) return false;
+    const meshId = this.getConstraintObjectId(mesh);
+    return this.objects.some(owner => this.getObjectPropertyDrivers(owner).some(record =>
+      (owner === mesh && getPropertyDriverPropertyInfo(record.targetProperty)?.kind === 'material') ||
+      (record.sourceObjectId === meshId && getPropertyDriverPropertyInfo(record.sourceProperty)?.kind === 'material')
+    ));
+  }
+
+  getPropertyDriverValue(object, property, slotIndex = 0) {
+    const info = getPropertyDriverPropertyInfo(property);
+    if (!object || !info) return null;
+    if (info.kind === 'transform') {
+      const vector = info.family === 'location' ? object.position : info.family === 'rotation' ? object.rotation : object.scale;
+      const value = Number(vector?.[info.axis]);
+      return Number.isFinite(value) ? value : null;
+    }
+    const settings = this.getMaterialSettings(object, slotIndex);
+    const key = info.channel === 'detail_strength' ? 'detailStrength' : info.channel;
+    const value = Number(settings?.[key]);
+    return Number.isFinite(value) ? value : null;
+  }
+
+  setPropertyDriverValue(object, property, slotIndex, value) {
+    const info = getPropertyDriverPropertyInfo(property);
+    const number = Number(value);
+    if (!object || !info || !Number.isFinite(number)) return false;
+    if (info.kind === 'transform') {
+      const vector = info.family === 'location' ? object.position : info.family === 'rotation' ? object.rotation : object.scale;
+      vector[info.axis] = number;
+      object.updateMatrix();
+      object.updateMatrixWorld(true);
+      return true;
+    }
+    const current = this.getMaterialSettings(object, slotIndex);
+    if (!current) return false;
+    const key = info.channel === 'detail_strength' ? 'detailStrength' : info.channel;
+    const result = this.setMaterialSlotSettings({ ...current, [key]: number }, slotIndex, object);
+    return Boolean(result);
+  }
+
+  addObjectPropertyDriver({ object = this.activeObject, source = null, sourceObjectId = '', sourceProperty = 'location_x', sourceSlotIndex = 0, targetProperty = 'location_x', targetSlotIndex = 0, multiplier = 1, offset = 0, influence = 1, clampEnabled = false, min = -1e7, max = 1e7, name = '' } = {}) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before adding a property driver.' };
+    if (!object || !this.objects.includes(object) || !isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true) return { changed: false, reason: 'Select a visible, unlocked mesh to receive the driver.' };
+    const resolvedSource = source || this.objects.find(item => this.getConstraintObjectId(item) === String(sourceObjectId));
+    if (!resolvedSource || !this.objects.includes(resolvedSource) || resolvedSource === object || !isObjectHierarchyVisible(resolvedSource)) return { changed: false, reason: 'Choose another visible mesh as the driver source.' };
+    if (getPropertyDriverPropertyInfo(sourceProperty)?.kind === 'material' && sourceSlotIndex >= materialTargets(resolvedSource.material).length) return { changed: false, reason: 'The source material slot does not exist.' };
+    if (getPropertyDriverPropertyInfo(targetProperty)?.kind === 'material' && targetSlotIndex >= materialTargets(object.material).length) return { changed: false, reason: 'The driven material slot does not exist.' };
+    const ownerId = this.getConstraintObjectId(object);
+    const sourceId = this.getConstraintObjectId(resolvedSource);
+    const current = this.getObjectPropertyDrivers(object);
+    const result = createPropertyDriverRecord({ sourceObjectId: sourceId, sourceProperty, sourceSlotIndex, targetProperty, targetSlotIndex, multiplier, offset, influence, clampEnabled, min, max, name }, current, ownerId);
+    if (!result.ok) return { changed: false, reason: result.reason };
+    const order = buildObjectConstraintEvaluationOrder(this.objects, mesh => this.getConstraintObjectId(mesh), mesh => this.getObjectConstraints(mesh), mesh => mesh === object ? result.drivers.filter(item => item.enabled && item.influence > 0).map(item => item.sourceObjectId) : this.getPropertyDriverDependencies(mesh));
+    if (!order.ok) return { changed: false, reason: order.reason };
+    if (this.objects.reduce((count, mesh) => count + this.getObjectPropertyDrivers(mesh).length, 0) + 1 > PROPERTY_DRIVER_LIMITS.sceneTotal) return { changed: false, reason: `A scene can have at most ${PROPERTY_DRIVER_LIMITS.sceneTotal} property drivers.` };
+    object.userData.bl3ndPropertyDrivers = result.drivers;
+    this.applyTransformConstraints();
+    return { changed: true, object, source: resolvedSource, driver: result.driver, count: result.drivers.length };
+  }
+
+  updateObjectPropertyDriver(object, driverId, settings = {}) {
+    if (this.mode !== 'object' || !object || !this.objects.includes(object)) return { changed: false, reason: 'Select a mesh in Object Mode before updating its property drivers.' };
+    const current = this.getObjectPropertyDrivers(object);
+    const existing = current.find(item => item.id === String(driverId));
+    if (!existing) return { changed: false, reason: 'Select an existing property driver before updating it.' };
+    const prepared = { ...settings };
+    const nextSourceId = String(settings.sourceObjectId || existing.sourceObjectId);
+    const source = this.objects.find(item => this.getConstraintObjectId(item) === nextSourceId);
+    if (!source || source === object || !isObjectHierarchyVisible(source)) return { changed: false, reason: 'Choose another visible mesh as the driver source.' };
+    const nextSourceProperty = settings.sourceProperty || existing.sourceProperty;
+    const nextTargetProperty = settings.targetProperty || existing.targetProperty;
+    const nextSourceSlot = Number.isInteger(settings.sourceSlotIndex) ? settings.sourceSlotIndex : existing.sourceSlotIndex;
+    const nextTargetSlot = Number.isInteger(settings.targetSlotIndex) ? settings.targetSlotIndex : existing.targetSlotIndex;
+    if (getPropertyDriverPropertyInfo(nextSourceProperty)?.kind === 'material' && nextSourceSlot >= materialTargets(source.material).length) return { changed: false, reason: 'The source material slot does not exist.' };
+    if (getPropertyDriverPropertyInfo(nextTargetProperty)?.kind === 'material' && nextTargetSlot >= materialTargets(object.material).length) return { changed: false, reason: 'The driven material slot does not exist.' };
+    prepared.sourceObjectId = nextSourceId;
+    const result = updatePropertyDriverRecord(current, driverId, prepared, this.getConstraintObjectId(object));
+    if (!result.changed) return result;
+    const order = buildObjectConstraintEvaluationOrder(this.objects, mesh => this.getConstraintObjectId(mesh), mesh => this.getObjectConstraints(mesh), mesh => mesh === object ? result.drivers.filter(item => item.enabled && item.influence > 0).map(item => item.sourceObjectId) : this.getPropertyDriverDependencies(mesh));
+    if (!order.ok) return { changed: false, reason: order.reason };
+    object.userData.bl3ndPropertyDrivers = result.drivers;
+    this.applyTransformConstraints();
+    return { changed: true, object, driver: result.driver, drivers: result.drivers };
+  }
+
+  removeObjectPropertyDriver(object, driverId) {
+    if (this.mode !== 'object' || !object || !this.objects.includes(object)) return { changed: false, reason: 'Select a mesh in Object Mode before removing its property drivers.' };
+    const result = removePropertyDriverRecord(this.getObjectPropertyDrivers(object), driverId, this.getConstraintObjectId(object));
+    if (!result.changed) return result;
+    if (result.drivers.length) object.userData.bl3ndPropertyDrivers = result.drivers;
+    else delete object.userData.bl3ndPropertyDrivers;
+    this.applyTransformConstraints();
+    return { changed: true, object, count: result.drivers.length };
+  }
+
+  moveObjectPropertyDriver(object, driverId, direction) {
+    if (this.mode !== 'object' || !object || !this.objects.includes(object)) return { changed: false, reason: 'Select a mesh in Object Mode before reordering property drivers.' };
+    const result = movePropertyDriverRecord(this.getObjectPropertyDrivers(object), driverId, direction, this.getConstraintObjectId(object));
+    if (!result.changed) return result;
+    object.userData.bl3ndPropertyDrivers = result.drivers;
+    this.applyTransformConstraints();
+    return { changed: true, object, driver: result.driver, drivers: result.drivers, fromIndex: result.fromIndex, toIndex: result.toIndex };
+  }
+
+  applyObjectPropertyDrivers(object, byId) {
+    const drivers = this.getObjectPropertyDrivers(object);
+    const states = this._propertyDriverState.get(object) || new Map();
+    const activeKeys = new Set();
+    let applied = 0;
+    const same = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 1e-7;
+    for (const driver of drivers) {
+      const key = `${driver.targetProperty}:${driver.targetSlotIndex}`;
+      if (!driver.enabled || driver.influence <= 0) continue;
+      const source = byId.get(driver.sourceObjectId);
+      if (!source || source === object) continue;
+      const sourceValue = this.getPropertyDriverValue(source, driver.sourceProperty, driver.sourceSlotIndex);
+      const liveValue = this.getPropertyDriverValue(object, driver.targetProperty, driver.targetSlotIndex);
+      if (!Number.isFinite(sourceValue) || !Number.isFinite(liveValue)) continue;
+      const prior = states.get(key);
+      const baseValue = prior && prior.driverId === driver.id && same(liveValue, prior.lastOutput) ? prior.baseValue : liveValue;
+      const nextValue = evaluatePropertyDriver(sourceValue, baseValue, driver);
+      if (!Number.isFinite(nextValue)) continue;
+      if (!this.setPropertyDriverValue(object, driver.targetProperty, driver.targetSlotIndex, nextValue)) continue;
+      states.set(key, { driverId: driver.id, targetProperty: driver.targetProperty, targetSlotIndex: driver.targetSlotIndex, baseValue, lastOutput: nextValue });
+      activeKeys.add(key);
+      applied++;
+    }
+    for (const [key, prior] of [...states]) {
+      if (activeKeys.has(key)) continue;
+      const liveValue = this.getPropertyDriverValue(object, prior.targetProperty, prior.targetSlotIndex);
+      if (same(liveValue, prior.lastOutput)) this.setPropertyDriverValue(object, prior.targetProperty, prior.targetSlotIndex, prior.baseValue);
+      states.delete(key);
+    }
+    if (states.size) this._propertyDriverState.set(object, states);
+    else this._propertyDriverState.delete?.(object);
+    return applied;
   }
 
   getObjectConstraintTargets(object = this.activeObject) {
@@ -498,7 +658,8 @@ export class SceneDocument {
     const order = buildObjectConstraintEvaluationOrder(
       this.objects,
       mesh => this.getConstraintObjectId(mesh),
-      mesh => mesh === object ? result.constraints : this.getObjectConstraints(mesh)
+      mesh => mesh === object ? result.constraints : this.getObjectConstraints(mesh),
+      mesh => this.getPropertyDriverDependencies(mesh)
     );
     if (!order.ok) return { changed: false, reason: order.reason };
     object.userData.bl3ndObjectConstraints = result.constraints;
@@ -535,7 +696,7 @@ export class SceneDocument {
     if ([OBJECT_CONSTRAINT_TYPES.TRACK_TO, OBJECT_CONSTRAINT_TYPES.CHILD_OF].includes(existing.type)) preparedSettings.space = 'world';
     const result = updateObjectConstraintRecord(current, constraintId, preparedSettings);
     if (!result.changed) return result;
-    const order = buildObjectConstraintEvaluationOrder(this.objects, mesh => this.getConstraintObjectId(mesh), mesh => mesh === object ? result.constraints : this.getObjectConstraints(mesh));
+    const order = buildObjectConstraintEvaluationOrder(this.objects, mesh => this.getConstraintObjectId(mesh), mesh => mesh === object ? result.constraints : this.getObjectConstraints(mesh), mesh => this.getPropertyDriverDependencies(mesh));
     if (!order.ok) return { changed: false, reason: order.reason };
     object.userData.bl3ndObjectConstraints = result.constraints;
     this.applyTransformConstraints();
@@ -615,131 +776,139 @@ export class SceneDocument {
   }
 
   applyTransformConstraints() {
-    const constrained = this.objects.filter(object => this.getObjectConstraints(object).length);
-    if (!constrained.length) return { changed: false, count: 0 };
-    const order = buildObjectConstraintEvaluationOrder(this.objects, mesh => this.getConstraintObjectId(mesh), mesh => this.getObjectConstraints(mesh));
+    const affected = this.objects.filter(object => this.getObjectConstraints(object).length || this.getObjectPropertyDrivers(object).length);
+    const hasCachedDriverState = this.objects.some(object => (this._propertyDriverState.get(object)?.size || 0) > 0);
+    if (!affected.length && !hasCachedDriverState) return { changed: false, count: 0 };
+    const order = buildObjectConstraintEvaluationOrder(
+      this.objects,
+      mesh => this.getConstraintObjectId(mesh),
+      mesh => this.getObjectConstraints(mesh),
+      mesh => this.getPropertyDriverDependencies(mesh)
+    );
     if (!order.ok) return { changed: false, reason: order.reason };
     const byId = new Map(this.objects.map(mesh => [this.getConstraintObjectId(mesh), mesh]));
     this.content.updateMatrixWorld(true);
     let applied = 0;
     for (const object of order.order) {
       const constraints = this.getObjectConstraints(object);
-      if (!constraints.length) continue;
-      const live = { position: object.position.toArray(), quaternion: object.quaternion.toArray(), scale: object.scale.toArray() };
-      const animated = this.getTransformKeyframes(object).length > 0 || this.getAnimationNLATracks(object).some(track => track.kind === 'transform');
-      const previous = this._constraintLastApplied.get(object);
-      const cachedEvaluationBase = this._constraintEvaluationBase.get(object);
-      const sameTransform = (a, b) => Boolean(a && b &&
-        a.position.every((value, index) => Math.abs(value - b.position[index]) <= 1e-7) &&
-        a.quaternion.every((value, index) => Math.abs(value - b.quaternion[index]) <= 1e-7) &&
-        a.scale.every((value, index) => Math.abs(value - b.scale[index]) <= 1e-7));
-      let base = normalizeConstraintTransform(object.userData?.bl3ndConstraintBaseTransform);
-      if (animated) {
-        // applyTransformAnimation writes the un-constrained key pose before this
-        // pass. A plain refresh can arrive immediately afterward, however; in
-        // that case restore the last sampled input instead of blending influence
-        // against the already constrained output a second time.
-        base = sameTransform(live, previous) && cachedEvaluationBase
-          ? normalizeConstraintTransform(cachedEvaluationBase)
-          : normalizeConstraintTransform(live);
-      } else {
-        const movedSinceSolve = previous && !sameTransform(live, previous);
-        if (!base || movedSinceSolve) {
-          base = normalizeConstraintTransform(live);
-          object.userData.bl3ndConstraintBaseTransform = base;
+      if (constraints.length) {
+        const live = { position: object.position.toArray(), quaternion: object.quaternion.toArray(), scale: object.scale.toArray() };
+        const animated = this.getTransformKeyframes(object).length > 0 || this.getAnimationNLATracks(object).some(track => track.kind === 'transform');
+        const previous = this._constraintLastApplied.get(object);
+        const cachedEvaluationBase = this._constraintEvaluationBase.get(object);
+        const sameTransform = (a, b) => Boolean(a && b &&
+          a.position.every((value, index) => Math.abs(value - b.position[index]) <= 1e-7) &&
+          a.quaternion.every((value, index) => Math.abs(value - b.quaternion[index]) <= 1e-7) &&
+          a.scale.every((value, index) => Math.abs(value - b.scale[index]) <= 1e-7));
+        let base = normalizeConstraintTransform(object.userData?.bl3ndConstraintBaseTransform);
+        if (animated) {
+          base = sameTransform(live, previous) && cachedEvaluationBase
+            ? normalizeConstraintTransform(cachedEvaluationBase)
+            : normalizeConstraintTransform(live);
+        } else {
+          const movedSinceSolve = previous && !sameTransform(live, previous);
+          if (!base || movedSinceSolve) {
+            base = normalizeConstraintTransform(live);
+            object.userData.bl3ndConstraintBaseTransform = base;
+          }
         }
-      }
-      if (!base) continue;
-      object.position.fromArray(base.position);
-      object.quaternion.fromArray(base.quaternion);
-      object.scale.fromArray(base.scale);
-      object.updateMatrix();
-      this._constraintEvaluationBase.set(object, base);
+        if (base) {
+          object.position.fromArray(base.position);
+          object.quaternion.fromArray(base.quaternion);
+          object.scale.fromArray(base.scale);
+          object.updateMatrix();
+          this._constraintEvaluationBase.set(object, base);
 
-      this.content.updateMatrixWorld(true);
-      for (const constraint of constraints) {
-        if (!constraint.enabled || constraint.influence <= 0) continue;
-        const limitTypes = [OBJECT_CONSTRAINT_TYPES.LIMIT_LOCATION, OBJECT_CONSTRAINT_TYPES.LIMIT_ROTATION, OBJECT_CONSTRAINT_TYPES.LIMIT_SCALE];
-        const isLimit = limitTypes.includes(constraint.type);
-        const target = constraint.targetObjectId ? byId.get(constraint.targetObjectId) : null;
-        if (!isLimit && (!target || target === object)) continue;
-        target?.updateMatrixWorld(true);
-        object.updateMatrixWorld(true);
-        let currentTransform;
-        let targetTransform;
-        if (constraint.space === 'world') {
-          const currentPosition = new THREE.Vector3();
-          const currentQuaternion = new THREE.Quaternion();
-          const currentScale = new THREE.Vector3();
-          object.matrixWorld.decompose(currentPosition, currentQuaternion, currentScale);
-          currentTransform = { position: currentPosition.toArray(), quaternion: currentQuaternion.toArray(), scale: currentScale.toArray() };
-          if (target) {
-            const targetPosition = new THREE.Vector3();
-            const targetQuaternion = new THREE.Quaternion();
-            const targetScale = new THREE.Vector3();
-            target.matrixWorld.decompose(targetPosition, targetQuaternion, targetScale);
-            targetTransform = { position: targetPosition.toArray(), quaternion: targetQuaternion.toArray(), scale: targetScale.toArray() };
+          this.content.updateMatrixWorld(true);
+          for (const constraint of constraints) {
+            if (!constraint.enabled || constraint.influence <= 0) continue;
+            const limitTypes = [OBJECT_CONSTRAINT_TYPES.LIMIT_LOCATION, OBJECT_CONSTRAINT_TYPES.LIMIT_ROTATION, OBJECT_CONSTRAINT_TYPES.LIMIT_SCALE];
+            const isLimit = limitTypes.includes(constraint.type);
+            const target = constraint.targetObjectId ? byId.get(constraint.targetObjectId) : null;
+            if (!isLimit && (!target || target === object)) continue;
+            target?.updateMatrixWorld(true);
+            object.updateMatrixWorld(true);
+            let currentTransform;
+            let targetTransform;
+            if (constraint.space === 'world') {
+              const currentPosition = new THREE.Vector3();
+              const currentQuaternion = new THREE.Quaternion();
+              const currentScale = new THREE.Vector3();
+              object.matrixWorld.decompose(currentPosition, currentQuaternion, currentScale);
+              currentTransform = { position: currentPosition.toArray(), quaternion: currentQuaternion.toArray(), scale: currentScale.toArray() };
+              if (target) {
+                const targetPosition = new THREE.Vector3();
+                const targetQuaternion = new THREE.Quaternion();
+                const targetScale = new THREE.Vector3();
+                target.matrixWorld.decompose(targetPosition, targetQuaternion, targetScale);
+                targetTransform = { position: targetPosition.toArray(), quaternion: targetQuaternion.toArray(), scale: targetScale.toArray() };
+              }
+            } else {
+              currentTransform = { position: object.position.toArray(), quaternion: object.quaternion.toArray(), scale: object.scale.toArray() };
+              if (target) targetTransform = { position: target.position.toArray(), quaternion: target.quaternion.toArray(), scale: target.scale.toArray() };
+            }
+            let next = null;
+            if (isLimit) {
+              next = applyObjectLimitConstraint(currentTransform, constraint);
+            } else if (constraint.type === OBJECT_CONSTRAINT_TYPES.CHILD_OF) {
+              const inverse = new THREE.Matrix4().fromArray(constraint.childOfInverseMatrix || []);
+              if (inverse.elements.length !== 16 || !inverse.elements.every(Number.isFinite)) continue;
+              const desiredWorld = target.matrixWorld.clone().multiply(inverse);
+              const desiredPosition = new THREE.Vector3();
+              const desiredQuaternion = new THREE.Quaternion();
+              const desiredScale = new THREE.Vector3();
+              desiredWorld.decompose(desiredPosition, desiredQuaternion, desiredScale);
+              const reconstructed = new THREE.Matrix4().compose(desiredPosition, desiredQuaternion, desiredScale);
+              const matrixError = reconstructed.elements.reduce((largest, value, index) => Math.max(largest, Math.abs(value - desiredWorld.elements[index])), 0);
+              if (!Number.isFinite(matrixError) || matrixError > 1e-5 || !desiredPosition.toArray().every(Number.isFinite) || !desiredScale.toArray().every(Number.isFinite)) continue;
+              const desiredTransform = { position: desiredPosition.toArray(), quaternion: desiredQuaternion.toArray(), scale: desiredScale.toArray() };
+              next = applyObjectChildOfConstraint(currentTransform, desiredTransform, constraint);
+            } else {
+              next = constraint.type === OBJECT_CONSTRAINT_TYPES.TRACK_TO
+                ? applyObjectTrackToConstraint(currentTransform, targetTransform, constraint)
+                : applyObjectCopyConstraintTransform(currentTransform, targetTransform, constraint);
+            }
+            if (!next) continue;
+            if (constraint.space === 'world') {
+              const worldMatrix = new THREE.Matrix4().compose(
+                new THREE.Vector3(...next.position), new THREE.Quaternion(...next.quaternion), new THREE.Vector3(...next.scale)
+              );
+              let localMatrix = worldMatrix;
+              if (object.parent) {
+                object.parent.updateMatrixWorld(true);
+                const determinant = object.parent.matrixWorld.determinant();
+                if (!Number.isFinite(determinant) || Math.abs(determinant) < 1e-12) continue;
+                localMatrix = object.parent.matrixWorld.clone().invert().multiply(worldMatrix);
+              }
+              const localPosition = new THREE.Vector3();
+              const localQuaternion = new THREE.Quaternion();
+              const localScale = new THREE.Vector3();
+              localMatrix.decompose(localPosition, localQuaternion, localScale);
+              const reconstructed = new THREE.Matrix4().compose(localPosition, localQuaternion, localScale);
+              const matrixError = reconstructed.elements.reduce((largest, value, index) => Math.max(largest, Math.abs(value - localMatrix.elements[index])), 0);
+              if (!Number.isFinite(matrixError) || matrixError > 1e-5 || !localPosition.toArray().every(Number.isFinite) || !localScale.toArray().every(Number.isFinite)) continue;
+              object.position.copy(localPosition);
+              object.quaternion.copy(localQuaternion);
+              object.scale.copy(localScale);
+            } else {
+              object.position.fromArray(next.position);
+              object.quaternion.fromArray(next.quaternion);
+              object.scale.fromArray(next.scale);
+            }
+            object.updateMatrix();
+            object.updateMatrixWorld(true);
+            this.content.updateMatrixWorld(true);
+            applied++;
           }
-        } else {
-          currentTransform = { position: object.position.toArray(), quaternion: object.quaternion.toArray(), scale: object.scale.toArray() };
-          if (target) targetTransform = { position: target.position.toArray(), quaternion: target.quaternion.toArray(), scale: target.scale.toArray() };
         }
-        let next = null;
-        if (isLimit) {
-          next = applyObjectLimitConstraint(currentTransform, constraint);
-        } else if (constraint.type === OBJECT_CONSTRAINT_TYPES.CHILD_OF) {
-          const inverse = new THREE.Matrix4().fromArray(constraint.childOfInverseMatrix || []);
-          if (inverse.elements.length !== 16 || !inverse.elements.every(Number.isFinite)) continue;
-          const desiredWorld = target.matrixWorld.clone().multiply(inverse);
-          const desiredPosition = new THREE.Vector3();
-          const desiredQuaternion = new THREE.Quaternion();
-          const desiredScale = new THREE.Vector3();
-          desiredWorld.decompose(desiredPosition, desiredQuaternion, desiredScale);
-          const reconstructed = new THREE.Matrix4().compose(desiredPosition, desiredQuaternion, desiredScale);
-          const matrixError = reconstructed.elements.reduce((largest, value, index) => Math.max(largest, Math.abs(value - desiredWorld.elements[index])), 0);
-          if (!Number.isFinite(matrixError) || matrixError > 1e-5 || !desiredPosition.toArray().every(Number.isFinite) || !desiredScale.toArray().every(Number.isFinite)) continue;
-          const desiredTransform = { position: desiredPosition.toArray(), quaternion: desiredQuaternion.toArray(), scale: desiredScale.toArray() };
-          next = applyObjectChildOfConstraint(currentTransform, desiredTransform, constraint);
-        } else {
-          next = constraint.type === OBJECT_CONSTRAINT_TYPES.TRACK_TO
-            ? applyObjectTrackToConstraint(currentTransform, targetTransform, constraint)
-            : applyObjectCopyConstraintTransform(currentTransform, targetTransform, constraint);
-        }
-        if (!next) continue;
-        if (constraint.space === 'world') {
-          const worldMatrix = new THREE.Matrix4().compose(
-            new THREE.Vector3(...next.position), new THREE.Quaternion(...next.quaternion), new THREE.Vector3(...next.scale)
-          );
-          let localMatrix = worldMatrix;
-          if (object.parent) {
-            object.parent.updateMatrixWorld(true);
-            const determinant = object.parent.matrixWorld.determinant();
-            if (!Number.isFinite(determinant) || Math.abs(determinant) < 1e-12) continue;
-            localMatrix = object.parent.matrixWorld.clone().invert().multiply(worldMatrix);
-          }
-          const localPosition = new THREE.Vector3();
-          const localQuaternion = new THREE.Quaternion();
-          const localScale = new THREE.Vector3();
-          localMatrix.decompose(localPosition, localQuaternion, localScale);
-          const reconstructed = new THREE.Matrix4().compose(localPosition, localQuaternion, localScale);
-          const matrixError = reconstructed.elements.reduce((largest, value, index) => Math.max(largest, Math.abs(value - localMatrix.elements[index])), 0);
-          if (!Number.isFinite(matrixError) || matrixError > 1e-5 || !localPosition.toArray().every(Number.isFinite) || !localScale.toArray().every(Number.isFinite)) continue;
-          object.position.copy(localPosition);
-          object.quaternion.copy(localQuaternion);
-          object.scale.copy(localScale);
-        } else {
-          object.position.fromArray(next.position);
-          object.quaternion.fromArray(next.quaternion);
-          object.scale.fromArray(next.scale);
-        }
-        object.updateMatrix();
-        object.updateMatrixWorld(true);
-        this.content.updateMatrixWorld(true);
-        applied++;
       }
-      this._constraintLastApplied.set(object, {
+      // Drivers run immediately after the source object's constraints. The
+      // combined parent/constraint/driver dependency order keeps chains stable.
+      applied += this.applyObjectPropertyDrivers(object, byId);
+      if (constraints.length) this._constraintLastApplied.set(object, {
         position: object.position.toArray(), quaternion: object.quaternion.toArray(), scale: object.scale.toArray()
       });
+      this.content.updateMatrixWorld(true);
     }
     if (applied) this.scene.updateMatrixWorld(true);
     return { changed: applied > 0, count: applied };
@@ -4775,6 +4944,7 @@ export class SceneDocument {
 
   removeMaterialSlot(mesh = this.activeObject, slotIndex = 0) {
     if (this.getMaterialAnimationTracks(mesh).length) return { changed: false, reason: 'Clear this mesh’s material keyframes before changing its material-slot list.' };
+    if (this.hasMaterialSlotPropertyDriverReferences(mesh)) return { changed: false, reason: 'Remove or retarget this mesh’s material-slot property drivers before removing a slot.' };
     const status = this.getMaterialSlotManagementStatus(mesh);
     if (!status.enabled) return { changed: false, reason: status.reason };
     const materials = materialTargets(mesh.material);
@@ -4795,6 +4965,7 @@ export class SceneDocument {
 
   moveMaterialSlot(mesh = this.activeObject, slotIndex = 0, direction = 0) {
     if (this.getMaterialAnimationTracks(mesh).length) return { changed: false, reason: 'Clear this mesh’s material keyframes before changing its material-slot order.' };
+    if (this.hasMaterialSlotPropertyDriverReferences(mesh)) return { changed: false, reason: 'Remove or retarget this mesh’s material-slot property drivers before reordering slots.' };
     const status = this.getMaterialSlotManagementStatus(mesh);
     if (!status.enabled) return { changed: false, reason: status.reason };
     const materials = materialTargets(mesh.material);
@@ -5095,6 +5266,8 @@ export class SceneDocument {
       this.getMaterialAnimationTracks(source).length +
       normalizeAnimationNLATracks(source.userData?.bl3ndAnimationNLATracks, this.getAnimationActions(), materialTargets(source.material).length).length, 0);
     if (this.getAnimationTrackCount() + copiedTrackCount > ANIMATION_MAX_TRACKS) return [];
+    const copiedDriverCount = sources.reduce((count, source) => count + this.getObjectPropertyDrivers(source).length, 0);
+    if (this.getPropertyDriverCount() + copiedDriverCount > PROPERTY_DRIVER_LIMITS.sceneTotal) return [];
 
     const names = new Set(this.objects.map(object => object.name));
     const duplicates = sources.map(source => {
@@ -5120,6 +5293,8 @@ export class SceneDocument {
       duplicate.userData.bl3ndConstraintObjectId = this.allocateConstraintObjectId();
       const duplicateConstraints = this.getObjectConstraints(source);
       if (duplicateConstraints.length) duplicate.userData.bl3ndObjectConstraints = duplicateConstraints.map(record => ({ ...record, axes: { ...record.axes }, offset: record.offset ? { position: record.offset.position.slice(), quaternion: record.offset.quaternion.slice(), scale: record.offset.scale.slice() } : null, limits: record.limits ? { min: record.limits.min.slice(), max: record.limits.max.slice(), useMin: { ...record.limits.useMin }, useMax: { ...record.limits.useMax } } : null, childOfInverseMatrix: record.childOfInverseMatrix ? record.childOfInverseMatrix.slice() : null }));
+      const duplicateDrivers = this.getObjectPropertyDrivers(source);
+      if (duplicateDrivers.length) duplicate.userData.bl3ndPropertyDrivers = duplicateDrivers.map(record => ({ ...record }));
       const duplicateConstraintBase = normalizeConstraintTransform(source.userData?.bl3ndConstraintBaseTransform);
       if (duplicateConstraintBase) duplicate.userData.bl3ndConstraintBaseTransform = duplicateConstraintBase;
       duplicate.userData.bl3ndTextureScale = normalizeEnvironmentTextureScale(source.userData.bl3ndTextureScale, 1);
@@ -5317,6 +5492,10 @@ export class SceneDocument {
     if (this.getAnimationTrackCount() + copiedTrackCount > ANIMATION_MAX_TRACKS) {
       return { changed: false, reason: `Separate Selection would exceed the ${ANIMATION_MAX_TRACKS}-track scene animation limit. Remove unused animation tracks first.` };
     }
+    const copiedDriverCount = group.records.reduce((count, record) => count + this.getObjectPropertyDrivers(record.source).length, 0);
+    if (this.getPropertyDriverCount() + copiedDriverCount > PROPERTY_DRIVER_LIMITS.sceneTotal) {
+      return { changed: false, reason: `Separate Selection would exceed the ${PROPERTY_DRIVER_LIMITS.sceneTotal}-driver scene limit. Remove unused property drivers first.` };
+    }
 
     const buildObject = (record, availableObjects) => {
       const source = record.source;
@@ -5369,6 +5548,8 @@ export class SceneDocument {
         separated.userData.bl3ndConstraintObjectId = this.allocateConstraintObjectId();
         const inheritedConstraints = this.getObjectConstraints(source);
         if (inheritedConstraints.length) separated.userData.bl3ndObjectConstraints = inheritedConstraints.map(record => ({ ...record, axes: { ...record.axes }, offset: record.offset ? { position: record.offset.position.slice(), quaternion: record.offset.quaternion.slice(), scale: record.offset.scale.slice() } : null, limits: record.limits ? { min: record.limits.min.slice(), max: record.limits.max.slice(), useMin: { ...record.limits.useMin }, useMax: { ...record.limits.useMax } } : null, childOfInverseMatrix: record.childOfInverseMatrix ? record.childOfInverseMatrix.slice() : null }));
+        const inheritedDrivers = this.getObjectPropertyDrivers(source);
+        if (inheritedDrivers.length) separated.userData.bl3ndPropertyDrivers = inheritedDrivers.map(record => ({ ...record }));
         const inheritedConstraintBase = normalizeConstraintTransform(source.userData?.bl3ndConstraintBaseTransform);
         if (inheritedConstraintBase) separated.userData.bl3ndConstraintBaseTransform = inheritedConstraintBase;
         const inheritedTransformKeyframes = normalizeTransformKeyframes(source.userData?.bl3ndTransformKeyframes);
@@ -5503,6 +5684,8 @@ export class SceneDocument {
       }
     }
     this.objects = this.objects.filter(item => !targetSet.has(item));
+    // Prune drivers whose source mesh was deleted and restore their last driven baseline.
+    this.applyTransformConstraints();
     const nextActive = this.objects.at(-1) || null;
     this.selectedObjects = new Set(nextActive ? [nextActive] : []);
     this.activeSelectionKind = 'mesh';
@@ -5527,6 +5710,10 @@ export class SceneDocument {
     const constraintOwner = this.objects.find(object => this.getObjectConstraints(object).some(record => joinedTargetIds.has(record.targetObjectId)));
     if (plan.targets.some(object => this.getObjectConstraints(object).length) || constraintOwner) {
       return { changed: false, reason: 'Join Objects is unavailable while a participating mesh is constrained or is a constraint target. Remove or retarget those constraints first.' };
+    }
+    const driverOwner = this.objects.find(object => this.getObjectPropertyDrivers(object).some(record => joinedTargetIds.has(record.sourceObjectId)));
+    if (plan.targets.some(object => this.getObjectPropertyDrivers(object).length) || driverOwner) {
+      return { changed: false, reason: 'Join Objects is unavailable while a participating mesh owns property drivers or is a driver source. Remove or retarget those drivers first.' };
     }
     const animatedMaterialSource = plan.targets.find(object => this.getMaterialAnimationTracks(object).length);
     if (animatedMaterialSource) return { changed: false, reason: `Join Objects cannot merge material-slot animation from “${animatedMaterialSource.name || 'Object'}”. Remove its material keys or keep the object separate.` };
@@ -5778,6 +5965,7 @@ export class SceneDocument {
         parentIndex: this.objects.includes(mesh.parent) ? this.objects.indexOf(mesh.parent) : -1,
         constraintObjectId: this.getConstraintObjectId(mesh),
         objectConstraints: this.getObjectConstraints(mesh),
+        objectPropertyDrivers: this.getObjectPropertyDrivers(mesh),
         constraintBaseTransform: normalizeConstraintTransform(mesh.userData?.bl3ndConstraintBaseTransform),
         transformKeyframes: normalizeTransformKeyframes(mesh.userData?.bl3ndTransformKeyframes),
         transformActionPlayback: normalizeAnimationActionPlayback(mesh.userData?.bl3ndTransformActionPlayback),
@@ -6242,6 +6430,8 @@ export class SceneDocument {
         mesh.userData.bl3ndConstraintObjectId = allocateRestoredConstraintId(item.constraintObjectId);
         const restoredObjectConstraints = normalizeObjectConstraints(item.objectConstraints);
         if (restoredObjectConstraints.length) mesh.userData.bl3ndObjectConstraints = restoredObjectConstraints;
+        const restoredPropertyDrivers = normalizePropertyDrivers(item.objectPropertyDrivers, mesh.userData.bl3ndConstraintObjectId);
+        if (restoredPropertyDrivers.length) mesh.userData.bl3ndPropertyDrivers = restoredPropertyDrivers;
         const restoredConstraintBase = normalizeConstraintTransform(item.constraintBaseTransform);
         if (restoredConstraintBase) mesh.userData.bl3ndConstraintBaseTransform = restoredConstraintBase;
         mesh.userData.baseMaterialColor = materialSettings.color;
@@ -6289,11 +6479,26 @@ export class SceneDocument {
         checkAbort();
       }
 
+      let restoredDriverCount = 0;
       for (const mesh of stagedObjects) {
         const validConstraints = normalizeObjectConstraints(mesh.userData.bl3ndObjectConstraints).filter(record => !record.targetObjectId || (record.targetObjectId !== mesh.userData.bl3ndConstraintObjectId && restoredConstraintObjectIds.has(record.targetObjectId)));
         if (validConstraints.length) mesh.userData.bl3ndObjectConstraints = validConstraints;
         else delete mesh.userData.bl3ndObjectConstraints;
         if (!validConstraints.length) delete mesh.userData.bl3ndConstraintBaseTransform;
+        const validDrivers = normalizePropertyDrivers(mesh.userData.bl3ndPropertyDrivers, mesh.userData.bl3ndConstraintObjectId)
+          .filter(record => {
+            if (!restoredConstraintObjectIds.has(record.sourceObjectId)) return false;
+            const source = stagedObjects.find(candidate => candidate.userData?.bl3ndConstraintObjectId === record.sourceObjectId);
+            if (!source) return false;
+            if (getPropertyDriverPropertyInfo(record.sourceProperty)?.kind === 'material' && record.sourceSlotIndex >= materialTargets(source.material).length) return false;
+            if (getPropertyDriverPropertyInfo(record.targetProperty)?.kind === 'material' && record.targetSlotIndex >= materialTargets(mesh.material).length) return false;
+            return true;
+          });
+        const remainingDriverBudget = Math.max(0, PROPERTY_DRIVER_LIMITS.sceneTotal - restoredDriverCount);
+        const boundedDrivers = validDrivers.slice(0, remainingDriverBudget);
+        restoredDriverCount += boundedDrivers.length;
+        if (boundedDrivers.length) mesh.userData.bl3ndPropertyDrivers = boundedDrivers;
+        else delete mesh.userData.bl3ndPropertyDrivers;
       }
 
       const restoredParentIndices = normalizeObjectParentIndices(Array.isArray(data.objects) ? data.objects : []);
@@ -6373,6 +6578,7 @@ export class SceneDocument {
         constraintObjectCounter: this.constraintObjectCounter,
         constraintLastApplied: this._constraintLastApplied,
         constraintEvaluationBase: this._constraintEvaluationBase,
+        propertyDriverState: this._propertyDriverState,
         activeSelectionKind: this.activeSelectionKind
       };
 
@@ -6404,6 +6610,7 @@ export class SceneDocument {
       this.constraintObjectCounter = nextConstraintObjectCounter;
       this._constraintLastApplied = new WeakMap();
       this._constraintEvaluationBase = new WeakMap();
+      this._propertyDriverState = new WeakMap();
       this.activeCollectionId = nextActiveCollectionId;
       this.cameras = stagedCameras.map(pair => pair.camera);
       this.cameraHelpers = new Map(stagedCameras.map(pair => [pair.camera, pair.helper]));
@@ -6489,6 +6696,7 @@ export class SceneDocument {
         this.constraintObjectCounter = previousState.constraintObjectCounter;
         this._constraintLastApplied = previousState.constraintLastApplied;
         this._constraintEvaluationBase = previousState.constraintEvaluationBase;
+        this._propertyDriverState = previousState.propertyDriverState;
         this.activeSelectionKind = previousState.activeSelectionKind;
         this.activeObject = previousState.activeObject;
         this.selectedObjects = previousState.selectedObjects;

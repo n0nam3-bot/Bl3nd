@@ -1,3 +1,29 @@
+## Startup smoke check (v0.1.314)
+
+- Load the deployed app in a new tab and confirm the workspace reaches the viewport without a module-linking error.
+- Confirm the header reports `APP v0.1.314`; System reports the same running/repository release after the version check.
+- Open DevTools Console where available and verify no missing named-export error appears. Scene → Property Drivers must open and respond.
+- For an existing install, allow the v0.1.314 service worker to activate or use the app's fresh-cache retry once; its cache namespace must differ from v0.1.313.
+
+## Property Drivers (v0.1.314)
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create three ordinary editable meshes. Select a receiver and add a driver from another mesh's Location X to the receiver's Location Z. Test positive/negative multiplier, offset, Influence 0/0.5/1, and optional Min/Max clamp. Move the source through the Scene fields and G/R/S; verify the driven property updates after source evaluation and returns to the authored base when disabled or removed.
+2. Test Rotation X/Y/Z values in radians and Scale X/Y/Z. Confirm only the selected destination channel changes, source and destination are local-space values, non-finite input is rejected, and a destination property can have only one driver. Check duplicate names receive stable unique suffixes and stack Up/Down changes the record order.
+3. Add material drivers between explicit source/destination slots: Roughness → Metalness, Metalness → Roughness and Normal Detail Strength → Roughness. Change the source slot through Material controls and verify only the requested destination slot changes. Test invalid/out-of-range slot restore. Remove/reorder a slot while a driver references that mesh and verify the operation rejects with a clear message; adding a slot must not change existing bindings.
+4. Create a dependency chain A → B → C, including a material source, a transform intermediate and a material destination. Confirm source constraints are evaluated before drivers and chained owners update in dependency order. Attempt a driver self-reference, direct driver cycle, indirect cycle and a cycle involving an object constraint or parent; each must reject before mutation. Disable a driver or set Influence to zero and confirm it no longer creates an active dependency edge.
+5. Test the eight-driver-per-owner and 256-driver-per-scene limits. Confirm duplicate and Separate Selection reject before mutation if their copied records would exceed the scene cap; restore an over-cap fixture and verify records are retained deterministically only up to the supported cap.
+6. Undo/Redo add, edit, enable, disable, clamp, reorder and remove. Save/reload, refresh and local recovery; verify stable object IDs, source/destination properties, slot indices and formula settings persist. Duplicate and Separate Selection must create independent records; deleting a source mesh must prune affected drivers and restore their previous destination values when possible. Join participating/source-linked meshes must reject without mutation.
+7. Animate source Transform and Material properties with direct keys, Actions and NLA. Confirm driven dependents follow live playback and sampled GLB/glTF export includes every transitive driver dependent, including material-slot channels. Test a material → transform → material chain and inspect KHR_animation_pointer output in a compatible viewer. Export must restore the exact authored scene pose and material values.
+8. Confirm all instructions remain inside Scene → Help & controls and controls remain directly usable on touch and desktop. Record device/browser/backend, driver source/destination, slot indices, formula, clamp, Influence, dependency chain, cycle result, Undo/recovery and export results. Automated/source tests do not substitute for live device acceptance.
+
+### Scope boundaries
+
+- This stage uses explicit local mesh TRS channels and numeric material-slot Roughness, Metalness and Normal Detail Strength. Rotation channels are radians. There is no arbitrary expression/script evaluation, scene-global path, world-space transform source, Base Color/RGB driver, camera/light/bone/shape-key target or custom variable.
+- One driver owns each destination property per mesh; limits are eight per owner and 256 per scene. Dependencies share the parent/constraint DAG and reject self/indirect cycles. Drivers are scene metadata and are baked into sampled GLB/glTF target channels, not preserved as native glTF driver graphs.
+- Material slot removal/reordering is blocked while a mesh is used by a material-property driver. Add Slot remains safe because it appends without changing existing indices. Joining driver owners/sources remains blocked until references can be safely retargeted.
+
 ## Startup smoke check (v0.1.313)
 
 - Load the deployed app in a new tab and confirm the workspace reaches the viewport without a module-linking error.

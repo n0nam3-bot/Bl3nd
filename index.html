@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17191e">
   <meta name="application-name" content="Bl3nd">
-  <meta name="app-release" content="0.1.313">
+  <meta name="app-release" content="0.1.314">
   <meta name="apple-mobile-web-app-title" content="Bl3nd">
   <meta name="description" content="Bl3nd is a mobile-first, browser-native 3D modeling workspace.">
   <title>Bl3nd — 3D Workspace</title>
@@ -26,7 +26,7 @@
 <body>
   <div id="app" class="app-shell">
     <header class="topbar">
-              <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.313</small></div>
+              <div class="brand"><span class="brand-mark" aria-hidden="true">B</span><span>Bl3nd</span><small id="app-version-badge" class="version-badge" aria-label="Running app version">APP v0.1.314</small></div>
       <div class="top-actions">
         <button class="mode-pill active" id="object-mode-btn" title="Object Mode (Tab)">Object</button>
         <button class="mode-pill" id="edit-mode-btn" title="Edit Mode (Tab)">Edit</button>
@@ -205,7 +205,8 @@
               <details class="help-topic"><summary>Mesh Collections in Scene Explorer</summary><p class="panel-note">The List tab groups editable mesh objects into a nested Collection tree. Tap + Collection to add a root collection, or the + control on a collection row to create a child. Use ↳ to nest a collection under its previous sibling and ↰ to move it up one level; the tree is capped at eight levels. The pencil renames a collection, the collapse arrow folds its members and children, and Move assigns the current Object Mode selection to that collection. Deleting a collection moves its direct objects into a remaining parent/neighbor and promotes its child collections one level; a scene always retains at least one collection. New meshes use the active collection, while duplicates and Separate Selection keep their source collection. Hierarchy, membership, names and active destination persist through snapshots, Undo/Redo, local recovery and imported-scene restoration. Cameras and lights remain independent Scene Explorer entries. Collections do not change object visibility, transforms, geometry or topology.</p></details>
               <details class="help-topic"><summary>Join Objects</summary><p class="panel-note">In Object Mode, select two or more ordinary editable mesh objects and make the intended result active last. Choose Join in the List panel. All source geometry is transformed into the active object’s local space; the active object keeps its name, origin and world transform. Per-object materials are kept as separate face material slots, while joined meshes stay disconnected unless you explicitly use Merge by Distance afterward. The first pass requires the selected meshes to share the same object parent and excludes generated Ground/Water/vegetation, UV- or texture-mapped geometry, modifier/evaluated meshes and unsupported material types. Surviving child objects are preserved under the joined object only when their world transforms remain exactly representable. Unsafe cases reject without mutation. The operation is one Undo/Redo step and persists through local recovery and GLB hierarchy export.</p></details>
               <details class="help-topic"><summary>Object Parenting</summary><p class="panel-note">In Object Mode, select the child object(s), then make the intended parent active last and choose Parent in the List panel. Parenting preserves the current world position, rotation and scale; the child then follows the parent while retaining its independent mesh, materials, modifiers and collection membership. Select parented children and choose Clear Parent to make them independent without moving them. G/R/S evaluates selected parents before descendants, so a child follows a selected parent once instead of receiving a duplicate inherited scale. Duplicating a selected hierarchy preserves parent links between the copies; duplicating only a child keeps it under the existing parent. Deleting a parent reparents surviving children to the nearest remaining ancestor while preserving world transforms. Cases that require an unrepresentable shear or a singular parent transform are rejected without mutation. Parent links persist through Undo/Redo, local recovery, refresh and model export.</p></details>
-              <details class="help-topic"><summary>Object Constraints</summary><p class="panel-note">Select a mesh in Object Mode and use Scene → Object Constraints to add Copy Location, Copy Rotation, Copy Scale, Copy Transforms, Track To, Limit Location, Limit Rotation, Limit Scale or Child Of. Copy constraints can enable Maintain Offset to preserve the owner’s current relationship; Track To aims a signed local axis toward its target. Limit constraints clamp independently enabled X/Y/Z minimum and maximum values in Local or World space; rotation limits are XYZ Euler degrees. Child Of follows a target through a captured inverse transform; use Set Inverse to recapture the current owner/target relationship without a pose jump. Child Of and Track To operate in World Space. All constraints expose Influence and remain ordered after parent dependencies; target-linked constraints evaluate after their target. Cycles are rejected. Settings, limit bounds and inverse matrices persist through snapshots, Undo/Redo and local recovery, and animated target results participate in sampled GLB/glTF export. Camera/light targets, drivers, bone rigs and shape keys remain future work. World-space results that would require an unrepresentable parent shear are safely skipped. Removing the last constraint restores the captured base pose; Capture Base Pose updates that starting pose while keeping the stack.</p></details>
+              <details class="help-topic"><summary>Object Constraints</summary><p class="panel-note">Select a mesh in Object Mode and use Scene → Object Constraints to add Copy Location, Copy Rotation, Copy Scale, Copy Transforms, Track To, Limit Location, Limit Rotation, Limit Scale or Child Of. Copy constraints can enable Maintain Offset to preserve the owner’s current relationship; Track To aims a signed local axis toward its target. Limit constraints clamp independently enabled X/Y/Z minimum and maximum values in Local or World space; rotation limits are XYZ Euler degrees. Child Of follows a target through a captured inverse transform; use Set Inverse to recapture the current owner/target relationship without a pose jump. Child Of and Track To operate in World Space. All constraints expose Influence and remain ordered after parent dependencies; target-linked constraints evaluate after their target. Cycles are rejected. Settings, limit bounds and inverse matrices persist through snapshots, Undo/Redo and local recovery, and animated target results participate in sampled GLB/glTF export. Camera/light targets, property drivers beyond the supported mesh transform/PBR scalar bindings, bone rigs and shape keys remain future work. World-space results that would require an unrepresentable parent shear are safely skipped. Removing the last constraint restores the captured base pose; Capture Base Pose updates that starting pose while keeping the stack.</p></details>
+              <details class="help-topic"><summary>Property Drivers</summary><p class="panel-note">Select the mesh whose property should be driven, choose another source mesh, then select one source and one destination property. The first stage supports local mesh Location/Rotation/Scale XYZ and numeric PBR values (Roughness, Metalness and Normal Detail Strength) on explicit material slots. Rotation values use radians. The safe mapping is (source × Multiplier) + Offset, optionally clamped to Min/Max, then blended from the current destination by Influence. One driver may own each destination property; up to eight drivers per mesh and 256 per scene are supported. Drivers evaluate after source constraints and material animation, in a combined parent/constraint/driver dependency order. Self references and cycles—including cycles involving constraints—are rejected before mutation. Driver definitions persist through snapshots, Undo/Redo, local recovery, duplicate and Separate Selection. Animated source dependencies are sampled into GLB/glTF target channels. No arbitrary expression, Python/JavaScript execution, scene-global property, color-channel, camera/light, bone or shape-key drivers are included in this first stage. Joining participating or source-linked meshes is blocked until driver references can be retargeted safely.</p></details>
               <details class="help-topic"><summary>Local View / isolate selection</summary><p class="panel-note">Select one or more visible mesh objects, then tap Isolate in the viewport toolbar or press Numpad Divide (/). Local View temporarily hides other mesh objects from viewport rendering and picking without changing their saved visibility, scene data, Undo history or local recovery. Select additional objects in the Scene Explorer to add them to the isolated view; newly created selected objects are included automatically. Tap Exit Local or press Numpad Divide again to restore every object’s prior viewport layers. Entering Camera View or resetting the workspace also exits Local View. Scene cameras, studio/scene lights and the grid remain available as viewport context.</p></details>
               <details class="help-topic"><summary>Cursor to Selected</summary><p class="panel-note">Move the 3D Cursor to the center of the current selection. In Object Mode it averages the selected mesh object origins. In Edit Mode it uses selected vertex positions, selected edge midpoints or area-weighted face centers, transformed into world space. The cursor move is one Undo/Redo step and does not change mesh geometry. Use it with Pivot → 3D Cursor or Object Origin → 3D Cursor for precise placement.</p></details>
               <details class="help-topic"><summary>Snap Cursor to Element</summary><p class="panel-note">Tap Snap to Element, then tap a visible mesh. In Object Mode the 3D Cursor moves to the visible surface point. In Edit Mode, Face selection uses the actual surface hit; Vertex and Edge selection snap to the nearest vertex or edge belonging to the visible hit face, within a touch-friendly screen radius. When a modifier-evaluated surface is visible, it snaps to that surface instead of guessing at cage elements. The one-shot tool does not change mesh or element selection. The cursor move is undoable. Tap Cancel Snap or use the control again to leave the tool armed state.</p></details>
@@ -260,6 +261,46 @@
             <div class="button-grid object-constraint-actions"><button id="object-constraint-add" type="button" disabled>Add Constraint</button><button id="object-constraint-capture-base" type="button" disabled>Capture Base Pose</button></div>
             <p id="object-constraint-status" class="panel-note" aria-live="polite">Select a mesh to view or add constraints. Cyclic target relationships are rejected.</p>
             <div id="object-constraint-list" class="object-constraint-list" aria-label="Constraint stack"><div class="empty-state">No object constraints.</div></div>
+          </section>
+          <section class="property-driver-tools" aria-label="Property drivers">
+            <div class="panel-heading">PROPERTY DRIVERS</div>
+            <p class="panel-note">Drive one explicit mesh property from another mesh property. Uses a safe multiplier + offset mapping, optional clamp and Influence; no custom code is evaluated.</p>
+            <label class="property-driver-field" for="property-driver-source">Source Mesh<select id="property-driver-source" disabled><option value="">Choose another mesh</option></select></label>
+            <label class="property-driver-field" for="property-driver-source-property">Source Property<select id="property-driver-source-property">
+              <optgroup label="Local Transform">
+                <option value="location_x">Location X</option><option value="location_y">Location Y</option><option value="location_z">Location Z</option>
+                <option value="rotation_x">Rotation X · radians</option><option value="rotation_y">Rotation Y · radians</option><option value="rotation_z">Rotation Z · radians</option>
+                <option value="scale_x">Scale X</option><option value="scale_y">Scale Y</option><option value="scale_z">Scale Z</option>
+              </optgroup>
+              <optgroup label="Material Slot">
+                <option value="roughness">Roughness</option><option value="metalness">Metalness</option><option value="detail_strength">Normal Detail Strength</option>
+              </optgroup>
+            </select></label>
+            <label class="property-driver-field" id="property-driver-source-slot-row" for="property-driver-source-slot" hidden>Source Material Slot<select id="property-driver-source-slot"><option value="0">Material 1</option></select></label>
+            <label class="property-driver-field" for="property-driver-target-property">Driven Property<select id="property-driver-target-property">
+              <optgroup label="Local Transform">
+                <option value="location_x">Location X</option><option value="location_y">Location Y</option><option value="location_z">Location Z</option>
+                <option value="rotation_x">Rotation X · radians</option><option value="rotation_y">Rotation Y · radians</option><option value="rotation_z">Rotation Z · radians</option>
+                <option value="scale_x">Scale X</option><option value="scale_y">Scale Y</option><option value="scale_z">Scale Z</option>
+              </optgroup>
+              <optgroup label="Material Slot">
+                <option value="roughness">Roughness</option><option value="metalness">Metalness</option><option value="detail_strength">Normal Detail Strength</option>
+              </optgroup>
+            </select></label>
+            <label class="property-driver-field" id="property-driver-target-slot-row" for="property-driver-target-slot" hidden>Driven Material Slot<select id="property-driver-target-slot"><option value="0">Material 1</option></select></label>
+            <div class="property-driver-formula">
+              <label>Multiplier<input id="property-driver-multiplier" type="number" step="0.1" value="1"></label>
+              <label>Offset<input id="property-driver-offset" type="number" step="0.1" value="0"></label>
+              <label>Influence<input id="property-driver-influence" type="number" min="0" max="1" step="0.01" value="1"></label>
+            </div>
+            <label class="object-constraint-option-row"><input id="property-driver-clamp" type="checkbox"> Clamp driven value</label>
+            <div class="property-driver-formula" id="property-driver-clamp-range" hidden>
+              <label>Minimum<input id="property-driver-min" type="number" step="0.1" value="0"></label>
+              <label>Maximum<input id="property-driver-max" type="number" step="0.1" value="1"></label>
+            </div>
+            <div class="button-grid object-constraint-actions"><button id="property-driver-add" type="button" disabled>Add Driver</button></div>
+            <p id="property-driver-status" class="panel-note" aria-live="polite">Select a mesh and another source mesh. Each destination property can have one driver.</p>
+            <div id="property-driver-list" class="property-driver-list" aria-label="Property driver stack"><div class="empty-state">No property drivers.</div></div>
           </section>
           <div class="panel-heading">TRANSFORM</div>
           <div class="transform-grid">
@@ -1056,8 +1097,8 @@
         </section>
         <section class="panel-content" id="panel-system" hidden>
           <div class="panel-heading">VERSION</div>
-          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.312</b></div>
-          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.312</b></div>
+          <div class="system-row"><span>Running app</span><b id="running-version">v0.1.314</b></div>
+          <div class="system-row"><span>Repository release</span><b id="repository-version">v0.1.314</b></div>
           <div class="panel-heading section-gap">RUNTIME PROFILE</div>
           <div class="system-row"><span>Renderer</span><b id="renderer-profile">Detecting…</b></div>
           <div class="system-row"><span>Memory hint</span><b id="memory-profile">Unknown</b></div>
@@ -1113,7 +1154,7 @@
   </div>
   <script>
     (() => {
-      const APP_RELEASE = '0.1.313';
+      const APP_RELEASE = '0.1.314';
       let recoveryStarted = false;
       const overlay = () => document.getElementById('loading-overlay');
       const title = () => document.getElementById('loading-title');

@@ -5479,6 +5479,41 @@ function registerCommands() {
     notify('Constraint base pose captured.', 'success');
     return true;
   });
+  commandBus.register('object.driver.add', ({ object = sceneDocument.activeObject, sourceObjectId = '', sourceProperty = 'location_x', sourceSlotIndex = 0, targetProperty = 'location_x', targetSlotIndex = 0, multiplier = 1, offset = 0, influence = 1, clampEnabled = false, min = -1e7, max = 1e7, name = '' } = {}) => {
+    if (sceneDocument.mode !== 'object') { notify('Switch to Object Mode before adding a property driver.', 'error'); return false; }
+    if (objectConstraintOperationBlocked()) return false;
+    const result = sceneDocument.addObjectPropertyDriver({ object, sourceObjectId, sourceProperty, sourceSlotIndex, targetProperty, targetSlotIndex, multiplier, offset, influence, clampEnabled, min, max, name });
+    if (!result.changed) { notify(result.reason || 'The property driver could not be added.', 'error'); return false; }
+    refresh();
+    notify(`Added ${result.driver.name} · ${result.source.name || 'Source mesh'} evaluates before ${result.object.name || 'Driven mesh'}.`, 'success');
+    return true;
+  });
+  commandBus.register('object.driver.update', ({ object = sceneDocument.activeObject, driverId, settings = {} } = {}) => {
+    if (sceneDocument.mode !== 'object') { notify('Switch to Object Mode before editing property drivers.', 'error'); return false; }
+    if (objectConstraintOperationBlocked()) return false;
+    const result = sceneDocument.updateObjectPropertyDriver(object, driverId, settings);
+    if (!result.changed) { notify(result.reason || 'The property driver was not changed.', 'info'); return false; }
+    refresh();
+    return true;
+  });
+  commandBus.register('object.driver.move', ({ object = sceneDocument.activeObject, driverId, direction } = {}) => {
+    if (sceneDocument.mode !== 'object') { notify('Switch to Object Mode before reordering property drivers.', 'error'); return false; }
+    if (objectConstraintOperationBlocked()) return false;
+    const result = sceneDocument.moveObjectPropertyDriver(object, driverId, direction);
+    if (!result.changed) { notify(result.reason || 'The property driver was not reordered.', 'info'); return false; }
+    refresh();
+    notify(`Moved ${result.driver.name} ${direction}.`, 'success');
+    return true;
+  });
+  commandBus.register('object.driver.remove', ({ object = sceneDocument.activeObject, driverId } = {}) => {
+    if (sceneDocument.mode !== 'object') { notify('Switch to Object Mode before removing property drivers.', 'error'); return false; }
+    if (objectConstraintOperationBlocked()) return false;
+    const result = sceneDocument.removeObjectPropertyDriver(object, driverId);
+    if (!result.changed) { notify(result.reason || 'The property driver was not removed.', 'error'); return false; }
+    refresh();
+    notify('Property driver removed · its original driven value was restored where unchanged.', 'success');
+    return true;
+  });
   commandBus.register('object.parent_to_active', () => {
     if (sceneDocument.mode !== 'object') {
       notify('Switch to Object Mode before parenting objects.', 'error');
@@ -7753,9 +7788,116 @@ function refreshObjectConstraintsUI() {
   }
 }
 
+function refreshObjectPropertyDriversUI() {
+  const owner = sceneDocument.activeSelectionKind === 'mesh' ? sceneDocument.activeObject : null;
+  const validOwner = Boolean(owner && sceneDocument.objects.includes(owner));
+  const blocked = sceneDocument.mode !== 'object' || !validOwner || (validOwner && (!isObjectHierarchyVisible(owner) || owner.userData?.selectionLocked === true)) ||
+    modifierStack.busy || modifierStack.isPreviewing || viewport.renderCaptureActive || modalTransform.active ||
+    loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive || animationPlaybackActive;
+  const targets = validOwner ? sceneDocument.getObjectConstraintTargets(owner) : [];
+  const sourceSelect = $('#property-driver-source');
+  const previousSource = sourceSelect?.value || '';
+  if (sourceSelect) {
+    sourceSelect.replaceChildren();
+    const placeholder = document.createElement('option');
+    placeholder.value = ''; placeholder.textContent = targets.length ? 'Choose source mesh…' : 'No other mesh sources';
+    sourceSelect.append(placeholder);
+    for (const target of targets) {
+      const option = document.createElement('option'); option.value = target.id; option.textContent = target.name;
+      sourceSelect.append(option);
+    }
+    sourceSelect.value = targets.some(item => item.id === previousSource) ? previousSource : (targets[0]?.id || '');
+  }
+  const source = targets.find(item => item.id === sourceSelect?.value)?.object || null;
+  const sourceProperty = $('#property-driver-source-property');
+  const targetProperty = $('#property-driver-target-property');
+  const sourceMaterial = ['roughness', 'metalness', 'detail_strength'].includes(sourceProperty?.value);
+  const targetMaterial = ['roughness', 'metalness', 'detail_strength'].includes(targetProperty?.value);
+  const fillSlots = (select, mesh, previous) => {
+    if (!select) return;
+    const materials = Array.isArray(mesh?.material) ? mesh.material : (mesh?.material ? [mesh.material] : []);
+    const labels = validOwner && mesh ? sceneDocument.getMaterialSlotLabels(mesh) : [];
+    select.replaceChildren();
+    for (let index = 0; index < materials.length; index++) {
+      const option = document.createElement('option'); option.value = String(index); option.textContent = labels[index] || `Material ${index + 1}`; select.append(option);
+    }
+    if (!materials.length) { const option = document.createElement('option'); option.value = '0'; option.textContent = 'No material slots'; select.append(option); }
+    select.value = String(Math.min(Math.max(0, Number(previous) || 0), Math.max(0, materials.length - 1)));
+    select.disabled = blocked || !materials.length;
+  };
+  const sourceSlot = $('#property-driver-source-slot');
+  const targetSlot = $('#property-driver-target-slot');
+  fillSlots(sourceSlot, source, sourceSlot?.value);
+  fillSlots(targetSlot, owner, targetSlot?.value);
+  const sourceSlotRow = $('#property-driver-source-slot-row');
+  const targetSlotRow = $('#property-driver-target-slot-row');
+  if (sourceSlotRow) sourceSlotRow.hidden = !sourceMaterial;
+  if (targetSlotRow) targetSlotRow.hidden = !targetMaterial;
+  const clampToggle = $('#property-driver-clamp');
+  const clampRange = $('#property-driver-clamp-range');
+  if (clampRange) clampRange.hidden = !clampToggle?.checked;
+  for (const selector of ['#property-driver-source', '#property-driver-source-property', '#property-driver-target-property', '#property-driver-multiplier', '#property-driver-offset', '#property-driver-influence', '#property-driver-clamp', '#property-driver-min', '#property-driver-max']) {
+    for (const element of $$(selector)) element.disabled = blocked;
+  }
+  if (sourceSlot) sourceSlot.disabled = blocked || !sourceMaterial || !source;
+  if (targetSlot) targetSlot.disabled = blocked || !targetMaterial;
+  const add = $('#property-driver-add');
+  if (add) add.disabled = blocked || !source;
+  const status = $('#property-driver-status');
+  const drivers = validOwner ? sceneDocument.getObjectPropertyDrivers(owner) : [];
+  if (status) status.textContent = !validOwner
+    ? 'Select an editable mesh in Object Mode to inspect its property drivers.'
+    : blocked ? 'Property drivers are locked during playback, rendering and modal operations.'
+      : `${drivers.length}/8 drivers · source and destination bindings are local mesh TRS or numeric PBR material-slot values. One driver per destination property.`;
+  const list = $('#property-driver-list');
+  if (!list) return;
+  list.replaceChildren();
+  if (!drivers.length) { const empty = document.createElement('div'); empty.className = 'empty-state'; empty.textContent = 'No property drivers.'; list.append(empty); return; }
+  const names = new Map(targets.map(item => [item.id, item.name]));
+  const propertyLabels = {
+    location_x:'Location X', location_y:'Location Y', location_z:'Location Z',
+    rotation_x:'Rotation X · rad', rotation_y:'Rotation Y · rad', rotation_z:'Rotation Z · rad',
+    scale_x:'Scale X', scale_y:'Scale Y', scale_z:'Scale Z',
+    roughness:'Roughness', metalness:'Metalness', detail_strength:'Normal Detail Strength'
+  };
+  for (const [index, driver] of drivers.entries()) {
+    const card = document.createElement('article'); card.className = 'property-driver-card'; card.dataset.driverId = driver.id;
+    const header = document.createElement('header');
+    const title = document.createElement('strong'); title.textContent = driver.name;
+    const sourceLabel = document.createElement('span'); sourceLabel.className = 'property-driver-source-name';
+    sourceLabel.textContent = `${names.get(driver.sourceObjectId) || 'Source mesh'} · ${propertyLabels[driver.sourceProperty] || driver.sourceProperty} → ${propertyLabels[driver.targetProperty] || driver.targetProperty}`;
+    const moveUp = document.createElement('button'); moveUp.type = 'button'; moveUp.dataset.driverMove = 'up'; moveUp.textContent = '↑'; moveUp.title = 'Move driver up'; moveUp.disabled = blocked || index === 0;
+    const moveDown = document.createElement('button'); moveDown.type = 'button'; moveDown.dataset.driverMove = 'down'; moveDown.textContent = '↓'; moveDown.title = 'Move driver down'; moveDown.disabled = blocked || index === drivers.length - 1;
+    const remove = document.createElement('button'); remove.type = 'button'; remove.dataset.driverRemove = 'true'; remove.textContent = 'Remove'; remove.disabled = blocked;
+    header.append(title, sourceLabel, moveUp, moveDown, remove); card.append(header);
+    const enabledLabel = document.createElement('label'); enabledLabel.className = 'object-constraint-enabled';
+    const enabled = document.createElement('input'); enabled.type = 'checkbox'; enabled.checked = driver.enabled; enabled.dataset.driverEnabled = 'true'; enabled.disabled = blocked;
+    enabledLabel.append(enabled, document.createTextNode('Enabled')); card.append(enabledLabel);
+    const formula = document.createElement('div'); formula.className = 'property-driver-card-formula';
+    for (const [field, label, step, min, max] of [
+      ['multiplier','×', '0.01', -10000, 10000], ['offset','Offset','0.01', -1e7, 1e7], ['influence','Influence','0.01',0,1]
+    ]) {
+      const wrap = document.createElement('label'); wrap.textContent = label;
+      const input = document.createElement('input'); input.type = 'number'; input.step = step; input.min = String(min); input.max = String(max); input.value = String(driver[field]); input.dataset.driverNumber = field; input.disabled = blocked; wrap.append(input); formula.append(wrap);
+    }
+    card.append(formula);
+    const clampLabel = document.createElement('label'); clampLabel.className = 'object-constraint-option-row';
+    const clampInput = document.createElement('input'); clampInput.type = 'checkbox'; clampInput.checked = driver.clampEnabled; clampInput.dataset.driverClamp = 'true'; clampInput.disabled = blocked;
+    clampLabel.append(clampInput, document.createTextNode('Clamp output')); card.append(clampLabel);
+    const range = document.createElement('div'); range.className = 'property-driver-card-formula'; range.hidden = !driver.clampEnabled;
+    for (const [field, label] of [['min','Minimum'],['max','Maximum']]) {
+      const wrap = document.createElement('label'); wrap.textContent = label;
+      const input = document.createElement('input'); input.type = 'number'; input.step = '0.01'; input.value = String(driver[field]); input.dataset.driverNumber = field; input.disabled = blocked || !driver.clampEnabled; wrap.append(input); range.append(wrap);
+    }
+    card.append(range);
+    list.append(card);
+  }
+}
+
 function refresh() {
   sceneDocument.applyTransformConstraints();
   refreshObjectConstraintsUI();
+  refreshObjectPropertyDriversUI();
   viewport.syncLocalView(sceneDocument.objects, sceneDocument.selectedObjects);
   refreshAnimationTimelineUI();
   if (viewport.cameraView && !sceneDocument.cameras.includes(viewport.cameraView)) viewport.exitCameraView();
@@ -9684,6 +9826,50 @@ $('#object-constraint-list').addEventListener('change', event => {
     settings = { limits: { ...current.limits, [field]: values } };
   }
   if (settings) void run('object.constraint.update', { object: sceneDocument.activeObject, constraintId, settings });
+});
+$('#property-driver-source').addEventListener('change', refreshObjectPropertyDriversUI);
+$('#property-driver-source-property').addEventListener('change', refreshObjectPropertyDriversUI);
+$('#property-driver-target-property').addEventListener('change', refreshObjectPropertyDriversUI);
+$('#property-driver-clamp').addEventListener('change', refreshObjectPropertyDriversUI);
+$('#property-driver-add').addEventListener('click', () => {
+  const number = selector => Number($(selector)?.value ?? 0);
+  const owner = sceneDocument.activeObject;
+  void run('object.driver.add', {
+    object: owner,
+    sourceObjectId: $('#property-driver-source')?.value || '',
+    sourceProperty: $('#property-driver-source-property')?.value || 'location_x',
+    sourceSlotIndex: number('#property-driver-source-slot'),
+    targetProperty: $('#property-driver-target-property')?.value || 'location_x',
+    targetSlotIndex: number('#property-driver-target-slot'),
+    multiplier: number('#property-driver-multiplier'),
+    offset: number('#property-driver-offset'),
+    influence: number('#property-driver-influence'),
+    clampEnabled: Boolean($('#property-driver-clamp')?.checked),
+    min: number('#property-driver-min'),
+    max: number('#property-driver-max')
+  });
+});
+$('#property-driver-list').addEventListener('click', event => {
+  const card = event.target.closest('[data-driver-id]');
+  if (!card) return;
+  const move = event.target.closest('[data-driver-move]');
+  if (move) { void run('object.driver.move', { object: sceneDocument.activeObject, driverId: card.dataset.driverId, direction: move.dataset.driverMove }); return; }
+  if (event.target.closest('[data-driver-remove]')) void run('object.driver.remove', { object: sceneDocument.activeObject, driverId: card.dataset.driverId });
+});
+$('#property-driver-list').addEventListener('change', event => {
+  const card = event.target.closest('[data-driver-id]');
+  if (!card) return;
+  const driverId = card.dataset.driverId;
+  let settings = null;
+  if (event.target.matches('[data-driver-enabled]')) settings = { enabled: event.target.checked };
+  else if (event.target.matches('[data-driver-clamp]')) settings = { clampEnabled: event.target.checked };
+  else if (event.target.matches('[data-driver-number]')) {
+    const field = event.target.dataset.driverNumber;
+    const value = Number(event.target.value);
+    if (!Number.isFinite(value)) { refreshObjectPropertyDriversUI(); return; }
+    settings = { [field]: value };
+  }
+  if (settings) void run('object.driver.update', { object: sceneDocument.activeObject, driverId, settings });
 });
 $('#camera-name').addEventListener('change', event => {
   if (!sceneDocument.activeCamera) { refresh(); return; }

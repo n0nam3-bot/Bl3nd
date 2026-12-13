@@ -189,7 +189,7 @@ export function moveObjectConstraintRecord(inputConstraints, constraintId, direc
 }
 
 /** Stable dependency order. A target (and any parent) is evaluated before its dependent object. */
-export function buildObjectConstraintEvaluationOrder(objectsInput, getObjectId, getConstraints) {
+export function buildObjectConstraintEvaluationOrder(objectsInput, getObjectId, getConstraints, getAdditionalDependencies = null) {
   const objects = Array.isArray(objectsInput) ? objectsInput : [];
   const byId = new Map();
   for (const object of objects) {
@@ -212,6 +212,14 @@ export function buildObjectConstraintEvaluationOrder(objectsInput, getObjectId, 
       const target = byId.get(constraint.targetObjectId);
       if (target === owner) {
         return { ok: false, reason: 'A constraint cannot target the object that owns it; remove the self-reference before evaluation.', cyclic: [owner] };
+      }
+      if (target) addDependency(target, owner);
+    }
+    const additionalIds = getAdditionalDependencies?.(owner);
+    for (const dependencyId of Array.isArray(additionalIds) ? additionalIds : []) {
+      const target = byId.get(String(dependencyId || ''));
+      if (target === owner) {
+        return { ok: false, reason: 'A property driver cannot read from the object that owns its destination; choose another source mesh.', cyclic: [owner] };
       }
       if (target) addDependency(target, owner);
     }

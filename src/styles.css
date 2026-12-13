@@ -719,3 +719,25 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 @media(max-width:650px){.animation-nla-editor select,.animation-nla-editor input[type=number],.animation-nla-editor input[type=text]{height:40px}.animation-nla-editor>button{min-height:42px;font-size:11px}}
 
 .object-constraint-limit-grid{display:grid;gap:4px;padding:6px;border-left:2px solid #65748a;background:#202731}.object-constraint-limit-row{display:grid;grid-template-columns:22px 38px minmax(0,1fr) 38px minmax(0,1fr);align-items:center;gap:5px}.object-constraint-limit-row strong{font-size:10px;color:var(--text)}.object-constraint-limit-toggle{display:flex;align-items:center;gap:3px;color:var(--muted);font-size:9px}.object-constraint-limit-toggle input{width:13px;height:13px;margin:0;accent-color:var(--accent)}.object-constraint-limit-row>input{width:100%;min-width:0;height:28px;padding:3px 5px;font-size:10px}.object-constraint-limit-unit{color:var(--muted);font-size:9px}
+
+/* Scene property-driver controls share the compact constraint-card language. */
+.property-driver-tools{display:grid;gap:7px;margin:12px 0 18px;padding:10px;border:1px solid #4b5665;border-radius:7px;background:#1a2028}
+.property-driver-tools>.panel-heading{margin:0;color:#b5d4c6}
+.property-driver-tools [hidden]{display:none}
+.property-driver-field{display:grid;grid-template-columns:1fr 1.2fr;align-items:center;gap:8px;color:var(--muted);font-size:10px}
+.property-driver-field select{width:100%;min-width:0;height:31px}
+.property-driver-formula,.property-driver-card-formula{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.property-driver-formula label,.property-driver-card-formula label{display:grid;gap:3px;color:var(--muted);font-size:9px;min-width:0}
+.property-driver-formula input,.property-driver-card-formula input{width:100%;min-width:0;height:31px;padding:4px 6px;font-size:10px}
+.property-driver-tools button:disabled,.property-driver-tools select:disabled,.property-driver-tools input:disabled{opacity:.45}
+.property-driver-list{display:grid;gap:7px;margin-top:3px}
+.property-driver-card{display:grid;gap:6px;padding:9px;border:1px solid #3d4855;border-radius:6px;background:#252c36}
+.property-driver-card header{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;gap:5px}
+.property-driver-card header strong{grid-column:1;min-width:0;color:var(--text);font-size:10px;overflow-wrap:anywhere}
+.property-driver-source-name{grid-column:1/-1;grid-row:2;color:#aab6c4;font-size:9px;overflow-wrap:anywhere}
+.property-driver-card header button{min-width:27px;min-height:27px;padding:3px 6px;font-size:9px}
+.property-driver-card header button:disabled{opacity:.35}
+.property-driver-card-formula{grid-template-columns:repeat(3,minmax(0,1fr))}
+.property-driver-card-formula[hidden]{display:none}
+.property-driver-card .object-constraint-option-row{justify-content:flex-start}
+@media(max-width:650px){.property-driver-tools{padding:9px}.property-driver-card header button{min-height:32px}.property-driver-field select{height:36px}}

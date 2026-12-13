@@ -93,6 +93,31 @@ test('animated export includes constrained dependents and nested constrained cha
   assert.deepEqual(result.map(item => item.transform), [true, true, true]);
 });
 
+test('animated export follows chained material-to-transform and transform-to-material property drivers', () => {
+  const source = { userData: { bl3ndConstraintObjectId: 'object-source' } };
+  const middle = { userData: { bl3ndConstraintObjectId: 'object-middle' } };
+  const end = { userData: { bl3ndConstraintObjectId: 'object-end' } };
+  const drivers = new Map([
+    [source, []],
+    [middle, [{ id: 'material-to-location', sourceObjectId: 'object-source', sourceProperty: 'roughness', sourceSlotIndex: 0, targetProperty: 'location_z', targetSlotIndex: 0, enabled: true, influence: 1 }]],
+    [end, [{ id: 'location-to-material', sourceObjectId: 'object-middle', sourceProperty: 'location_z', sourceSlotIndex: 0, targetProperty: 'metalness', targetSlotIndex: 1, enabled: true, influence: 0.5 }]]
+  ]);
+  const doc = {
+    objects: [source, middle, end], cameras: [], lights: [],
+    getConstraintObjectId: object => object.userData.bl3ndConstraintObjectId,
+    getObjectConstraints: () => [],
+    getObjectPropertyDrivers: object => drivers.get(object) || [],
+    getTransformKeyframes: () => [],
+    getAnimationActionPlayback: () => null,
+    getAnimationNLATracks: () => [],
+    getMaterialAnimationTracks: object => object === source ? [{ slotIndex: 0, keyframes: [{ frame: 1 }, { frame: 12 }] }] : []
+  };
+  const result = collectAnimationExportTargets(doc);
+  assert.deepEqual(result.map(item => item.object), [source, middle, end]);
+  assert.deepEqual(result.map(item => item.transform), [false, true, false]);
+  assert.deepEqual(result.map(item => item.materialSlots), [[0], [], [1]]);
+});
+
 test('animated export target discovery excludes hidden objects and hidden parents', () => {
   const visible = { visible: true };
   const hidden = { visible: false };

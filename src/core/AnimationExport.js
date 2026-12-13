@@ -118,7 +118,7 @@ function isVisibleExportTarget(object) {
   return true;
 }
 
-/** Visible direct animation targets plus constrained dependents of animated mesh targets. */
+/** Visible direct animation targets plus constrained and property-driver dependents. */
 export function collectAnimationExportTargets(document) {
   const targets = [];
   const candidates = [...(document.objects || []), ...(document.cameras || []), ...(document.lights || [])];
@@ -144,8 +144,9 @@ export function collectAnimationExportTargets(document) {
     }
     const objectId = document.getConstraintObjectId?.(object) || object.userData?.bl3ndConstraintObjectId || null;
     const constraints = document.getObjectConstraints?.(object) || object.userData?.bl3ndObjectConstraints || [];
+    const drivers = document.getObjectPropertyDrivers?.(object) || object.userData?.bl3ndPropertyDrivers || [];
     const record = {
-      object, objectId, constraints,
+      object, objectId, constraints, drivers,
       transform: transformActive || activeTransformNla,
       materialSlots: [...activeMaterialSlots].sort((a, b) => a - b)
     };
@@ -153,20 +154,45 @@ export function collectAnimationExportTargets(document) {
     if (record.transform && objectId) animatedTransformIds.add(objectId);
   }
 
-  // Constraint owners do not necessarily have authored keyframes of their own.
-  // Include every visible dependent node whose evaluated pose changes because a
-  // directly animated target moves, including multi-level constrained chains.
+  // Constraint and driver owners do not necessarily have authored keyframes.
+  // Propagate active animation through every supported object dependency until
+  // no additional transform/material target is affected.
+  const animatedMaterialKeys = new Set();
+  for (const record of records.values()) for (const slotIndex of record.materialSlots) animatedMaterialKeys.add(`${record.objectId}:${slotIndex}`);
+  const transformProperties = new Set(['location_x', 'location_y', 'location_z', 'rotation_x', 'rotation_y', 'rotation_z', 'scale_x', 'scale_y', 'scale_z']);
   let changed = true;
   while (changed) {
     changed = false;
     for (const record of records.values()) {
-      if (record.transform || !record.objectId) continue;
-      const driven = record.constraints.some(constraint => constraint?.enabled !== false && Number(constraint?.influence ?? 1) > 0 &&
-        animatedTransformIds.has(String(constraint?.targetObjectId || '')));
-      if (!driven) continue;
-      record.transform = true;
-      animatedTransformIds.add(record.objectId);
-      changed = true;
+      if (!record.objectId) continue;
+      if (!record.transform) {
+        const constrained = record.constraints.some(constraint => constraint?.enabled !== false && Number(constraint?.influence ?? 1) > 0 &&
+          animatedTransformIds.has(String(constraint?.targetObjectId || '')));
+        if (constrained) {
+          record.transform = true;
+          animatedTransformIds.add(record.objectId);
+          changed = true;
+        }
+      }
+      for (const driver of record.drivers) {
+        if (driver?.enabled === false || Number(driver?.influence ?? 1) <= 0) continue;
+        const sourceId = String(driver.sourceObjectId || '');
+        const sourceAnimated = transformProperties.has(driver.sourceProperty)
+          ? animatedTransformIds.has(sourceId)
+          : animatedMaterialKeys.has(`${sourceId}:${Number(driver.sourceSlotIndex) || 0}`);
+        if (!sourceAnimated) continue;
+        if (transformProperties.has(driver.targetProperty)) {
+          if (!record.transform) { record.transform = true; animatedTransformIds.add(record.objectId); changed = true; }
+        } else {
+          const slot = Math.max(0, Math.trunc(Number(driver.targetSlotIndex) || 0));
+          if (!record.materialSlots.includes(slot)) {
+            record.materialSlots.push(slot);
+            record.materialSlots.sort((a, b) => a - b);
+            animatedMaterialKeys.add(`${record.objectId}:${slot}`);
+            changed = true;
+          }
+        }
+      }
     }
   }
 
