@@ -531,6 +531,12 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 .animation-frame-slider{margin:0 0 4px}
 .animation-keyframe-strip{position:relative;height:18px;margin:0 7px 6px;border-bottom:1px solid #59616e;background:linear-gradient(90deg,#ffffff08,#ffffff02)}
 .animation-motion-paths{display:grid;gap:6px;margin:8px 0;padding:9px;border:1px solid var(--line);border-radius:6px;background:#171b22}
+.animation-bake-tools{display:grid;gap:6px;margin:8px 0;padding:9px;border:1px solid #65513c;border-radius:6px;background:#211d18}
+.animation-bake-tools>label{display:grid;grid-template-columns:1fr 1.25fr;align-items:center;gap:8px;color:var(--muted);font-size:10px}
+.animation-bake-tools select{width:100%;min-width:0;height:32px;padding:4px 7px;background:#171a20;border:1px solid #3b414c;border-radius:5px;color:var(--text);font-size:11px}
+.animation-bake-tools button{min-height:38px;font-size:11px}
+.animation-bake-tools button:disabled,.animation-bake-tools select:disabled{opacity:.45}
+@media(max-width:650px){.animation-bake-tools select{height:40px}.animation-bake-tools button{min-height:42px;font-size:11px}}
 .animation-motion-path-heading{font-size:9px;font-weight:800;letter-spacing:.8px;color:var(--muted)}
 .animation-motion-paths>label{display:grid;grid-template-columns:1fr 1.25fr;align-items:center;gap:8px;color:var(--muted);font-size:10px}
 .animation-motion-paths select{width:100%;min-width:0;height:32px;padding:4px 7px;background:#171a20;border:1px solid #3b414c;border-radius:5px;color:var(--text);font-size:11px}

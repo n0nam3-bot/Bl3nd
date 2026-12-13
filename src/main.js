@@ -4,6 +4,7 @@ import { materialColorInputValue } from './core/MaterialSettings.js';
 import { getDefaultRenderOutputPreset, getRenderOutputPresets, resolveRenderOutputPreset, buildRenderOutputFilename } from './core/RenderOutput.js';
 import { normalizeTransformKeyframes } from './core/AnimationTimeline.js';
 import { ANIMATION_MOTION_PATH_LIMITS } from './core/AnimationMotionPaths.js';
+import { ANIMATION_BAKE_LIMITS } from './core/AnimationBake.js';
 import { buildAnimationDopeSheetTracks, filterAnimationDopeSheetTracks, getAnimationDopeSheetMarkerPosition, ANIMATION_DOPE_SHEET_MAX_VISIBLE_TRACKS } from './core/AnimationDopeSheet.js';
 import { evaluateAnimationGraphChannel, fitAnimationGraphView, normalizeAnimationGraphView, panAnimationGraphView, zoomAnimationGraphView, getAnimationGraphChannelDefinitions, getAnimationGraphChannelGroup, getAnimationGraphChannelsInGroup, getAnimationGraphChannelKeys, getAnimationGraphOverlayValueRange, getAnimationGraphSegmentHandles, selectAnimationGraphKeysInBox, copyAnimationGraphKeyframes, transformAnimationGraphKeyframeValues, setAnimationGraphCurveHandle as buildAnimationGraphCurveHandle } from './core/AnimationGraphEditor.js';
 import { prepareMaterialImageFile } from './core/MaterialImageTexture.js';
@@ -2369,6 +2370,10 @@ function refreshAnimationTimelineUI() {
   if (motionPathClear) motionPathClear.disabled = !viewport.animationMotionPathGroup;
   const motionPathStatus = $('#animation-motion-path-status');
   if (motionPathStatus && !viewport.animationMotionPathGroup) motionPathStatus.textContent = animationMotionPathStatus;
+  const bakeButton = $('#animation-bake-transform');
+  if (bakeButton) bakeButton.disabled = !targets.length || targets.length > ANIMATION_BAKE_LIMITS.maxTargets || interactionBlocked || animationPlaybackActive;
+  const bakeStep = $('#animation-bake-step');
+  if (bakeStep) bakeStep.disabled = interactionBlocked || animationPlaybackActive;
   const materialKeyInsert = $('#material-animation-key-insert');
   const materialKeyRemove = $('#material-animation-key-remove');
   const materialCapabilities = materialMesh && sceneDocument.objects.includes(materialMesh)
@@ -3338,6 +3343,25 @@ function registerCommands() {
     refreshAnimationTimelineUI();
     refreshAnimatedMaterialControls();
     notify(`Updated NLA track on ${object.name || 'target'}.`, 'success');
+    return true;
+  });
+
+  commandBus.register('animation.bake.transform', ({ objects = [], sampleStep = 4 } = {}) => {
+    const targets = objects.length ? objects : sceneDocument.getSelectedAnimationTargets();
+    const result = sceneDocument.bakeSelectedAnimationToKeyframes(targets, {
+      ...sceneDocument.getAnimationSettings(), sampleStep
+    });
+    if (!result.changed) { notify(result.reason || 'The selected Transform animation could not be baked.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refresh();
+    refreshAnimationTimelineUI();
+    refreshAnimationActionsUI();
+    const status = $('#animation-bake-status');
+    let message = `Baked ${result.keyCount} Transform keys across ${result.objectCount} target${result.objectCount === 1 ? '' : 's'} · frames ${result.startFrame}–${result.endFrame} · every ${result.sampleStep} frame${result.sampleStep === 1 ? '' : 's'}. Transform Action playback and NLA lanes were converted; reusable Actions remain.`;
+    if (result.thinnedCount) message += ` ${result.thinnedCount} target schedule${result.thinnedCount === 1 ? ' was' : 's were'} thinned to fit the per-track key limit.`;
+    if (result.skipped?.length) message += ` Skipped ${result.skipped.length}: ${result.skipped.slice(0, 2).join(' · ')}`;
+    if (status) status.textContent = message;
+    notify(`Baked ${result.keyCount} Transform keys · ${result.objectCount} target${result.objectCount === 1 ? '' : 's'}.`, 'success');
     return true;
   });
 
@@ -8137,6 +8161,11 @@ $('#animation-keyframe-insert').addEventListener('click', () => run('animation.k
 $('#animation-keyframe-remove').addEventListener('click', () => run('animation.keyframe.remove'));
 $('#animation-motion-path-calculate').addEventListener('click', () => calculateAnimationMotionPaths());
 $('#animation-motion-path-clear').addEventListener('click', () => clearAnimationMotionPaths());
+$('#animation-bake-transform').addEventListener('click', () => {
+  const targets = sceneDocument.getSelectedAnimationTargets();
+  if (!targets.length) return;
+  void run('animation.bake.transform', { objects: targets, sampleStep: Number($('#animation-bake-step')?.value ?? 4) });
+});
 $('#animation-interpolation').addEventListener('change', event => run('animation.keyframe.interpolation.set', { interpolation: event.target.value }));
 $('#material-animation-interpolation').addEventListener('change', event => run('animation.material_keyframe.interpolation.set', { interpolation: event.target.value }));
 $('#material-animation-key-insert').addEventListener('click', () => run('animation.material_keyframe.insert'));

@@ -3570,3 +3570,24 @@ Search while the list is expanded, clear the search, refresh the scene, switch t
 - Auto Key is scene-persisted and off by default. The first pass records committed Object Mode mesh/camera/light Transform edits and supported PBR Material slot changes. Modal G/R/S records only on confirm; cancellation creates no key.
 - Auto Key shares the edit's existing CommandBus/Undo transaction. Existing keys retain interpolation and Bezier handle metadata. Assigned Action playback maps the scene frame to its local frame. Active NLA strips protect the keyed base from hidden/overridden key insertion.
 - Scalar rotation curves, delta-only channel selection, keying sets, drivers, constraints, bones, shape keys and NLA strip editing/transition behavior remain future stages.
+
+## Animation baking (v0.1.301)
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create a Transform track with several keys and assign it as a reusable Action. Enable Action playback with a non-default speed, offset and/or loop. Add at least one Transform NLA strip with a different start frame, time scale, repeat count, reverse direction, influence and blend mode. Record the visible target pose at multiple scene frames.
+2. Select the animated target, choose **Every frame** sampling and run **Bake Selected Transform Animation to Keys**. Confirm new Dope Sheet keys use scene-frame positions and the target matches its pre-bake evaluated pose at every sampled frame. Confirm the target's assigned Transform Action playback and Transform NLA lanes are removed, but the reusable Action asset remains in the library.
+3. Repeat using every 2/4/8/12/24 frame sampling. Confirm exact endpoints and authored key/strip event frames are retained; intermediate motion is approximated by Linear interpolation between generated samples. Confirm a schedule containing more than 120 mandatory source frames is rejected without changing any target.
+4. Give a target ordinary direct Transform keys outside the selected bake range plus an active NLA strip. Bake a narrower range; confirm keys outside the range remain unchanged. Repeat with an assigned Action playback track and confirm the old Action-local key array is converted into scene-frame keys rather than misinterpreted as scene time.
+5. Select multiple animated targets and bake together. Confirm the operation is atomic: a locked/hidden mesh, invalid target or over-budget target rejects the whole batch before mutation. More than eight selected targets must be blocked. Non-animated selected targets may be skipped with a status explanation while eligible targets are baked.
+6. Confirm Material NLA lanes and material Action playback are untouched. Confirm the original reusable Action assets can still be renamed, duplicated, assigned to another target or deleted once no remaining strip references them.
+7. Undo once. Confirm the original Transform key arrays, Action playback settings and every Transform NLA strip/lane are restored. Redo once and confirm baked keys return. Reload and verify the baked track persists through local recovery.
+8. Run Motion Paths before baking, then bake. Confirm the old transient path guide is cleared and can be recalculated from the baked keys. Confirm camera still capture and GLB mesh export are unaffected by the editor-only bake operation.
+9. Test a scene with 120 existing keys and a partial bake range that would exceed the 120-key per-target limit when outside-range keys are preserved. Confirm the bake rejects before changing keys, Action playback or NLA data.
+
+### Safety / implementation limits
+
+- The first bake pass converts only selected targets' Transform Action playback and active Transform NLA composition into ordinary Transform keys. Material Action/NLA baking is not included; Material lanes and their playback settings remain intact.
+- The scene frame range and sample interval determine regular keys. Every in-range authored source key and active NLA strip/action-key boundary plus both endpoints are mandatory. If mandatory frames exceed 120, the bake is rejected. Regular samples are deterministically thinned when needed to stay within 120 Transform keys per target.
+- New baked samples use Linear interpolation. With a range of 120 frames or fewer, Every frame captures each integer scene frame. Longer ranges keep all mandatory source events/endpoints but deterministically thin regular samples to the 120-key limit; larger intervals reduce keys and approximate the in-between path. Direct Transform keys outside the bake range are preserved unless the target used an assigned Action-local playback map, in which case its copied Action key array is replaced by scene-time baked keys.
+- One CommandBus snapshot covers all selected targets. Reusable Action library assets are never modified or removed. No geometry, mesh topology, materials, parent links, cameras, lights, render settings or GLB source data are changed.

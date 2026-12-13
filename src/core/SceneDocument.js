@@ -45,6 +45,7 @@ import { ANIMATION_ACTION_LIMITS, createAnimationActionRecord, deleteAnimationAc
 import { getAnimationActionPlaybackFrame, normalizeAnimationActionPlayback, normalizeMaterialActionPlaybacks } from './AnimationActionPlayback.js';
 import { ANIMATION_NLA_LIMITS, appendAnimationNLAStrip, countAnimationNLAStrips, getAnimationNLAStripActionFrame, getAnimationNLAStripTimelineEndFrame, blendAnimationNLATransform, blendAnimationNLAMaterial, normalizeAnimationNLATracks, removeAnimationNLAStrip, updateAnimationNLAStrip } from './AnimationNLA.js';
 import { ANIMATION_MOTION_PATH_LIMITS, buildAnimationMotionPathSamples, normalizeAnimationMotionPathSettings } from './AnimationMotionPaths.js';
+import { ANIMATION_BAKE_LIMITS, buildAnimationBakeFrames } from './AnimationBake.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -2778,6 +2779,170 @@ export class SceneDocument {
     return normalizeTransformKeyframes(object.userData?.[property]);
   }
 
+  bakeSelectedAnimationToKeyframes(objectsInput = this.getSelectedAnimationTargets(), settingsInput = {}) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before baking animation.' };
+    const targets = [...new Set((Array.isArray(objectsInput) ? objectsInput : []).filter(Boolean))];
+    if (!targets.length) return { changed: false, reason: 'Select one or more animated meshes, cameras or lights to bake.' };
+    if (targets.length > ANIMATION_BAKE_LIMITS.maxTargets) {
+      return { changed: false, reason: `Bake is limited to ${ANIMATION_BAKE_LIMITS.maxTargets} selected targets at a time.` };
+    }
+    const timeline = this.getAnimationSettings();
+    const bakeSettings = {
+      startFrame: settingsInput.startFrame ?? timeline.startFrame,
+      endFrame: settingsInput.endFrame ?? timeline.endFrame,
+      sampleStep: settingsInput.sampleStep ?? 4
+    };
+    const plans = [];
+    const skipped = [];
+    const actions = this.getAnimationActions();
+    for (const object of targets) {
+      const kind = this.getAnimationTargetKind(object);
+      if (!kind) return { changed: false, reason: 'Every Bake target must be a scene mesh, camera or light.' };
+      if (kind === 'mesh' && (!isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true)) {
+        return { changed: false, reason: `Reveal and unlock “${object.name || 'the mesh'}” before baking animation.` };
+      }
+      const source = this.getTransformKeyframes(object);
+      const playback = source.length ? this.getAnimationActionPlayback(object) : null;
+      const allNlaTracks = this.getAnimationNLATracks(object);
+      const transformNlaTracks = allNlaTracks.filter(track => track.kind === 'transform');
+      const bakeStart = Number(bakeSettings.startFrame);
+      const bakeEnd = Number(bakeSettings.endFrame);
+      const hasActiveNla = transformNlaTracks.some(track => !track.muted && track.strips.some(strip =>
+        !strip.muted && strip.influence > 0 && Number(strip.startFrame) <= bakeEnd &&
+        getAnimationNLAStripTimelineEndFrame(strip) >= bakeStart
+      ));
+      const hasActivePlayback = playback?.enabled === true;
+      if (!hasActiveNla && !hasActivePlayback) {
+        skipped.push(`${object.name || kind}: no enabled Transform Action playback or active Transform NLA strip`);
+        continue;
+      }
+
+      const sourceFrameSet = new Set();
+      let tooManySourceFrames = false;
+      const addSourceFrame = input => {
+        const value = Number(input);
+        if (!Number.isFinite(value)) return;
+        const frame = Math.round(value);
+        if (frame < bakeStart || frame > bakeEnd) return;
+        sourceFrameSet.add(frame);
+        if (sourceFrameSet.size > ANIMATION_BAKE_LIMITS.maxFramesPerTrack) tooManySourceFrames = true;
+      };
+      if (source.length) {
+        if (playback?.enabled) {
+          const first = source[0].frame;
+          const last = source.at(-1).frame;
+          const duration = last - first + 1;
+          for (const key of source) {
+            if (playback.loop && duration > 0) {
+              const minCycle = Math.floor(((bakeStart - playback.anchorFrame) * playback.speed + playback.offsetFrames + first - key.frame) / duration) - 1;
+              const maxCycle = Math.ceil(((bakeEnd - playback.anchorFrame) * playback.speed + playback.offsetFrames + first - key.frame) / duration) + 1;
+              for (let cycle = minCycle; cycle <= maxCycle && cycle - minCycle < 1100 && !tooManySourceFrames; cycle++) {
+                addSourceFrame(playback.anchorFrame + (key.frame + cycle * duration - first - playback.offsetFrames) / playback.speed);
+              }
+            } else addSourceFrame(playback.anchorFrame + (key.frame - first - playback.offsetFrames) / playback.speed);
+            if (tooManySourceFrames) break;
+          }
+        } else for (const key of source) addSourceFrame(key.frame);
+      }
+      for (const track of transformNlaTracks) {
+        if (tooManySourceFrames) break;
+        if (track.muted) continue;
+        for (const strip of track.strips) {
+          if (strip.muted || strip.influence <= 0) continue;
+          const action = actions.find(item => item.id === strip.actionId);
+          if (!action?.keyframes?.length) continue;
+          addSourceFrame(strip.startFrame);
+          addSourceFrame(getAnimationNLAStripTimelineEndFrame(strip));
+          const actionStart = Number(strip.actionStartFrame);
+          const actionEnd = Number(strip.actionEndFrame);
+          const span = Math.max(1, actionEnd - actionStart);
+          const scale = Math.max(0.1, Number(strip.scale) || 1);
+          const repeat = Math.max(1, Math.round(Number(strip.repeat) || 1));
+          for (let cycle = 0; cycle < repeat && !tooManySourceFrames; cycle++) {
+            addSourceFrame(Number(strip.startFrame) + cycle * span * scale);
+            for (const key of action.keyframes) {
+              const actionFrame = Number(key.frame);
+              if (actionFrame < actionStart || actionFrame > actionEnd) continue;
+              const offset = strip.reverse ? actionEnd - actionFrame : actionFrame - actionStart;
+              addSourceFrame(Number(strip.startFrame) + (cycle * span + offset) * scale);
+              if (tooManySourceFrames) break;
+            }
+          }
+          if (tooManySourceFrames) break;
+        }
+      }
+      if (tooManySourceFrames) {
+        return { changed: false, reason: `${object.name || kind}: more than ${ANIMATION_BAKE_LIMITS.maxFramesPerTrack} authored source frames fall inside the bake range. Shorten the range or simplify the Action/NLA composition first.` };
+      }
+      const sourceFrames = [...sourceFrameSet];
+      const schedule = buildAnimationBakeFrames(bakeSettings, sourceFrames);
+      if (!schedule.ok) return { changed: false, reason: `${object.name || kind}: ${schedule.reason}` };
+      const keptOutsideRange = playback?.enabled && playback.actionId ? [] : source.filter(key => key.frame < schedule.startFrame || key.frame > schedule.endFrame);
+      if (keptOutsideRange.length + schedule.frames.length > ANIMATION_BAKE_LIMITS.maxFramesPerTrack) {
+        return { changed: false, reason: `${object.name || kind}: preserving keys outside the bake range would exceed ${ANIMATION_BAKE_LIMITS.maxFramesPerTrack} Transform keys. Widen the range or remove old keys first.` };
+      }
+      const fallbackBase = transformNlaTracks.find(track => track.baseTransform)?.baseTransform || {
+        position: object.position.toArray(), quaternion: object.quaternion.toArray(), scale: object.scale.toArray()
+      };
+      const samples = [];
+      for (const frame of schedule.frames) {
+        let base = null;
+        if (source.length) {
+          const localFrame = playback?.enabled ? getAnimationActionPlaybackFrame(frame, playback, source) : frame;
+          if (localFrame !== null) base = evaluateTransformKeyframes(source, localFrame);
+        }
+        if (!base) base = fallbackBase;
+        const evaluated = transformNlaTracks.length ? this.evaluateNlaTransformTracks(transformNlaTracks, base, frame) : base;
+        if (!evaluated || ![...evaluated.position, ...evaluated.quaternion, ...evaluated.scale].every(Number.isFinite)) {
+          return { changed: false, reason: `${object.name || kind}: a non-finite Transform sample prevented the bake.` };
+        }
+        samples.push({
+          frame,
+          position: evaluated.position.slice(), quaternion: evaluated.quaternion.slice(), scale: evaluated.scale.slice(),
+          interpolation: 'LINEAR'
+        });
+      }
+      plans.push({
+        object, kind, source, playback, allNlaTracks, transformNlaTracks, schedule,
+        keyframes: [...keptOutsideRange, ...samples].sort((a, b) => a.frame - b.frame),
+      });
+    }
+    if (!plans.length) return { changed: false, reason: skipped[0] || 'No selected target has active Transform animation to bake.' };
+
+    const previous = plans.map(plan => ({
+      object: plan.object,
+      keyframes: plan.source,
+      nlaTracks: plan.allNlaTracks,
+      playback: plan.playback
+    }));
+    try {
+      for (const plan of plans) {
+        plan.object.userData ||= {};
+        if (!this.setTransformKeyframes(plan.object, plan.keyframes)) throw new Error(`Could not write baked keys for “${plan.object.name || 'a target'}”.`);
+        this.setAnimationNLATracks(plan.object, plan.allNlaTracks.filter(track => track.kind !== 'transform'));
+        delete plan.object.userData.bl3ndTransformActionPlayback;
+      }
+    } catch (error) {
+      for (const state of previous) {
+        this.setTransformKeyframes(state.object, state.keyframes);
+        this.setAnimationNLATracks(state.object, state.nlaTracks);
+        if (state.playback) state.object.userData.bl3ndTransformActionPlayback = state.playback;
+      }
+      return { changed: false, reason: error?.message || 'The animation bake was rolled back.' };
+    }
+    return {
+      changed: true,
+      objects: plans.map(plan => plan.object),
+      objectCount: plans.length,
+      keyCount: plans.reduce((sum, plan) => sum + plan.schedule.frames.length, 0),
+      sampleStep: plans[0].schedule.sampleStep,
+      startFrame: Math.min(...plans.map(plan => plan.schedule.startFrame)),
+      endFrame: Math.max(...plans.map(plan => plan.schedule.endFrame)),
+      thinnedCount: plans.filter(plan => plan.schedule.thinned).length,
+      skipped
+    };
+  }
+
   getAnimationMotionPathSamples(object, settingsInput = {}) {
     if (this.mode !== 'object') return { ok: false, reason: 'Switch to Object Mode before calculating Motion Paths.' };
     const kind = this.getAnimationTargetKind(object);
@@ -2836,7 +3001,7 @@ export class SceneDocument {
       const record = transformTracks.get(item);
       let base = null;
       if (record?.keyframes.length) {
-        const localFrame = record.playback ? getAnimationActionPlaybackFrame(frame, record.playback, record.keyframes) : frame;
+        const localFrame = record.playback?.enabled ? getAnimationActionPlaybackFrame(frame, record.playback, record.keyframes) : frame;
         if (localFrame !== null) base = evaluateTransformKeyframes(record.keyframes, localFrame);
       }
       if (!base && record?.nlaTracks.length) {
