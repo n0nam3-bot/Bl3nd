@@ -1,26 +1,27 @@
-## Startup smoke check (v0.1.312)
+## Startup smoke check (v0.1.313)
 
-- Load the deployed app in a new tab and confirm the workspace reaches the viewport without an ES-module export/import error.
-- Confirm the header reports `APP v0.1.312`; System reports the same running/repository release after the version check.
-- Open DevTools Console where available and verify no `AnimationConstraints.js` missing named-export error appears. The Scene/Object Constraints panel must open normally.
-- For an existing install, allow the v0.1.312 service worker to activate or use the app's fresh-cache retry once; its release cache namespace must differ from v0.1.311.
+- Load the deployed app in a new tab and confirm the workspace reaches the viewport without a module-linking error.
+- Confirm the header reports `APP v0.1.313`; System reports the same running/repository release after the version check.
+- Open DevTools Console where available and verify no missing named-export error appears. Scene → Object Constraints must open and respond.
+- For an existing install, allow the v0.1.313 service worker to activate or use the app's fresh-cache retry once; its cache namespace must differ from v0.1.312.
 
-## Object Constraints (v0.1.312)
+## Object Constraints (v0.1.313)
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
 
-1. Create two or more ordinary editable meshes, place the receiver at a visibly offset/rotated/scaled pose, then add Copy Transforms with Maintain Offset enabled. Confirm adding the constraint does not snap the receiver. Move, rotate and scale the target; confirm the captured relative location, rotation and additive scale offset follows the target. Repeat with Copy Location, Copy Rotation and Copy Scale, plus World and Local space.
-2. Toggle Maintain Offset off and on from an existing stack card. Turning it on must capture the current visible owner/target relationship without a jump; turning it off returns to ordinary target-copy behavior. Change World/Local space with Maintain Offset active and confirm the offset is recaptured in the new space. Test partial influence, axes, disabled state, stack reordering, Undo/Redo and refresh/local recovery.
-3. Add Track To and aim each supported signed local axis (−Z, +Z, −X, +X, −Y, +Y) at a target in several octants and on the vertical axis. Change the Up Axis and confirm the chosen local tracking axis continues to point at the target while roll follows the selected up basis. Test zero-distance target positions, target movement, Influence 0/0.5/1, disable/re-enable and parented receiver meshes. Track To must remain World Space; incompatible local-space selection must be normalized back to World.
-4. Change Track Axis and Up Axis through the stack card, confirm invalid parallel axis choices are corrected/rejected safely, and verify the object position/scale are unchanged by Track To. Test moving targets through direct transform keys and Action/NLA playback; export animated GLB/glTF and compare sampled orientation. Confirm scene objects return to their source pose after export.
-5. Verify serialized constraint offset vectors/quaternions survive Duplicate, Separate Selection, Undo/Redo, refresh and local recovery without sharing mutable offset arrays between duplicated records. Deleting a target removes the relation; cycle guards, Join rejection and the eight-constraint limit remain intact.
-6. Confirm all guidance stays in Scene → Help & controls, controls are directly usable on touch and desktop, and no new Help panel or build/dependency step is introduced. Record browser/backend, target direction, Track/Up axes, Maintain Offset state, space, Influence, parent hierarchy, playback/export parity and recovery results. Automated regressions do not substitute for live device acceptance.
+1. Add Limit Location to a selected mesh without choosing a target. Enable independent X/Y/Z minimum and maximum bounds, set mixed bounds (for example, X min −2/max +2, Y max +1, Z min 0), and verify only the selected channels clamp. Test limits in Local and World space, Influence 0/0.5/1, enable/disable, and changing the bound order. Repeat for Limit Scale, including negative and non-uniform scale, and Limit Rotation using degree inputs around each axis.
+2. Verify Limit Rotation uses XYZ Euler bounds and returns a normalized quaternion. Test ±180° boundaries, wrapped angles near ±180°, partial Influence, disabled axes, min-only/max-only combinations and simultaneous axes. Confirm values remain stable while scrubbing/playback and after refresh/recovery.
+3. Add Child Of to a receiver and a different visible mesh. The initial capture must preserve the receiver's current world pose. Move/rotate/scale the target and confirm the receiver follows through the captured inverse. Test parented targets/owners, non-uniform scale, negative scale, singular target rejection, parent-world shear rejection, Influence 0/0.5/1 and disable/re-enable.
+4. Use Set Inverse after moving both objects and confirm the currently visible receiver pose is preserved while subsequent target motion follows the new relationship. Check stack order with Copy/Track To/Limit/Child Of, target-before-owner/parent-before-child ordering and direct/transitive dependency cycle rejection. Child Of must remain World Space.
+5. Undo/Redo add, each bound edit, toggles, space, Influence, Set Inverse, reorder and remove. Save/reload, refresh and local recovery; confirm targetless Limit records are not discarded during restore, Child Of inverse matrices persist, deleting a Child Of target removes that relation, and the eight-record limit remains intact.
+6. Duplicate a mesh with Limit and Child Of records; Separate Selection from a constrained source. Verify deep-independent limit arrays and inverse-matrix arrays, retained target IDs and no cross-record mutation. Join must continue rejecting constrained participants/targets. Animate Child Of targets through direct keys/Actions/NLA and inspect sampled dependent GLB/glTF TRS export; limits should be applied consistently at each evaluated sample.
+7. Confirm all guidance remains inside Scene → Help & controls and every constraint setting is directly usable on touch and desktop. Record browser/backend, constraint type, axes, bounds, space, Influence, parent transforms, Set Inverse behavior, Undo/recovery and export results. Automated regressions do not replace live device acceptance.
 
 ### Scope boundaries
 
-- Maintain Offset is supported for Copy Location/Rotation/Scale/Transforms. Location and Scale offsets are additive; Rotation stores a relative quaternion. It captures the current evaluated owner/target relationship when enabled or when the coordinate space changes.
-- Track To supports mesh targets, World Space, signed local X/Y/Z track axes and a distinct positive local X/Y/Z up axis. Its world up reference is +Z with deterministic fallback near the vertical singularity. Camera/light targets, targetless constraints and roll-offset capture are not implemented.
-- Limit Location/Rotation/Scale, Child Of, drivers, bone rigs and shape keys remain future work. Parent-world shear/singular transforms remain fail-closed.
+- Limit Location/Rotation/Scale apply independently enabled per-axis minimum/maximum bounds to owner TRS in Local or World space. Rotation limits use XYZ Euler values shown in degrees. They do not provide legacy Blender transform-channel compatibility, transform-space mixing or per-axis influence.
+- Child Of captures `targetWorld⁻¹ × ownerWorld` as a full inverse matrix and evaluates `targetWorld × inverse`. It is World Space only. Singular target matrices and results that require an unrepresentable parent shear fail closed; it is not a full Blender Child Of implementation with every channel toggle or inverse-space option.
+- Maintain Offset and Track To from v0.1.312 remain supported. Camera/light targets, drivers, bone rigs, skinning and shape keys remain future work.
 
 ## Object Constraints (v0.1.310)
 

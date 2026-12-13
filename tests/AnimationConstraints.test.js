@@ -4,6 +4,8 @@ import {
   OBJECT_CONSTRAINT_LIMITS,
   OBJECT_CONSTRAINT_TYPES,
   applyObjectCopyConstraint,
+  applyObjectLimitConstraint,
+  applyObjectChildOfConstraint,
   applyObjectTrackToConstraint,
   deriveObjectCopyConstraintOffset,
   buildObjectConstraintEvaluationOrder,
@@ -245,4 +247,85 @@ test('Track To supports every signed local axis and all independent Up Axis choi
   }));
   const verticalUp = rotateVectorByQuaternion([0, 1, 0], vertical.quaternion);
   assert.ok(verticalUp[1] > 0.999, 'vertical singularity uses deterministic +Y world up');
+});
+
+
+test('Limit Location and Limit Scale support targetless per-axis minimum and maximum bounds', () => {
+  const sanitizedLimit = normalizeObjectConstraint({ type: 'limit_location', targetObjectId: 'object-9' });
+  assert.equal(sanitizedLimit.targetObjectId, '');
+  const location = createObjectConstraintRecord({ type: 'limit_location', influence: 1 });
+  assert.equal(location.ok, true);
+  assert.equal(location.constraint.targetObjectId, '');
+  const limitedLocation = applyObjectLimitConstraint(pose([5, -4, 2]), {
+    ...location.constraint,
+    limits: { min: [0, 0, 0], max: [3, 0, 0], useMin: { x: true, y: false, z: false }, useMax: { x: true, y: false, z: false } }
+  });
+  assert.deepEqual(limitedLocation.position, [3, -4, 2]);
+  const scale = normalizeObjectConstraint({
+    id: 'limit-scale', type: 'limit_scale', targetObjectId: '', influence: 1,
+    limits: { min: [0.5, 0, 0], max: [2, 0, 0], useMin: { x: true }, useMax: { x: true } }
+  });
+  assert.ok(scale);
+  assert.deepEqual(applyObjectLimitConstraint(pose([0, 0, 0], [0, 0, 0, 1], [0.1, 4, 3]), scale).scale, [0.5, 4, 3]);
+});
+
+test('Limit constraints blend by Influence and leave unenabled axes and disabled records unchanged', () => {
+  const current = pose([8, -8, 3]);
+  const record = normalizeObjectConstraint({
+    id: 'limit-half', type: 'limit_location', targetObjectId: '', influence: 0.5,
+    limits: { min: [-2, 0, 0], max: [2, 0, 0], useMin: { x: true }, useMax: { x: true } }
+  });
+  assert.deepEqual(applyObjectLimitConstraint(current, record).position, [5, -8, 3]);
+  assert.deepEqual(applyObjectLimitConstraint(current, { ...record, enabled: false }), current);
+  assert.deepEqual(applyObjectLimitConstraint(current, normalizeObjectConstraint({ ...record, limits: { ...record.limits, useMin: {}, useMax: {} } })).position, current.position);
+});
+
+test('Limit Rotation clamps XYZ Euler degree-derived bounds through normalized quaternions', () => {
+  const current = pose([0, 0, 0], [0, 0, Math.sin(Math.PI / 3), Math.cos(Math.PI / 3)]);
+  const record = normalizeObjectConstraint({
+    id: 'limit-rotation', type: 'limit_rotation', targetObjectId: '', influence: 1,
+    limits: { min: [-Math.PI, -Math.PI, -Math.PI], max: [Math.PI, Math.PI, Math.PI / 4], useMin: {}, useMax: { z: true } }
+  });
+  const limited = applyObjectLimitConstraint(current, record);
+  const expected = [0, 0, Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)];
+  assert.ok(limited.quaternion.every((value, index) => Math.abs(value - expected[index]) < 1e-6));
+});
+
+test('Child Of requires a valid inverse, stays in World Space and blends the captured relation', () => {
+  const matrixIdentity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  assert.equal(normalizeObjectConstraint({ id: 'bad-child', type: 'child_of', targetObjectId: 'object-2' }), null);
+  const record = normalizeObjectConstraint({
+    id: 'child', type: 'child_of', targetObjectId: 'object-2', space: 'local', influence: 0.5,
+    childOfInverseMatrix: matrixIdentity
+  });
+  assert.equal(record.space, 'world');
+  const result = applyObjectChildOfConstraint(pose([0, 0, 0]), pose([10, 4, 2], [0, 0, Math.SQRT1_2, Math.SQRT1_2], [3, 3, 3]), record);
+  assert.deepEqual(result.position, [5, 2, 1]);
+  assert.deepEqual(result.scale, [2, 2, 2]);
+  assert.ok(Math.abs(result.quaternion[2] - Math.sin(Math.PI / 8)) < 1e-6);
+  assert.ok(Math.abs(result.quaternion[3] - Math.cos(Math.PI / 8)) < 1e-6);
+});
+
+test('targetless Limit constraints do not create dependency edges or block unrelated target ordering', () => {
+  const owner = { id: 'object-1' }, target = { id: 'object-2' };
+  const limit = normalizeObjectConstraint({ id: 'limit', type: 'limit_location', targetObjectId: '' });
+  const result = buildObjectConstraintEvaluationOrder([owner, target], object => object.id, object => object === owner ? [limit] : []);
+  assert.equal(result.ok, true);
+  assert.equal(result.order.length, 2);
+});
+
+
+test('Limit bounds normalize inverted ranges and clamp rotation limits to the Euler domain', () => {
+  const clamped = normalizeObjectConstraint({
+    id: 'limit-clamped', type: 'limit_rotation', targetObjectId: '',
+    limits: { min: [0, -9, -1], max: [1, 9, 4], useMin: {}, useMax: {} }
+  });
+  assert.deepEqual(clamped.limits.min, [-Math.PI, -Math.PI, -Math.PI]);
+  assert.deepEqual(clamped.limits.max, [Math.PI, Math.PI, Math.PI]);
+  const inverted = normalizeObjectConstraint({
+    id: 'limit-inverted', type: 'limit_rotation', targetObjectId: '',
+    limits: { min: [1.5, -1, -1], max: [1, 1, 1], useMin: {}, useMax: {} }
+  });
+  assert.equal(inverted.limits.min[0], 1);
+  assert.equal(inverted.limits.max[0], 1.5);
 });

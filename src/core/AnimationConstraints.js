@@ -13,7 +13,11 @@ export const OBJECT_CONSTRAINT_TYPES = Object.freeze({
   COPY_ROTATION: 'copy_rotation',
   COPY_SCALE: 'copy_scale',
   COPY_TRANSFORMS: 'copy_transforms',
-  TRACK_TO: 'track_to'
+  TRACK_TO: 'track_to',
+  LIMIT_LOCATION: 'limit_location',
+  LIMIT_ROTATION: 'limit_rotation',
+  LIMIT_SCALE: 'limit_scale',
+  CHILD_OF: 'child_of'
 });
 
 const VALID_TYPES = new Set(Object.values(OBJECT_CONSTRAINT_TYPES));
@@ -21,6 +25,9 @@ const VALID_SPACES = new Set(['local', 'world']);
 const AXES = Object.freeze(['x', 'y', 'z']);
 const SIGNED_AXES = new Set(['x', 'y', 'z', '-x', '-y', '-z']);
 const ZERO_OFFSET = Object.freeze({ position: [0, 0, 0], quaternion: [0, 0, 0, 1], scale: [0, 0, 0] });
+const LIMIT_DEFAULT_RANGE = 1e7;
+const LIMIT_TYPES = new Set([OBJECT_CONSTRAINT_TYPES.LIMIT_LOCATION, OBJECT_CONSTRAINT_TYPES.LIMIT_ROTATION, OBJECT_CONSTRAINT_TYPES.LIMIT_SCALE]);
+const COPY_TYPES = new Set([OBJECT_CONSTRAINT_TYPES.COPY_LOCATION, OBJECT_CONSTRAINT_TYPES.COPY_ROTATION, OBJECT_CONSTRAINT_TYPES.COPY_SCALE, OBJECT_CONSTRAINT_TYPES.COPY_TRANSFORMS]);
 
 function finite(value, fallback = 0) {
   const number = Number(value);
@@ -59,16 +66,33 @@ export function normalizeObjectConstraint(input, fallbackId = 'constraint-1') {
   if (!input || typeof input !== 'object') return null;
   const type = String(input.type || '').toLowerCase();
   if (!VALID_TYPES.has(type)) return null;
-  const targetObjectId = String(input.targetObjectId ?? '').trim();
-  if (!/^object-[a-zA-Z0-9_-]{1,48}$/.test(targetObjectId)) return null;
+  const targetOptional = LIMIT_TYPES.has(type);
+  const targetObjectId = targetOptional ? '' : String(input.targetObjectId ?? '').trim();
+  if (!targetOptional && !/^object-[a-zA-Z0-9_-]{1,48}$/.test(targetObjectId)) return null;
   const id = cleanText(input.id, fallbackId, OBJECT_CONSTRAINT_LIMITS.idLength);
   if (!/^[a-zA-Z0-9_-]{1,48}$/.test(id)) return null;
   const axesInput = input.axes && typeof input.axes === 'object' ? input.axes : {};
   const trackAxis = SIGNED_AXES.has(String(input.trackAxis).toLowerCase()) ? String(input.trackAxis).toLowerCase() : '-z';
   let upAxis = AXES.includes(String(input.upAxis).toLowerCase()) ? String(input.upAxis).toLowerCase() : 'y';
   if (trackAxis.replace('-', '') === upAxis) upAxis = trackAxis.replace('-', '') === 'y' ? 'z' : 'y';
-  const maintainOffset = type !== OBJECT_CONSTRAINT_TYPES.TRACK_TO && input.maintainOffset === true;
+  const maintainOffset = COPY_TYPES.has(type) && input.maintainOffset === true;
   const offset = maintainOffset ? (normalizeConstraintTransform(input.offset) || normalizeConstraintTransform(ZERO_OFFSET)) : null;
+  const childOfInverseMatrix = type === OBJECT_CONSTRAINT_TYPES.CHILD_OF && Array.isArray(input.childOfInverseMatrix) && input.childOfInverseMatrix.length === 16
+    ? input.childOfInverseMatrix.map(Number) : null;
+  if (type === OBJECT_CONSTRAINT_TYPES.CHILD_OF && (!childOfInverseMatrix || !childOfInverseMatrix.every(value => Number.isFinite(value) && Math.abs(value) <= 1e12))) return null;
+  const limitInput = input.limits && typeof input.limits === 'object' ? input.limits : {};
+  const limitRange = type === OBJECT_CONSTRAINT_TYPES.LIMIT_ROTATION ? Math.PI : LIMIT_DEFAULT_RANGE;
+  const limitMin = normalizeVector(limitInput.min, [type === OBJECT_CONSTRAINT_TYPES.LIMIT_ROTATION ? -Math.PI : 0, type === OBJECT_CONSTRAINT_TYPES.LIMIT_ROTATION ? -Math.PI : 0, type === OBJECT_CONSTRAINT_TYPES.LIMIT_ROTATION ? -Math.PI : 0], -limitRange, limitRange);
+  const limitMax = normalizeVector(limitInput.max, [type === OBJECT_CONSTRAINT_TYPES.LIMIT_ROTATION ? Math.PI : 0, type === OBJECT_CONSTRAINT_TYPES.LIMIT_ROTATION ? Math.PI : 0, type === OBJECT_CONSTRAINT_TYPES.LIMIT_ROTATION ? Math.PI : 0], -limitRange, limitRange);
+  for (let axis = 0; axis < 3; axis++) { if (limitMin[axis] > limitMax[axis]) [limitMin[axis], limitMax[axis]] = [limitMax[axis], limitMin[axis]]; }
+  const useMinInput = limitInput.useMin && typeof limitInput.useMin === 'object' ? limitInput.useMin : {};
+  const useMaxInput = limitInput.useMax && typeof limitInput.useMax === 'object' ? limitInput.useMax : {};
+  const limits = {
+    min: limitMin,
+    max: limitMax,
+    useMin: Object.fromEntries(AXES.map(axis => [axis, useMinInput[axis] === true])),
+    useMax: Object.fromEntries(AXES.map(axis => [axis, useMaxInput[axis] === true]))
+  };
   return {
     id,
     name: cleanText(input.name, type.replaceAll('_', ' ').replace(/\b\w/g, char => char.toUpperCase()), OBJECT_CONSTRAINT_LIMITS.nameLength),
@@ -76,12 +100,14 @@ export function normalizeObjectConstraint(input, fallbackId = 'constraint-1') {
     targetObjectId,
     enabled: input.enabled !== false,
     influence: Math.round(clamp(input.influence, 0, 1, 1) * 1e6) / 1e6,
-    space: type === OBJECT_CONSTRAINT_TYPES.TRACK_TO ? 'world' : (VALID_SPACES.has(String(input.space).toLowerCase()) ? String(input.space).toLowerCase() : 'world'),
+    space: [OBJECT_CONSTRAINT_TYPES.TRACK_TO, OBJECT_CONSTRAINT_TYPES.CHILD_OF].includes(type) ? 'world' : (VALID_SPACES.has(String(input.space).toLowerCase()) ? String(input.space).toLowerCase() : 'world'),
     axes: Object.fromEntries(AXES.map(axis => [axis, axesInput[axis] !== false])),
     maintainOffset,
     offset,
     trackAxis,
-    upAxis
+    upAxis,
+    limits,
+    childOfInverseMatrix
   };
 }
 
@@ -104,9 +130,14 @@ export function createObjectConstraintRecord(input = {}, existingInput = []) {
   if (existing.length >= OBJECT_CONSTRAINT_LIMITS.perObject) {
     return { ok: false, reason: `An object can have at most ${OBJECT_CONSTRAINT_LIMITS.perObject} constraints.` };
   }
+  const type = String(input.type || '').toLowerCase();
+  const targetOptional = LIMIT_TYPES.has(type);
   const targetId = String(input.targetObjectId ?? '').trim();
-  if (!/^object-[a-zA-Z0-9_-]{1,48}$/.test(targetId)) {
+  if (!targetOptional && !/^object-[a-zA-Z0-9_-]{1,48}$/.test(targetId)) {
     return { ok: false, reason: 'Choose another scene mesh as the constraint target.' };
+  }
+  if (targetOptional && targetId && !/^object-[a-zA-Z0-9_-]{1,48}$/.test(targetId)) {
+    return { ok: false, reason: 'The optional target reference is invalid.' };
   }
   const baseName = cleanText(input.name, String(input.type || 'copy_transforms').replaceAll('_', ' '), OBJECT_CONSTRAINT_LIMITS.nameLength);
   const names = new Set(existing.map(item => item.name.toLowerCase()));
@@ -119,7 +150,7 @@ export function createObjectConstraintRecord(input = {}, existingInput = []) {
     do { id = `constraint-${suffix++}`; } while (usedIds.has(id) && suffix < 1000);
   }
   const record = normalizeObjectConstraint({ ...input, id, name, targetObjectId: targetId });
-  if (!record) return { ok: false, reason: 'Choose a supported object constraint and a valid target.' };
+  if (!record) return { ok: false, reason: type === OBJECT_CONSTRAINT_TYPES.CHILD_OF ? 'Child Of requires a valid captured inverse transform and target.' : 'Choose a supported object constraint and a valid target.' };
   if (record.influence <= 0) return { ok: false, reason: 'Constraint Influence must be greater than zero when adding a constraint.' };
   return { ok: true, constraint: record, constraints: [...existing, record] };
 }
@@ -396,4 +427,49 @@ export function applyObjectCopyConstraint(currentInput, targetInput, constraintI
     }
   }
   return normalizeConstraintTransform(next);
+}
+
+
+/** Clamp one TRS component set using independently enabled per-axis bounds. */
+export function applyObjectLimitConstraint(currentInput, constraintInput) {
+  const current = normalizeConstraintTransform(currentInput);
+  const constraint = normalizeObjectConstraint(constraintInput);
+  if (!current || !constraint || !LIMIT_TYPES.has(constraint.type) || !constraint.enabled || constraint.influence <= 0) return current;
+  const values = constraint.type === OBJECT_CONSTRAINT_TYPES.LIMIT_LOCATION
+    ? current.position.slice()
+    : constraint.type === OBJECT_CONSTRAINT_TYPES.LIMIT_SCALE
+      ? current.scale.slice()
+      : quaternionToEulerXYZ(current.quaternion);
+  const clamped = values.slice();
+  for (let axis = 0; axis < 3; axis++) {
+    const key = AXES[axis];
+    if (constraint.limits.useMin[key]) clamped[axis] = Math.max(clamped[axis], constraint.limits.min[axis]);
+    if (constraint.limits.useMax[key]) clamped[axis] = Math.min(clamped[axis], constraint.limits.max[axis]);
+  }
+  const amount = constraint.influence;
+  const next = { position: current.position.slice(), quaternion: current.quaternion.slice(), scale: current.scale.slice() };
+  if (constraint.type === OBJECT_CONSTRAINT_TYPES.LIMIT_LOCATION) {
+    next.position = values.map((value, index) => value + (clamped[index] - value) * amount);
+  } else if (constraint.type === OBJECT_CONSTRAINT_TYPES.LIMIT_SCALE) {
+    next.scale = values.map((value, index) => value + (clamped[index] - value) * amount);
+  } else {
+    const euler = values.map((value, index) => value + shortestAngleDelta(value, clamped[index]) * amount);
+    next.quaternion = eulerXYZToQuaternion(euler);
+  }
+  return normalizeConstraintTransform(next);
+}
+
+
+/** Blend the world-space pose produced by targetWorld × captured inverse toward the owner pose. */
+export function applyObjectChildOfConstraint(currentInput, desiredInput, constraintInput) {
+  const current = normalizeConstraintTransform(currentInput);
+  const desired = normalizeConstraintTransform(desiredInput);
+  const constraint = normalizeObjectConstraint(constraintInput);
+  if (!current || !desired || !constraint || constraint.type !== OBJECT_CONSTRAINT_TYPES.CHILD_OF || !constraint.enabled || constraint.influence <= 0) return current;
+  const amount = constraint.influence;
+  return normalizeConstraintTransform({
+    position: current.position.map((value, index) => value + (desired.position[index] - value) * amount),
+    quaternion: slerpQuaternion(current.quaternion, desired.quaternion, amount),
+    scale: current.scale.map((value, index) => value + (desired.scale[index] - value) * amount)
+  });
 }
