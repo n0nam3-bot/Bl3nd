@@ -5417,6 +5417,57 @@ function registerCommands() {
     if (blocked) notify('Finish or cancel the active operation before changing object parenting.', 'error');
     return blocked;
   };
+  const objectConstraintOperationBlocked = () => {
+    const blocked = modifierStack.busy || modifierStack.isPreviewing || viewport.renderCaptureActive || modalTransform.active ||
+      loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive || animationPlaybackActive;
+    if (blocked) notify('Finish playback, rendering or the active operation before changing object constraints.', 'error');
+    return blocked;
+  };
+  commandBus.register('object.constraint.add', ({ object = sceneDocument.activeObject, targetObjectId, type = 'copy_transforms', space = 'world', influence = 1, axes = null } = {}) => {
+    if (sceneDocument.mode !== 'object') { notify('Switch to Object Mode before adding an object constraint.', 'error'); return false; }
+    if (objectConstraintOperationBlocked()) return false;
+    const target = sceneDocument.objects.find(mesh => sceneDocument.getConstraintObjectId(mesh) === String(targetObjectId));
+    const result = sceneDocument.addObjectConstraint({ object, target, type, space, influence, axes });
+    if (!result.changed) { notify(result.reason || 'The object constraint could not be added.', 'error'); return false; }
+    refresh();
+    notify(`Added ${result.constraint.name} · ${result.target.name || 'target mesh'} is evaluated before ${result.object.name || 'the constrained mesh'}.`, 'success');
+    return true;
+  });
+  commandBus.register('object.constraint.update', ({ object = sceneDocument.activeObject, constraintId, settings = {} } = {}) => {
+    if (sceneDocument.mode !== 'object') { notify('Switch to Object Mode before editing object constraints.', 'error'); return false; }
+    if (objectConstraintOperationBlocked()) return false;
+    const result = sceneDocument.updateObjectConstraint(object, constraintId, settings);
+    if (!result.changed) { notify(result.reason || 'The object constraint was not changed.', 'info'); return false; }
+    refresh();
+    return true;
+  });
+  commandBus.register('object.constraint.move', ({ object = sceneDocument.activeObject, constraintId, direction } = {}) => {
+    if (sceneDocument.mode !== 'object') { notify('Switch to Object Mode before reordering object constraints.', 'error'); return false; }
+    if (objectConstraintOperationBlocked()) return false;
+    const result = sceneDocument.moveObjectConstraint(object, constraintId, direction);
+    if (!result.changed) { notify(result.reason || 'The constraint was not reordered.', 'info'); return false; }
+    refresh();
+    notify(`Moved ${result.constraint.name} ${direction}.`, 'success');
+    return true;
+  });
+  commandBus.register('object.constraint.remove', ({ object = sceneDocument.activeObject, constraintId } = {}) => {
+    if (sceneDocument.mode !== 'object') { notify('Switch to Object Mode before removing object constraints.', 'error'); return false; }
+    if (objectConstraintOperationBlocked()) return false;
+    const result = sceneDocument.removeObjectConstraint(object, constraintId);
+    if (!result.changed) { notify(result.reason || 'The object constraint was not removed.', 'error'); return false; }
+    refresh();
+    notify(result.count ? 'Constraint removed.' : 'Constraint stack cleared · the captured base pose was restored.', 'success');
+    return true;
+  });
+  commandBus.register('object.constraint.capture_base', ({ object = sceneDocument.activeObject } = {}) => {
+    if (sceneDocument.mode !== 'object') { notify('Switch to Object Mode before capturing a constraint base pose.', 'error'); return false; }
+    if (objectConstraintOperationBlocked()) return false;
+    const result = sceneDocument.captureObjectConstraintBase(object);
+    if (!result.changed) { notify(result.reason || 'The base pose was not captured.', 'error'); return false; }
+    refresh();
+    notify('Constraint base pose captured.', 'success');
+    return true;
+  });
   commandBus.register('object.parent_to_active', () => {
     if (sceneDocument.mode !== 'object') {
       notify('Switch to Object Mode before parenting objects.', 'error');
@@ -7559,7 +7610,89 @@ function uvPreviewPoint(event) {
   return { u: (px - inset) / size, v: 1 - (py - inset) / size };
 }
 
+function refreshObjectConstraintsUI() {
+  const owner = sceneDocument.activeSelectionKind === 'mesh' ? sceneDocument.activeObject : null;
+  const validOwner = Boolean(owner && sceneDocument.objects.includes(owner));
+  const blocked = sceneDocument.mode !== 'object' || !validOwner || (validOwner && (!isObjectHierarchyVisible(owner) || owner.userData?.selectionLocked === true)) ||
+    modifierStack.busy || modifierStack.isPreviewing || viewport.renderCaptureActive || modalTransform.active ||
+    loopCutModal.active || bevelModal.active || faceOperationModal.active || viewport.modalOperationActive || animationPlaybackActive;
+  const targetSelect = $('#object-constraint-target');
+  const targets = validOwner ? sceneDocument.getObjectConstraintTargets(owner) : [];
+  const previousTarget = targetSelect?.value || '';
+  if (targetSelect) {
+    targetSelect.replaceChildren();
+    const placeholder = document.createElement('option');
+    placeholder.value = ''; placeholder.textContent = targets.length ? 'Choose target mesh…' : 'No other mesh targets';
+    targetSelect.append(placeholder);
+    for (const target of targets) {
+      const option = document.createElement('option');
+      option.value = target.id; option.textContent = target.name;
+      targetSelect.append(option);
+    }
+    targetSelect.value = targets.some(target => target.id === previousTarget) ? previousTarget : (targets[0]?.id || '');
+    targetSelect.disabled = blocked || !targets.length;
+  }
+  const addButton = $('#object-constraint-add');
+  if (addButton) addButton.disabled = blocked || !targets.length;
+  const captureButton = $('#object-constraint-capture-base');
+  const constraints = validOwner ? sceneDocument.getObjectConstraints(owner) : [];
+  if (captureButton) captureButton.disabled = blocked || constraints.length === 0;
+  for (const selector of ['#object-constraint-type', '#object-constraint-space', '#object-constraint-influence', '[data-object-constraint-new-axis]']) {
+    for (const element of $$(selector)) element.disabled = blocked;
+  }
+  const addInfluence = $('#object-constraint-influence');
+  const addInfluenceValue = $('#object-constraint-influence-value');
+  if (addInfluenceValue && addInfluence && document.activeElement !== addInfluence) addInfluenceValue.textContent = Number(addInfluence.value).toFixed(2);
+  const status = $('#object-constraint-status');
+  if (status) {
+    if (!validOwner) status.textContent = 'Select an editable mesh in Object Mode to inspect its constraint stack.';
+    else if (blocked) status.textContent = 'Constraints are locked during playback, rendering and modal operations.';
+    else status.textContent = `${constraints.length}/8 constraints · target meshes evaluate before this object. Removing the final constraint restores its captured base pose.`;
+  }
+  const list = $('#object-constraint-list');
+  if (!list) return;
+  list.replaceChildren();
+  if (!constraints.length) {
+    const empty = document.createElement('div'); empty.className = 'empty-state';
+    empty.textContent = 'No object constraints.'; list.append(empty); return;
+  }
+  const targetNames = new Map(targets.map(target => [target.id, target.name]));
+  for (const [index, constraint] of constraints.entries()) {
+    const card = document.createElement('article'); card.className = 'object-constraint-card'; card.dataset.constraintId = constraint.id;
+    const header = document.createElement('header');
+    const title = document.createElement('strong'); title.textContent = constraint.name;
+    const target = document.createElement('span'); target.className = 'object-constraint-target-name';
+    target.textContent = `→ ${targetNames.get(constraint.targetObjectId) || 'Target mesh'}`;
+    const moveUp = document.createElement('button'); moveUp.type = 'button'; moveUp.dataset.constraintMove = 'up'; moveUp.textContent = '↑'; moveUp.title = 'Move constraint up'; moveUp.setAttribute('aria-label', `Move ${constraint.name} up`); moveUp.disabled = blocked || index === 0;
+    const moveDown = document.createElement('button'); moveDown.type = 'button'; moveDown.dataset.constraintMove = 'down'; moveDown.textContent = '↓'; moveDown.title = 'Move constraint down'; moveDown.setAttribute('aria-label', `Move ${constraint.name} down`); moveDown.disabled = blocked || index === constraints.length - 1;
+    const remove = document.createElement('button'); remove.type = 'button'; remove.dataset.constraintRemove = 'true'; remove.textContent = 'Remove'; remove.disabled = blocked;
+    header.append(title, target, moveUp, moveDown, remove); card.append(header);
+    const enabledLabel = document.createElement('label'); enabledLabel.className = 'object-constraint-enabled';
+    const enabled = document.createElement('input'); enabled.type = 'checkbox'; enabled.checked = constraint.enabled; enabled.dataset.constraintEnabled = 'true'; enabled.disabled = blocked;
+    enabledLabel.append(enabled, document.createTextNode('Enabled')); card.append(enabledLabel);
+    const spaceLabel = document.createElement('label'); spaceLabel.className = 'object-constraint-inline-field';
+    spaceLabel.append(document.createTextNode('Space'));
+    const space = document.createElement('select'); space.dataset.constraintSpace = 'true'; space.disabled = blocked;
+    for (const [value, label] of [['world', 'World'], ['local', 'Local']]) { const option = document.createElement('option'); option.value = value; option.textContent = label; space.append(option); }
+    space.value = constraint.space; spaceLabel.append(space); card.append(spaceLabel);
+    const influenceLabel = document.createElement('label'); influenceLabel.className = 'object-constraint-influence';
+    const influenceText = document.createElement('span'); influenceText.textContent = `Influence · ${constraint.influence.toFixed(2)}`;
+    const influence = document.createElement('input'); influence.type = 'range'; influence.min = '0'; influence.max = '1'; influence.step = '0.01'; influence.value = String(constraint.influence); influence.dataset.constraintInfluence = 'true'; influence.disabled = blocked;
+    influence.addEventListener('input', () => { influenceText.textContent = `Influence · ${Number(influence.value).toFixed(2)}`; });
+    influenceLabel.append(influenceText, influence); card.append(influenceLabel);
+    const axes = document.createElement('div'); axes.className = 'object-constraint-axis-row';
+    for (const axis of ['x', 'y', 'z']) {
+      const label = document.createElement('label');
+      const input = document.createElement('input'); input.type = 'checkbox'; input.checked = constraint.axes[axis]; input.dataset.constraintAxis = axis; input.disabled = blocked;
+      label.append(input, document.createTextNode(axis.toUpperCase())); axes.append(label);
+    }
+    card.append(axes); list.append(card);
+  }
+}
+
 function refresh() {
+  sceneDocument.applyTransformConstraints();
+  refreshObjectConstraintsUI();
   viewport.syncLocalView(sceneDocument.objects, sceneDocument.selectedObjects);
   refreshAnimationTimelineUI();
   if (viewport.cameraView && !sceneDocument.cameras.includes(viewport.cameraView)) viewport.exitCameraView();
@@ -9399,6 +9532,46 @@ $('#animation-dope-move-key').addEventListener('click', () => {
   else run('animation.dope_key.move_transform', { object, ...payload });
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) pauseAnimationPlayback(); });
+$('#object-constraint-add').addEventListener('click', () => {
+  const axes = Object.fromEntries($$('[data-object-constraint-new-axis]').map(input => [input.dataset.objectConstraintNewAxis, input.checked]));
+  void run('object.constraint.add', {
+    object: sceneDocument.activeObject,
+    targetObjectId: $('#object-constraint-target')?.value,
+    type: $('#object-constraint-type')?.value,
+    space: $('#object-constraint-space')?.value,
+    influence: Number($('#object-constraint-influence')?.value ?? 1),
+    axes
+  });
+});
+$('#object-constraint-capture-base').addEventListener('click', () => run('object.constraint.capture_base'));
+$('#object-constraint-influence').addEventListener('input', event => {
+  const output = $('#object-constraint-influence-value');
+  if (output) output.textContent = Number(event.target.value).toFixed(2);
+});
+$('#object-constraint-list').addEventListener('click', event => {
+  const card = event.target.closest('[data-constraint-id]');
+  if (!card) return;
+  const moveButton = event.target.closest('[data-constraint-move]');
+  if (moveButton) {
+    void run('object.constraint.move', { object: sceneDocument.activeObject, constraintId: card.dataset.constraintId, direction: moveButton.dataset.constraintMove });
+    return;
+  }
+  const removeButton = event.target.closest('[data-constraint-remove]');
+  if (removeButton) void run('object.constraint.remove', { object: sceneDocument.activeObject, constraintId: card.dataset.constraintId });
+});
+$('#object-constraint-list').addEventListener('change', event => {
+  const card = event.target.closest('[data-constraint-id]');
+  if (!card) return;
+  const constraintId = card.dataset.constraintId;
+  const current = sceneDocument.getObjectConstraints(sceneDocument.activeObject).find(item => item.id === constraintId);
+  if (!current) return;
+  let settings = null;
+  if (event.target.matches('[data-constraint-enabled]')) settings = { enabled: event.target.checked };
+  else if (event.target.matches('[data-constraint-space]')) settings = { space: event.target.value };
+  else if (event.target.matches('[data-constraint-influence]')) settings = { influence: Number(event.target.value) };
+  else if (event.target.matches('[data-constraint-axis]')) settings = { axes: { ...current.axes, [event.target.dataset.constraintAxis]: event.target.checked } };
+  if (settings) void run('object.constraint.update', { object: sceneDocument.activeObject, constraintId, settings });
+});
 $('#camera-name').addEventListener('change', event => {
   if (!sceneDocument.activeCamera) { refresh(); return; }
   run('scene.camera.set', { settings: { name: event.target.value } });

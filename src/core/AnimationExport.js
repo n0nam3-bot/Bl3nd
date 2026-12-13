@@ -118,10 +118,12 @@ function isVisibleExportTarget(object) {
   return true;
 }
 
-/** Visible targets with ordinary keys, enabled assigned Actions, or active NLA layers. */
+/** Visible direct animation targets plus constrained dependents of animated mesh targets. */
 export function collectAnimationExportTargets(document) {
   const targets = [];
   const candidates = [...(document.objects || []), ...(document.cameras || []), ...(document.lights || [])];
+  const records = new Map();
+  const animatedTransformIds = new Set();
   for (const object of candidates) {
     if (!isVisibleExportTarget(object)) continue;
     const transformKeys = document.getTransformKeyframes(object);
@@ -140,8 +142,37 @@ export function collectAnimationExportTargets(document) {
       if (track.kind !== 'material' || track.muted === true || track.metaStrip?.muted === true) continue;
       if (track.strips.some(strip => strip.muted !== true && Number(strip.influence) > 0)) activeMaterialSlots.add(track.slotIndex);
     }
-    if (transformActive || activeTransformNla || activeMaterialSlots.size) {
-      targets.push({ object, transform: transformActive || activeTransformNla, materialSlots: [...activeMaterialSlots].sort((a, b) => a - b) });
+    const objectId = document.getConstraintObjectId?.(object) || object.userData?.bl3ndConstraintObjectId || null;
+    const constraints = document.getObjectConstraints?.(object) || object.userData?.bl3ndObjectConstraints || [];
+    const record = {
+      object, objectId, constraints,
+      transform: transformActive || activeTransformNla,
+      materialSlots: [...activeMaterialSlots].sort((a, b) => a - b)
+    };
+    records.set(object, record);
+    if (record.transform && objectId) animatedTransformIds.add(objectId);
+  }
+
+  // Constraint owners do not necessarily have authored keyframes of their own.
+  // Include every visible dependent node whose evaluated pose changes because a
+  // directly animated target moves, including multi-level constrained chains.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const record of records.values()) {
+      if (record.transform || !record.objectId) continue;
+      const driven = record.constraints.some(constraint => constraint?.enabled !== false && Number(constraint?.influence ?? 1) > 0 &&
+        animatedTransformIds.has(String(constraint?.targetObjectId || '')));
+      if (!driven) continue;
+      record.transform = true;
+      animatedTransformIds.add(record.objectId);
+      changed = true;
+    }
+  }
+
+  for (const record of records.values()) {
+    if (record.transform || record.materialSlots.length) {
+      targets.push({ object: record.object, transform: record.transform, materialSlots: record.materialSlots });
     }
   }
   return targets;

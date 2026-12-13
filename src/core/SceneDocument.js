@@ -46,6 +46,7 @@ import { getAnimationActionPlaybackFrame, normalizeAnimationActionPlayback, norm
 import { ANIMATION_NLA_LIMITS, appendAnimationNLAStrip, countAnimationNLAStrips, createAnimationNLAMetaStrip, createAnimationNLATransition, getAnimationNLAMetaStripSceneFrame, getAnimationNLAMetaStripSourceFrame, getAnimationNLAMetaStripTimelineEndFrame, getAnimationNLAStripActionFrame, getAnimationNLAStripChannelInfluences, getAnimationNLAStripInfluence, getAnimationNLAStripTimelineEndFrame, getAnimationNLATransitionProgress, blendAnimationNLATransform, blendAnimationNLAMaterial, mixAnimationNLATransform, mixAnimationNLAMaterial, normalizeAnimationNLATracks, removeAnimationNLAStrip, removeAnimationNLAStripInfluenceKey as removeNlaStripInfluenceKey, removeAnimationNLATransition, setAnimationNLAStripInfluenceKey as setNlaStripInfluenceKey, setAnimationNLAStripInfluenceHandle as setNlaStripInfluenceHandle, setAnimationNLAStripInfluenceHandleMode as setNlaStripInfluenceHandleMode, ungroupAnimationNLAMetaStrip, updateAnimationNLAMetaStrip, updateAnimationNLAStrip, updateAnimationNLATransition } from './AnimationNLA.js';
 import { ANIMATION_MOTION_PATH_LIMITS, buildAnimationMotionPathSamples, normalizeAnimationMotionPathSettings } from './AnimationMotionPaths.js';
 import { ANIMATION_BAKE_LIMITS, buildAnimationBakeFrames } from './AnimationBake.js';
+import { OBJECT_CONSTRAINT_TYPES, applyObjectCopyConstraintTransform, buildObjectConstraintEvaluationOrder, createObjectConstraintRecord, normalizeConstraintTransform, normalizeObjectConstraints, moveObjectConstraintRecord, removeObjectConstraintRecord, updateObjectConstraintRecord } from './AnimationConstraints.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -392,11 +393,259 @@ export class SceneDocument {
     this.animationSettings = normalizeAnimationSettings(DEFAULT_ANIMATION_SETTINGS);
     this.animationActions = [];
     this.animationActionCounter = 1;
+    this.constraintObjectCounter = 1;
+    this._constraintLastApplied = new WeakMap();
+    this._constraintEvaluationBase = new WeakMap();
     this.cameras = []; this.activeCamera = null; this.cameraHelpers = new Map(); this.cameraCounter = 1;
     this.lights = []; this.activeLight = null; this.lightHelpers = new Map(); this.lightTargets = new Map(); this.lightCounter = 1;
     this.activeSelectionKind = 'mesh';
     this.serializeQueue = Promise.resolve();
     this.inactiveMeshStore = null;
+  }
+
+  allocateConstraintObjectId() {
+    const used = new Set(this.objects.map(object => String(object.userData?.bl3ndConstraintObjectId || '')).filter(Boolean));
+    let counter = Math.max(1, Number.isSafeInteger(this.constraintObjectCounter) ? this.constraintObjectCounter : 1);
+    let id = '';
+    while (!id && counter < Number.MAX_SAFE_INTEGER) {
+      const candidate = `object-${counter++}`;
+      if (!used.has(candidate)) id = candidate;
+    }
+    this.constraintObjectCounter = counter;
+    if (!id) throw new Error('Could not allocate a unique object constraint ID.');
+    return id;
+  }
+
+  getConstraintObjectId(object) {
+    if (!object || !this.objects.includes(object)) return null;
+    const current = String(object.userData?.bl3ndConstraintObjectId || '').trim();
+    const duplicate = current && this.objects.some(other => other !== object && other.userData?.bl3ndConstraintObjectId === current);
+    if (/^object-[a-zA-Z0-9_-]{1,48}$/.test(current) && !duplicate) return current;
+    object.userData ||= {};
+    object.userData.bl3ndConstraintObjectId = this.allocateConstraintObjectId();
+    return object.userData.bl3ndConstraintObjectId;
+  }
+
+  getObjectConstraints(object = this.activeObject) {
+    if (!object || !this.objects.includes(object)) return [];
+    this.getConstraintObjectId(object);
+    const objectId = this.getConstraintObjectId(object);
+    const records = normalizeObjectConstraints(object.userData?.bl3ndObjectConstraints).filter(record => record.targetObjectId !== objectId);
+    if (records.length) object.userData.bl3ndObjectConstraints = records;
+    else delete object.userData.bl3ndObjectConstraints;
+    return records;
+  }
+
+  getObjectConstraintTargets(object = this.activeObject) {
+    if (!object || !this.objects.includes(object)) return [];
+    return this.objects.filter(target => target !== object).map(target => ({
+      id: this.getConstraintObjectId(target),
+      name: target.name || 'Mesh',
+      object: target
+    }));
+  }
+
+  addObjectConstraint({ object = this.activeObject, target = null, type = OBJECT_CONSTRAINT_TYPES.COPY_TRANSFORMS, space = 'world', influence = 1, axes = null } = {}) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before adding an object constraint.' };
+    if (!object || !this.objects.includes(object) || !isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true) {
+      return { changed: false, reason: 'Select a visible, unlocked mesh to receive the constraint.' };
+    }
+    if (!target || !this.objects.includes(target) || target === object || !isObjectHierarchyVisible(target)) {
+      return { changed: false, reason: 'Choose another visible mesh as the constraint target.' };
+    }
+    this.getConstraintObjectId(object);
+    const targetObjectId = this.getConstraintObjectId(target);
+    const current = this.getObjectConstraints(object);
+    const result = createObjectConstraintRecord({ type, targetObjectId, space, influence, axes }, current);
+    if (!result.ok) return { changed: false, reason: result.reason };
+    const order = buildObjectConstraintEvaluationOrder(
+      this.objects,
+      mesh => this.getConstraintObjectId(mesh),
+      mesh => mesh === object ? result.constraints : this.getObjectConstraints(mesh)
+    );
+    if (!order.ok) return { changed: false, reason: order.reason };
+    object.userData.bl3ndObjectConstraints = result.constraints;
+    if (!normalizeConstraintTransform(object.userData.bl3ndConstraintBaseTransform)) {
+      object.userData.bl3ndConstraintBaseTransform = {
+        position: object.position.toArray(), quaternion: object.quaternion.toArray(), scale: object.scale.toArray()
+      };
+    }
+    this._constraintLastApplied.delete?.(object);
+    this.applyTransformConstraints();
+    return { changed: true, object, target, constraint: result.constraint, count: result.constraints.length };
+  }
+
+  updateObjectConstraint(object, constraintId, settings = {}) {
+    if (this.mode !== 'object' || !object || !this.objects.includes(object)) {
+      return { changed: false, reason: 'Select a mesh in Object Mode before updating its constraints.' };
+    }
+    const current = this.getObjectConstraints(object);
+    const result = updateObjectConstraintRecord(current, constraintId, settings);
+    if (!result.changed) return result;
+    const order = buildObjectConstraintEvaluationOrder(this.objects, mesh => this.getConstraintObjectId(mesh), mesh => mesh === object ? result.constraints : this.getObjectConstraints(mesh));
+    if (!order.ok) return { changed: false, reason: order.reason };
+    object.userData.bl3ndObjectConstraints = result.constraints;
+    this.applyTransformConstraints();
+    return { changed: true, object, constraint: result.constraint, constraints: result.constraints };
+  }
+
+  removeObjectConstraint(object, constraintId) {
+    if (this.mode !== 'object' || !object || !this.objects.includes(object)) {
+      return { changed: false, reason: 'Select a mesh in Object Mode before removing its constraints.' };
+    }
+    const result = removeObjectConstraintRecord(this.getObjectConstraints(object), constraintId);
+    if (!result.changed) return result;
+    if (result.constraints.length) object.userData.bl3ndObjectConstraints = result.constraints;
+    else {
+      delete object.userData.bl3ndObjectConstraints;
+      this.restoreObjectConstraintBase(object);
+      delete object.userData.bl3ndConstraintBaseTransform;
+      this._constraintLastApplied.delete?.(object);
+      this._constraintEvaluationBase.delete?.(object);
+    }
+    this.applyTransformConstraints();
+    return { changed: true, object, count: result.constraints.length };
+  }
+
+  moveObjectConstraint(object, constraintId, direction) {
+    if (this.mode !== 'object' || !object || !this.objects.includes(object)) {
+      return { changed: false, reason: 'Select a mesh in Object Mode before reordering its constraints.' };
+    }
+    const result = moveObjectConstraintRecord(this.getObjectConstraints(object), constraintId, direction);
+    if (!result.changed) return result;
+    object.userData.bl3ndObjectConstraints = result.constraints;
+    this.applyTransformConstraints();
+    return { changed: true, object, constraint: result.constraint, constraints: result.constraints, fromIndex: result.fromIndex, toIndex: result.toIndex };
+  }
+
+  captureObjectConstraintBase(object = this.activeObject) {
+    if (!object || !this.objects.includes(object) || !this.getObjectConstraints(object).length) {
+      return { changed: false, reason: 'Select an object with at least one constraint before capturing its base pose.' };
+    }
+    object.userData.bl3ndConstraintBaseTransform = {
+      position: object.position.toArray(), quaternion: object.quaternion.toArray(), scale: object.scale.toArray()
+    };
+    this._constraintLastApplied.delete?.(object);
+    this.applyTransformConstraints();
+    return { changed: true, object };
+  }
+
+  restoreObjectConstraintBase(object) {
+    const base = normalizeConstraintTransform(object?.userData?.bl3ndConstraintBaseTransform);
+    if (!base) return false;
+    object.position.fromArray(base.position);
+    object.quaternion.fromArray(base.quaternion);
+    object.scale.fromArray(base.scale);
+    object.updateMatrix();
+    object.updateMatrixWorld(true);
+    return true;
+  }
+
+  applyTransformConstraints() {
+    const constrained = this.objects.filter(object => this.getObjectConstraints(object).length);
+    if (!constrained.length) return { changed: false, count: 0 };
+    const order = buildObjectConstraintEvaluationOrder(this.objects, mesh => this.getConstraintObjectId(mesh), mesh => this.getObjectConstraints(mesh));
+    if (!order.ok) return { changed: false, reason: order.reason };
+    const byId = new Map(this.objects.map(mesh => [this.getConstraintObjectId(mesh), mesh]));
+    this.content.updateMatrixWorld(true);
+    let applied = 0;
+    for (const object of order.order) {
+      const constraints = this.getObjectConstraints(object);
+      if (!constraints.length) continue;
+      const live = { position: object.position.toArray(), quaternion: object.quaternion.toArray(), scale: object.scale.toArray() };
+      const animated = this.getTransformKeyframes(object).length > 0 || this.getAnimationNLATracks(object).some(track => track.kind === 'transform');
+      const previous = this._constraintLastApplied.get(object);
+      const cachedEvaluationBase = this._constraintEvaluationBase.get(object);
+      const sameTransform = (a, b) => Boolean(a && b &&
+        a.position.every((value, index) => Math.abs(value - b.position[index]) <= 1e-7) &&
+        a.quaternion.every((value, index) => Math.abs(value - b.quaternion[index]) <= 1e-7) &&
+        a.scale.every((value, index) => Math.abs(value - b.scale[index]) <= 1e-7));
+      let base = normalizeConstraintTransform(object.userData?.bl3ndConstraintBaseTransform);
+      if (animated) {
+        // applyTransformAnimation writes the un-constrained key pose before this
+        // pass. A plain refresh can arrive immediately afterward, however; in
+        // that case restore the last sampled input instead of blending influence
+        // against the already constrained output a second time.
+        base = sameTransform(live, previous) && cachedEvaluationBase
+          ? normalizeConstraintTransform(cachedEvaluationBase)
+          : normalizeConstraintTransform(live);
+      } else {
+        const movedSinceSolve = previous && !sameTransform(live, previous);
+        if (!base || movedSinceSolve) {
+          base = normalizeConstraintTransform(live);
+          object.userData.bl3ndConstraintBaseTransform = base;
+        }
+      }
+      if (!base) continue;
+      object.position.fromArray(base.position);
+      object.quaternion.fromArray(base.quaternion);
+      object.scale.fromArray(base.scale);
+      object.updateMatrix();
+      this._constraintEvaluationBase.set(object, base);
+
+      this.content.updateMatrixWorld(true);
+      for (const constraint of constraints) {
+        if (!constraint.enabled || constraint.influence <= 0) continue;
+        const target = byId.get(constraint.targetObjectId);
+        if (!target || target === object) continue;
+        target.updateMatrixWorld(true);
+        object.updateMatrixWorld(true);
+        let currentTransform;
+        let targetTransform;
+        if (constraint.space === 'world') {
+          const currentPosition = new THREE.Vector3();
+          const currentQuaternion = new THREE.Quaternion();
+          const currentScale = new THREE.Vector3();
+          const targetPosition = new THREE.Vector3();
+          const targetQuaternion = new THREE.Quaternion();
+          const targetScale = new THREE.Vector3();
+          object.matrixWorld.decompose(currentPosition, currentQuaternion, currentScale);
+          target.matrixWorld.decompose(targetPosition, targetQuaternion, targetScale);
+          currentTransform = { position: currentPosition.toArray(), quaternion: currentQuaternion.toArray(), scale: currentScale.toArray() };
+          targetTransform = { position: targetPosition.toArray(), quaternion: targetQuaternion.toArray(), scale: targetScale.toArray() };
+        } else {
+          currentTransform = { position: object.position.toArray(), quaternion: object.quaternion.toArray(), scale: object.scale.toArray() };
+          targetTransform = { position: target.position.toArray(), quaternion: target.quaternion.toArray(), scale: target.scale.toArray() };
+        }
+        const next = applyObjectCopyConstraintTransform(currentTransform, targetTransform, constraint);
+        if (!next) continue;
+        if (constraint.space === 'world') {
+          const worldMatrix = new THREE.Matrix4().compose(
+            new THREE.Vector3(...next.position), new THREE.Quaternion(...next.quaternion), new THREE.Vector3(...next.scale)
+          );
+          let localMatrix = worldMatrix;
+          if (object.parent) {
+            object.parent.updateMatrixWorld(true);
+            const determinant = object.parent.matrixWorld.determinant();
+            if (!Number.isFinite(determinant) || Math.abs(determinant) < 1e-12) continue;
+            localMatrix = object.parent.matrixWorld.clone().invert().multiply(worldMatrix);
+          }
+          const localPosition = new THREE.Vector3();
+          const localQuaternion = new THREE.Quaternion();
+          const localScale = new THREE.Vector3();
+          localMatrix.decompose(localPosition, localQuaternion, localScale);
+          const reconstructed = new THREE.Matrix4().compose(localPosition, localQuaternion, localScale);
+          const matrixError = reconstructed.elements.reduce((largest, value, index) => Math.max(largest, Math.abs(value - localMatrix.elements[index])), 0);
+          if (!Number.isFinite(matrixError) || matrixError > 1e-5 || !localPosition.toArray().every(Number.isFinite) || !localScale.toArray().every(Number.isFinite)) continue;
+          object.position.copy(localPosition);
+          object.quaternion.copy(localQuaternion);
+          object.scale.copy(localScale);
+        } else {
+          object.position.fromArray(next.position);
+          object.quaternion.fromArray(next.quaternion);
+          object.scale.fromArray(next.scale);
+        }
+        object.updateMatrix();
+        object.updateMatrixWorld(true);
+        this.content.updateMatrixWorld(true);
+        applied++;
+      }
+      this._constraintLastApplied.set(object, {
+        position: object.position.toArray(), quaternion: object.quaternion.toArray(), scale: object.scale.toArray()
+      });
+    }
+    if (applied) this.scene.updateMatrixWorld(true);
+    return { changed: applied > 0, count: applied };
   }
 
   getSceneCollection(id = this.activeCollectionId) {
@@ -1414,6 +1663,7 @@ export class SceneDocument {
     const mesh = new THREE.Mesh(renderGeometry, renderMaterial);
     mesh.name = name; mesh.position.copy(at); mesh.castShadow = true; mesh.receiveShadow = true;
     mesh.userData.hem = hem; mesh.userData.modifiers = [];
+    mesh.userData.bl3ndConstraintObjectId = this.allocateConstraintObjectId();
     mesh.userData.bl3ndCollectionId = resolveSceneCollectionId(this.collections, this.activeCollectionId);
     const baseMaterial = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
     mesh.userData.baseMaterialColor = baseMaterial?.color?.getHex?.('srgb') ?? 0xc8cbd0;
@@ -4262,6 +4512,7 @@ export class SceneDocument {
     }
     if (applied) this.scene.updateMatrixWorld(true);
     this.applyMaterialAnimation(value);
+    this.applyTransformConstraints();
     return applied;
   }
 
@@ -4769,6 +5020,11 @@ export class SceneDocument {
       duplicate.quaternion.copy(source.quaternion);
       duplicate.scale.copy(source.scale);
       duplicate.visible = true;
+      duplicate.userData.bl3ndConstraintObjectId = this.allocateConstraintObjectId();
+      const duplicateConstraints = this.getObjectConstraints(source);
+      if (duplicateConstraints.length) duplicate.userData.bl3ndObjectConstraints = duplicateConstraints.map(record => ({ ...record, axes: { ...record.axes } }));
+      const duplicateConstraintBase = normalizeConstraintTransform(source.userData?.bl3ndConstraintBaseTransform);
+      if (duplicateConstraintBase) duplicate.userData.bl3ndConstraintBaseTransform = duplicateConstraintBase;
       duplicate.userData.bl3ndTextureScale = normalizeEnvironmentTextureScale(source.userData.bl3ndTextureScale, 1);
       if (source.userData.bl3ndTextureSpaceOffset) duplicate.userData.bl3ndTextureSpaceOffset = normalizeTextureSpaceOffset(source.userData.bl3ndTextureSpaceOffset);
       if (['planar', 'box', 'cylinder', 'sphere', 'smart'].includes(source.userData.bl3ndUVMapping)) {
@@ -5013,6 +5269,11 @@ export class SceneDocument {
         separated.frustumCulled = source.frustumCulled;
         separated.renderOrder = source.renderOrder;
         separated.userData.hem = split.separated;
+        separated.userData.bl3ndConstraintObjectId = this.allocateConstraintObjectId();
+        const inheritedConstraints = this.getObjectConstraints(source);
+        if (inheritedConstraints.length) separated.userData.bl3ndObjectConstraints = inheritedConstraints.map(record => ({ ...record, axes: { ...record.axes } }));
+        const inheritedConstraintBase = normalizeConstraintTransform(source.userData?.bl3ndConstraintBaseTransform);
+        if (inheritedConstraintBase) separated.userData.bl3ndConstraintBaseTransform = inheritedConstraintBase;
         const inheritedTransformKeyframes = normalizeTransformKeyframes(source.userData?.bl3ndTransformKeyframes);
         if (inheritedTransformKeyframes.length) separated.userData.bl3ndTransformKeyframes = inheritedTransformKeyframes;
         const inheritedTransformActionPlayback = normalizeAnimationActionPlayback(source.userData?.bl3ndTransformActionPlayback);
@@ -5128,6 +5389,22 @@ export class SceneDocument {
       mesh.geometry?.dispose?.();
       this.selectedObjects.delete(mesh);
     }
+    const removedConstraintIds = new Set(targets.map(mesh => String(mesh.userData?.bl3ndConstraintObjectId || '')).filter(Boolean));
+    for (const survivor of this.objects) {
+      if (targetSet.has(survivor)) continue;
+      const constraints = this.getObjectConstraints(survivor);
+      const nextConstraints = constraints.filter(record => !removedConstraintIds.has(record.targetObjectId));
+      if (nextConstraints.length !== constraints.length) {
+        if (nextConstraints.length) survivor.userData.bl3ndObjectConstraints = nextConstraints;
+        else {
+          delete survivor.userData.bl3ndObjectConstraints;
+          this.restoreObjectConstraintBase(survivor);
+          delete survivor.userData.bl3ndConstraintBaseTransform;
+          this._constraintLastApplied.delete?.(survivor);
+          this._constraintEvaluationBase.delete?.(survivor);
+        }
+      }
+    }
     this.objects = this.objects.filter(item => !targetSet.has(item));
     const nextActive = this.objects.at(-1) || null;
     this.selectedObjects = new Set(nextActive ? [nextActive] : []);
@@ -5149,6 +5426,11 @@ export class SceneDocument {
       activeObject: this.activeObject
     });
     if (!plan.changed) return plan;
+    const joinedTargetIds = new Set(plan.targets.map(object => this.getConstraintObjectId(object)));
+    const constraintOwner = this.objects.find(object => this.getObjectConstraints(object).some(record => joinedTargetIds.has(record.targetObjectId)));
+    if (plan.targets.some(object => this.getObjectConstraints(object).length) || constraintOwner) {
+      return { changed: false, reason: 'Join Objects is unavailable while a participating mesh is constrained or is a constraint target. Remove or retarget those constraints first.' };
+    }
     const animatedMaterialSource = plan.targets.find(object => this.getMaterialAnimationTracks(object).length);
     if (animatedMaterialSource) return { changed: false, reason: `Join Objects cannot merge material-slot animation from “${animatedMaterialSource.name || 'Object'}”. Remove its material keys or keep the object separate.` };
     const animatedSource = plan.targets.find(object => object !== plan.activeObject && normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes).length);
@@ -5397,6 +5679,9 @@ export class SceneDocument {
       objects[index] = {
         name: mesh.name,
         parentIndex: this.objects.includes(mesh.parent) ? this.objects.indexOf(mesh.parent) : -1,
+        constraintObjectId: this.getConstraintObjectId(mesh),
+        objectConstraints: this.getObjectConstraints(mesh),
+        constraintBaseTransform: normalizeConstraintTransform(mesh.userData?.bl3ndConstraintBaseTransform),
         transformKeyframes: normalizeTransformKeyframes(mesh.userData?.bl3ndTransformKeyframes),
         transformActionPlayback: normalizeAnimationActionPlayback(mesh.userData?.bl3ndTransformActionPlayback),
         materialAnimationTracks: this.getMaterialAnimationTracks(mesh),
@@ -5498,6 +5783,7 @@ export class SceneDocument {
       activeSelectionKind: this.activeSelectionKind,
       collections: this.collections.map(collection => ({ id: collection.id, name: collection.name, parentId: collection.parentId || null })),
       collectionCounter: this.collectionCounter,
+      constraintObjectCounter: this.constraintObjectCounter,
       activeCollectionId: resolveSceneCollectionId(this.collections, this.activeCollectionId),
       lightingSettings: this.getLightingSettings(),
       animationSettings: this.getAnimationSettings(),
@@ -5577,6 +5863,20 @@ export class SceneDocument {
       const nextCollectionState = normalizeSceneCollections(data.collections);
       const nextActiveCollectionId = resolveSceneCollectionId(nextCollectionState.collections, data.activeCollectionId);
       const nextCollectionCounter = Math.max(nextCollectionState.collectionCounter, Number.isSafeInteger(data.collectionCounter) ? data.collectionCounter : 1);
+      let nextConstraintObjectCounter = Math.max(1, Number.isSafeInteger(data.constraintObjectCounter) ? data.constraintObjectCounter : 1);
+      const restoredConstraintObjectIds = new Set();
+      const allocateRestoredConstraintId = requested => {
+        const valid = String(requested || '').trim();
+        if (/^object-[a-zA-Z0-9_-]{1,48}$/.test(valid) && !restoredConstraintObjectIds.has(valid)) { restoredConstraintObjectIds.add(valid); return valid; }
+        let id = '';
+        while (!id && nextConstraintObjectCounter < Number.MAX_SAFE_INTEGER) {
+          const candidate = `object-${nextConstraintObjectCounter++}`;
+          if (!restoredConstraintObjectIds.has(candidate)) id = candidate;
+        }
+        if (!id) throw new Error('Could not allocate a unique object constraint ID.');
+        restoredConstraintObjectIds.add(id);
+        return id;
+      };
       for (const item of data.objects || []) {
         checkAbort();
         const restoreOptions = { yieldEvery, yieldControl, signal };
@@ -5842,6 +6142,11 @@ export class SceneDocument {
           mesh.userData.bl3ndSurfacePattern = normalizeEnvironmentPattern(item.surfacePattern);
         }
         mesh.userData.modifiers = item.modifiers || [];
+        mesh.userData.bl3ndConstraintObjectId = allocateRestoredConstraintId(item.constraintObjectId);
+        const restoredObjectConstraints = normalizeObjectConstraints(item.objectConstraints);
+        if (restoredObjectConstraints.length) mesh.userData.bl3ndObjectConstraints = restoredObjectConstraints;
+        const restoredConstraintBase = normalizeConstraintTransform(item.constraintBaseTransform);
+        if (restoredConstraintBase) mesh.userData.bl3ndConstraintBaseTransform = restoredConstraintBase;
         mesh.userData.baseMaterialColor = materialSettings.color;
         mesh.userData.bl3ndTextureScale = normalizeEnvironmentTextureScale(materialSettings.textureScale, 1);
         if (['planar', 'box', 'cylinder', 'sphere', 'smart'].includes(item.uvMapping)) {
@@ -5885,6 +6190,13 @@ export class SceneDocument {
         stagedObjects.push(mesh);
         await yieldControl();
         checkAbort();
+      }
+
+      for (const mesh of stagedObjects) {
+        const validConstraints = normalizeObjectConstraints(mesh.userData.bl3ndObjectConstraints).filter(record => record.targetObjectId !== mesh.userData.bl3ndConstraintObjectId && restoredConstraintObjectIds.has(record.targetObjectId));
+        if (validConstraints.length) mesh.userData.bl3ndObjectConstraints = validConstraints;
+        else delete mesh.userData.bl3ndObjectConstraints;
+        if (!validConstraints.length) delete mesh.userData.bl3ndConstraintBaseTransform;
       }
 
       const restoredParentIndices = normalizeObjectParentIndices(Array.isArray(data.objects) ? data.objects : []);
@@ -5961,6 +6273,9 @@ export class SceneDocument {
         lightHelpers: this.lightHelpers,
         lightTargets: this.lightTargets,
         lightCounter: this.lightCounter,
+        constraintObjectCounter: this.constraintObjectCounter,
+        constraintLastApplied: this._constraintLastApplied,
+        constraintEvaluationBase: this._constraintEvaluationBase,
         activeSelectionKind: this.activeSelectionKind
       };
 
@@ -5989,6 +6304,9 @@ export class SceneDocument {
       this.objects = stagedObjects;
       this.collections = nextCollectionState.collections;
       this.collectionCounter = nextCollectionCounter;
+      this.constraintObjectCounter = nextConstraintObjectCounter;
+      this._constraintLastApplied = new WeakMap();
+      this._constraintEvaluationBase = new WeakMap();
       this.activeCollectionId = nextActiveCollectionId;
       this.cameras = stagedCameras.map(pair => pair.camera);
       this.cameraHelpers = new Map(stagedCameras.map(pair => [pair.camera, pair.helper]));
@@ -6071,6 +6389,9 @@ export class SceneDocument {
         this.lightHelpers = previousState.lightHelpers;
         this.lightTargets = previousState.lightTargets;
         this.lightCounter = previousState.lightCounter;
+        this.constraintObjectCounter = previousState.constraintObjectCounter;
+        this._constraintLastApplied = previousState.constraintLastApplied;
+        this._constraintEvaluationBase = previousState.constraintEvaluationBase;
         this.activeSelectionKind = previousState.activeSelectionKind;
         this.activeObject = previousState.activeObject;
         this.selectedObjects = previousState.selectedObjects;

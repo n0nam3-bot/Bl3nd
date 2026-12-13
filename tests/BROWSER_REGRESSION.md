@@ -1,3 +1,21 @@
+## Object Constraints (v0.1.310)
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Create at least three ordinary editable meshes. Select one receiver mesh in Object Mode, open Scene → Object Constraints, choose a different visible mesh as Target and add each of Copy Location, Copy Rotation, Copy Scale and Copy Transforms. Verify the new stack shows the target, enabled state, World/Local space, Influence and X/Y/Z controls.
+2. Move/rotate/scale the target with Scene numeric controls and G/R/S. Verify the receiver follows after each committed transform and remains editable itself. Compare World and Local behavior under a translated/rotated/scaled parent. Verify each axis mask independently for Location, Rotation and Scale; test partial and full Influence, disable/re-enable, and two stacked constraints in order. Use each card’s Up/Down controls to change execution order; the first/last card must disable its outward move button, and Undo/Redo must restore the exact order.
+3. Add a second constraint chain (A → B → C). Move A and confirm B and C evaluate in dependency order. Attempt C → A and a direct self-target through a restored/invalid scene fixture; the cycle must reject or be discarded without partial transforms. Try a parent/constraint cycle and confirm no object is moved. World-space conversion under a non-uniformly scaled/rotated parent may reject a shear-requiring result without changing the source.
+4. Use Capture Base Pose, adjust the target, then remove constraints one at a time. Removing the final constraint must restore the captured base pose. Undo/Redo add, edit, reorder, enable, disable, remove and Capture Base Pose; save/reload and local recovery must retain IDs, stack order, targets, settings and base pose.
+5. Duplicate a constrained mesh and Separate Selection from a constrained mesh. Confirm each created mesh receives a unique target ID and independent constraint record while retaining references to the original target. Delete a target and confirm surviving owners drop the invalid target link safely. Attempt Join Objects with a constrained participant or a constraint target; it must reject before changing the source meshes.
+6. Animate a constraint target with direct Transform keys and with an assigned Action/NLA strip. Confirm the constrained dependent follows the same playback and is included in sampled GLB/glTF export even when it has no authored keyframes of its own. Compare playback and exported dependent TRS channels at keys/intermediate frames; ensure the live scene returns to the exact original transforms after export.
+7. Confirm all help remains nested in Scene → Help & controls and every constraint action is available through the visible Scene panel on touch and desktop. Record browser/backend, parent hierarchy, space, type, axes, Influence, stack order, cycle behavior, Undo/recovery and export results. Automated regressions do not substitute for live device acceptance.
+
+### Scope boundaries
+
+- This first pass supports mesh-to-mesh Copy Location/Rotation/Scale/Transforms only, maximum eight constraints per owner. It does not provide maintain-offset, Track To, Limit, Child Of, drivers, camera/light targets, bones or shape keys.
+- Local/World space, Influence and X/Y/Z masks are supported. Partial-axis Rotation uses XYZ Euler channel blending; full-axis rotation uses quaternion interpolation. A world result requiring an unrepresentable parent shear or singular parent conversion fails closed.
+- Constraint relationships are saved Bl3nd scene metadata. Animated outputs are baked into standard glTF TRS channels through the existing sampled export; constraints are not exported as a native glTF constraint extension.
+
 ## v0.1.309 — Animated GLB / glTF Export
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

@@ -75,6 +75,24 @@ test('export target discovery includes enabled transforms, material keys and act
   assert.equal(result[1].transform, true);
 });
 
+test('animated export includes constrained dependents and nested constrained chains', () => {
+  const source = { userData: { bl3ndConstraintObjectId: 'object-source' } };
+  const middle = { userData: { bl3ndConstraintObjectId: 'object-middle', bl3ndObjectConstraints: [{ enabled: true, influence: 1, targetObjectId: 'object-source' }] } };
+  const end = { userData: { bl3ndConstraintObjectId: 'object-end', bl3ndObjectConstraints: [{ enabled: true, influence: 0.75, targetObjectId: 'object-middle' }] } };
+  const doc = {
+    objects: [source, middle, end], cameras: [], lights: [],
+    getConstraintObjectId: object => object.userData.bl3ndConstraintObjectId,
+    getObjectConstraints: object => object.userData.bl3ndObjectConstraints || [],
+    getTransformKeyframes: object => object === source ? [{ frame: 1 }, { frame: 12 }] : [],
+    getAnimationActionPlayback: () => null,
+    getAnimationNLATracks: () => [],
+    getMaterialAnimationTracks: () => []
+  };
+  const result = collectAnimationExportTargets(doc);
+  assert.deepEqual(result.map(item => item.object), [source, middle, end]);
+  assert.deepEqual(result.map(item => item.transform), [true, true, true]);
+});
+
 test('animated export target discovery excludes hidden objects and hidden parents', () => {
   const visible = { visible: true };
   const hidden = { visible: false };
