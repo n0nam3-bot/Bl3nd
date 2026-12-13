@@ -397,6 +397,9 @@ viewport.setContent(sceneDocument.content);
 let activeMaterialObject = null;
 let activeMaterialSlotIndex = 0;
 let activeMaterialImageChannel = 'color';
+let activeVertexGroupId = null;
+let vertexGroupArmatureSelection = null;
+let vertexGroupBoneSelection = null;
 let selectedAnimationDopeKey = null;
 let selectedAnimationGraphFrames = new Set();
 let selectedAnimationGraphTrackId = null;
@@ -4555,6 +4558,46 @@ function registerCommands() {
     }
   });
   commandBus.register('object.add_primitive', ({ primitive = 'cube' }) => { const mesh = sceneDocument.addPrimitive(primitive); refresh(); viewport.frame(mesh); return mesh; });
+  commandBus.register('vertex_group.add', ({ mesh = sceneDocument.activeObject, name = '' } = {}) => {
+    const result = sceneDocument.createVertexGroup(mesh, name || 'Vertex Group');
+    if (!result.changed) { notify(result.reason, 'error'); return false; }
+    activeVertexGroupId = result.group.id;
+    refresh();
+    status(`Added vertex group · ${result.group.name}`);
+    return result;
+  });
+  commandBus.register('vertex_group.update', ({ mesh = sceneDocument.activeObject, groupId = activeVertexGroupId, settings = {} } = {}) => {
+    const result = sceneDocument.updateVertexGroup(mesh, groupId, settings);
+    if (!result.changed) { if (result.reason && !/already has those settings/i.test(result.reason)) notify(result.reason, 'error'); return false; }
+    refresh();
+    status(`Updated vertex group · ${result.group.name}`);
+    return result;
+  });
+  commandBus.register('vertex_group.remove', ({ mesh = sceneDocument.activeObject, groupId = activeVertexGroupId } = {}) => {
+    const result = sceneDocument.removeVertexGroup(mesh, groupId);
+    if (!result.changed) { notify(result.reason, 'error'); return false; }
+    if (activeVertexGroupId === result.removedGroupId) activeVertexGroupId = null;
+    refresh();
+    status('Removed vertex group and its weights');
+    return result;
+  });
+  commandBus.register('vertex_group.assign', ({ mesh = sceneDocument.activeObject, groupId = activeVertexGroupId, weight = 1 } = {}) => {
+    const result = sceneDocument.assignVertexGroupWeight(mesh, groupId, weight);
+    if (!result.changed) { if (result.reason) notify(result.reason, 'error'); return false; }
+    refresh();
+    status(weight <= 0
+      ? `Removed ${result.assignedCount} vertex weight assignment(s)`
+      : `Assigned ${result.weight.toFixed(2)} to ${result.assignedCount} selected vertex/vertices`);
+    return result;
+  });
+  commandBus.register('vertex_group.select_vertices', ({ mesh = sceneDocument.activeObject, groupId = activeVertexGroupId, minimumWeight = 0.001 } = {}) => {
+    const result = sceneDocument.selectVertexGroupVertices(mesh, groupId, minimumWeight);
+    if (!result.changed) { if (result.reason) notify(result.reason, 'error'); return false; }
+    refresh();
+    status(`Selected ${result.count} weighted vertices · Vertex Select`);
+    return result;
+  }, { recordUndo: false });
+
   commandBus.register('armature.add', ({ name = 'Armature' } = {}) => {
     const result = sceneDocument.addArmature({ name });
     if (!result.changed) { notify(result.reason, 'error'); return false; }
@@ -7799,6 +7842,100 @@ function refreshArmatureRigUI() {
     : `${armature.name} · ${armature.bones.length}/64 bones · ${armatures.length}/16 armatures · ${bone ? `Active: ${bone.name}` : 'No active bone'}. Pose transforms are hierarchical; skinning/vertex weights are not implemented yet.`;
 }
 
+function refreshVertexGroupUI() {
+  const groupSelect = $('#vertex-group-select');
+  if (!groupSelect) return;
+  const mesh = sceneDocument.activeSelectionKind === 'mesh' ? sceneDocument.activeObject : null;
+  const validMesh = Boolean(mesh && sceneDocument.objects.includes(mesh) && mesh.userData?.hem && !mesh.userData?.bl3ndColdMeshRef);
+  const state = validMesh ? sceneDocument.getVertexGroupState(mesh) : null;
+  const groups = state?.groups || [];
+  if (!groups.some(group => group.id === activeVertexGroupId)) activeVertexGroupId = groups[0]?.id || null;
+  const group = groups.find(item => item.id === activeVertexGroupId) || null;
+  const busy = viewport.renderCaptureActive || modifierStack.busy || modifierStack.isPreviewing ||
+    modalTransform.active || loopCutModal.active || bevelModal.active || faceOperationModal.active ||
+    viewport.modalOperationActive || animationPlaybackActive;
+  const inEdit = sceneDocument.mode === 'edit';
+  const selectedVertexCount = validMesh && inEdit ? sceneDocument.getSelectedEditVertexIds(mesh).length : 0;
+
+  groupSelect.replaceChildren();
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = groups.length ? 'Choose vertex group…' : 'No vertex groups';
+  groupSelect.append(placeholder);
+  for (const item of groups) {
+    const option = document.createElement('option');
+    option.value = item.id;
+    option.textContent = `${item.name} · ${item.weights.length} weighted`;
+    groupSelect.append(option);
+  }
+  groupSelect.value = activeVertexGroupId || '';
+  groupSelect.disabled = busy || !validMesh || !groups.length;
+
+  const nameInput = $('#vertex-group-name');
+  if (nameInput) {
+    if (document.activeElement !== nameInput) nameInput.value = group?.name || '';
+    nameInput.disabled = busy || !validMesh;
+    nameInput.placeholder = group ? 'Rename selected group' : 'New vertex group name';
+  }
+  $('#vertex-group-add').disabled = busy || !validMesh || groups.length >= 64;
+  $('#vertex-group-rename').disabled = busy || !group;
+  $('#vertex-group-remove').disabled = busy || !group;
+
+  const armatureSelect = $('#vertex-group-armature');
+  const previousArmature = armatureSelect.value;
+  armatureSelect.replaceChildren();
+  const unbound = document.createElement('option');
+  unbound.value = ''; unbound.textContent = 'Unbound'; armatureSelect.append(unbound);
+  for (const armature of sceneDocument.armatures || []) {
+    const option = document.createElement('option');
+    option.value = armature.id; option.textContent = armature.name; armatureSelect.append(option);
+  }
+  const selectedArmatureId = vertexGroupArmatureSelection !== null &&
+    (sceneDocument.armatures || []).some(item => item.id === vertexGroupArmatureSelection)
+    ? vertexGroupArmatureSelection
+    : (group?.armatureId || ((sceneDocument.armatures || []).some(item => item.id === previousArmature) ? previousArmature : (sceneDocument.activeArmatureId || '')));
+  if (vertexGroupArmatureSelection === null) vertexGroupArmatureSelection = selectedArmatureId;
+  armatureSelect.value = selectedArmatureId;
+  const selectedArmature = sceneDocument.getArmature(selectedArmatureId);
+  armatureSelect.disabled = busy || !group || !(sceneDocument.armatures || []).length;
+
+  const boneSelect = $('#vertex-group-bone');
+  const previousBone = boneSelect.value;
+  boneSelect.replaceChildren();
+  const noBone = document.createElement('option');
+  noBone.value = ''; noBone.textContent = selectedArmature?.bones.length ? 'Choose bone…' : 'No bones'; boneSelect.append(noBone);
+  for (const bone of selectedArmature?.bones || []) {
+    const option = document.createElement('option');
+    option.value = bone.id; option.textContent = bone.name; boneSelect.append(option);
+  }
+  const selectedBoneId = vertexGroupBoneSelection !== null &&
+    (selectedArmature?.bones || []).some(item => item.id === vertexGroupBoneSelection)
+    ? vertexGroupBoneSelection
+    : (group?.boneId || ((selectedArmature?.bones || []).some(item => item.id === previousBone) ? previousBone : (selectedArmature?.bones[0]?.id || '')));
+  if (vertexGroupBoneSelection === null) vertexGroupBoneSelection = selectedBoneId;
+  boneSelect.value = selectedBoneId;
+  boneSelect.disabled = busy || !group || !selectedArmature || !selectedArmature.bones.length;
+  $('#vertex-group-bind').disabled = busy || !group || !selectedArmature || !selectedBoneId;
+  $('#vertex-group-unbind').disabled = busy || !group || !group.armatureId;
+
+  const weightInput = $('#vertex-group-weight');
+  if (weightInput) {
+    if (document.activeElement !== weightInput && !Number.isFinite(Number(weightInput.value))) weightInput.value = '1';
+    weightInput.disabled = busy || !group;
+  }
+  $('#vertex-group-assign').disabled = busy || !inEdit || !group || !selectedVertexCount;
+  $('#vertex-group-remove-weight').disabled = busy || !inEdit || !group || !selectedVertexCount;
+  $('#vertex-group-select-vertices').disabled = busy || !inEdit || !group || !group.weights.length;
+
+  const statusNode = $('#vertex-group-status');
+  if (statusNode) {
+    if (!validMesh) statusNode.textContent = 'Select a loaded editable mesh to create vertex groups.';
+    else if (!groups.length) statusNode.textContent = 'No groups on this mesh. Add a group, then optionally link it to an armature bone.';
+    else if (state?.invalidated) statusNode.textContent = `${groups.length}/64 groups · Topology changed; previous vertex weights were safely cleared. Reassign weights to the new topology.`;
+    else statusNode.textContent = `${groups.length}/64 groups · ${group?.weights.length || 0} weighted vertices · ${group?.armatureId ? `Bound to ${selectedArmature?.name || 'Armature'} / ${selectedArmature?.bones.find(item => item.id === group.boneId)?.name || 'Bone'}` : 'Not bone-bound'} · ${inEdit ? `${selectedVertexCount} selected vertices from current component selection` : 'Enter Edit Mode to assign/select weights'}. Weights are stored only; no mesh deformation yet.`;
+  }
+}
+
 function refreshObjectConstraintsUI() {
   const owner = sceneDocument.activeSelectionKind === 'mesh' ? sceneDocument.activeObject : null;
   const validOwner = Boolean(owner && sceneDocument.objects.includes(owner));
@@ -8044,6 +8181,7 @@ function refreshObjectPropertyDriversUI() {
 function refresh() {
   sceneDocument.applyTransformConstraints();
   refreshArmatureRigUI();
+  refreshVertexGroupUI();
   refreshObjectConstraintsUI();
   refreshObjectPropertyDriversUI();
   viewport.syncLocalView(sceneDocument.objects, sceneDocument.selectedObjects);
@@ -10019,6 +10157,42 @@ $('#property-driver-list').addEventListener('change', event => {
   }
   if (settings) void run('object.driver.update', { object: sceneDocument.activeObject, driverId, settings });
 });
+$('#vertex-group-select').addEventListener('change', event => {
+  activeVertexGroupId = event.target.value || null;
+  vertexGroupArmatureSelection = null;
+  vertexGroupBoneSelection = null;
+  refreshVertexGroupUI();
+});
+$('#vertex-group-add').addEventListener('click', () => run('vertex_group.add', { name: $('#vertex-group-name')?.value || 'Vertex Group' }));
+$('#vertex-group-rename').addEventListener('click', () => run('vertex_group.update', {
+  groupId: activeVertexGroupId, settings: { name: $('#vertex-group-name')?.value || '' }
+}));
+$('#vertex-group-remove').addEventListener('click', () => run('vertex_group.remove', { groupId: activeVertexGroupId }));
+$('#vertex-group-armature').addEventListener('change', event => {
+  vertexGroupArmatureSelection = event.target.value || '';
+  const rig = sceneDocument.getArmature(vertexGroupArmatureSelection);
+  vertexGroupBoneSelection = rig?.bones[0]?.id || '';
+  refreshVertexGroupUI();
+});
+$('#vertex-group-bone').addEventListener('change', event => {
+  vertexGroupBoneSelection = event.target.value || '';
+  refreshVertexGroupUI();
+});
+$('#vertex-group-bind').addEventListener('click', () => run('vertex_group.update', {
+  groupId: activeVertexGroupId,
+  settings: { armatureId: $('#vertex-group-armature')?.value || null, boneId: $('#vertex-group-bone')?.value || null }
+}));
+$('#vertex-group-unbind').addEventListener('click', () => run('vertex_group.update', {
+  groupId: activeVertexGroupId, settings: { armatureId: null, boneId: null }
+}));
+$('#vertex-group-assign').addEventListener('click', () => run('vertex_group.assign', {
+  groupId: activeVertexGroupId, weight: Number($('#vertex-group-weight')?.value ?? 1)
+}));
+$('#vertex-group-remove-weight').addEventListener('click', () => run('vertex_group.assign', { groupId: activeVertexGroupId, weight: 0 }));
+$('#vertex-group-select-vertices').addEventListener('click', () => run('vertex_group.select_vertices', {
+  groupId: activeVertexGroupId, minimumWeight: Number($('#vertex-group-weight')?.value ?? 0.001)
+}));
+
 $('#armature-add').addEventListener('click', () => run('armature.add'));
 $('#armature-remove').addEventListener('click', () => run('armature.remove', { armatureId: sceneDocument.activeArmatureId }));
 $('#armature-rename').addEventListener('click', () => run('armature.rename', { armatureId: sceneDocument.activeArmatureId, name: $('#armature-name')?.value || '' }));

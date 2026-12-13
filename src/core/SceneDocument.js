@@ -49,6 +49,7 @@ import { ANIMATION_BAKE_LIMITS, buildAnimationBakeFrames } from './AnimationBake
 import { OBJECT_CONSTRAINT_TYPES, applyObjectChildOfConstraint, applyObjectCopyConstraint as applyObjectCopyConstraintTransform, applyObjectLimitConstraint, applyObjectTrackToConstraint, deriveObjectCopyConstraintOffset, buildObjectConstraintEvaluationOrder, createObjectConstraintRecord, normalizeConstraintTransform, normalizeObjectConstraints, moveObjectConstraintRecord, removeObjectConstraintRecord, updateObjectConstraintRecord } from './AnimationConstraints.js';
 import { PROPERTY_DRIVER_LIMITS, createPropertyDriverRecord, evaluatePropertyDriver, getPropertyDriverPropertyInfo, normalizePropertyDrivers, movePropertyDriverRecord, removePropertyDriverRecord, updatePropertyDriverRecord } from './PropertyDrivers.js';
 import { ARMATURE_LIMITS, addArmatureBoneRecord, buildArmatureBoneEvaluationOrder, createArmatureRecord, normalizeArmatureRecord, normalizeArmatureRecords, reparentArmatureBoneRecord, removeArmatureBoneRecord, updateArmatureBoneRecord, updateArmatureRecord } from './ArmatureRig.js';
+import { assignVertexGroupWeights, createVertexGroupRecord, getVertexGroupTopologySignature, getVertexGroupWeightedVertices, normalizeVertexGroupState, remapVertexGroupStateForFaces, removeVertexGroupRecord, updateVertexGroupRecord } from './VertexGroups.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -2047,6 +2048,13 @@ export class SceneDocument {
 
   updateMesh(mesh = this.activeObject, { disposePrevious = true } = {}) {
     if (!mesh?.userData?.hem) return;
+    if (mesh.userData.bl3ndVertexGroups) {
+      mesh.userData.bl3ndVertexGroups = normalizeVertexGroupState(
+        mesh.userData.bl3ndVertexGroups,
+        mesh.userData.hem.positions.length,
+        getVertexGroupTopologySignature(mesh.userData.hem)
+      );
+    }
     const topologySignature = (mesh.userData.bl3ndUVCornerOverrides || mesh.userData.bl3ndUVSeamEdges || mesh.userData.bl3ndUVPinnedTriangles || mesh.userData.bl3ndUVVertexPins)
       ? getUVCornerTopologySignature(mesh.userData.hem) : null;
     if (mesh.userData.bl3ndUVCornerOverrides && mesh.userData.bl3ndUVCornerSignature !== topologySignature) {
@@ -2591,13 +2599,158 @@ export class SceneDocument {
     if (!updated) return { changed: false, reason: 'The armature guide could not be rebuilt.' };
     this.activeArmatureId = updated.id;
     this.activeArmatureBoneId = updated.bones.find(bone => bone.id === this.activeArmatureBoneId)?.id || updated.bones[0]?.id || null;
+    this.unbindVertexGroupsFromBone(updated.id, result.removedBoneId);
     return { changed: true, armature: updated, removedBoneId: result.removedBoneId };
+  }
+
+  unbindVertexGroupsFromBone(armatureId, boneId = null) {
+    let changed = 0;
+    for (const mesh of this.objects) {
+      if (!mesh.userData?.bl3ndVertexGroups || !mesh.userData?.hem) continue;
+      const state = this.getVertexGroupState(mesh);
+      let touched = false;
+      const groups = state.groups.map(group => {
+        if (group.armatureId !== String(armatureId) || (boneId && group.boneId !== String(boneId))) return group;
+        touched = true;
+        changed++;
+        return { ...group, armatureId: null, boneId: null };
+      });
+      if (touched) this.setVertexGroupState(mesh, { ...state, groups });
+    }
+    return changed;
+  }
+
+  getVertexGroupState(mesh = this.activeObject) {
+    if (!mesh || !this.objects.includes(mesh) || !mesh.userData?.hem) return null;
+    const normalized = normalizeVertexGroupState(
+      mesh.userData.bl3ndVertexGroups,
+      mesh.userData.hem.positions.length,
+      getVertexGroupTopologySignature(mesh.userData.hem)
+    );
+    // Saved group bindings are only meaningful while their exact armature/bone
+    // pair exists in this scene. Sanitize stale links during recovery/import.
+    let bindingsChanged = false;
+    const groups = normalized.groups.map(group => {
+      if (!group.armatureId) return group;
+      const armature = this.getArmature(group.armatureId);
+      if (armature?.bones.some(bone => bone.id === group.boneId)) return group;
+      bindingsChanged = true;
+      return { ...group, armatureId: null, boneId: null };
+    });
+    const state = bindingsChanged ? { ...normalized, groups } : normalized;
+    if (state.groups.length || state.invalidated) mesh.userData.bl3ndVertexGroups = state;
+    else delete mesh.userData.bl3ndVertexGroups;
+    return state;
+  }
+
+  setVertexGroupState(mesh, state) {
+    if (!mesh || !this.objects.includes(mesh) || !mesh.userData?.hem) return false;
+    const normalized = normalizeVertexGroupState(
+      state,
+      mesh.userData.hem.positions.length,
+      getVertexGroupTopologySignature(mesh.userData.hem)
+    );
+    const groups = normalized.groups.map(group => {
+      if (!group.armatureId) return group;
+      const armature = this.getArmature(group.armatureId);
+      return armature?.bones.some(bone => bone.id === group.boneId)
+        ? group : { ...group, armatureId: null, boneId: null };
+    });
+    const sanitized = groups.some((group, index) => group !== normalized.groups[index])
+      ? { ...normalized, groups } : normalized;
+    if (sanitized.groups.length || sanitized.invalidated) mesh.userData.bl3ndVertexGroups = sanitized;
+    else delete mesh.userData.bl3ndVertexGroups;
+    return true;
+  }
+
+  createVertexGroup(mesh = this.activeObject, name = 'Vertex Group') {
+    if (this.mode !== 'object' && this.mode !== 'edit') return { changed: false, reason: 'Switch to Object or Edit Mode before creating a vertex group.' };
+    const state = this.getVertexGroupState(mesh);
+    if (!state) return { changed: false, reason: 'Select a loaded editable mesh before creating a vertex group.' };
+    const hem = mesh.userData.hem;
+    const result = createVertexGroupRecord(state, hem.positions.length, getVertexGroupTopologySignature(hem), name);
+    if (!result.changed) return result;
+    this.setVertexGroupState(mesh, result.state);
+    return { changed: true, group: result.group, state: result.state, mesh };
+  }
+
+  updateVertexGroup(mesh = this.activeObject, groupId, settings = {}) {
+    const state = this.getVertexGroupState(mesh);
+    if (!state) return { changed: false, reason: 'Select a loaded editable mesh before editing vertex groups.' };
+    const current = state.groups.find(group => group.id === String(groupId || ''));
+    if (!current) return { changed: false, reason: 'Choose an existing vertex group first.' };
+    const armatureId = settings.armatureId === undefined ? current.armatureId : settings.armatureId;
+    const boneId = settings.boneId === undefined ? current.boneId : settings.boneId;
+    if (armatureId || boneId) {
+      const armature = this.getArmature(armatureId);
+      if (!armature || !armature.bones.some(bone => bone.id === String(boneId || ''))) {
+        return { changed: false, reason: 'Choose a valid armature and one of its existing bones, or clear both binding fields.' };
+      }
+    }
+    const hem = mesh.userData.hem;
+    const result = updateVertexGroupRecord(state, groupId, settings, hem.positions.length, getVertexGroupTopologySignature(hem));
+    if (!result.changed) return result;
+    this.setVertexGroupState(mesh, result.state);
+    return { changed: true, group: result.group, state: result.state, mesh };
+  }
+
+  removeVertexGroup(mesh = this.activeObject, groupId) {
+    const state = this.getVertexGroupState(mesh);
+    if (!state) return { changed: false, reason: 'Select a loaded editable mesh before removing vertex groups.' };
+    const hem = mesh.userData.hem;
+    const result = removeVertexGroupRecord(state, groupId, hem.positions.length, getVertexGroupTopologySignature(hem));
+    if (!result.changed) return result;
+    this.setVertexGroupState(mesh, result.state);
+    return { changed: true, removedGroupId: result.removedGroupId, state: result.state, mesh };
+  }
+
+  getSelectedEditVertexIds(mesh = this.activeObject) {
+    if (this.mode !== 'edit' || !mesh || !this.objects.includes(mesh) || !mesh.userData?.hem) return [];
+    const hem = mesh.userData.hem;
+    let ids = [];
+    if (hem.selectionMode === 'vertex') ids = [...hem.vertexSelection];
+    else if (hem.selectionMode === 'edge') ids = [...hem.edgeSelection].flatMap(id => hem.edges[id]?.vertices || []);
+    else if (hem.selectionMode === 'face') ids = [...hem.faceSelection].flatMap(id => hem.faces[id] || []);
+    return [...new Set(ids)].filter(id => Number.isInteger(id) && id >= 0 && id < hem.positions.length).sort((a, b) => a - b);
+  }
+
+  assignVertexGroupWeight(mesh = this.activeObject, groupId, weight = 1) {
+    const state = this.getVertexGroupState(mesh);
+    if (this.mode !== 'edit' || !state) return { changed: false, reason: 'Switch to Edit Mode and select a loaded mesh before assigning weights.' };
+    const hem = mesh.userData.hem;
+    const selectedVertices = this.getSelectedEditVertexIds(mesh);
+    const result = assignVertexGroupWeights(
+      state, groupId, selectedVertices, weight,
+      hem.positions.length, getVertexGroupTopologySignature(hem)
+    );
+    if (!result.changed) return result;
+    this.setVertexGroupState(mesh, result.state);
+    return { ...result, mesh };
+  }
+
+  selectVertexGroupVertices(mesh = this.activeObject, groupId, minimumWeight = 0.001) {
+    if (this.mode !== 'edit' || !mesh || !this.objects.includes(mesh) || !mesh.userData?.hem) {
+      return { changed: false, reason: 'Switch to Edit Mode on a loaded mesh before selecting a vertex group.' };
+    }
+    const hem = mesh.userData.hem;
+    const state = this.getVertexGroupState(mesh);
+    if (!state) return { changed: false, reason: 'The active mesh has no vertex groups.' };
+    const vertices = getVertexGroupWeightedVertices(
+      state, groupId, hem.positions.length, getVertexGroupTopologySignature(hem), minimumWeight
+    );
+    if (!vertices.length) return { changed: false, reason: 'The active group has no vertices at or above that weight threshold.' };
+    hem.setSelectionMode('vertex');
+    hem.clearSelection();
+    hem.vertexSelection = new Set(vertices);
+    this.selectionMode = 'vertex';
+    return { changed: true, count: vertices.length, vertices, mesh };
   }
 
   removeArmature(armatureId = this.activeArmatureId) {
     const index = this.armatures.findIndex(item => item.id === String(armatureId || ''));
     if (index < 0) return { changed: false, reason: 'Select an armature to remove.' };
     const [removed] = this.armatures.splice(index, 1);
+    this.unbindVertexGroupsFromBone(removed.id);
     this.disposeArmatureGuide(this.armatureGroups.get(removed.id));
     this.armatureGroups.delete(removed.id);
     if (this.activeArmatureId === removed.id) {
@@ -5630,6 +5783,12 @@ export class SceneDocument {
       duplicate.scale.copy(source.scale);
       duplicate.visible = true;
       duplicate.userData.bl3ndConstraintObjectId = this.allocateConstraintObjectId();
+      const duplicateVertexGroups = this.getVertexGroupState(source);
+      if (duplicateVertexGroups && (duplicateVertexGroups.groups.length || duplicateVertexGroups.invalidated)) {
+        duplicate.userData.bl3ndVertexGroups = normalizeVertexGroupState(
+          duplicateVertexGroups, hem.positions.length, getVertexGroupTopologySignature(hem)
+        );
+      }
       const duplicateConstraints = this.getObjectConstraints(source);
       if (duplicateConstraints.length) duplicate.userData.bl3ndObjectConstraints = duplicateConstraints.map(record => ({ ...record, axes: { ...record.axes }, offset: record.offset ? { position: record.offset.position.slice(), quaternion: record.offset.quaternion.slice(), scale: record.offset.scale.slice() } : null, limits: record.limits ? { min: record.limits.min.slice(), max: record.limits.max.slice(), useMin: { ...record.limits.useMin }, useMax: { ...record.limits.useMax } } : null, childOfInverseMatrix: record.childOfInverseMatrix ? record.childOfInverseMatrix.slice() : null }));
       const duplicateDrivers = this.getObjectPropertyDrivers(source);
@@ -5850,6 +6009,11 @@ export class SceneDocument {
         source.userData.bl3ndFaceMaterialIndices = split.remainingMaterialIndices.slice();
         source.userData.bl3ndFaceMaterialSignature = faceMaterialTopologySignature(split.remaining);
       }
+      if (source.userData?.bl3ndVertexGroups) {
+        const sourceGroups = this.getVertexGroupState(source);
+        split.separatedVertexGroups = remapVertexGroupStateForFaces(sourceGroups, record.sourceHem, split.selectedFaceIds, split.separated);
+        split.remainingVertexGroups = remapVertexGroupStateForFaces(sourceGroups, record.sourceHem, split.remainingFaceIds, split.remaining);
+      }
       const material = Array.isArray(sourceMaterial)
         ? sourceMaterial.map(item => item?.clone?.() || item)
         : sourceMaterial?.clone?.() || DEFAULT_MATERIAL();
@@ -5884,6 +6048,9 @@ export class SceneDocument {
         separated.frustumCulled = source.frustumCulled;
         separated.renderOrder = source.renderOrder;
         separated.userData.hem = split.separated;
+        if (split.separatedVertexGroups && (split.separatedVertexGroups.groups.length || split.separatedVertexGroups.invalidated)) {
+          separated.userData.bl3ndVertexGroups = split.separatedVertexGroups;
+        }
         separated.userData.bl3ndConstraintObjectId = this.allocateConstraintObjectId();
         const inheritedConstraints = this.getObjectConstraints(source);
         if (inheritedConstraints.length) separated.userData.bl3ndObjectConstraints = inheritedConstraints.map(record => ({ ...record, axes: { ...record.axes }, offset: record.offset ? { position: record.offset.position.slice(), quaternion: record.offset.quaternion.slice(), scale: record.offset.scale.slice() } : null, limits: record.limits ? { min: record.limits.min.slice(), max: record.limits.max.slice(), useMin: { ...record.limits.useMin }, useMax: { ...record.limits.useMax } } : null, childOfInverseMatrix: record.childOfInverseMatrix ? record.childOfInverseMatrix.slice() : null }));
@@ -5938,6 +6105,14 @@ export class SceneDocument {
 
     const committed = commitSeparatedFaceGroup(this, group.records, buildObject);
     if (!committed.changed) return committed;
+    for (const record of group.records) {
+      if (record.split.remainingVertexGroups) {
+        const source = record.source;
+        if (record.split.remainingVertexGroups.groups.length || record.split.remainingVertexGroups.invalidated) {
+          source.userData.bl3ndVertexGroups = record.split.remainingVertexGroups;
+        } else delete source.userData.bl3ndVertexGroups;
+      }
+    }
     return {
       ...committed,
       selectionMode: group.selectionMode,
@@ -6054,6 +6229,8 @@ export class SceneDocument {
     if (plan.targets.some(object => this.getObjectPropertyDrivers(object).length) || driverOwner) {
       return { changed: false, reason: 'Join Objects is unavailable while a participating mesh owns property drivers or is a driver source. Remove or retarget those drivers first.' };
     }
+    const weightedSource = plan.targets.find(object => this.getVertexGroupState(object)?.groups.length);
+    if (weightedSource) return { changed: false, reason: `Join Objects cannot merge vertex-group weights from “${weightedSource.name || 'Object'}” yet. Keep weighted meshes separate until the skinning stage can merge bone bindings safely.` };
     const animatedMaterialSource = plan.targets.find(object => this.getMaterialAnimationTracks(object).length);
     if (animatedMaterialSource) return { changed: false, reason: `Join Objects cannot merge material-slot animation from “${animatedMaterialSource.name || 'Object'}”. Remove its material keys or keep the object separate.` };
     const animatedSource = plan.targets.find(object => object !== plan.activeObject && normalizeTransformKeyframes(object.userData?.bl3ndTransformKeyframes).length);
@@ -6299,6 +6476,10 @@ export class SceneDocument {
         faceMaterialValues.every(value => Number.isInteger(value) && value >= 0 && value < materialSlotCount) &&
         mesh.userData?.bl3ndFaceMaterialSignature === faceMaterialTopologySignature({ faces })
         ? faceMaterialValues.slice() : null;
+      const vertexGroupTopologySignature = getVertexGroupTopologySignature({ positions: positionsSource, faces: facesSource });
+      const vertexGroups = mesh.userData?.bl3ndVertexGroups
+        ? normalizeVertexGroupState(mesh.userData.bl3ndVertexGroups, positions.length, vertexGroupTopologySignature)
+        : null;
       objects[index] = {
         name: mesh.name,
         parentIndex: this.objects.includes(mesh.parent) ? this.objects.indexOf(mesh.parent) : -1,
@@ -6311,6 +6492,7 @@ export class SceneDocument {
         materialAnimationTracks: this.getMaterialAnimationTracks(mesh),
         materialActionPlayback: normalizeMaterialActionPlaybacks(mesh.userData?.bl3ndMaterialActionPlayback, materialTargets(mesh.material).length, this.getMaterialAnimationTracks(mesh).map(track => track.slotIndex)),
         nlaTracks: this.getAnimationNLATracks(mesh),
+        vertexGroups: vertexGroups && (vertexGroups.groups.length || vertexGroups.invalidated) ? vertexGroups : null,
         positions,
         faces,
         position: mesh.position.toArray(), rotation: mesh.rotation.toArray(), scale: mesh.scale.toArray(),
@@ -6666,6 +6848,12 @@ export class SceneDocument {
         mesh.castShadow = item.castShadow !== false;
         mesh.receiveShadow = item.receiveShadow !== false;
         mesh.userData.hem = hem;
+        if (item.vertexGroups && typeof item.vertexGroups === 'object') {
+          const restoredVertexGroups = normalizeVertexGroupState(
+            item.vertexGroups, hem.positions.length, getVertexGroupTopologySignature(hem)
+          );
+          if (restoredVertexGroups.groups.length || restoredVertexGroups.invalidated) mesh.userData.bl3ndVertexGroups = restoredVertexGroups;
+        }
         const restoredTransformKeyframes = normalizeTransformKeyframes(item.transformKeyframes);
         if (restoredTransformKeyframes.length) mesh.userData.bl3ndTransformKeyframes = restoredTransformKeyframes;
         const restoredTransformActionPlayback = restoredTransformKeyframes.length ? normalizeAnimationActionPlayback(item.transformActionPlayback) : null;

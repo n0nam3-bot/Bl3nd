@@ -758,4 +758,12 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 .armature-rig-vector-grid label{display:grid;gap:3px;min-width:0;color:var(--muted);font-size:9px}
 .armature-rig-vector-grid input{width:100%;min-width:0;height:30px;padding:3px 5px;font-size:10px}
 .armature-rig-tools button:disabled,.armature-rig-tools select:disabled,.armature-rig-tools input:disabled{opacity:.45}
+.vertex-group-tools{display:grid;gap:7px;margin-top:7px;padding:9px;border:1px solid #3f4e5e;border-radius:6px;background:#171e26}
+.vertex-group-tools [hidden]{display:none}
+.vertex-group-name-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+.vertex-group-name-row input{min-width:0;width:100%;height:32px;padding:4px 7px;font-size:10px}
+.vertex-group-name-row button{min-width:58px;min-height:32px;font-size:10px}
+.vertex-group-tools>button{min-height:34px;font-size:10px}
+.vertex-group-tools button:disabled,.vertex-group-tools select:disabled,.vertex-group-tools input:disabled{opacity:.45}
+@media(max-width:650px){.vertex-group-tools{padding:8px}.vertex-group-name-row input{height:36px}.vertex-group-name-row button{min-height:36px}}
 @media(max-width:650px){.armature-rig-tools{padding:9px}.armature-rig-actions button{min-height:36px}.armature-rig-field select,.armature-rig-field input{height:36px}}
