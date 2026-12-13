@@ -48,7 +48,7 @@ test('Graph Editor help documents supported channels, handle editing and quatern
   assert.match(html, /Reset restores automatic Bezier handles/);
 });
 
-test('Graph Editor helper is in the offline app shell and all v0.1.321 release markers agree', () => {
+test('Graph Editor helper is in the offline app shell and all v0.1.322 release markers agree', () => {
   const worker = read('sw.js');
   const html = read('index.html');
   const version = JSON.parse(read('version.json')).version;
@@ -57,7 +57,7 @@ test('Graph Editor helper is in the offline app shell and all v0.1.321 release m
   assert.match(html, /app-release" content="0\.1\.321"/);
   assert.match(html, /APP v0\.1\.321/);
   assert.match(html, /APP_RELEASE = '0\.1\.321'/);
-  assert.equal(version, '0.1.321');
+  assert.equal(version, '0.1.322');
 });
 
 

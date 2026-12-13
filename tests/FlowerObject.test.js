@@ -183,7 +183,7 @@ test('flower wind is integrated with editable per-object settings, source-pose e
   assert.match(workerSource, /0\.1\.321/);
   assert.match(htmlSource, /APP_RELEASE = '0\.1\.321'/);
   assert.match(handoffSource, /v0\.1\.209.*wildflowers/i);
-  assert.equal(JSON.parse(versionSource).version, '0.1.321');
+  assert.equal(JSON.parse(versionSource).version, '0.1.322');
   assert.equal(describeHistoryAction('scene.flower.add', { kind: 'poppy' }), 'Add Poppy');
   assert.equal(describeHistoryAction('scene.flower.scatter', { count: 21, kind: 'mixed' }), 'Scatter 21 Mixed Flowers');
 });

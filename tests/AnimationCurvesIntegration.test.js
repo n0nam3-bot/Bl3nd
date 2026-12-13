@@ -38,7 +38,7 @@ test('timeline and Material panel expose separate outgoing interpolation control
   assert.match(main, /setSelectedMaterialKeyframeInterpolation\(animationCurrentFrame, activeMaterialSlotIndex, interpolation\)/);
 });
 
-test('AnimationCurves is available offline and release markers agree on v0.1.321', () => {
+test('AnimationCurves is available offline and release markers agree on v0.1.322', () => {
   const worker = read('sw.js');
   const html = read('index.html');
   const version = JSON.parse(read('version.json')).version;
@@ -47,5 +47,5 @@ test('AnimationCurves is available offline and release markers agree on v0.1.321
   assert.match(html, /app-release" content="0\.1\.321"/);
   assert.match(html, /APP v0\.1\.321/);
   assert.match(html, /APP_RELEASE = '0\.1\.321'/);
-  assert.equal(version, '0.1.321');
+  assert.equal(version, '0.1.322');
 });

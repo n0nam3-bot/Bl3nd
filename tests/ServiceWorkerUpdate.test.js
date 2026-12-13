@@ -92,7 +92,7 @@ function createWorkerHarness({ fetchImpl = async () => new FakeResponse('fresh-p
     async match(key) { return cache.match(key); }
   };
   const self = {
-    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.321'),
+    location: new URL('https://example.test/Bl3nd/sw.js?v=0.1.322'),
     registration: { scope: 'https://example.test/Bl3nd/' },
     clients: { async claim() {} },
     addEventListener(type, listener) { listeners.set(type, listener); },
@@ -457,7 +457,7 @@ test('CDN scripts and Wasm revalidate from the network before using runtime cach
   assert.equal(harness.fetchCalls.length, 1);
   assert.equal(harness.fetchCalls[0].url, url);
   assert.equal((await harness.cache.match(url)).body, 'fresh-page');
-  assert.ok(harness.openedCaches.includes('bl3nd-runtime-0.1.321'));
+  assert.ok(harness.openedCaches.includes('bl3nd-runtime-0.1.322'));
 });
 
 test('CDN runtime cache is used only as an offline fallback', async () => {
@@ -576,7 +576,7 @@ test('new release derives fresh shell/runtime caches and bypasses HTTP cache for
   harness.listeners.get('install')({ waitUntil(promise) { installPromise = promise; } });
   await installPromise;
 
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.321'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.322'));
   assert.ok(harness.precacheRequests.length > 0);
   assert.ok(harness.precacheRequests.every(request => request.cache === 'reload'));
   assert.ok(harness.precacheRequests.some(request => request.url.endsWith('/Bl3nd/index.html')));
@@ -620,7 +620,7 @@ test('page navigation bypasses HTTP cache, returns the network page and stores a
   assert.equal(harness.fetchCalls.length, 1);
   assert.equal(harness.fetchCalls[0].cache, 'no-store');
   assert.equal(response.body, 'fresh-page');
-  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.321'));
+  assert.ok(harness.openedCaches.includes('bl3nd-shell-0.1.322'));
 });
 
 test('offline navigation keeps the last cached app page available', async () => {

@@ -57,5 +57,5 @@ test('new Animation Actions module is available in the offline shell and release
   assert.match(worker, /0\.1\.321/);
   assert.match(html, /app-release" content="0\.1\.321"/);
   assert.match(html, /APP_RELEASE = '0\.1\.321'/);
-  assert.equal(version.version, '0.1.321');
+  assert.equal(version.version, '0.1.322');
 });

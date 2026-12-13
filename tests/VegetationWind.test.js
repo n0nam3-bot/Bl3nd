@@ -228,5 +228,5 @@ test('wind module is in the offline app shell and the release/help markers agree
   assert.match(workerSource, /0\.1\.321/);
   assert.match(htmlSource, /APP_RELEASE = '0\.1\.321'/);
   assert.match(handoffSource, /bl3nd-v0\.1\.207-vegetation-wind-preview/i);
-  assert.equal(JSON.parse(versionSource).version, '0.1.321');
+  assert.equal(JSON.parse(versionSource).version, '0.1.322');
 });

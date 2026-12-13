@@ -73,5 +73,5 @@ test('new scale target helper is part of the offline shell and release markers a
   assert.match(worker, /\.\/src\/core\/ScaleTargetDistance\.js/);
   assert.match(worker, /0\.1\.321/);
   assert.match(html, /APP_RELEASE = '0\.1\.321'/);
-  assert.equal(JSON.parse(version).version, '0.1.321');
+  assert.equal(JSON.parse(version).version, '0.1.322');
 });

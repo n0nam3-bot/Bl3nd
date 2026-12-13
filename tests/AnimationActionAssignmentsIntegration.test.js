@@ -79,5 +79,5 @@ test('Action playback module is cached offline and release markers agree', () =>
   assert.match(worker, /\.\/src\/core\/AnimationActionPlayback\.js/);
   assert.match(worker, /0\.1\.321/);
   assert.match(html, /app-release" content="0\.1\.321"/);
-  assert.equal(version.version, '0.1.321');
+  assert.equal(version.version, '0.1.322');
 });

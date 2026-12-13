@@ -67,6 +67,6 @@ test('Auto Key release marker and manual Android/desktop checks are present', ()
   const browser = read('tests/BROWSER_REGRESSION.md');
   assert.match(html, /APP_RELEASE = '0\.1\.321'/);
   assert.match(worker, /0\.1\.321/);
-  assert.equal(version.version, '0.1.321');
+  assert.equal(version.version, '0.1.322');
   assert.match(browser, /Auto Key/i);
 });

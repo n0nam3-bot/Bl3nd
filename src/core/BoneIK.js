@@ -12,6 +12,7 @@ const finiteVector = value => Array.isArray(value) && value.length === 3 &&
   value.every(component => Number.isFinite(Number(component)) && Math.abs(Number(component)) <= BONE_IK_LIMITS.coordinate)
   ? value.map(Number) : null;
 const safeId = value => /^[a-zA-Z0-9_-]{1,48}$/.test(String(value || ''));
+const safeObjectId = value => value == null || value === '' || /^object-[a-zA-Z0-9_-]{1,48}$/.test(String(value));
 const cleanName = value => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, BONE_IK_LIMITS.nameLength) || 'Two-Bone IK';
 const sub = (a, b) => a.map((value, index) => value - b[index]);
 const addScaled = (a, b, scale) => a.map((value, index) => value + b[index] * scale);
@@ -40,13 +41,15 @@ export function normalizeBoneIKConstraintRecords(input, bones) {
     const end = byId.get(endBoneId);
     const target = finiteVector(source.target);
     const pole = finiteVector(source.pole);
+    const targetObjectId = safeObjectId(source.targetObjectId) ? (source.targetObjectId ? String(source.targetObjectId) : null) : null;
+    const poleObjectId = safeObjectId(source.poleObjectId) ? (source.poleObjectId ? String(source.poleObjectId) : null) : null;
     if (!safeId(id) || ids.has(id) || !root || !end || end.parentId !== rootBoneId || rootBoneId === endBoneId ||
         occupiedBones.has(rootBoneId) || occupiedBones.has(endBoneId) || !target || !pole) continue;
     const influenceValue = Number(source.influence ?? 1);
     if (!Number.isFinite(influenceValue)) continue;
     const influence = Math.max(0, Math.min(1, influenceValue));
     const name = cleanName(source.name || `${root.name} → ${end.name}`);
-    output.push({ id, name, rootBoneId, endBoneId, target, pole, influence, enabled: source.enabled !== false });
+    output.push({ id, name, rootBoneId, endBoneId, target, pole, targetObjectId, poleObjectId, influence, enabled: source.enabled !== false });
     ids.add(id);
     occupiedBones.add(rootBoneId);
     occupiedBones.add(endBoneId);
@@ -79,6 +82,8 @@ export function createTwoBoneIKConstraintRecord(armature, endBoneId, existingInp
     endBoneId: end.id,
     target: end.tail.slice(),
     pole: [midpoint[0], midpoint[1], midpoint[2] + Math.max(0.5, chainLength)],
+    targetObjectId: null,
+    poleObjectId: null,
     influence: 1,
     enabled: true
   };
@@ -93,7 +98,9 @@ export function updateTwoBoneIKConstraintRecord(input, constraintId, settings = 
   const target = source.target === undefined ? current[index].target : finiteVector(source.target);
   const pole = source.pole === undefined ? current[index].pole : finiteVector(source.pole);
   const influenceValue = source.influence === undefined ? current[index].influence : Number(source.influence);
-  if (!target || !pole || !Number.isFinite(influenceValue)) {
+  const targetObjectId = source.targetObjectId === undefined ? current[index].targetObjectId : (source.targetObjectId == null || source.targetObjectId === '' ? null : String(source.targetObjectId));
+  const poleObjectId = source.poleObjectId === undefined ? current[index].poleObjectId : (source.poleObjectId == null || source.poleObjectId === '' ? null : String(source.poleObjectId));
+  if (!target || !pole || !Number.isFinite(influenceValue) || !safeObjectId(targetObjectId) || !safeObjectId(poleObjectId)) {
     return { changed: false, reason: 'IK target, pole and influence must contain finite values.' };
   }
   const next = {
@@ -101,6 +108,8 @@ export function updateTwoBoneIKConstraintRecord(input, constraintId, settings = 
     ...(source.name === undefined ? {} : { name: cleanName(source.name) }),
     target,
     pole,
+    targetObjectId,
+    poleObjectId,
     influence: Math.max(0, Math.min(1, influenceValue)),
     enabled: source.enabled === undefined ? current[index].enabled : source.enabled === true
   };

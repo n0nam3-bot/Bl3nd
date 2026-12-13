@@ -131,6 +131,6 @@ test('biome uses one readable History record and is included in the offline app 
   assert.match(workerSource, /\.\/src\/core\/BiomeScatter\.js/);
   assert.match(workerSource, /0\.1\.321/);
   assert.match(htmlSource, /APP_RELEASE = '0\.1\.321'/);
-  assert.equal(JSON.parse(releaseSource).version, '0.1.321');
+  assert.equal(JSON.parse(releaseSource).version, '0.1.322');
   assert.match(handoffSource, /v0\.1\.210 adds deterministic mixed-species.*biome composition/i);
 });

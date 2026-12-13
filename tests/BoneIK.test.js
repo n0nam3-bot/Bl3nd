@@ -77,6 +77,39 @@ test('collinear pole vectors use a deterministic finite fallback bend plane', ()
   assert.ok(a.jointTarget.every(Number.isFinite));
 });
 
+test('IK constraints can bind animated scene-object target and pole controllers', () => {
+  const created = createTwoBoneIKConstraintRecord({ id: 'rig', bones, ikConstraints: [] }, 'end');
+  assert.equal(created.ok, true);
+  assert.equal(created.constraint.targetObjectId, null);
+  assert.equal(created.constraint.poleObjectId, null);
+  const updated = updateTwoBoneIKConstraintRecord(created.constraints, created.constraint.id, {
+    targetObjectId: 'object-17', poleObjectId: 'object-controller_2'
+  }, bones);
+  assert.equal(updated.changed, true);
+  assert.equal(updated.constraint.targetObjectId, 'object-17');
+  assert.equal(updated.constraint.poleObjectId, 'object-controller_2');
+  const normalized = normalizeBoneIKConstraintRecords(updated.constraints, bones);
+  assert.equal(normalized[0].targetObjectId, 'object-17');
+  assert.equal(normalized[0].poleObjectId, 'object-controller_2');
+  const cleared = updateTwoBoneIKConstraintRecord(updated.constraints, updated.constraint.id, {
+    targetObjectId: null, poleObjectId: ''
+  }, bones);
+  assert.equal(cleared.changed, true);
+  assert.equal(cleared.constraint.targetObjectId, null);
+  assert.equal(cleared.constraint.poleObjectId, null);
+});
+
+test('invalid or deleted controller IDs safely normalize to fixed-point fallbacks', () => {
+  const normalized = normalizeBoneIKConstraintRecords([{
+    id: 'ik-safe', rootBoneId: 'root', endBoneId: 'end', target: [1, 2, 3], pole: [0, 0, 2],
+    targetObjectId: '../invalid', poleObjectId: 'not-an-object-id'
+  }], bones);
+  assert.equal(normalized.length, 1);
+  assert.equal(normalized[0].targetObjectId, null);
+  assert.equal(normalized[0].poleObjectId, null);
+  assert.deepEqual(normalized[0].target, [1, 2, 3]);
+});
+
 test('IK settings clamp influence, preserve enabled state and remove cleanly', () => {
   const created = createTwoBoneIKConstraintRecord({ id: 'rig', bones, ikConstraints: [] }, 'end');
   const updated = updateTwoBoneIKConstraintRecord(created.constraints, created.constraint.id, {

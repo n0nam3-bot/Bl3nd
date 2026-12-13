@@ -45,7 +45,7 @@ test('Scene UI exposes group creation, optional bone binding, assignment, remova
   assert.match(html, /<summary>Vertex groups &amp; bone weights<\/summary>/);
 });
 
-test('VertexGroups, Skinning and BoneAnimation cores are in the offline shell and v0.1.321 release markers agree', () => {
+test('VertexGroups, Skinning and BoneAnimation cores are in the offline shell and v0.1.322 release markers agree', () => {
   assert.match(worker, /\.\/src\/core\/VertexGroups\.js/);
   assert.match(worker, /\.\/src\/core\/Skinning\.js/);
   assert.match(worker, /\.\/src\/core\/BoneAnimation\.js/);
@@ -53,7 +53,7 @@ test('VertexGroups, Skinning and BoneAnimation cores are in the offline shell an
   assert.match(html, /app-release" content="0\.1\.321"/);
   assert.match(html, /APP v0\.1\.321/);
   assert.match(html, /APP_RELEASE = '0\.1\.321'/);
-  assert.equal(JSON.parse(version).version, '0.1.321');
+  assert.equal(JSON.parse(version).version, '0.1.322');
   assert.match(handoff, /## v0\.1\.319 — CPU Bone Skinning Foundation/);
   assert.match(browser, /Vertex Groups & Bone Weight Authoring \(v0\.1\.318\)/);
   assert.match(browser, /CPU Bone Skinning Foundation \(v0\.1\.319\)/);

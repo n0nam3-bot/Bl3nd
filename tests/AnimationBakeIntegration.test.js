@@ -52,5 +52,5 @@ test('Animation Bake helper is cached offline and release markers agree', () => 
   assert.match(worker, /\.\/src\/core\/AnimationBake\.js/);
   assert.match(worker, /0\.1\.321/);
   assert.match(html, /APP_RELEASE = '0\.1\.321'/);
-  assert.equal(JSON.parse(read('version.json')).version, '0.1.321');
+  assert.equal(JSON.parse(read('version.json')).version, '0.1.322');
 });

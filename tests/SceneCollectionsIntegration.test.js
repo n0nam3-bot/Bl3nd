@@ -65,5 +65,5 @@ test('the app shell includes collection persistence code and all release markers
   assert.match(index, /app-release" content="0\.1\.321"/);
   assert.match(index, /APP v0\.1\.321/);
   assert.match(index, /APP_RELEASE = '0\.1\.321'/);
-  assert.equal(JSON.parse(version).version, '0.1.321');
+  assert.equal(JSON.parse(version).version, '0.1.322');
 });

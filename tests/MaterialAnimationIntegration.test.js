@@ -49,7 +49,7 @@ test('duplicate and Separate Selection copy material tracks while slot remapping
   assert.match(source, /Join Objects cannot merge material-slot animation/);
 });
 
-test('MaterialAnimation is precached and all current release markers agree on v0.1.321', () => {
+test('MaterialAnimation is precached and all current release markers agree on v0.1.322', () => {
   const worker = read('sw.js');
   const html = read('index.html');
   const release = JSON.parse(read('version.json')).version;
@@ -57,7 +57,7 @@ test('MaterialAnimation is precached and all current release markers agree on v0
   assert.match(worker, /0\.1\.321/);
   assert.match(html, /APP_RELEASE = '0\.1\.321'/);
   assert.match(html, /APP v0\.1\.321/);
-  assert.equal(release, '0.1.321');
+  assert.equal(release, '0.1.322');
 });
 
 

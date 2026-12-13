@@ -7900,6 +7900,24 @@ function refreshArmatureRigUI() {
     ikSelect.disabled = blocked || !ikConstraints.length;
   }
   const activeIK = ikConstraints.find(item => item.id === sceneDocument.activeArmatureIKConstraintId) || null;
+  const populateIKController = (selector, selectedId) => {
+    const select = $(selector);
+    if (!select) return null;
+    const previous = select.value;
+    select.replaceChildren();
+    const fixed = document.createElement('option'); fixed.value = ''; fixed.textContent = 'Fixed armature-local point'; select.append(fixed);
+    const controllers = sceneDocument.objects.map(object => ({ object, id: sceneDocument.getConstraintObjectId(object) }));
+    for (const { object, id } of controllers) {
+      const option = document.createElement('option'); option.value = id; option.textContent = object.name || 'Mesh Controller'; select.append(option);
+    }
+    const resolved = controllers.some(item => item.id === selectedId) ? selectedId
+      : controllers.some(item => item.id === previous) ? previous : '';
+    select.value = resolved;
+    select.disabled = blocked || !activeIK;
+    return controllers.find(item => item.id === resolved)?.object || null;
+  };
+  const targetController = populateIKController('#armature-ik-target-object', activeIK?.targetObjectId || null);
+  const poleController = populateIKController('#armature-ik-pole-object', activeIK?.poleObjectId || null);
   const writeIKVector = (selector, values) => {
     for (const input of $$(selector)) {
       const axis = input.dataset.armatureIkTarget || input.dataset.armatureIkPole;
@@ -7922,7 +7940,7 @@ function refreshArmatureRigUI() {
     const rootName = activeIK ? boneOptions.find(item => item.id === activeIK.rootBoneId)?.name || 'Root' : '';
     const endName = activeIK ? boneOptions.find(item => item.id === activeIK.endBoneId)?.name || 'End' : '';
     ikStatus.textContent = activeIK
-      ? `${activeIK.name} · ${rootName} → ${endName} · ${activeIK.enabled ? 'Enabled' : 'Muted'} · Influence ${activeIK.influence.toFixed(2)} · Target/Pole are fixed armature-local points.`
+      ? `${activeIK.name} · ${rootName} → ${endName} · ${activeIK.enabled ? 'Enabled' : 'Muted'} · Influence ${activeIK.influence.toFixed(2)} · Target: ${targetController?.name || 'fixed point'} · Pole: ${poleController?.name || 'fixed point'}. Controller object origins are sampled after object animation.`
       : 'Choose an active child bone to add a two-bone IK constraint. Each bone may belong to only one IK chain.';
   }
   parentSelect.replaceChildren();
@@ -10378,6 +10396,8 @@ $('#armature-ik-apply').addEventListener('click', () => {
     settings: {
       target: readVector('[data-armature-ik-target]'),
       pole: readVector('[data-armature-ik-pole]'),
+      targetObjectId: $('#armature-ik-target-object')?.value || null,
+      poleObjectId: $('#armature-ik-pole-object')?.value || null,
       influence: Number.isFinite(influence) ? influence : constraint.influence,
       enabled: Boolean($('#armature-ik-enabled')?.checked)
     }

@@ -51,5 +51,5 @@ test('Motion Paths are documented inside Animation Help and cached offline', () 
   assert.match(worker, /\.\/src\/core\/AnimationMotionPaths\.js/);
   assert.match(worker, /0\.1\.321/);
   assert.match(html, /app-release" content="0\.1\.321"/);
-  assert.equal(JSON.parse(read('version.json')).version, '0.1.321');
+  assert.equal(JSON.parse(read('version.json')).version, '0.1.322');
 });

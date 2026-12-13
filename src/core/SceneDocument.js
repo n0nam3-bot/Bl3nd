@@ -2739,8 +2739,20 @@ export class SceneDocument {
     const rootHead = new THREE.Vector3();
     const joint = new THREE.Vector3();
     const tip = new THREE.Vector3();
-    const target = guide.localToWorld(new THREE.Vector3(...constraint.target));
-    const pole = guide.localToWorld(new THREE.Vector3(...constraint.pole));
+    const resolveIKPoint = (objectId, fallback) => {
+      const controller = objectId
+        ? this.objects.find(object => object.userData?.bl3ndConstraintObjectId === objectId)
+        : null;
+      if (controller) {
+        controller.updateWorldMatrix(true, false);
+        return controller.getWorldPosition(new THREE.Vector3());
+      }
+      return guide.localToWorld(new THREE.Vector3(...fallback));
+    };
+    // Object controller transforms are evaluated before this pass, so animated
+    // targets and poles follow their controllers without writing into authored IK data.
+    const target = resolveIKPoint(constraint.targetObjectId, constraint.target);
+    const pole = resolveIKPoint(constraint.poleObjectId, constraint.pole);
     const getPoints = () => {
       rootPose.getWorldPosition(rootHead);
       endPose.getWorldPosition(joint);
@@ -6607,6 +6619,24 @@ export class SceneDocument {
     this.objects = this.objects.filter(item => !targetSet.has(item));
     // Prune drivers whose source mesh was deleted and restore their last driven baseline.
     this.applyTransformConstraints();
+    let removedIKController = false;
+    this.armatures = this.armatures.map(armature => {
+      let armatureChanged = false;
+      const constraints = (armature.ikConstraints || []).map(constraint => {
+        const targetRemoved = removedConstraintIds.has(constraint.targetObjectId);
+        const poleRemoved = removedConstraintIds.has(constraint.poleObjectId);
+        if (!targetRemoved && !poleRemoved) return constraint;
+        armatureChanged = true;
+        removedIKController = true;
+        return {
+          ...constraint,
+          targetObjectId: targetRemoved ? null : constraint.targetObjectId,
+          poleObjectId: poleRemoved ? null : constraint.poleObjectId
+        };
+      });
+      return armatureChanged ? (normalizeArmatureRecord({ ...armature, ikConstraints: constraints }) || armature) : armature;
+    });
+    if (removedIKController) this.applyArmatureBoneAnimation(this.currentAnimationFrame || 1);
     const nextActive = this.objects.at(-1) || null;
     this.selectedObjects = new Set(nextActive ? [nextActive] : []);
     this.activeSelectionKind = 'mesh';
@@ -7482,7 +7512,16 @@ export class SceneDocument {
         await yieldControl();
       }
 
-      const normalizedArmatures = normalizeArmatureRecords(data.armatures || []);
+      const normalizedArmatures = normalizeArmatureRecords(data.armatures || []).map(armature => ({
+        ...armature,
+        // Missing/deleted controller objects fall back to the saved fixed
+        // armature-local Target/Pole points instead of leaving dangling refs.
+        ikConstraints: (armature.ikConstraints || []).map(constraint => ({
+          ...constraint,
+          targetObjectId: restoredConstraintObjectIds.has(constraint.targetObjectId) ? constraint.targetObjectId : null,
+          poleObjectId: restoredConstraintObjectIds.has(constraint.poleObjectId) ? constraint.poleObjectId : null
+        }))
+      }));
       for (const armature of normalizedArmatures) {
         checkAbort();
         const guide = this.createArmatureGuide(armature);
