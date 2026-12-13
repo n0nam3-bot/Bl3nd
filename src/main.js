@@ -3,6 +3,7 @@ import { detectCapabilities } from './core/DeviceCapabilities.js';
 import { materialColorInputValue } from './core/MaterialSettings.js';
 import { getDefaultRenderOutputPreset, getRenderOutputPresets, resolveRenderOutputPreset, buildRenderOutputFilename } from './core/RenderOutput.js';
 import { normalizeTransformKeyframes } from './core/AnimationTimeline.js';
+import { BONE_NLA_ENVELOPE_CHANNELS, getBoneAnimationNLAEnvelopeValue } from './core/BoneAnimationNLA.js';
 import { ANIMATION_NLA_CHANNELS, getAnimationNLAMetaStripSceneFrame, getAnimationNLAMetaStripSourceFrame, getAnimationNLAMetaStripTimelineEndFrame, getAnimationNLAStripChannelCurveValue, getAnimationNLAStripInfluenceCurveSegmentHandles, getAnimationNLAStripTimelineEndFrame } from './core/AnimationNLA.js';
 import { ANIMATION_MOTION_PATH_LIMITS } from './core/AnimationMotionPaths.js';
 import { ANIMATION_BAKE_LIMITS } from './core/AnimationBake.js';
@@ -4719,6 +4720,26 @@ function registerCommands() {
     status(`Updated Bone NLA strip · ${result.strip.name}`);
     return result;
   });
+  commandBus.register('armature.bone.nla.envelope_key.set', ({ armatureId = sceneDocument.activeArmatureId, stripId, boneId, channel, frame = animationCurrentFrame, value = 1, interpolation = 'LINEAR' } = {}) => {
+    const result = sceneDocument.setArmatureBoneNLAEnvelopeKey(armatureId, stripId, boneId, channel, frame, value, interpolation);
+    if (!result.changed) { if (result.reason && !/already has those settings/i.test(result.reason)) notify(result.reason, 'error'); return false; }
+    refresh();
+    const selector = $('#armature-bone-nla-strip-select');
+    if (selector) selector.value = result.strip.id;
+    refreshArmatureRigUI();
+    status(`Set Bone NLA envelope · ${boneId} · ${channel} · frame ${result.key.frame}`);
+    return result;
+  });
+  commandBus.register('armature.bone.nla.envelope_key.remove', ({ armatureId = sceneDocument.activeArmatureId, stripId, boneId, channel, frame = animationCurrentFrame } = {}) => {
+    const result = sceneDocument.removeArmatureBoneNLAEnvelopeKey(armatureId, stripId, boneId, channel, frame);
+    if (!result.changed) { if (result.reason) notify(result.reason, 'error'); return false; }
+    refresh();
+    const selector = $('#armature-bone-nla-strip-select');
+    if (selector) selector.value = result.strip.id;
+    refreshArmatureRigUI();
+    status(`Removed Bone NLA envelope key · frame ${result.frame}`);
+    return result;
+  });
   commandBus.register('armature.bone.nla.remove', ({ armatureId = sceneDocument.activeArmatureId, stripId } = {}) => {
     const result = sceneDocument.removeArmatureBoneNLAStrip(armatureId, stripId);
     if (!result.changed) { notify(result.reason, 'error'); return false; }
@@ -8092,6 +8113,48 @@ function refreshArmatureRigUI() {
   $('#armature-bone-nla-add').disabled = blocked || !selectedAction || strips.length >= 64 || sceneDocument.getArmatureBoneNLAStripCount() >= 512;
   $('#armature-bone-nla-update').disabled = blocked || !selectedStrip;
   $('#armature-bone-nla-remove').disabled = blocked || !selectedStrip;
+  const envelopeBoneSelect = $('#armature-bone-nla-envelope-bone');
+  const envelopeBonePrevious = envelopeBoneSelect?.value || '';
+  const envelopeAction = actionRecords.find(item => item.id === selectedStrip?.actionId) || null;
+  const envelopeBoneOptions = envelopeAction?.tracks || [];
+  if (envelopeBoneSelect) {
+    envelopeBoneSelect.replaceChildren();
+    const empty = document.createElement('option'); empty.value = ''; empty.textContent = envelopeBoneOptions.length ? 'Choose Action Bone…' : 'No Action Bones'; envelopeBoneSelect.append(empty);
+    for (const track of envelopeBoneOptions) {
+      const sourceBone = boneOptions.find(item => item.id === track.boneId);
+      const option = document.createElement('option'); option.value = track.boneId; option.textContent = sourceBone?.name || track.boneId; envelopeBoneSelect.append(option);
+    }
+    const chosenBone = envelopeBoneOptions.some(item => item.boneId === envelopeBonePrevious) ? envelopeBonePrevious
+      : envelopeBoneOptions.some(item => item.boneId === selectedBoneId) ? selectedBoneId : (envelopeBoneOptions[0]?.boneId || '');
+    envelopeBoneSelect.value = chosenBone;
+    envelopeBoneSelect.disabled = blocked || !selectedStrip || !envelopeBoneOptions.length;
+  }
+  const envelopeChannelSelect = $('#armature-bone-nla-envelope-channel');
+  if (envelopeChannelSelect) envelopeChannelSelect.disabled = blocked || !selectedStrip || !envelopeBoneSelect?.value;
+  const envelopeBoneId = envelopeBoneSelect?.value || '';
+  const envelopeChannel = envelopeChannelSelect?.value || 'location.x';
+  const envelopeKeys = selectedStrip?.channelEnvelopes?.[envelopeBoneId]?.[envelopeChannel] || [];
+  const envelopeFrame = Math.round(Number($('#armature-bone-nla-envelope-frame')?.value || animationCurrentFrame));
+  const envelopeValue = selectedStrip ? getBoneAnimationNLAEnvelopeValue(selectedStrip, envelopeBoneId, envelopeChannel, envelopeFrame) : 1;
+  const setEnvelopeField = (selector, value) => {
+    const field = $(selector);
+    if (field && document.activeElement !== field) field.value = value;
+    if (field) field.disabled = blocked || !selectedStrip || !envelopeBoneId;
+  };
+  setEnvelopeField('#armature-bone-nla-envelope-frame', Math.max(selectedStrip?.startFrame || 1, Math.min(selectedStrip?.timelineEndFrame || 1000, envelopeFrame)));
+  setEnvelopeField('#armature-bone-nla-envelope-value', envelopeValue.toFixed(3));
+  const interpolationField = $('#armature-bone-nla-envelope-interpolation');
+  if (interpolationField) {
+    const exactKey = envelopeKeys.find(item => item.frame === envelopeFrame);
+    if (document.activeElement !== interpolationField) interpolationField.value = exactKey?.interpolation || 'LINEAR';
+    interpolationField.disabled = blocked || !selectedStrip || !envelopeBoneId;
+  }
+  $('#armature-bone-nla-envelope-key-set').disabled = blocked || !selectedStrip || !envelopeBoneId || !BONE_NLA_ENVELOPE_CHANNELS.includes(envelopeChannel);
+  $('#armature-bone-nla-envelope-key-remove').disabled = blocked || !selectedStrip || !envelopeBoneId || !envelopeKeys.some(item => item.frame === envelopeFrame);
+  const envelopeStatus = $('#armature-bone-nla-envelope-status');
+  if (envelopeStatus) envelopeStatus.textContent = selectedStrip && envelopeBoneId
+    ? `${envelopeKeys.length}/64 keys on ${envelopeBoneId} · ${envelopeChannel}. No curve means full strip influence (1.0); keys are evaluated in scene-frame space.`
+    : 'Choose a strip and one of its Action bones to edit channel influence envelopes.';
   const nlaStatus = $('#armature-bone-nla-status');
   if (nlaStatus) nlaStatus.textContent = armature
     ? `${actionRecords.length}/32 Actions · ${strips.length}/64 NLA strips · ${sceneDocument.getArmatureBoneNLAStripCount()}/512 scene strips. Original Dope Sheet keys remain untouched; enabled strips evaluate before IK and skinning.`
@@ -10518,6 +10581,23 @@ $('#armature-bone-nla-update').addEventListener('click', () => run('armature.bon
 }));
 $('#armature-bone-nla-remove').addEventListener('click', () => run('armature.bone.nla.remove', {
   armatureId: sceneDocument.activeArmatureId, stripId: $('#armature-bone-nla-strip-select')?.value || null
+}));
+$('#armature-bone-nla-envelope-bone').addEventListener('change', refreshArmatureRigUI);
+$('#armature-bone-nla-envelope-channel').addEventListener('change', refreshArmatureRigUI);
+$('#armature-bone-nla-envelope-frame').addEventListener('change', refreshArmatureRigUI);
+$('#armature-bone-nla-envelope-key-set').addEventListener('click', () => run('armature.bone.nla.envelope_key.set', {
+  armatureId: sceneDocument.activeArmatureId, stripId: $('#armature-bone-nla-strip-select')?.value || null,
+  boneId: $('#armature-bone-nla-envelope-bone')?.value || null,
+  channel: $('#armature-bone-nla-envelope-channel')?.value || 'location.x',
+  frame: Number($('#armature-bone-nla-envelope-frame')?.value ?? animationCurrentFrame),
+  value: Number($('#armature-bone-nla-envelope-value')?.value ?? 1),
+  interpolation: $('#armature-bone-nla-envelope-interpolation')?.value || 'LINEAR'
+}));
+$('#armature-bone-nla-envelope-key-remove').addEventListener('click', () => run('armature.bone.nla.envelope_key.remove', {
+  armatureId: sceneDocument.activeArmatureId, stripId: $('#armature-bone-nla-strip-select')?.value || null,
+  boneId: $('#armature-bone-nla-envelope-bone')?.value || null,
+  channel: $('#armature-bone-nla-envelope-channel')?.value || 'location.x',
+  frame: Number($('#armature-bone-nla-envelope-frame')?.value ?? animationCurrentFrame)
 }));
 $('#armature-ik-select').addEventListener('change', event => run('armature.ik.select', {
   armatureId: sceneDocument.activeArmatureId, constraintId: event.target.value || null

@@ -3906,3 +3906,16 @@ Run on Android Chrome/WebGPU and desktop Chrome/Edge WebGL2 after v0.1.323 is de
 8. Confirm scene animation playback starts when only NLA bone strips exist, pauses and scrubs correctly, and the NLA controls remain discoverable and touch-usable. Graph Editor overlays, Motion Path bake scheduling, animated GLB bone sampling and native glTF SKIN/joint/inverse-bind output are not yet part of this first stage; do not infer export support from the viewport preview.
 
 Scope check: v0.1.323 adds reusable per-armature Bone Actions and a bounded non-destructive NLA strip stack. It does not yet add Bone Actions in the global Action library, multiple named NLA lanes, Graph Editor/Dope Sheet strip visualization, NLA-aware Motion Path/bake/export sampling, native glTF skeletal export, multi-bone IK, GPU skinning or modifier-stack integration. Live Android/desktop acceptance remains pending owner testing.
+
+
+## Bone NLA Per-Channel Blend Envelopes (v0.1.324)
+
+Run on Android Chrome/WebGPU and desktop Chrome/Edge after v0.1.324 deploys. Confirm the app meta tag, visible version badge, inline release marker, service-worker cache and `version.json` all report `0.1.324`.
+
+1. Create a two-bone rig, key Location/Rotation/Scale on both bones, capture a Bone Action and add an NLA strip. Select the strip, then in **Channel Blend Envelopes** choose one Action bone and a channel such as Location X. Set two scene-frame keys with influences 0 and 1 and scrub between them. Confirm only that selected bone/channel fades; sibling bones and the other eight channels retain full influence.
+2. Repeat for Rotation Y and Scale Z, including keys with Constant, Linear and Bezier outgoing interpolation. Confirm Constant holds until the next key, Linear changes evenly, and Bezier uses the shared smooth curve. A channel with no envelope keys must continue using full strip influence.
+3. Combine per-channel keys with strip Influence below 1 and non-zero Blend In/Blend Out. Confirm all three influence layers multiply, never exceed 1, and do not affect the Action's stored pose keys. Test Replace and Add modes, repeat boundaries and reverse playback.
+4. Set/update an envelope key at the same frame; confirm it replaces rather than duplicates. Remove the key and confirm the channel returns to full influence when no keys remain. Try an out-of-strip frame, invalid channel, missing Action bone, values outside 0–1, and the 64-key/curve storage caps; rejected edits must not modify the strip or Undo history.
+5. Undo/Redo envelope edits, update strip timing and influence, rename the Action, save/refresh and use local recovery. Confirm curves remain attached to stable bone IDs and scene-frame positions. Delete/reparent referenced bones and verify normalization prunes stale envelope curves with stale Action tracks/strips.
+
+Scope check: v0.1.324 adds bounded per-bone/per-channel scene-frame influence envelopes (Location/Rotation/Scale XYZ) with Constant, Linear and Bezier interpolation. Curves are edited in Scene → Armature & Bones; they are not yet displayed or manipulated in the global Graph Editor, baked to Motion Paths or sampled by animated skeletal GLB export. Live Android/desktop acceptance remains pending owner testing.

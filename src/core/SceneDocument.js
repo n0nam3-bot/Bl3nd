@@ -53,7 +53,7 @@ import { assignVertexGroupWeights, createVertexGroupRecord, getVertexGroupTopolo
 import { deformVertexPositionsCPU, getSkinningBindingKey, normalizeInverseBindMatrix } from './Skinning.js';
 import { createTwoBoneIKConstraintRecord, removeTwoBoneIKConstraintRecord, solveTwoBoneIK, updateTwoBoneIKConstraintRecord } from './BoneIK.js';
 import { BONE_ANIMATION_LIMITS, evaluateBoneAnimationKeyframes, insertBoneAnimationKeyframe, removeBoneAnimationKeyframe } from './BoneAnimation.js';
-import { BONE_ANIMATION_NLA_LIMITS, appendBoneAnimationNLAStrip, createBoneAnimationActionRecord, deleteBoneAnimationActionRecord, evaluateBoneAnimationNLA, removeBoneAnimationNLAStrip, renameBoneAnimationActionRecord, updateBoneAnimationNLAStrip } from './BoneAnimationNLA.js';
+import { BONE_ANIMATION_NLA_LIMITS, appendBoneAnimationNLAStrip, createBoneAnimationActionRecord, deleteBoneAnimationActionRecord, evaluateBoneAnimationNLA, removeBoneAnimationNLAEnvelopeKey, removeBoneAnimationNLAStrip, renameBoneAnimationActionRecord, setBoneAnimationNLAEnvelopeKey, updateBoneAnimationNLAStrip } from './BoneAnimationNLA.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -2543,7 +2543,12 @@ export class SceneDocument {
   }
 
   getArmatureBoneNLAStrips(armatureId = this.activeArmatureId) {
-    return (this.getArmature(armatureId)?.boneNlaStrips || []).map(strip => ({ ...strip }));
+    return (this.getArmature(armatureId)?.boneNlaStrips || []).map(strip => ({
+      ...strip,
+      channelEnvelopes: Object.fromEntries(Object.entries(strip.channelEnvelopes || {}).map(([boneId, channels]) => [
+        boneId, Object.fromEntries(Object.entries(channels || {}).map(([channel, keys]) => [channel, (keys || []).map(key => ({ ...key }))]))
+      ]))
+    }));
   }
 
   createArmatureBoneAction(armatureId = this.activeArmatureId, name = 'Bone Action') {
@@ -2618,6 +2623,26 @@ export class SceneDocument {
     const updated = this.replaceArmatureRecord({ ...current, boneNlaStrips: result.strips });
     if (!updated) return { changed: false, reason: 'The Bone NLA strip update could not be saved.' };
     return { changed: true, armature: updated, strip: result.strip };
+  }
+
+  setArmatureBoneNLAEnvelopeKey(armatureId = this.activeArmatureId, stripId, boneId, channel, frame, value, interpolation = 'LINEAR') {
+    const current = this.getArmature(armatureId);
+    if (!current) return { changed: false, reason: 'Select an armature before editing a Bone NLA envelope.' };
+    const result = setBoneAnimationNLAEnvelopeKey(current.boneNlaStrips || [], current.boneActions || [], stripId, boneId, channel, frame, value, interpolation);
+    if (!result.changed) return result;
+    const updated = this.replaceArmatureRecord({ ...current, boneNlaStrips: result.strips });
+    if (!updated) return { changed: false, reason: 'The Bone NLA envelope key could not be saved.' };
+    return { changed: true, armature: updated, strip: result.strip, key: result.key };
+  }
+
+  removeArmatureBoneNLAEnvelopeKey(armatureId = this.activeArmatureId, stripId, boneId, channel, frame) {
+    const current = this.getArmature(armatureId);
+    if (!current) return { changed: false, reason: 'Select an armature before removing a Bone NLA envelope key.' };
+    const result = removeBoneAnimationNLAEnvelopeKey(current.boneNlaStrips || [], current.boneActions || [], stripId, boneId, channel, frame);
+    if (!result.changed) return result;
+    const updated = this.replaceArmatureRecord({ ...current, boneNlaStrips: result.strips });
+    if (!updated) return { changed: false, reason: 'The Bone NLA envelope key could not be removed.' };
+    return { changed: true, armature: updated, strip: result.strip, frame: result.frame };
   }
 
   removeArmatureBoneNLAStrip(armatureId = this.activeArmatureId, stripId) {

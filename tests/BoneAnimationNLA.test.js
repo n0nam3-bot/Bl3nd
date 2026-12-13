@@ -112,3 +112,105 @@ test('NLA strips can be updated and removed without touching Action data', () =>
   assert.equal(removed.strips.length, 0);
   assert.equal(action.tracks.length, 2);
 });
+
+test('per-bone channel envelopes independently modulate strip influence in scene-frame space', async () => {
+  const { setBoneAnimationNLAEnvelopeKey, getBoneAnimationNLAEnvelopeValue } = await import('../src/core/BoneAnimationNLA.js');
+  const action = createAction().action;
+  const added = appendBoneAnimationNLAStrip([], [action], action.id, { startFrame: 100 });
+  const stripId = added.strip.id;
+  let strips = added.strips;
+  const x0 = setBoneAnimationNLAEnvelopeKey(strips, [action], stripId, 'root', 'location.x', 100, 0, 'LINEAR');
+  assert.equal(x0.changed, true);
+  strips = x0.strips;
+  const x1 = setBoneAnimationNLAEnvelopeKey(strips, [action], stripId, 'root', 'location.x', 110, 1, 'LINEAR');
+  assert.equal(x1.changed, true);
+  strips = x1.strips;
+  const y0 = setBoneAnimationNLAEnvelopeKey(strips, [action], stripId, 'root', 'location.y', 100, 0, 'CONSTANT');
+  strips = y0.strips;
+  const currentStrip = strips[0];
+  assert.equal(getBoneAnimationNLAEnvelopeValue(currentStrip, 'root', 'location.x', 105), 0.5);
+  assert.equal(getBoneAnimationNLAEnvelopeValue(currentStrip, 'root', 'location.y', 105), 0);
+  assert.equal(getBoneAnimationNLAEnvelopeValue(currentStrip, 'root', 'rotation.z', 105), 1, 'an unkeyed channel keeps full influence');
+  const result = evaluateBoneAnimationNLA({ boneActions: [action], boneNlaStrips: strips }, 'root', 105, pose(0));
+  assert.equal(result.location[0], 2.5, 'Location X uses its own 0.5 curve');
+  const tipResult = evaluateBoneAnimationNLA({ boneActions: [action], boneNlaStrips: strips }, 'tip', 105, pose(0));
+  assert.equal(tipResult.rotation[2], Math.PI / 4, 'Rotation Z remains fully influenced');
+});
+
+test('envelope keys clamp neither out-of-range data nor strip bounds and support shared interpolation modes', async () => {
+  const { setBoneAnimationNLAEnvelopeKey, getBoneAnimationNLAEnvelopeValue } = await import('../src/core/BoneAnimationNLA.js');
+  const action = createAction().action;
+  const added = appendBoneAnimationNLAStrip([], [action], action.id, { startFrame: 50 });
+  const blockedLow = setBoneAnimationNLAEnvelopeKey(added.strips, [action], added.strip.id, 'root', 'location.x', 49, 0.5);
+  assert.equal(blockedLow.changed, false);
+  const blockedValue = setBoneAnimationNLAEnvelopeKey(added.strips, [action], added.strip.id, 'root', 'location.x', 50, 1.1);
+  assert.equal(blockedValue.changed, false);
+  const blockedBone = setBoneAnimationNLAEnvelopeKey(added.strips, [action], added.strip.id, 'missing', 'location.x', 50, 0.5);
+  assert.equal(blockedBone.changed, false);
+  const blockedChannel = setBoneAnimationNLAEnvelopeKey(added.strips, [action], added.strip.id, 'root', 'quaternion.w', 50, 0.5);
+  assert.equal(blockedChannel.changed, false);
+  const first = setBoneAnimationNLAEnvelopeKey(added.strips, [action], added.strip.id, 'root', 'location.x', 50, 0, 'CONSTANT');
+  const last = setBoneAnimationNLAEnvelopeKey(first.strips, [action], added.strip.id, 'root', 'location.x', 60, 1, 'LINEAR');
+  assert.equal(getBoneAnimationNLAEnvelopeValue(last.strip, 'root', 'location.x', 55), 0);
+  const bezierStart = setBoneAnimationNLAEnvelopeKey(last.strips, [action], added.strip.id, 'root', 'location.x', 50, 0, 'BEZIER');
+  assert.equal(bezierStart.changed, true);
+  assert.ok(Math.abs(getBoneAnimationNLAEnvelopeValue(bezierStart.strip, 'root', 'location.x', 52.5) - 0.15625) < 1e-6);
+});
+
+test('envelope keys can be replaced and removed, returning the channel to full influence', async () => {
+  const { setBoneAnimationNLAEnvelopeKey, removeBoneAnimationNLAEnvelopeKey, getBoneAnimationNLAEnvelopeValue } = await import('../src/core/BoneAnimationNLA.js');
+  const action = createAction().action;
+  const added = appendBoneAnimationNLAStrip([], [action], action.id, { startFrame: 20 });
+  const first = setBoneAnimationNLAEnvelopeKey(added.strips, [action], added.strip.id, 'root', 'location.x', 22, 0.25);
+  const replaced = setBoneAnimationNLAEnvelopeKey(first.strips, [action], added.strip.id, 'root', 'location.x', 22, 0.75, 'CONSTANT');
+  assert.equal(replaced.changed, true);
+  assert.equal(replaced.strip.channelEnvelopes.root['location.x'].length, 1);
+  assert.equal(replaced.strip.channelEnvelopes.root['location.x'][0].value, 0.75);
+  assert.equal(replaced.strip.channelEnvelopes.root['location.x'][0].interpolation, 'CONSTANT');
+  const removed = removeBoneAnimationNLAEnvelopeKey(replaced.strips, [action], added.strip.id, 'root', 'location.x', 22);
+  assert.equal(removed.changed, true);
+  assert.equal(getBoneAnimationNLAEnvelopeValue(removed.strip, 'root', 'location.x', 22), 1);
+  assert.equal(removeBoneAnimationNLAEnvelopeKey(removed.strips, [action], added.strip.id, 'root', 'location.x', 22).changed, false);
+});
+
+test('Add NLA mode applies independent channel envelope weights to its pose delta', async () => {
+  const { setBoneAnimationNLAEnvelopeKey } = await import('../src/core/BoneAnimationNLA.js');
+  const action = createAction().action;
+  const added = appendBoneAnimationNLAStrip([], [action], action.id, { startFrame: 100, blendMode: 'add' });
+  const x = setBoneAnimationNLAEnvelopeKey(added.strips, [action], added.strip.id, 'root', 'location.x', 100, 0.25);
+  const y = setBoneAnimationNLAEnvelopeKey(x.strips, [action], added.strip.id, 'root', 'location.y', 100, 0);
+  const result = evaluateBoneAnimationNLA({ boneActions: [action], boneNlaStrips: y.strips }, 'root', 105, pose(10));
+  assert.equal(result.location[0], 11.25);
+  assert.equal(result.location[1], 0);
+});
+
+test('channel envelope curve caps are enforced before a 65th key can be stored', async () => {
+  const { setBoneAnimationNLAEnvelopeKey } = await import('../src/core/BoneAnimationNLA.js');
+  const action = createAction().action;
+  const added = appendBoneAnimationNLAStrip([], [action], action.id, { startFrame: 1, scale: 10 });
+  let strips = added.strips;
+  for (let frame = 1; frame <= 64; frame++) {
+    const result = setBoneAnimationNLAEnvelopeKey(strips, [action], added.strip.id, 'root', 'location.x', frame, frame / 64, 'LINEAR');
+    assert.equal(result.changed, true, `frame ${frame} should be accepted`);
+    strips = result.strips;
+  }
+  const blocked = setBoneAnimationNLAEnvelopeKey(strips, [action], added.strip.id, 'root', 'location.x', 65, 0.5, 'LINEAR');
+  assert.equal(blocked.changed, false);
+  assert.match(blocked.reason, /at most 64 keys/);
+  assert.equal(strips[0].channelEnvelopes.root['location.x'].length, 64);
+});
+
+test('envelope bone IDs cannot collide with object prototype properties', async () => {
+  const { setBoneAnimationNLAEnvelopeKey, getBoneAnimationNLAEnvelopeValue } = await import('../src/core/BoneAnimationNLA.js');
+  const rig = { id: 'rig-prototype', bones: [{ id: '__proto__', name: 'Prototype Bone', keyframes: [
+    { frame: 1, pose: pose(0) }, { frame: 2, pose: pose(2) }
+  ] }] };
+  const created = createBoneAnimationActionRecord(rig, [], 'Prototype Clip');
+  assert.equal(created.ok, true);
+  const added = appendBoneAnimationNLAStrip([], created.actions, created.action.id, { startFrame: 10 });
+  const keyed = setBoneAnimationNLAEnvelopeKey(added.strips, created.actions, added.strip.id, '__proto__', 'location.x', 10, 0.25);
+  assert.equal(keyed.changed, true);
+  assert.equal(getBoneAnimationNLAEnvelopeValue(keyed.strip, '__proto__', 'location.x', 10), 0.25);
+  const result = evaluateBoneAnimationNLA({ boneActions: created.actions, boneNlaStrips: keyed.strips }, '__proto__', 11, pose(0));
+  assert.equal(result.location[0], 0.5);
+});

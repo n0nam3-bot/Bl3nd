@@ -64,9 +64,9 @@ test('direct armature controls expose IK target, pole, influence, enabled state 
   assert.match(html, /<summary>Armature rigs and bone hierarchy<\/summary>/);
   for (const command of ['armature.ik.select', 'armature.ik.add', 'armature.ik.update', 'armature.ik.remove']) assert.ok(main.includes(`'${command}'`));
   assert.match(worker, /\.\/src\/core\/BoneIK\.js/);
-  assert.match(worker, /0\.1\.323/);
-  assert.equal(JSON.parse(version).version, '0.1.323');
-  assert.match(html, /app-release" content="0\.1\.323"/);
+  assert.match(worker, /0\.1\.324/);
+  assert.equal(JSON.parse(version).version, '0.1.324');
+  assert.match(html, /app-release" content="0\.1\.324"/);
   assert.match(handoff, /v0\.1\.322/);
   assert.match(browser, /Two-Bone IK/);
   assert.match(browser, /Object Controller/);

@@ -1,5 +1,21 @@
 # Bl3nd — Living Engineering Handoff
 
+## v0.1.324 — Per-Bone Channel Blend Envelopes for Bone NLA
+
+- Extended `src/core/BoneAnimationNLA.js` with bounded per-strip influence curves keyed by stable Action bone ID and one of nine Location/Rotation/Scale XYZ channels. Curves use integer scene-frame keys, 0–1 values and the shared Constant/Linear/Bezier interpolation evaluator. Missing curves default to full influence, so existing v0.1.323 strips retain their previous playback.
+- NLA composition now multiplies strip influence, strip Blend In/Out and the selected bone-channel envelope independently for each transform component. Replace and Add modes both honor axis-specific influence; Actions and ordinary keyed bone tracks remain immutable.
+- Added Set/Update and Remove Envelope Key methods to `SceneDocument` and normal CommandBus controls in Scene → Armature & Bones. The controls select a bone included in the chosen Action, choose one of nine transform channels, edit scene frame/value/interpolation and show the active curve key count/value. All edits replace the armature record, so existing Undo/Redo snapshots, refresh and local recovery preserve the envelope data.
+- Armature normalization validates Action bone references, channel names, strip-frame ranges, finite 0–1 values and interpolation modes. Per strip, storage is bounded to 128 curves, 64 keys per curve and 1,024 total envelope keys; malformed, stale or over-budget data is discarded. Existing strip/action caps remain unchanged.
+- Added pure/integration regressions for independent channel influence, Replace/Add behavior, Constant/Linear/Bezier evaluation, same-frame replacement, deletion fallback, invalid bones/channels/values/frames, armature snapshot sanitization and Scene/CommandBus/UI wiring. Added Android/desktop acceptance steps.
+- Focused Bone NLA, armature, IK, Vertex Group and skinning suite passed: 77 tests, 0 failures. All 62 available JavaScript files under `src/` and `tests/` plus `sw.js` pass syntax checks; both executable inline scripts, import-map JSON, 675 unique HTML IDs and aligned `0.1.324` release markers validate. Full repository test execution and live Android/desktop acceptance remain separate owner checks.
+- No API, AI service, external dependency, secret, backend, GitHub workflow or build-system changes. Runtime API/AI/token usage: none. Release/cache markers advance to `0.1.324`; no new app-shell module is required.
+- This delta contains 52 modified files, 0 added files and 0 deletions, including the updated root `HANDOFF.md`; it is delta-only with repository-relative paths. It is based on `main` HEAD `1349ba399622f4e0308270110a34fc53debbb2a3` at v0.1.323, confirmed applied by the upload workflow.
+
+## Next Roadmap Step
+
+Add Bone NLA strip visualization and editable channel envelope curves to the shared Graph Editor/Dope Sheet, reusing existing graph selection/handle semantics; then add NLA-aware Motion Path/bake/export sampling. Keep native glTF SKIN/joint/inverse-bind export as a separate, validated stage.
+
+
 ## AI Agent Execution Rules
 
 **Read this entire document before changing project code.** It is the single source of truth for the Bl3nd project.

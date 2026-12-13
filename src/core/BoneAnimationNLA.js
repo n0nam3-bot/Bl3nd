@@ -1,4 +1,5 @@
 import { evaluateBoneAnimationKeyframes, normalizeBoneAnimationKeyframes, normalizeBoneAnimationPose } from './BoneAnimation.js';
+import { evaluateAnimationInterpolation, normalizeAnimationInterpolation } from './AnimationCurves.js';
 
 export const BONE_ANIMATION_NLA_LIMITS = Object.freeze({
   actionsPerArmature: 32,
@@ -12,8 +13,19 @@ export const BONE_ANIMATION_NLA_LIMITS = Object.freeze({
   maxScale: 10,
   minRepeat: 1,
   maxRepeat: 16,
-  maxBlendFrames: 240
+  maxBlendFrames: 240,
+  maxEnvelopeCurvesPerStrip: 128,
+  maxEnvelopeKeysPerCurve: 64,
+  maxEnvelopeKeysPerStrip: 1024
 });
+
+export const BONE_NLA_ENVELOPE_CHANNELS = Object.freeze([
+  'location.x', 'location.y', 'location.z',
+  'rotation.x', 'rotation.y', 'rotation.z',
+  'scale.x', 'scale.y', 'scale.z'
+]);
+const BONE_NLA_ENVELOPE_CHANNEL_SET = new Set(BONE_NLA_ENVELOPE_CHANNELS);
+const NORMALIZED_ARMATURE_NLA_CACHE = new WeakMap();
 
 const ACTION_ID = /^bone-action-[a-zA-Z0-9_-]{1,48}$/;
 const STRIP_ID = /^bone-strip-[a-zA-Z0-9_-]{1,48}$/;
@@ -119,6 +131,65 @@ export function deleteBoneAnimationActionRecord(inputActions, bones, inputStrips
   return { changed: true, actions: actions.filter(item => item.id !== id), removedActionId: id };
 }
 
+function normalizeBoneNLAChannelEnvelopes(input, action, startFrame, endFrame) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+  const validBones = new Set((action?.tracks || []).map(track => String(track.boneId)));
+  const output = Object.create(null);
+  let curveCount = 0;
+  let totalKeys = 0;
+  for (const [boneId, channels] of Object.entries(input)) {
+    if (!validBones.has(boneId) || !channels || typeof channels !== 'object' || Array.isArray(channels)) continue;
+    const cleanChannels = Object.create(null);
+    for (const [channel, rawKeys] of Object.entries(channels)) {
+      if (!BONE_NLA_ENVELOPE_CHANNEL_SET.has(channel) || !Array.isArray(rawKeys) ||
+          curveCount >= BONE_ANIMATION_NLA_LIMITS.maxEnvelopeCurvesPerStrip ||
+          totalKeys >= BONE_ANIMATION_NLA_LIMITS.maxEnvelopeKeysPerStrip) continue;
+      const byFrame = new Map();
+      for (const raw of rawKeys.slice(0, BONE_ANIMATION_NLA_LIMITS.maxEnvelopeKeysPerCurve * 2)) {
+        const frame = Number(raw?.frame);
+        const value = Number(raw?.value);
+        if (!Number.isInteger(frame) || frame < startFrame || frame > endFrame ||
+            !Number.isFinite(value) || value < 0 || value > 1) continue;
+        byFrame.set(frame, {
+          frame,
+          value: Math.round(value * 10000) / 10000,
+          interpolation: normalizeAnimationInterpolation(raw?.interpolation, 'LINEAR')
+        });
+      }
+      const keys = [...byFrame.values()].sort((a, b) => a.frame - b.frame)
+        .slice(0, Math.min(BONE_ANIMATION_NLA_LIMITS.maxEnvelopeKeysPerCurve, BONE_ANIMATION_NLA_LIMITS.maxEnvelopeKeysPerStrip - totalKeys));
+      if (!keys.length) continue;
+      cleanChannels[channel] = keys;
+      curveCount++;
+      totalKeys += keys.length;
+    }
+    if (Object.keys(cleanChannels).length) output[boneId] = cleanChannels;
+  }
+  return output;
+}
+
+function evaluateEnvelopeCurve(keys, frame) {
+  if (!Array.isArray(keys) || !keys.length) return 1;
+  const value = Number(frame);
+  if (!Number.isFinite(value)) return 1;
+  if (value <= keys[0].frame) return keys[0].value;
+  const last = keys.at(-1);
+  if (value >= last.frame) return last.value;
+  const upperIndex = keys.findIndex(key => key.frame >= value);
+  if (upperIndex <= 0) return keys[0].value;
+  const lower = keys[upperIndex - 1];
+  const upper = keys[upperIndex];
+  const span = upper.frame - lower.frame;
+  const progress = span > 0 ? (value - lower.frame) / span : 0;
+  const eased = evaluateAnimationInterpolation(lower.interpolation, progress);
+  return lower.value + (upper.value - lower.value) * eased;
+}
+
+export function getBoneAnimationNLAEnvelopeValue(strip, boneId, channel, frame) {
+  const keys = strip?.channelEnvelopes?.[String(boneId)]?.[String(channel)];
+  return evaluateEnvelopeCurve(keys, frame);
+}
+
 function normalizeStrip(input, action) {
   if (!input || typeof input !== 'object' || !action) return null;
   const id = String(input.id ?? '').trim();
@@ -147,6 +218,7 @@ function normalizeStrip(input, action) {
     blendOutFrames,
     blendMode: String(input.blendMode).toLowerCase() === 'add' ? 'add' : 'replace',
     muted: input.muted === true,
+    channelEnvelopes: normalizeBoneNLAChannelEnvelopes(input.channelEnvelopes, action, startFrame, Math.round(timelineEnd)),
     timelineEndFrame: Math.round(timelineEnd)
   };
 }
@@ -204,6 +276,54 @@ export function updateBoneAnimationNLAStrip(inputStrips, actions, stripId, setti
   return { changed: true, strips: strips.map(strip => strip.id === current.id ? updated : strip), strip: updated };
 }
 
+export function setBoneAnimationNLAEnvelopeKey(inputStrips, actions, stripId, boneId, channel, frameInput, valueInput, interpolationInput = 'LINEAR') {
+  const strips = normalizeBoneAnimationNLAStrips(inputStrips, actions);
+  const strip = strips.find(item => item.id === String(stripId || ''));
+  if (!strip) return { changed: false, reason: 'Select an existing Bone NLA strip before editing an envelope.' };
+  if (!BONE_NLA_ENVELOPE_CHANNEL_SET.has(String(channel))) return { changed: false, reason: 'Choose a supported bone transform channel.' };
+  const action = (Array.isArray(actions) ? actions : []).find(item => item?.id === strip.actionId);
+  if (!(action?.tracks || []).some(track => track.boneId === String(boneId))) return { changed: false, reason: 'The selected Bone Action does not contain that bone.' };
+  const frame = Number(frameInput);
+  const value = Number(valueInput);
+  if (!Number.isInteger(frame) || frame < strip.startFrame || frame > strip.timelineEndFrame) return { changed: false, reason: `Envelope keys must stay inside strip frames ${strip.startFrame}–${strip.timelineEndFrame}.` };
+  if (!Number.isFinite(value) || value < 0 || value > 1) return { changed: false, reason: 'Envelope influence must be between 0 and 1.' };
+  const channelEnvelopes = Object.assign(Object.create(null), JSON.parse(JSON.stringify(strip.channelEnvelopes || {})));
+  const targetBoneId = String(boneId);
+  const boneCurves = Object.hasOwn(channelEnvelopes, targetBoneId) ? channelEnvelopes[targetBoneId] : (channelEnvelopes[targetBoneId] = Object.create(null));
+  const current = Array.isArray(boneCurves[channel]) ? boneCurves[channel].slice() : [];
+  const index = current.findIndex(key => key.frame === frame);
+  const key = { frame, value: Math.round(value * 10000) / 10000, interpolation: normalizeAnimationInterpolation(interpolationInput, 'LINEAR') };
+  if (index >= 0 && current[index].value === key.value && current[index].interpolation === key.interpolation) return { changed: false, reason: 'The envelope key already has those settings.' };
+  if (index < 0 && current.length >= BONE_ANIMATION_NLA_LIMITS.maxEnvelopeKeysPerCurve) return { changed: false, reason: `A channel envelope supports at most ${BONE_ANIMATION_NLA_LIMITS.maxEnvelopeKeysPerCurve} keys.` };
+  if (index >= 0) current[index] = key; else current.push(key);
+  current.sort((a, b) => a.frame - b.frame);
+  boneCurves[channel] = current;
+  const updated = normalizeBoneAnimationNLAStrips(strips.map(item => item.id === strip.id ? { ...item, channelEnvelopes } : item), actions);
+  const nextStrip = updated.find(item => item.id === strip.id);
+  if (!nextStrip?.channelEnvelopes?.[String(boneId)]?.[channel]?.some(item => item.frame === frame)) return { changed: false, reason: 'The envelope curve exceeded the strip storage limits.' };
+  return { changed: true, strips: updated, strip: nextStrip, key };
+}
+
+export function removeBoneAnimationNLAEnvelopeKey(inputStrips, actions, stripId, boneId, channel, frameInput) {
+  const strips = normalizeBoneAnimationNLAStrips(inputStrips, actions);
+  const strip = strips.find(item => item.id === String(stripId || ''));
+  if (!strip) return { changed: false, reason: 'Select an existing Bone NLA strip before removing an envelope key.' };
+  if (!BONE_NLA_ENVELOPE_CHANNEL_SET.has(String(channel))) return { changed: false, reason: 'Choose a supported bone transform channel.' };
+  const frame = Math.round(Number(frameInput));
+  if (!Number.isInteger(frame)) return { changed: false, reason: 'Choose a valid integer scene frame.' };
+  const channelEnvelopes = Object.assign(Object.create(null), JSON.parse(JSON.stringify(strip.channelEnvelopes || {})));
+  const targetBoneId = String(boneId);
+  const boneCurves = Object.hasOwn(channelEnvelopes, targetBoneId) ? channelEnvelopes[targetBoneId] : null;
+  const current = boneCurves?.[channel];
+  if (!Array.isArray(current)) return { changed: false, reason: 'There is no envelope curve for that bone channel.' };
+  const nextKeys = current.filter(key => key.frame !== frame);
+  if (nextKeys.length === current.length) return { changed: false, reason: `No envelope key exists at frame ${frame}.` };
+  if (nextKeys.length) boneCurves[channel] = nextKeys; else delete boneCurves[channel];
+  if (!Object.keys(boneCurves).length) delete channelEnvelopes[targetBoneId];
+  const updated = normalizeBoneAnimationNLAStrips(strips.map(item => item.id === strip.id ? { ...item, channelEnvelopes } : item), actions);
+  return { changed: true, strips: updated, strip: updated.find(item => item.id === strip.id), frame };
+}
+
 export function removeBoneAnimationNLAStrip(inputStrips, actions, stripId) {
   const strips = normalizeBoneAnimationNLAStrips(inputStrips, actions);
   const id = String(stripId || '');
@@ -215,11 +335,11 @@ function lerpArray(from, to, amount) {
   return from.map((value, index) => value + (to[index] - value) * amount);
 }
 
-function addPose(base, sample, reference, influence) {
+function addPose(base, sample, reference, influences) {
   return normalizeBoneAnimationPose({
-    location: base.location.map((value, index) => value + (sample.location[index] - reference.location[index]) * influence),
-    rotation: base.rotation.map((value, index) => value + (sample.rotation[index] - reference.rotation[index]) * influence),
-    scale: base.scale.map((value, index) => value * (1 + ((sample.scale[index] / Math.max(1e-6, reference.scale[index])) - 1) * influence))
+    location: base.location.map((value, index) => value + (sample.location[index] - reference.location[index]) * influences.location[index]),
+    rotation: base.rotation.map((value, index) => value + (sample.rotation[index] - reference.rotation[index]) * influences.rotation[index]),
+    scale: base.scale.map((value, index) => value * (1 + ((sample.scale[index] / Math.max(1e-6, reference.scale[index])) - 1) * influences.scale[index]))
   });
 }
 
@@ -242,14 +362,26 @@ function stripFrame(frame, strip) {
 }
 
 /** Compose NLA strips over a base keyed/static pose without changing source keys. */
+function getNormalizedArmatureNLA(armature) {
+  const cached = NORMALIZED_ARMATURE_NLA_CACHE.get(armature);
+  if (cached && cached.actionsSource === armature.boneActions && cached.stripsSource === armature.boneNlaStrips) return cached;
+  const actions = Array.isArray(armature.boneActions) ? armature.boneActions : [];
+  const normalized = {
+    actionsSource: armature.boneActions,
+    stripsSource: armature.boneNlaStrips,
+    actionMap: new Map(actions.map(action => [action.id, action])),
+    strips: normalizeBoneAnimationNLAStrips(armature.boneNlaStrips, actions)
+  };
+  NORMALIZED_ARMATURE_NLA_CACHE.set(armature, normalized);
+  return normalized;
+}
+
 export function evaluateBoneAnimationNLA(armature, boneId, frame, basePose) {
   const base = normalizeBoneAnimationPose(basePose);
   const value = Number(frame);
   if (!armature || !Number.isFinite(value)) return base;
-  const actions = Array.isArray(armature.boneActions) ? armature.boneActions : [];
-  const actionMap = new Map(actions.map(action => [action.id, action]));
+  const { actionMap, strips } = getNormalizedArmatureNLA(armature);
   let result = base;
-  const strips = normalizeBoneAnimationNLAStrips(armature.boneNlaStrips, actions);
   for (const strip of strips) {
     if (strip.muted) continue;
     const timing = stripFrame(value, strip);
@@ -259,14 +391,19 @@ export function evaluateBoneAnimationNLA(armature, boneId, frame, basePose) {
     if (!track?.keyframes?.length) continue;
     const sample = evaluateBoneAnimationKeyframes(track.keyframes, timing.frame);
     if (!sample) continue;
+    const influences = {
+      location: ['x', 'y', 'z'].map(axis => timing.influence * getBoneAnimationNLAEnvelopeValue(strip, boneId, `location.${axis}`, value)),
+      rotation: ['x', 'y', 'z'].map(axis => timing.influence * getBoneAnimationNLAEnvelopeValue(strip, boneId, `rotation.${axis}`, value)),
+      scale: ['x', 'y', 'z'].map(axis => timing.influence * getBoneAnimationNLAEnvelopeValue(strip, boneId, `scale.${axis}`, value))
+    };
     if (strip.blendMode === 'add') {
       const reference = evaluateBoneAnimationKeyframes(track.keyframes, strip.actionStartFrame) || track.keyframes[0].pose;
-      result = addPose(result, sample, reference, timing.influence);
+      result = addPose(result, sample, reference, influences);
     } else {
       result = normalizeBoneAnimationPose({
-        location: lerpArray(result.location, sample.location, timing.influence),
-        rotation: lerpArray(result.rotation, sample.rotation, timing.influence),
-        scale: lerpArray(result.scale, sample.scale, timing.influence)
+        location: result.location.map((current, index) => current + (sample.location[index] - current) * influences.location[index]),
+        rotation: result.rotation.map((current, index) => current + (sample.rotation[index] - current) * influences.rotation[index]),
+        scale: result.scale.map((current, index) => current + (sample.scale[index] - current) * influences.scale[index])
       });
     }
   }

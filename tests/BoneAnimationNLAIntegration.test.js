@@ -74,13 +74,77 @@ test('Bone Action and NLA controls have direct CommandBus and mobile/desktop UI 
   assert.match(html, /Original bone keys remain editable and are never overwritten by NLA playback/);
 });
 
-test('NLA helper is in the service-worker shell and release markers agree on v0.1.323', () => {
+test('NLA helper is in the service-worker shell and release markers agree on v0.1.324', () => {
   const worker = read('sw.js');
   const html = read('index.html');
   const version = JSON.parse(read('version.json'));
   assert.match(worker, /\.\/src\/core\/BoneAnimationNLA\.js/);
-  assert.match(worker, /0\.1\.323/);
-  assert.match(html, /app-release" content="0\.1\.323"/);
-  assert.match(html, /APP_RELEASE = '0\.1\.323'/);
-  assert.equal(version.version, '0.1.323');
+  assert.match(worker, /0\.1\.324/);
+  assert.match(html, /app-release" content="0\.1\.324"/);
+  assert.match(html, /APP_RELEASE = '0\.1\.324'/);
+  assert.equal(version.version, '0.1.324');
+});
+
+test('Armature snapshots retain valid per-bone channel envelope keys and prune stale references', async () => {
+  const { setBoneAnimationNLAEnvelopeKey } = await import('../src/core/BoneAnimationNLA.js');
+  const rig = armatureWithActionAndStrip();
+  const set = setBoneAnimationNLAEnvelopeKey(rig.boneNlaStrips, rig.boneActions, rig.boneNlaStrips[0].id, 'root', 'location.x', 20, 0.25, 'BEZIER');
+  assert.equal(set.changed, true);
+  const normalized = normalizeArmatureRecord({ ...rig, boneNlaStrips: set.strips });
+  assert.equal(normalized.boneNlaStrips[0].channelEnvelopes.root['location.x'][0].value, 0.25);
+  assert.equal(normalized.boneNlaStrips[0].channelEnvelopes.root['location.x'][0].interpolation, 'BEZIER');
+  const stale = normalizeArmatureRecord({
+    ...normalized,
+    boneNlaStrips: [{ ...normalized.boneNlaStrips[0], channelEnvelopes: { missing: { 'location.x': [{ frame: 20, value: 0.2 }] }, root: { 'quaternion.w': [{ frame: 20, value: 0.2 }] } } }]
+  });
+  assert.deepEqual({ ...stale.boneNlaStrips[0].channelEnvelopes }, {});
+});
+
+test('SceneDocument exposes envelope CRUD as normal persistent armature-strip mutations', async () => {
+  const scene = await read('src/core/SceneDocument.js');
+  assert.match(scene, /setArmatureBoneNLAEnvelopeKey\(/);
+  assert.match(scene, /removeArmatureBoneNLAEnvelopeKey\(/);
+  assert.match(scene, /setBoneAnimationNLAEnvelopeKey\(/);
+  assert.match(scene, /removeBoneAnimationNLAEnvelopeKey\(/);
+  assert.match(scene, /replaceArmatureRecord\(\{ \.\.\.current, boneNlaStrips: result\.strips \}\)/);
+  assert.match(scene, /evaluateBoneAnimationNLA\(armature, bone\.id, value, basePose\)/);
+});
+
+test('Bone NLA envelope controls are directly accessible for all nine bone transform channels', async () => {
+  const [html, main, help] = await Promise.all([read('index.html'), read('src/main.js'), read('index.html')]);
+  for (const id of [
+    'armature-bone-nla-envelope-bone', 'armature-bone-nla-envelope-channel',
+    'armature-bone-nla-envelope-frame', 'armature-bone-nla-envelope-value',
+    'armature-bone-nla-envelope-interpolation', 'armature-bone-nla-envelope-key-set',
+    'armature-bone-nla-envelope-key-remove', 'armature-bone-nla-envelope-status'
+  ]) assert.ok(html.includes(`id="${id}"`), `missing ${id}`);
+  for (const channel of ['location.x', 'location.y', 'location.z', 'rotation.x', 'rotation.y', 'rotation.z', 'scale.x', 'scale.y', 'scale.z']) {
+    assert.ok(html.includes(`value="${channel}"`), `missing channel ${channel}`);
+  }
+  assert.match(main, /armature\.bone\.nla\.envelope_key\.set/);
+  assert.match(main, /armature\.bone\.nla\.envelope_key\.remove/);
+  assert.match(main, /getBoneAnimationNLAEnvelopeValue\(/);
+  assert.match(main, /BONE_NLA_ENVELOPE_CHANNELS\.includes/);
+  assert.match(help, /per-bone channel blend envelopes/);
+});
+
+test('Bone NLA envelope UI refresh retains strip-local curve keys and updates outgoing interpolation', async () => {
+  const main = await read('src/main.js');
+  assert.match(main, /const envelopeAction = actionRecords\.find\(item => item\.id === selectedStrip\?\.actionId\)/);
+  assert.match(main, /const envelopeBoneOptions = envelopeAction\?\.tracks \|\| \[\]/);
+  assert.match(main, /selectedStrip\?\.channelEnvelopes\?\.\[envelopeBoneId\]\?\.\[envelopeChannel\]/);
+  assert.match(main, /setArmatureBoneNLAEnvelopeKey/);
+  assert.match(main, /removeArmatureBoneNLAEnvelopeKey/);
+  assert.match(main, /armature-bone-nla-envelope-interpolation/);
+  assert.match(main, /key\.interpolation/);
+});
+
+test('Bone NLA strip getters detach nested channel envelope records and evaluation reuses cached normalized armature data', async () => {
+  const scene = await read('src/core/SceneDocument.js');
+  const nla = await read('src/core/BoneAnimationNLA.js');
+  assert.match(scene, /channelEnvelopes: Object\.fromEntries\(Object\.entries\(strip\.channelEnvelopes \|\| \{\}\)/);
+  assert.match(scene, /keys \|\| \[\]\)\.map\(key => \(\{ \.\.\.key \}\)\)/);
+  assert.match(nla, /NORMALIZED_ARMATURE_NLA_CACHE = new WeakMap\(\)/);
+  assert.match(nla, /cached\.actionsSource === armature\.boneActions/);
+  assert.match(nla, /cached\.stripsSource === armature\.boneNlaStrips/);
 });

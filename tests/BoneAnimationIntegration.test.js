@@ -28,7 +28,7 @@ test('SceneDocument evaluates bone tracks alongside object animation and counts 
   assert.match(source, /this\.applyArmatureSkinning\(\)/);
 });
 
-test('bone key controls, Auto Key, help and offline shell are wired for v0.1.323', async () => {
+test('bone key controls, Auto Key, help and offline shell are wired for v0.1.324', async () => {
   const [html, main, worker, version] = await Promise.all([
     read('../index.html'), read('../src/main.js'), read('../sw.js'), read('../version.json')
   ]);
@@ -39,5 +39,5 @@ test('bone key controls, Auto Key, help and offline shell are wired for v0.1.323
   assert.match(main, /armature\.bone\.key_remove/);
   assert.match(main, /autoKey: sceneDocument\.getAnimationSettings\(\)\.autoKey/);
   assert.match(worker, /\.\/src\/core\/BoneAnimation\.js/);
-  assert.equal(JSON.parse(version).version, '0.1.323');
+  assert.equal(JSON.parse(version).version, '0.1.324');
 });
