@@ -54,8 +54,8 @@ test('new Animation Actions module is available in the offline shell and release
   const html = read('index.html');
   const version = JSON.parse(read('version.json'));
   assert.match(worker, /\.\/src\/core\/AnimationActions\.js/);
-  assert.match(worker, /0\.1\.310/);
-  assert.match(html, /app-release" content="0\.1\.310"/);
-  assert.match(html, /APP_RELEASE = '0\.1\.310'/);
-  assert.equal(version.version, '0.1.310');
+  assert.match(worker, /0\.1\.311/);
+  assert.match(html, /app-release" content="0\.1\.311"/);
+  assert.match(html, /APP_RELEASE = '0\.1\.311'/);
+  assert.equal(version.version, '0.1.311');
 });

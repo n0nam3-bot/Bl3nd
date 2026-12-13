@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
-const [scene, main, index, styles, worker, handoff, browser, version] = await Promise.all([
-  read('../src/core/SceneDocument.js'), read('../src/main.js'), read('../index.html'),
-  read('../src/styles.css'), read('../sw.js'), read('../HANDOFF.md'),
-  read('./BROWSER_REGRESSION.md'), read('../version.json')
+const [scene, constraints, main, index, styles, worker, handoff, browser, version] = await Promise.all([
+  read('../src/core/SceneDocument.js'), read('../src/core/AnimationConstraints.js'),
+  read('../src/main.js'), read('../index.html'), read('../src/styles.css'),
+  read('../sw.js'), read('../HANDOFF.md'), read('./BROWSER_REGRESSION.md'), read('../version.json')
 ]);
 
 test('SceneDocument persists stable constraint IDs, ordered stacks and base poses', () => {
@@ -18,6 +18,15 @@ test('SceneDocument persists stable constraint IDs, ordered stacks and base pose
   assert.match(scene, /objectConstraints: this\.getObjectConstraints\(mesh\)/);
   assert.match(scene, /const restoredObjectConstraints = normalizeObjectConstraints\(item\.objectConstraints\)/);
   assert.match(scene, /validConstraints = normalizeObjectConstraints\(mesh\.userData\.bl3ndObjectConstraints\)\.filter\(record => record\.targetObjectId !== mesh\.userData\.bl3ndConstraintObjectId && restoredConstraintObjectIds\.has\(record\.targetObjectId\)\)/);
+});
+
+test('SceneDocument named constraint imports all resolve to real module exports', () => {
+  const match = scene.match(/import\s*\{([^}]+)\}\s*from\s*['"]\.\/AnimationConstraints\.js['"];?/s);
+  assert.ok(match, 'SceneDocument must retain an explicit named import from AnimationConstraints.js');
+  const importedNames = match[1].split(',').map(item => item.trim().split(/\s+as\s+/)[0]).filter(Boolean);
+  const exportedNames = new Set([...constraints.matchAll(/\bexport\s+(?:const|function|class)\s+([A-Za-z_$][\w$]*)/g)].map(item => item[1]));
+  for (const name of importedNames) assert.ok(exportedNames.has(name), `AnimationConstraints.js does not export imported name ${name}`);
+  assert.match(scene, /applyObjectCopyConstraint\s+as\s+applyObjectCopyConstraintTransform/);
 });
 
 test('SceneDocument exposes validated add/update/remove/base-pose operations and applies constraints after animation', () => {
@@ -51,10 +60,10 @@ test('Scene panel exposes direct touch controls and nests constraint guidance in
 
 test('constraint model is included in offline app shell and current release markers agree', () => {
   assert.match(worker, /\.\/src\/core\/AnimationConstraints\.js/);
-  assert.match(worker, /0\.1\.310/);
-  assert.match(index, /app-release" content="0\.1\.310"/);
-  assert.match(index, /APP_RELEASE = '0\.1\.310'/);
-  assert.equal(JSON.parse(version).version, '0.1.310');
+  assert.match(worker, /0\.1\.311/);
+  assert.match(index, /app-release" content="0\.1\.311"/);
+  assert.match(index, /APP_RELEASE = '0\.1\.311'/);
+  assert.equal(JSON.parse(version).version, '0.1.311');
   assert.match(handoff, /## v0\.1\.310 — Object Constraint Stack/);
   assert.match(browser, /Object Constraints \(v0\.1\.310\)/);
 });

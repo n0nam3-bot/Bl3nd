@@ -1,3 +1,10 @@
+## Startup smoke check (v0.1.311)
+
+- Load the deployed app in a new tab and confirm the workspace reaches the viewport without an ES-module export/import error.
+- Confirm the header reports `APP v0.1.311`; System reports the same running/repository release after the version check.
+- Open DevTools Console where available and verify no `AnimationConstraints.js` missing named-export error appears. The Scene/Object Constraints panel must open normally.
+- For an existing install, allow the v0.1.311 service worker to activate or use the app's fresh-cache retry once; its release cache namespace must differ from v0.1.310.
+
 ## Object Constraints (v0.1.310)
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
