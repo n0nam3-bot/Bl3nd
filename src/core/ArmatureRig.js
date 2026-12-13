@@ -1,4 +1,5 @@
 import { normalizeBoneAnimationKeyframes } from './BoneAnimation.js';
+import { normalizeBoneIKConstraintRecords } from './BoneIK.js';
 /** Bounded editable armature/bone hierarchy records and pose channels for CPU skinning. */
 export const ARMATURE_LIMITS = Object.freeze({
   armatures: 16,
@@ -156,7 +157,8 @@ export function normalizeArmatureRecord(input, fallbackId = 'armature-1') {
     rotation: vector3(input.rotation, [0, 0, 0], -Math.PI * 20, Math.PI * 20),
     scale: vector3(input.scale, [1, 1, 1], ARMATURE_LIMITS.minimumPoseScale, ARMATURE_LIMITS.maximumPoseScale),
     visible: input.visible !== false,
-    bones
+    bones,
+    ikConstraints: normalizeBoneIKConstraintRecords(input.ikConstraints, bones)
   };
 }
 

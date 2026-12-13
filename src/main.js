@@ -4672,6 +4672,33 @@ function registerCommands() {
     status(`Removed ${result.bone.name} pose key · frame ${result.frame}`);
     return result;
   });
+  commandBus.register('armature.ik.select', ({ armatureId = sceneDocument.activeArmatureId, constraintId = null } = {}) => {
+    if (sceneDocument.mode !== 'object' || viewport.renderCaptureActive || animationPlaybackActive) return false;
+    const selected = sceneDocument.setActiveArmatureIKConstraint(armatureId, constraintId);
+    refreshArmatureRigUI();
+    return selected || false;
+  }, { recordUndo: false });
+  commandBus.register('armature.ik.add', ({ armatureId = sceneDocument.activeArmatureId, endBoneId = sceneDocument.activeArmatureBoneId } = {}) => {
+    const result = sceneDocument.addArmatureTwoBoneIK(armatureId, endBoneId);
+    if (!result.changed) { notify(result.reason, 'error'); return false; }
+    refresh();
+    status(`Added two-bone IK · ${result.constraint.name}`);
+    return result;
+  });
+  commandBus.register('armature.ik.update', ({ armatureId = sceneDocument.activeArmatureId, constraintId = sceneDocument.activeArmatureIKConstraintId, settings = {} } = {}) => {
+    const result = sceneDocument.updateArmatureIKConstraint(armatureId, constraintId, settings);
+    if (!result.changed) { if (result.reason && !/already has those settings/i.test(result.reason)) notify(result.reason, 'error'); return false; }
+    refresh();
+    status(`Updated two-bone IK · ${result.constraint.name}`);
+    return result;
+  });
+  commandBus.register('armature.ik.remove', ({ armatureId = sceneDocument.activeArmatureId, constraintId = sceneDocument.activeArmatureIKConstraintId } = {}) => {
+    const result = sceneDocument.removeArmatureIKConstraint(armatureId, constraintId);
+    if (!result.changed) { notify(result.reason, 'error'); return false; }
+    refresh();
+    status('Removed two-bone IK constraint');
+    return result;
+  });
   commandBus.register('armature.bone.reparent', ({ armatureId = sceneDocument.activeArmatureId, boneId = sceneDocument.activeArmatureBoneId, parentId = null, connected = false } = {}) => {
     const result = sceneDocument.reparentArmatureBone(armatureId, boneId, parentId, connected);
     if (!result.changed) { notify(result.reason, 'error'); return false; }
@@ -7854,6 +7881,50 @@ function refreshArmatureRigUI() {
   sceneDocument.activeArmatureBoneId = selectedBoneId || null;
   boneSelect.value = selectedBoneId;
   const bone = boneOptions.find(item => item.id === selectedBoneId) || null;
+  const ikSelect = $('#armature-ik-select');
+  const ikConstraints = armature?.ikConstraints || [];
+  if (ikSelect) {
+    const previousIK = ikSelect.value;
+    ikSelect.replaceChildren();
+    const noIK = document.createElement('option'); noIK.value = ''; noIK.textContent = ikConstraints.length ? 'Choose IK constraint…' : 'No IK constraints'; ikSelect.append(noIK);
+    for (const item of ikConstraints) {
+      const rootName = boneOptions.find(candidate => candidate.id === item.rootBoneId)?.name || 'Root';
+      const endName = boneOptions.find(candidate => candidate.id === item.endBoneId)?.name || 'End';
+      const option = document.createElement('option'); option.value = item.id; option.textContent = `${rootName} → ${endName}`; ikSelect.append(option);
+    }
+    const selectedIKId = ikConstraints.some(item => item.id === sceneDocument.activeArmatureIKConstraintId)
+      ? sceneDocument.activeArmatureIKConstraintId
+      : ikConstraints.some(item => item.id === previousIK) ? previousIK : (ikConstraints[0]?.id || '');
+    sceneDocument.activeArmatureIKConstraintId = selectedIKId || null;
+    ikSelect.value = selectedIKId;
+    ikSelect.disabled = blocked || !ikConstraints.length;
+  }
+  const activeIK = ikConstraints.find(item => item.id === sceneDocument.activeArmatureIKConstraintId) || null;
+  const writeIKVector = (selector, values) => {
+    for (const input of $$(selector)) {
+      const axis = input.dataset.armatureIkTarget || input.dataset.armatureIkPole;
+      const index = ['x', 'y', 'z'].indexOf(axis);
+      if (document.activeElement !== input) input.value = Number.isFinite(values?.[index]) ? values[index].toFixed(3) : '';
+      input.disabled = blocked || !activeIK;
+    }
+  };
+  writeIKVector('[data-armature-ik-target]', activeIK?.target);
+  writeIKVector('[data-armature-ik-pole]', activeIK?.pole);
+  const ikInfluence = $('#armature-ik-influence');
+  if (ikInfluence) { if (document.activeElement !== ikInfluence) ikInfluence.value = activeIK?.influence ?? 1; ikInfluence.disabled = blocked || !activeIK; }
+  const ikEnabled = $('#armature-ik-enabled');
+  if (ikEnabled) { ikEnabled.checked = activeIK?.enabled !== false; ikEnabled.disabled = blocked || !activeIK; }
+  $('#armature-ik-add').disabled = blocked || !bone?.parentId || ikConstraints.length >= 16;
+  $('#armature-ik-remove').disabled = blocked || !activeIK;
+  $('#armature-ik-apply').disabled = blocked || !activeIK;
+  const ikStatus = $('#armature-ik-status');
+  if (ikStatus) {
+    const rootName = activeIK ? boneOptions.find(item => item.id === activeIK.rootBoneId)?.name || 'Root' : '';
+    const endName = activeIK ? boneOptions.find(item => item.id === activeIK.endBoneId)?.name || 'End' : '';
+    ikStatus.textContent = activeIK
+      ? `${activeIK.name} · ${rootName} → ${endName} · ${activeIK.enabled ? 'Enabled' : 'Muted'} · Influence ${activeIK.influence.toFixed(2)} · Target/Pole are fixed armature-local points.`
+      : 'Choose an active child bone to add a two-bone IK constraint. Each bone may belong to only one IK chain.';
+  }
   parentSelect.replaceChildren();
   const rootOption = document.createElement('option'); rootOption.value = ''; rootOption.textContent = 'No Parent (Root)'; parentSelect.append(rootOption);
   for (const candidate of boneOptions) {
@@ -7901,7 +7972,7 @@ function refreshArmatureRigUI() {
   const status = $('#armature-rig-status');
   if (status) status.textContent = !armature
     ? 'Add an armature to begin. Armature guides are visible in the viewport but are not exported.'
-    : `${armature.name} · ${armature.bones.length}/64 bones · ${armatures.length}/16 armatures · ${bone ? `Active: ${bone.name}` : 'No active bone'}. Pose transforms are hierarchical; bound vertex groups deform eligible meshes with CPU skinning in Object Mode.`;
+    : `${armature.name} · ${armature.bones.length}/64 bones · ${armatures.length}/16 armatures · ${bone ? `Active: ${bone.name}` : 'No active bone'}. Pose transforms are hierarchical; two-bone IK solves before eligible weighted meshes deform with CPU skinning.`;
   refreshArmatureBoneAnimationUI();
 }
 
@@ -10261,7 +10332,7 @@ $('#armature-remove').addEventListener('click', () => run('armature.remove', { a
 $('#armature-rename').addEventListener('click', () => run('armature.rename', { armatureId: sceneDocument.activeArmatureId, name: $('#armature-name')?.value || '' }));
 $('#armature-select').addEventListener('change', event => {
   if (event.target.value) sceneDocument.setActiveArmature(event.target.value);
-  else { sceneDocument.activeArmatureId = null; sceneDocument.activeArmatureBoneId = null; sceneDocument.syncArmatureSelectionAppearance(); }
+  else { sceneDocument.activeArmatureId = null; sceneDocument.activeArmatureBoneId = null; sceneDocument.activeArmatureIKConstraintId = null; sceneDocument.syncArmatureSelectionAppearance(); }
   refreshArmatureRigUI();
 });
 $('#armature-bone-select').addEventListener('change', event => {
@@ -10282,6 +10353,36 @@ $('#armature-bone-key-insert').addEventListener('click', () => run('armature.bon
 $('#armature-bone-key-remove').addEventListener('click', () => run('armature.bone.key_remove', {
   armatureId: sceneDocument.activeArmatureId, boneId: sceneDocument.activeArmatureBoneId, frame: animationCurrentFrame
 }));
+$('#armature-ik-select').addEventListener('change', event => run('armature.ik.select', {
+  armatureId: sceneDocument.activeArmatureId, constraintId: event.target.value || null
+}));
+$('#armature-ik-add').addEventListener('click', () => run('armature.ik.add', {
+  armatureId: sceneDocument.activeArmatureId, endBoneId: sceneDocument.activeArmatureBoneId
+}));
+$('#armature-ik-remove').addEventListener('click', () => run('armature.ik.remove', {
+  armatureId: sceneDocument.activeArmatureId, constraintId: sceneDocument.activeArmatureIKConstraintId
+}));
+$('#armature-ik-apply').addEventListener('click', () => {
+  const current = sceneDocument.getArmature(sceneDocument.activeArmatureId)?.ikConstraints || [];
+  const constraint = current.find(item => item.id === sceneDocument.activeArmatureIKConstraintId);
+  if (!constraint) { refreshArmatureRigUI(); return; }
+  const readVector = selector => ['x', 'y', 'z'].map((axis, index) => {
+    const input = $$(selector).find(item => item.dataset.armatureIkTarget === axis || item.dataset.armatureIkPole === axis);
+    const value = Number(input?.value);
+    return Number.isFinite(value) ? value : (selector.includes('target') ? constraint.target[index] : constraint.pole[index]);
+  });
+  const influence = Number($('#armature-ik-influence')?.value);
+  void run('armature.ik.update', {
+    armatureId: sceneDocument.activeArmatureId,
+    constraintId: constraint.id,
+    settings: {
+      target: readVector('[data-armature-ik-target]'),
+      pole: readVector('[data-armature-ik-pole]'),
+      influence: Number.isFinite(influence) ? influence : constraint.influence,
+      enabled: Boolean($('#armature-ik-enabled')?.checked)
+    }
+  });
+});
 $('#armature-apply-bone').addEventListener('click', () => {
   const armature = sceneDocument.getArmature(sceneDocument.activeArmatureId);
   const bone = armature?.bones.find(item => item.id === sceneDocument.activeArmatureBoneId);

@@ -51,6 +51,7 @@ import { PROPERTY_DRIVER_LIMITS, createPropertyDriverRecord, evaluatePropertyDri
 import { ARMATURE_LIMITS, addArmatureBoneRecord, buildArmatureBoneEvaluationOrder, createArmatureRecord, normalizeArmatureRecord, normalizeArmatureRecords, reparentArmatureBoneRecord, removeArmatureBoneRecord, updateArmatureBoneRecord, updateArmatureRecord } from './ArmatureRig.js';
 import { assignVertexGroupWeights, createVertexGroupRecord, getVertexGroupTopologySignature, getVertexGroupWeightedVertices, normalizeVertexGroupState, remapVertexGroupStateForFaces, removeVertexGroupRecord, updateVertexGroupRecord } from './VertexGroups.js';
 import { deformVertexPositionsCPU, getSkinningBindingKey, normalizeInverseBindMatrix } from './Skinning.js';
+import { createTwoBoneIKConstraintRecord, removeTwoBoneIKConstraintRecord, solveTwoBoneIK, updateTwoBoneIKConstraintRecord } from './BoneIK.js';
 import { BONE_ANIMATION_LIMITS, evaluateBoneAnimationKeyframes, insertBoneAnimationKeyframe, removeBoneAnimationKeyframe } from './BoneAnimation.js';
 
 RectAreaLightUniformsLib.init();
@@ -403,7 +404,7 @@ export class SceneDocument {
     this._constraintLastApplied = new WeakMap();
     this._constraintEvaluationBase = new WeakMap();
     this._propertyDriverState = new WeakMap();
-    this.armatures = []; this.armatureCounter = 1; this.activeArmatureId = null; this.activeArmatureBoneId = null; this.armatureGroups = new Map();
+    this.armatures = []; this.armatureCounter = 1; this.activeArmatureId = null; this.activeArmatureBoneId = null; this.activeArmatureIKConstraintId = null; this.armatureGroups = new Map();
     this.cameras = []; this.activeCamera = null; this.cameraHelpers = new Map(); this.cameraCounter = 1;
     this.lights = []; this.activeLight = null; this.lightHelpers = new Map(); this.lightTargets = new Map(); this.lightCounter = 1;
     this.activeSelectionKind = 'mesh';
@@ -2521,6 +2522,7 @@ export class SceneDocument {
     this.armatures[index] = normalized;
     if (previous) this.disposeArmatureGuide(previous);
     if (!normalized.bones.some(bone => bone.id === this.activeArmatureBoneId)) this.activeArmatureBoneId = normalized.bones[0]?.id || null;
+    if (!normalized.ikConstraints.some(item => item.id === this.activeArmatureIKConstraintId)) this.activeArmatureIKConstraintId = normalized.ikConstraints[0]?.id || null;
     this.syncArmatureSelectionAppearance();
     this.applyArmatureBoneAnimation(this.currentAnimationFrame || 1);
     return normalized;
@@ -2536,6 +2538,7 @@ export class SceneDocument {
     this.activeArmatureId = armature.id;
     const requested = boneId == null ? this.activeArmatureBoneId : String(boneId);
     this.activeArmatureBoneId = armature.bones.some(bone => bone.id === requested) ? requested : (armature.bones[0]?.id || null);
+    if (!armature.ikConstraints.some(item => item.id === this.activeArmatureIKConstraintId)) this.activeArmatureIKConstraintId = armature.ikConstraints[0]?.id || null;
     this.syncArmatureSelectionAppearance();
     return armature;
   }
@@ -2671,6 +2674,109 @@ export class SceneDocument {
     return { changed: true, armature: updated, bone: updated.bones.find(item => item.id === String(boneId)), frame: result.frame };
   }
 
+  getArmatureIKConstraints(armatureId = this.activeArmatureId) {
+    const armature = this.getArmature(armatureId);
+    return (armature?.ikConstraints || []).map(item => ({ ...item, target: item.target.slice(), pole: item.pole.slice() }));
+  }
+
+  addArmatureTwoBoneIK(armatureId = this.activeArmatureId, endBoneId = this.activeArmatureBoneId) {
+    const current = this.getArmature(armatureId);
+    if (!current) return { changed: false, reason: 'Select an armature before adding an IK constraint.' };
+    const result = createTwoBoneIKConstraintRecord(current, endBoneId, current.ikConstraints || []);
+    if (!result.ok) return { changed: false, reason: result.reason };
+    const updated = this.replaceArmatureRecord({ ...current, ikConstraints: result.constraints });
+    if (!updated) return { changed: false, reason: 'The IK constraint could not be stored on the armature.' };
+    this.activeArmatureId = updated.id;
+    this.activeArmatureBoneId = String(endBoneId);
+    this.activeArmatureIKConstraintId = result.constraint.id;
+    return { changed: true, armature: updated, constraint: result.constraint };
+  }
+
+  updateArmatureIKConstraint(armatureId = this.activeArmatureId, constraintId = this.activeArmatureIKConstraintId, settings = {}) {
+    const current = this.getArmature(armatureId);
+    if (!current) return { changed: false, reason: 'Select an armature before editing an IK constraint.' };
+    const result = updateTwoBoneIKConstraintRecord(current.ikConstraints || [], constraintId, settings, current.bones);
+    if (!result.changed) return result;
+    const updated = this.replaceArmatureRecord({ ...current, ikConstraints: result.constraints });
+    if (!updated) return { changed: false, reason: 'The IK settings could not be committed.' };
+    this.activeArmatureId = updated.id;
+    this.activeArmatureIKConstraintId = result.constraint.id;
+    this.activeArmatureBoneId = result.constraint.endBoneId;
+    return { changed: true, armature: updated, constraint: result.constraint };
+  }
+
+  removeArmatureIKConstraint(armatureId = this.activeArmatureId, constraintId = this.activeArmatureIKConstraintId) {
+    const current = this.getArmature(armatureId);
+    if (!current) return { changed: false, reason: 'Select an armature before removing an IK constraint.' };
+    const result = removeTwoBoneIKConstraintRecord(current.ikConstraints || [], constraintId, current.bones);
+    if (!result.changed) return result;
+    const updated = this.replaceArmatureRecord({ ...current, ikConstraints: result.constraints });
+    if (!updated) return { changed: false, reason: 'The IK constraint could not be removed.' };
+    this.activeArmatureId = updated.id;
+    this.activeArmatureIKConstraintId = updated.ikConstraints[0]?.id || null;
+    return { changed: true, armature: updated, removedConstraintId: result.removedConstraintId };
+  }
+
+  setActiveArmatureIKConstraint(armatureId = this.activeArmatureId, constraintId = null) {
+    const armature = this.getArmature(armatureId);
+    if (!armature) return false;
+    const requested = constraintId == null ? this.activeArmatureIKConstraintId : String(constraintId);
+    this.activeArmatureId = armature.id;
+    this.activeArmatureIKConstraintId = armature.ikConstraints.some(item => item.id === requested) ? requested : (armature.ikConstraints[0]?.id || null);
+    return this.getArmatureIKConstraints(armature.id).find(item => item.id === this.activeArmatureIKConstraintId) || null;
+  }
+
+  applyArmatureIKConstraint(armature, guide, constraint) {
+    if (!constraint?.enabled || constraint.influence <= 0) return { changed: false, reachable: true };
+    const bones = armature.bones || [];
+    const rootBone = bones.find(item => item.id === constraint.rootBoneId);
+    const endBone = bones.find(item => item.id === constraint.endBoneId);
+    const groups = guide?.userData?.bl3ndArmatureBonePoseGroups;
+    const rootPose = groups?.get?.(rootBone?.id);
+    const endPose = groups?.get?.(endBone?.id);
+    if (!rootBone || !endBone || endBone.parentId !== rootBone.id || !rootPose || !endPose) return { changed: false, reachable: false };
+    const boneLength = bone => Math.hypot(...bone.tail.map((value, index) => value - bone.head[index]));
+    const rootHead = new THREE.Vector3();
+    const joint = new THREE.Vector3();
+    const tip = new THREE.Vector3();
+    const target = guide.localToWorld(new THREE.Vector3(...constraint.target));
+    const pole = guide.localToWorld(new THREE.Vector3(...constraint.pole));
+    const getPoints = () => {
+      rootPose.getWorldPosition(rootHead);
+      endPose.getWorldPosition(joint);
+      tip.copy(endPose.localToWorld(new THREE.Vector3(0, boneLength(endBone), 0)));
+    };
+    getPoints();
+    const solution = solveTwoBoneIK({ root: rootHead.toArray(), joint: joint.toArray(), end: tip.toArray(), target: target.toArray(), pole: pole.toArray() });
+    if (!solution.ok) return { changed: false, reachable: false, reason: solution.reason };
+    const applyWorldDirection = (poseGroup, from, currentPoint, desiredPoint, influence) => {
+      const before = currentPoint.clone().sub(from);
+      const after = desiredPoint.clone().sub(from);
+      if (before.lengthSq() < 1e-12 || after.lengthSq() < 1e-12) return false;
+      before.normalize(); after.normalize();
+      poseGroup.updateWorldMatrix(true, false);
+      const currentWorld = new THREE.Quaternion();
+      poseGroup.getWorldQuaternion(currentWorld);
+      const delta = new THREE.Quaternion().setFromUnitVectors(before, after);
+      const desiredWorld = delta.multiply(currentWorld.clone());
+      const blendedWorld = currentWorld.clone().slerp(desiredWorld, influence);
+      const parentWorld = new THREE.Quaternion();
+      poseGroup.parent?.getWorldQuaternion(parentWorld);
+      const local = parentWorld.invert().multiply(blendedWorld);
+      poseGroup.quaternion.copy(local);
+      poseGroup.updateMatrix();
+      this.scene.updateMatrixWorld(true);
+      return true;
+    };
+    const jointTarget = new THREE.Vector3(...solution.jointTarget);
+    const endTarget = new THREE.Vector3(...solution.endTarget);
+    applyWorldDirection(rootPose, rootHead, joint, jointTarget, constraint.influence);
+    getPoints();
+    applyWorldDirection(endPose, joint, tip, endTarget, constraint.influence);
+    this.scene.updateMatrixWorld(true);
+    return { changed: true, reachable: solution.reachable, residual: solution.requestedDistance - solution.solvedDistance };
+  }
+
   getArmatureBoneAnimationTrackCount() {
     return (this.armatures || []).reduce((count, armature) => count + (armature.bones || []).filter(bone => (bone.keyframes || []).length > 0).length, 0);
   }
@@ -2697,8 +2803,18 @@ export class SceneDocument {
       }
     }
     this.scene.updateMatrixWorld(true);
+    let ikEvaluated = 0;
+    for (const armature of this.armatures || []) {
+      const guide = this.armatureGroups.get(armature.id);
+      if (!guide) continue;
+      for (const constraint of armature.ikConstraints || []) {
+        const result = this.applyArmatureIKConstraint(armature, guide, constraint);
+        if (result.changed) ikEvaluated++;
+      }
+    }
+    this.scene.updateMatrixWorld(true);
     const skinning = this.applyArmatureSkinning();
-    return { changed: evaluated > 0 || skinning.changed, bones: evaluated, skinning };
+    return { changed: evaluated > 0 || ikEvaluated > 0 || skinning.changed, bones: evaluated, ik: ikEvaluated, skinning };
   }
 
   reparentArmatureBone(armatureId, boneId, parentId = null, connected = false) {
@@ -3045,6 +3161,7 @@ export class SceneDocument {
       const fallback = this.armatures[Math.min(index, this.armatures.length - 1)] || null;
       this.activeArmatureId = fallback?.id || null;
       this.activeArmatureBoneId = fallback?.bones[0]?.id || null;
+      this.activeArmatureIKConstraintId = fallback?.ikConstraints[0]?.id || null;
     }
     this.syncArmatureSelectionAppearance();
     return { changed: true, armature: removed };
@@ -6905,6 +7022,7 @@ export class SceneDocument {
       armatures: normalizeArmatureRecords(this.armatures),
       activeArmatureId: this.activeArmatureId,
       activeArmatureBoneId: this.activeArmatureBoneId,
+      activeArmatureIKConstraintId: this.activeArmatureIKConstraintId,
       armatureCounter: this.armatureCounter,
       objects
     };
@@ -7422,6 +7540,7 @@ export class SceneDocument {
         armatureGroups: this.armatureGroups,
         activeArmatureId: this.activeArmatureId,
         activeArmatureBoneId: this.activeArmatureBoneId,
+        activeArmatureIKConstraintId: this.activeArmatureIKConstraintId,
         armatureCounter: this.armatureCounter,
         activeSelectionKind: this.activeSelectionKind
       };
@@ -7476,6 +7595,8 @@ export class SceneDocument {
       this.activeArmatureId = this.armatures.some(item => item.id === data.activeArmatureId) ? data.activeArmatureId : (this.armatures.at(-1)?.id || null);
       const activeArmature = this.getArmature(this.activeArmatureId);
       this.activeArmatureBoneId = activeArmature?.bones.some(bone => bone.id === data.activeArmatureBoneId) ? data.activeArmatureBoneId : (activeArmature?.bones[0]?.id || null);
+      this.activeArmatureIKConstraintId = activeArmature?.ikConstraints.some(item => item.id === data.activeArmatureIKConstraintId) ? data.activeArmatureIKConstraintId : (activeArmature?.ikConstraints[0]?.id || null);
+      this.applyArmatureBoneAnimation(this.currentAnimationFrame || 1);
       this.syncArmatureSelectionAppearance();
       this.armatureCounter = Math.max(1, Number.isSafeInteger(data.armatureCounter) ? data.armatureCounter : 1,
         ...this.armatures.map(item => Number(item.id.match(/^armature-(\d+)$/)?.[1]) + 1).filter(Number.isSafeInteger));
@@ -7560,6 +7681,7 @@ export class SceneDocument {
         this.armatureGroups = previousState.armatureGroups;
         this.activeArmatureId = previousState.activeArmatureId;
         this.activeArmatureBoneId = previousState.activeArmatureBoneId;
+        this.activeArmatureIKConstraintId = previousState.activeArmatureIKConstraintId;
         this.syncArmatureSelectionAppearance();
         this.armatureCounter = previousState.armatureCounter;
         this.activeSelectionKind = previousState.activeSelectionKind;
