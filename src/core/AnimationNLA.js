@@ -82,11 +82,31 @@ function normalizeChannelInfluenceCurves(input, kind, startFrame, endFrame) {
       const value = Number(key?.value);
       if (!Number.isInteger(frame) || frame < startFrame || frame > endFrame || !Number.isFinite(value)) continue;
       const interpolation = String(key?.interpolation || 'linear').toLowerCase();
-      byFrame.set(frame, {
+      const curveHandles = {};
+      for (const side of ['in', 'out']) {
+        const handle = key?.curveHandles?.[side];
+        const time = Number(handle?.time);
+        const handleValue = Number(handle?.value);
+        if (Number.isFinite(time) && Number.isFinite(handleValue)) {
+          curveHandles[side] = {
+            time: Math.round(clamp(time, 0.02, 0.5, 1 / 3) * 1e6) / 1e6,
+            value: Math.round(clamp(handleValue, 0, 1, value) * 1e6) / 1e6
+          };
+        }
+      }
+      const handleModes = {};
+      for (const side of ['in', 'out']) {
+        const mode = String(key?.handleModes?.[side] || '').toUpperCase();
+        if (['FREE', 'ALIGNED', 'VECTOR', 'AUTO', 'AUTO_CLAMPED'].includes(mode)) handleModes[side] = mode;
+      }
+      const normalized = {
         frame,
         value: Math.round(clamp(value, 0, 1, 1) * 1e6) / 1e6,
-        interpolation: interpolation === 'smooth' ? 'smooth' : 'linear'
-      });
+        interpolation: ['smooth', 'bezier'].includes(interpolation) ? interpolation : 'linear'
+      };
+      if (Object.keys(curveHandles).length) normalized.curveHandles = curveHandles;
+      if (Object.keys(handleModes).length) normalized.handleModes = handleModes;
+      byFrame.set(frame, normalized);
     }
     const keys = [...byFrame.values()].sort((a, b) => a.frame - b.frame)
       .slice(0, ANIMATION_NLA_LIMITS.maxInfluenceKeysPerChannel);
@@ -301,8 +321,14 @@ export function setAnimationNLAStripInfluenceKey(inputTracks, actions, trackId, 
   if (existingIndex < 0 && keys.length >= ANIMATION_NLA_LIMITS.maxInfluenceKeysPerChannel) {
     return { changed: false, reason: `A channel influence curve can contain at most ${ANIMATION_NLA_LIMITS.maxInfluenceKeysPerChannel} keys.` };
   }
-  const interpolation = String(interpolationInput).toLowerCase() === 'smooth' ? 'smooth' : 'linear';
-  const key = { frame, value: Math.round(clamp(value, 0, 1, 1) * 1e6) / 1e6, interpolation };
+  const interpolationValue = String(interpolationInput).toLowerCase();
+  const interpolation = ['smooth', 'bezier'].includes(interpolationValue) ? interpolationValue : 'linear';
+  const existing = existingIndex >= 0 ? keys[existingIndex] : null;
+  const key = {
+    ...(existing || {}), frame,
+    value: Math.round(clamp(value, 0, 1, 1) * 1e6) / 1e6,
+    interpolation
+  };
   if (existingIndex >= 0) keys[existingIndex] = key; else keys.push(key);
   keys.sort((a, b) => a.frame - b.frame);
   curves[channel] = keys;
@@ -714,6 +740,36 @@ export function getAnimationNLAStripInfluence(sceneFrame, stripInput) {
   return Math.round(clamp(base * envelope, 0, 1, 0) * 1e6) / 1e6;
 }
 
+function resolveNlaInfluenceHandle(keys, index, side) {
+  const key = keys[index];
+  const neighbor = keys[index + (side === 'out' ? 1 : -1)];
+  if (!key || !neighbor) return null;
+  const span = Math.abs(neighbor.frame - key.frame);
+  const mode = String(key.handleModes?.[side] || 'FREE').toUpperCase();
+  if (mode === 'AUTO' || mode === 'AUTO_CLAMPED') {
+    const previous = keys[index - 1];
+    const next = keys[index + 1];
+    let slope = 0;
+    if (previous && next) {
+      const leftSlope = (key.value - previous.value) / Math.max(1e-9, key.frame - previous.frame);
+      const rightSlope = (next.value - key.value) / Math.max(1e-9, next.frame - key.frame);
+      if (mode === 'AUTO_CLAMPED' && (leftSlope === 0 || rightSlope === 0 || Math.sign(leftSlope) !== Math.sign(rightSlope))) slope = 0;
+      else slope = (next.value - previous.value) / Math.max(1e-9, next.frame - previous.frame);
+    } else if (next) slope = (next.value - key.value) / Math.max(1e-9, next.frame - key.frame);
+    else if (previous) slope = (key.value - previous.value) / Math.max(1e-9, key.frame - previous.frame);
+    return { time: 1 / 3, value: clamp(key.value + (side === 'out' ? 1 : -1) * slope * span / 3, 0, 1, key.value) };
+  }
+  if (mode === 'VECTOR') return { time: 1 / 3, value: key.value + (neighbor.value - key.value) / 3 };
+  const stored = key.curveHandles?.[side];
+  return stored ? { time: stored.time, value: stored.value }
+    : { time: 1 / 3, value: key.value + (neighbor.value - key.value) / 3 };
+}
+
+function cubicInfluence(a, b, c, d, t) {
+  const inverse = 1 - t;
+  return inverse ** 3 * a + 3 * inverse ** 2 * t * b + 3 * inverse * t ** 2 * c + t ** 3 * d;
+}
+
 function evaluateAnimationNLAInfluenceCurve(keys, frame) {
   if (!Array.isArray(keys) || !keys.length) return 1;
   if (frame <= keys[0].frame) return keys[0].value;
@@ -726,9 +782,116 @@ function evaluateAnimationNLAInfluenceCurve(keys, frame) {
   }
   const from = keys[low];
   const to = keys[high];
-  const t = (frame - from.frame) / Math.max(1, to.frame - from.frame);
-  const amount = from.interpolation === 'smooth' ? t * t * (3 - 2 * t) : t;
-  return from.value + (to.value - from.value) * amount;
+  const span = Math.max(1, to.frame - from.frame);
+  const t = (frame - from.frame) / span;
+  if (from.interpolation === 'smooth') return from.value + (to.value - from.value) * t * t * (3 - 2 * t);
+  if (from.interpolation !== 'bezier') return from.value + (to.value - from.value) * t;
+  const out = resolveNlaInfluenceHandle(keys, low, 'out');
+  const incoming = resolveNlaInfluenceHandle(keys, high, 'in');
+  const x0 = from.frame, x1 = x0 + span * out.time, x2 = to.frame - span * incoming.time, x3 = to.frame;
+  const y0 = from.value, y1 = out.value, y2 = incoming.value, y3 = to.value;
+  let solveLow = 0, solveHigh = 1, solve = t;
+  for (let iteration = 0; iteration < 24; iteration++) {
+    const x = cubicInfluence(x0, x1, x2, x3, solve);
+    if (x < frame) solveLow = solve; else solveHigh = solve;
+    solve = (solveLow + solveHigh) / 2;
+  }
+  return cubicInfluence(y0, y1, y2, y3, solve);
+}
+
+export function getAnimationNLAStripInfluenceCurveSegmentHandles(stripInput, channel, startFrame) {
+  const keys = stripInput?.channelInfluenceCurves?.[String(channel)];
+  if (!Array.isArray(keys) || keys.length < 2) return null;
+  const index = keys.findIndex(key => key.frame === Number(startFrame));
+  if (index < 0 || index >= keys.length - 1 || keys[index].interpolation !== 'bezier') return null;
+  const start = keys[index], end = keys[index + 1];
+  return {
+    start: { frame: start.frame, value: start.value },
+    end: { frame: end.frame, value: end.value },
+    out: resolveNlaInfluenceHandle(keys, index, 'out'),
+    in: resolveNlaInfluenceHandle(keys, index + 1, 'in'),
+    outMode: String(start.handleModes?.out || 'FREE'),
+    inMode: String(end.handleModes?.in || 'FREE')
+  };
+}
+
+export function setAnimationNLAStripInfluenceHandle(inputTracks, actions, trackId, stripId, channel, frameInput, sideInput, handleInput, materialSlotCount = 0) {
+  const tracks = normalizeAnimationNLATracks(inputTracks, actions, materialSlotCount);
+  const track = tracks.find(item => item.id === String(trackId));
+  const strip = track?.strips.find(item => item.id === String(stripId));
+  const channelId = String(channel);
+  const side = String(sideInput);
+  const frame = Number(frameInput);
+  const time = Number(handleInput?.time);
+  const value = Number(handleInput?.value);
+  if (!track || !strip) return { changed: false, reason: 'Select an existing NLA strip before editing a curve handle.' };
+  if (!(ANIMATION_NLA_CHANNELS[track.kind] || []).includes(channelId) || !['in', 'out'].includes(side)) {
+    return { changed: false, reason: 'Choose a valid influence channel and adjacent handle.' };
+  }
+  if (!Number.isInteger(frame) || !Number.isFinite(time) || !Number.isFinite(value)) {
+    return { changed: false, reason: 'Curve handle coordinates must be finite and use an existing key.' };
+  }
+  if (time < 0.02 || time > 0.5 || value < 0 || value > 1) {
+    return { changed: false, reason: 'Influence handles must stay within 2–50% of the neighboring segment and 0–1 influence.' };
+  }
+  const curves = structuredClone(strip.channelInfluenceCurves || {});
+  const keys = Array.isArray(curves[channelId]) ? curves[channelId].map(key => ({ ...key })) : [];
+  const index = keys.findIndex(key => key.frame === frame);
+  const neighborIndex = index + (side === 'out' ? 1 : -1);
+  if (index < 0 || neighborIndex < 0 || neighborIndex >= keys.length) {
+    return { changed: false, reason: `The selected influence key has no ${side === 'out' ? 'following' : 'previous'} segment.` };
+  }
+  const key = { ...keys[index], curveHandles: { ...(keys[index].curveHandles || {}), [side]: {
+    time: Math.round(clamp(time, 0.02, 0.5, 1 / 3) * 1e6) / 1e6,
+    value: Math.round(clamp(value, 0, 1, keys[index].value) * 1e6) / 1e6
+  } }, handleModes: { ...(keys[index].handleModes || {}), [side]: 'FREE' } };
+  if (side === 'out') key.interpolation = 'bezier';
+  else keys[neighborIndex] = { ...keys[neighborIndex], interpolation: 'bezier' };
+  keys[index] = key;
+  curves[channelId] = keys;
+  const updated = updateAnimationNLAStrip(tracks, actions, track.id, strip.id, { channelInfluenceCurves: curves }, materialSlotCount);
+  return updated.changed ? { ...updated, channel: channelId, frame, side, handle: key.curveHandles[side] } : updated;
+}
+
+export function setAnimationNLAStripInfluenceHandleMode(inputTracks, actions, trackId, stripId, channel, frameInput, modeInput, materialSlotCount = 0) {
+  const tracks = normalizeAnimationNLATracks(inputTracks, actions, materialSlotCount);
+  const track = tracks.find(item => item.id === String(trackId));
+  const strip = track?.strips.find(item => item.id === String(stripId));
+  const channelId = String(channel);
+  const frame = Number(frameInput);
+  const mode = String(modeInput || '').toUpperCase();
+  if (!track || !strip || !(ANIMATION_NLA_CHANNELS[track.kind] || []).includes(channelId) ||
+      !['FREE', 'ALIGNED', 'VECTOR', 'AUTO', 'AUTO_CLAMPED'].includes(mode)) {
+    return { changed: false, reason: 'Select a valid NLA influence key and handle mode.' };
+  }
+  const curves = structuredClone(strip.channelInfluenceCurves || {});
+  const keys = Array.isArray(curves[channelId]) ? curves[channelId].map(key => ({ ...key })) : [];
+  const index = keys.findIndex(key => key.frame === frame);
+  if (index < 0) return { changed: false, reason: 'Select an existing NLA influence key before changing its handle mode.' };
+  const key = { ...keys[index], handleModes: { ...(keys[index].handleModes || {}) } };
+  const hasIn = index > 0, hasOut = index < keys.length - 1;
+  if (!hasIn && !hasOut) return { changed: false, reason: 'The selected NLA influence key has no adjacent segment handles.' };
+  if (hasIn) {
+    key.handleModes.in = mode;
+    keys[index - 1] = { ...keys[index - 1], interpolation: 'bezier' };
+  }
+  if (hasOut) {
+    key.handleModes.out = mode;
+    key.interpolation = 'bezier';
+  }
+  if (mode === 'ALIGNED') {
+    const incoming = hasIn ? resolveNlaInfluenceHandle(keys, index, 'in') : null;
+    const outgoing = hasOut ? resolveNlaInfluenceHandle(keys, index, 'out') : null;
+    const slope = outgoing
+      ? (outgoing.value - key.value) / Math.max(1e-9, outgoing.time * (keys[index + 1].frame - frame))
+      : (key.value - incoming.value) / Math.max(1e-9, incoming.time * (frame - keys[index - 1].frame));
+    if (hasOut) key.curveHandles = { ...(key.curveHandles || {}), out: { ...outgoing } };
+    if (hasIn) key.curveHandles = { ...(key.curveHandles || {}), in: { ...incoming, value: clamp(key.value - slope * incoming.time * (frame - keys[index - 1].frame), 0, 1, key.value) } };
+  }
+  keys[index] = key;
+  curves[channelId] = keys;
+  const updated = updateAnimationNLAStrip(tracks, actions, track.id, strip.id, { channelInfluenceCurves: curves }, materialSlotCount);
+  return updated.changed ? { ...updated, channel: channelId, frame, mode } : updated;
 }
 
 export function getAnimationNLAStripChannelCurveValue(sceneFrame, stripInput, channel) {

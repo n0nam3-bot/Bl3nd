@@ -43,7 +43,7 @@ import { resolveEditModeMeshes } from './MultiObjectEditMode.js';
 import { ANIMATION_MAX_TRACKS, DEFAULT_ANIMATION_SETTINGS, evaluateTransformKeyframes, getTransformKeyframeAt, insertTransformKeyframe, moveTransformKeyframe, normalizeAnimationSettings, normalizeTransformKeyframes, removeTransformKeyframe, setTransformKeyframeInterpolation } from './AnimationTimeline.js';
 import { ANIMATION_ACTION_LIMITS, createAnimationActionRecord, deleteAnimationActionRecord, duplicateAnimationActionRecord, normalizeAnimationActions, renameAnimationActionRecord } from './AnimationActions.js';
 import { getAnimationActionPlaybackFrame, normalizeAnimationActionPlayback, normalizeMaterialActionPlaybacks } from './AnimationActionPlayback.js';
-import { ANIMATION_NLA_LIMITS, appendAnimationNLAStrip, countAnimationNLAStrips, createAnimationNLAMetaStrip, createAnimationNLATransition, getAnimationNLAMetaStripSceneFrame, getAnimationNLAMetaStripSourceFrame, getAnimationNLAMetaStripTimelineEndFrame, getAnimationNLAStripActionFrame, getAnimationNLAStripChannelInfluences, getAnimationNLAStripInfluence, getAnimationNLAStripTimelineEndFrame, getAnimationNLATransitionProgress, blendAnimationNLATransform, blendAnimationNLAMaterial, mixAnimationNLATransform, mixAnimationNLAMaterial, normalizeAnimationNLATracks, removeAnimationNLAStrip, removeAnimationNLAStripInfluenceKey as removeNlaStripInfluenceKey, removeAnimationNLATransition, setAnimationNLAStripInfluenceKey as setNlaStripInfluenceKey, ungroupAnimationNLAMetaStrip, updateAnimationNLAMetaStrip, updateAnimationNLAStrip, updateAnimationNLATransition } from './AnimationNLA.js';
+import { ANIMATION_NLA_LIMITS, appendAnimationNLAStrip, countAnimationNLAStrips, createAnimationNLAMetaStrip, createAnimationNLATransition, getAnimationNLAMetaStripSceneFrame, getAnimationNLAMetaStripSourceFrame, getAnimationNLAMetaStripTimelineEndFrame, getAnimationNLAStripActionFrame, getAnimationNLAStripChannelInfluences, getAnimationNLAStripInfluence, getAnimationNLAStripTimelineEndFrame, getAnimationNLATransitionProgress, blendAnimationNLATransform, blendAnimationNLAMaterial, mixAnimationNLATransform, mixAnimationNLAMaterial, normalizeAnimationNLATracks, removeAnimationNLAStrip, removeAnimationNLAStripInfluenceKey as removeNlaStripInfluenceKey, removeAnimationNLATransition, setAnimationNLAStripInfluenceKey as setNlaStripInfluenceKey, setAnimationNLAStripInfluenceHandle as setNlaStripInfluenceHandle, setAnimationNLAStripInfluenceHandleMode as setNlaStripInfluenceHandleMode, ungroupAnimationNLAMetaStrip, updateAnimationNLAMetaStrip, updateAnimationNLAStrip, updateAnimationNLATransition } from './AnimationNLA.js';
 import { ANIMATION_MOTION_PATH_LIMITS, buildAnimationMotionPathSamples, normalizeAnimationMotionPathSettings } from './AnimationMotionPaths.js';
 import { ANIMATION_BAKE_LIMITS, buildAnimationBakeFrames } from './AnimationBake.js';
 
@@ -2672,6 +2672,32 @@ export class SceneDocument {
     if (!result.changed) return result;
     this.setAnimationNLATracks(object, result.tracks);
     return { changed: true, object, trackId: result.trackId, strip: result.strip, key: result.key, channel: result.channel, updatedKey: result.updatedKey };
+  }
+
+  setAnimationNLAStripInfluenceHandle(object, trackId, stripId, channel, frame, side, handle) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before editing NLA influence handles.' };
+    if (!this.getAnimationTargetKind(object)) return { changed: false, reason: 'Select a valid scene target with NLA data.' };
+    if (this.objects.includes(object) && (!isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true)) {
+      return { changed: false, reason: 'Reveal and unlock the mesh before editing its NLA influence handles.' };
+    }
+    const slotCount = this.objects.includes(object) ? materialTargets(object.material).length : 0;
+    const result = setNlaStripInfluenceHandle(this.getAnimationNLATracks(object), this.getAnimationActions(), trackId, stripId, channel, frame, side, handle, slotCount);
+    if (!result.changed) return result;
+    this.setAnimationNLATracks(object, result.tracks);
+    return { changed: true, object, trackId, strip: result.strip, channel: result.channel, frame: result.frame, side: result.side, handle: result.handle };
+  }
+
+  setAnimationNLAStripInfluenceHandleMode(object, trackId, stripId, channel, frame, mode) {
+    if (this.mode !== 'object') return { changed: false, reason: 'Switch to Object Mode before changing NLA influence handle mode.' };
+    if (!this.getAnimationTargetKind(object)) return { changed: false, reason: 'Select a valid scene target with NLA data.' };
+    if (this.objects.includes(object) && (!isObjectHierarchyVisible(object) || object.userData?.selectionLocked === true)) {
+      return { changed: false, reason: 'Reveal and unlock the mesh before changing its NLA influence handles.' };
+    }
+    const slotCount = this.objects.includes(object) ? materialTargets(object.material).length : 0;
+    const result = setNlaStripInfluenceHandleMode(this.getAnimationNLATracks(object), this.getAnimationActions(), trackId, stripId, channel, frame, mode, slotCount);
+    if (!result.changed) return result;
+    this.setAnimationNLATracks(object, result.tracks);
+    return { changed: true, object, trackId, strip: result.strip, channel: result.channel, frame: result.frame, mode: result.mode };
   }
 
   removeAnimationNLAStripInfluenceKey(object, trackId, stripId, channel, frame) {

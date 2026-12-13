@@ -1,3 +1,24 @@
+## v0.1.308 — NLA Influence Graph Editor (includes the deployed v0.1.307 NLA model)
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. Upload the v0.1.308 package and confirm the deployed release marker shows `0.1.308`. Open Animation → Graph Editor, set **Curve Set** to **NLA Influence Curves**, select a Transform NLA strip, and confirm the graph displays that strip's child influence keys rather than ordinary Dope Sheet keys. Switch back to Dope Sheet Keys and verify the existing keyframe Graph Editor remains unchanged.
+2. Select Location X/Y/Z, Rotation, Scale X/Y/Z and inspect the Location, Rotation and Scale channel groups. Toggle overlays, switch the active channel and verify the active curve/selected key remains clear. Repeat for Material Base Color R/G/B, Roughness, Metalness and Normal Detail Strength on a valid mesh slot. Empty influence curves should show no markers; unkeyed channels continue to use strip-wide Influence × Blend In/Out.
+3. Insert/Update Linear, Smooth and Bezier influence keys from the NLA panel. Select key markers in the Graph Editor and verify the NLA influence channel, selected-key status and playhead synchronize. Drag outgoing and incoming handles separately; confirm the handle being changed modifies the correct adjacent segment, and changing an incoming handle does not overwrite that key's outgoing interpolation. Test Free, Aligned, Vector, Auto and Auto Clamped modes; Reset Handles must restore Auto.
+4. Test mouse/pen/touch handle dragging and keyboard nudging with Arrow keys/Home/End. Confirm handles stay within the 2–50% segment-time and 0–1 influence bounds. Test a one-key curve, first/last keys, blocked playback, render capture, modifier jobs, modal operations, Edit Mode and hidden/locked mesh targets; unsupported edits must be disabled or rejected without mutation.
+5. Create a Meta Strip and edit a child influence curve in Graph Editor. The horizontal graph axis must display mapped scene time while stored keyframes remain integer child-strip times. Repeat with Meta Strip reverse and time scale; marker selection, handle drag/nudge and key insertion/removal must map into the correct child frame. Test grouped and ungrouped states, fractional ungroup rejection and timing edits that would orphan keys.
+6. Verify Bezier influence values in live Transform and Material playback, including Replace/Add, strip fade envelopes and NLA Crossfade transitions. Scrub across keys and endpoints; compare the selected keyed channel against the influence field and confirm unrelated/unkeyed channels are unchanged. Undo/Redo each key and tangent edit; refresh, save/reload and local recovery must retain curve values, interpolation, tangent coordinates and handle modes.
+7. Bake Transform and Material NLA through Linear/Smooth/Bezier curve keys and Meta Strip mapped times. All in-range influence keys, fade boundaries, transition start/end/midpoint and range endpoints must remain mandatory bake events. Compare baked results to live playback; Motion Paths must retain the same key events. Reusable Actions and authored Dope Sheet keys remain unmodified.
+8. Verify all new instructions live inside the existing Animation Help disclosure and no extra Help surface appears. Record browser/backend, device size, Transform/Material channel, Meta Strip direction/scale, interpolation, handle mode, Undo/recovery and bake results. Automated source tests do not substitute for live device acceptance.
+
+### Scope boundaries
+
+- NLA Influence Graph mode edits the selected child strip's persisted per-channel curves; the horizontal axis is shared scene time, with Meta Strip time scale/reverse mapping applied only for display and pointer-to-child conversion. Keys and handle metadata remain attached to child-strip frame records. Supported channels are the existing Transform and Material NLA influence channels, each capped at 64 keys.
+- Influence curves support Linear, Smooth and cubic Bezier interpolation, with Free, Aligned, Vector, Auto and Auto Clamped handles. Incoming handle data belongs to the selected key but controls the segment immediately before it; outgoing handle data controls the segment immediately after it. NLA Graph mode is not a general scene-key editor and does not alter ordinary Action/Dope Sheet key records.
+- Live Android Chrome/WebGPU and desktop Chrome/Edge WebGL2 acceptance remains owner-pending. Full Blender NLA graph parity, GLB/GLTF animation export, drivers, constraints, bones, shape keys, audio synchronization and animation rendering remain future work.
+
+---
+
 ## v0.1.307 — NLA Per-Channel Influence Curves (includes the pending v0.1.306 transition delta)
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
@@ -13,9 +34,9 @@
 
 ### Scope boundaries
 
-- Per-channel influence curves are stored per NLA child strip in child-timeline scene frames. Transform supports Location XYZ, quaternion Rotation and Scale XYZ; Material supports Base Color RGB, Roughness, Metalness and Normal Detail Strength. Each channel is capped at 64 integer-frame keys and supports Linear or Smooth interpolation. Unkeyed channels keep the strip-wide Influence × Blend In/Out result.
+- Per-channel influence curves are stored per NLA child strip in child-timeline scene frames. Transform supports Location XYZ, quaternion Rotation and Scale XYZ; Material supports Base Color RGB, Roughness, Metalness and Normal Detail Strength. Each channel is capped at 64 integer-frame keys; v0.1.308 adds Bezier interpolation and editable Graph Editor handles. Unkeyed channels keep the strip-wide Influence × Blend In/Out result.
 - The cumulative package includes v0.1.306 lane-level transitions/crossfades between two overlapping child strips. Meta Strip timing/reverse and transitions remain separate from Action assets and ordinary Dope Sheet keys. Bake and Motion Paths preserve curve and transition event frames.
-- Live Android Chrome/WebGPU and desktop Chrome/Edge WebGL2 acceptance remains owner-pending. Automated tests do not substitute for device testing. Graph Editor Bezier handles/overlays for NLA influence, drivers, constraints, bones, shape keys, audio sync, animation rendering and GLB/GLTF animation export remain future work.
+- Live Android Chrome/WebGPU and desktop Chrome/Edge WebGL2 acceptance remains owner-pending. Automated tests do not substitute for device testing. NLA influence curves now have Graph Editor overlays and editable Bezier handles; GLB/GLTF animation export, drivers, constraints, bones, shape keys, audio sync and animation rendering remain future work.
 
 ---
 

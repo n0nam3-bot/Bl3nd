@@ -105,6 +105,30 @@ test('NLA controls are directly accessible and update through one CommandBus ope
   assert.match(main, /blendOutFrames: Number/);
 });
 
+test('NLA per-channel influence curves are directly editable in the Graph Editor', () => {
+  const html = read('index.html');
+  const main = read('src/main.js');
+  const model = read('src/core/AnimationNLA.js');
+  const scene = read('src/core/SceneDocument.js');
+  assert.ok(html.includes('id="animation-graph-source"'));
+  assert.match(html, /NLA Influence Curves/);
+  assert.match(html, /option value="bezier"\>Bezier/);
+  assert.match(main, /function refreshAnimationNLAGraphEditor/);
+  assert.match(main, /context\.toSceneFrame\(Number\(value\)\)/);
+  assert.match(main, /context\.toChildFrame\(scale\.frameForX\(point\.x\)\)/);
+  assert.match(main, /data-nla-graph-handle/);
+  assert.match(main, /animation\.nla\.influence\.handle\.set/);
+  assert.match(main, /animation\.nla\.influence\.handle_mode\.set/);
+  assert.match(main, /resetButton\.disabled = blocked \|\| selectedIndex < 0/);
+  assert.match(scene, /setAnimationNLAStripInfluenceHandle\(/);
+  assert.match(scene, /setAnimationNLAStripInfluenceHandleMode\(/);
+  assert.match(model, /export function getAnimationNLAStripInfluenceCurveSegmentHandles/);
+  assert.match(model, /export function setAnimationNLAStripInfluenceHandle\(/);
+  assert.match(model, /export function setAnimationNLAStripInfluenceHandleMode\(/);
+  assert.match(model, /if \(side === 'out'\) key\.interpolation = 'bezier'/);
+  assert.match(model, /else keys\[neighborIndex\] =/);
+});
+
 test('NLA per-channel key events are protected by bake and Motion Path schedules', () => {
   const scene = read('src/core/SceneDocument.js');
   assert.match(scene, /for \(const keys of Object\.values\(strip\.channelInfluenceCurves \|\| \{\}\)\)\s*\{\s*for \(const key of keys\) addStripSourceFrame\(key\.frame\)/);
@@ -118,8 +142,8 @@ test('NLA module is cached offline and release markers agree', () => {
   const html = read('index.html');
   const version = JSON.parse(read('version.json'));
   assert.match(worker, /\.\/src\/core\/AnimationNLA\.js/);
-  assert.match(worker, /0\.1\.307/);
-  assert.match(html, /app-release" content="0\.1\.307"/);
-  assert.equal(version.version, '0.1.307');
-  assert.match(worker, /0\.1\.307/);
+  assert.match(worker, /0\.1\.308/);
+  assert.match(html, /app-release" content="0\.1\.308"/);
+  assert.equal(version.version, '0.1.308');
+  assert.match(worker, /0\.1\.308/);
 });

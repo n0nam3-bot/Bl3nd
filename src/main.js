@@ -3,7 +3,7 @@ import { detectCapabilities } from './core/DeviceCapabilities.js';
 import { materialColorInputValue } from './core/MaterialSettings.js';
 import { getDefaultRenderOutputPreset, getRenderOutputPresets, resolveRenderOutputPreset, buildRenderOutputFilename } from './core/RenderOutput.js';
 import { normalizeTransformKeyframes } from './core/AnimationTimeline.js';
-import { ANIMATION_NLA_CHANNELS, getAnimationNLAMetaStripSourceFrame, getAnimationNLAMetaStripTimelineEndFrame, getAnimationNLAStripChannelCurveValue, getAnimationNLAStripTimelineEndFrame } from './core/AnimationNLA.js';
+import { ANIMATION_NLA_CHANNELS, getAnimationNLAMetaStripSceneFrame, getAnimationNLAMetaStripSourceFrame, getAnimationNLAMetaStripTimelineEndFrame, getAnimationNLAStripChannelCurveValue, getAnimationNLAStripInfluenceCurveSegmentHandles, getAnimationNLAStripTimelineEndFrame } from './core/AnimationNLA.js';
 import { ANIMATION_MOTION_PATH_LIMITS } from './core/AnimationMotionPaths.js';
 import { ANIMATION_BAKE_LIMITS } from './core/AnimationBake.js';
 import { buildAnimationDopeSheetTracks, filterAnimationDopeSheetTracks, getAnimationDopeSheetMarkerPosition, ANIMATION_DOPE_SHEET_MAX_VISIBLE_TRACKS } from './core/AnimationDopeSheet.js';
@@ -406,6 +406,8 @@ let selectedAnimationActionId = null;
 let selectedAnimationNlaStripKey = null;
 let selectedAnimationNlaTransitionKey = null;
 let selectedAnimationNlaInfluenceChannel = 'location.x';
+let selectedAnimationNlaGraphKeyFrame = null;
+let animationNlaGraphHandleDrag = null;
 let animationGraphBoxSelectMode = false;
 let animationGraphKeyDrag = null;
 let animationGraphBoxDrag = null;
@@ -1141,7 +1143,410 @@ function beginAnimationGraphKeyPointer(event, marker) {
   refreshAnimationDopeSheet();
 }
 
+
+function getAnimationNLAGraphChannelGroup(channel) {
+  if (String(channel).startsWith('location.')) return 'Location';
+  if (String(channel).startsWith('scale.')) return 'Scale';
+  if (channel === 'rotation') return 'Rotation';
+  if (String(channel).startsWith('color.')) return 'Base Color';
+  return 'PBR';
+}
+
+function getAnimationNLAGraphChannelLabel(channel) {
+  const labels = {
+    'location.x': 'Location X', 'location.y': 'Location Y', 'location.z': 'Location Z',
+    rotation: 'Rotation', 'scale.x': 'Scale X', 'scale.y': 'Scale Y', 'scale.z': 'Scale Z',
+    'color.r': 'Base Color · Red', 'color.g': 'Base Color · Green', 'color.b': 'Base Color · Blue',
+    roughness: 'Roughness', metalness: 'Metalness', detailStrength: 'Normal Detail Strength'
+  };
+  return labels[channel] || channel;
+}
+
+function getAnimationNLAGraphContext() {
+  const selected = getSelectedAnimationNlaStripRecord();
+  if (!selected) return null;
+  const { track, strip } = selected;
+  const grouped = Boolean(track.metaStrip?.stripIds?.includes(strip.id));
+  const toSceneFrame = childFrame => grouped ? getAnimationNLAMetaStripSceneFrame(childFrame, track) : Number(childFrame);
+  const toChildFrame = sceneFrame => grouped ? getAnimationNLAMetaStripSourceFrame(sceneFrame, track) : Number(sceneFrame);
+  const childStart = Number(strip.startFrame);
+  const childEnd = getAnimationNLAStripTimelineEndFrame(strip);
+  const sceneStart = toSceneFrame(childStart);
+  const sceneEnd = toSceneFrame(childEnd);
+  if (![childStart, childEnd, sceneStart, sceneEnd].every(Number.isFinite)) return null;
+  return { ...selected, grouped, toSceneFrame, toChildFrame, childStart, childEnd,
+    sceneStart: Math.min(sceneStart, sceneEnd), sceneEnd: Math.max(sceneStart, sceneEnd),
+    reverse: grouped && track.metaStrip.reverse === true };
+}
+
+function refreshAnimationNLAGraphEditor({ draft = null } = {}) {
+  const svg = $('#animation-graph-canvas');
+  const channelSelect = $('#animation-graph-channel');
+  const statusLine = $('#animation-graph-status');
+  const handleModeSelect = $('#animation-graph-handle-mode');
+  const overlayContainer = $('#animation-graph-overlays');
+  const resetButton = $('#animation-graph-reset-handles');
+  const splitToggle = $('#animation-graph-split-toggle');
+  if (!svg || !channelSelect) return;
+  const context = getAnimationNLAGraphContext();
+  const settings = sceneDocument.getAnimationSettings();
+  const blocked = graphInteractionBlocked();
+  if (splitToggle) splitToggle.disabled = true;
+  $('#animation-graph-panes')?.classList.remove('is-split');
+  $('#animation-graph-secondary-pane').hidden = true;
+  $('#animation-graph-secondary-fit').disabled = true;
+  $('#animation-graph-secondary-reset').disabled = true;
+  $('#animation-graph-key-tools')?.querySelectorAll('button').forEach(button => { button.disabled = true; });
+  $('#animation-graph-box-select')?.setAttribute('aria-pressed', 'false');
+  animationGraphBoxSelectMode = false;
+  svg.classList.remove('is-box-selecting');
+  syncAnimationGraphClipboardControls(null, true);
+  if (!context) {
+    channelSelect.replaceChildren();
+    overlayContainer?.replaceChildren();
+    svg.replaceChildren();
+    svg._graphScale = null;
+    svg._graphViewState = null;
+    if (statusLine) statusLine.textContent = 'Select an NLA strip in NLA Tracks & Strips to graph its per-channel influence curves.';
+    if (handleModeSelect) handleModeSelect.disabled = true;
+    if (resetButton) resetButton.disabled = true;
+    $('#animation-graph-navigation')?.querySelectorAll('button').forEach(button => { button.disabled = true; });
+    $('#animation-graph-selection-status').textContent = 'NLA Graph mode edits influence keys in the selected child strip timeline.';
+    return;
+  }
+  const channels = ANIMATION_NLA_CHANNELS[context.track.kind] || [];
+  const priorChannel = channelSelect.value;
+  channelSelect.replaceChildren(...channels.map(id => {
+    const option = document.createElement('option');
+    option.value = id;
+    option.textContent = getAnimationNLAGraphChannelLabel(id);
+    return option;
+  }));
+  const activeChannel = channels.includes(priorChannel) ? priorChannel
+    : channels.includes(selectedAnimationNlaInfluenceChannel) ? selectedAnimationNlaInfluenceChannel : channels[0];
+  if (activeChannel) {
+    channelSelect.value = activeChannel;
+    selectedAnimationNlaInfluenceChannel = activeChannel;
+  }
+  const overlayGroup = getAnimationNLAGraphChannelGroup(activeChannel);
+  const definitions = channels.filter(channel => getAnimationNLAGraphChannelGroup(channel) === overlayGroup);
+  const groupChanged = svg._overlayGroup !== `nla:${overlayGroup}`;
+  const priorVisible = Array.isArray(svg._visibleChannels) ? svg._visibleChannels : [];
+  const allowed = new Set(definitions);
+  const visibleChannels = groupChanged || !priorVisible.length
+    ? new Set(allowed) : new Set(priorVisible.filter(channel => allowed.has(channel)));
+  if (activeChannel) visibleChannels.add(activeChannel);
+  svg._overlayGroup = `nla:${overlayGroup}`;
+  svg._visibleChannels = [...visibleChannels];
+  if (overlayContainer) {
+    overlayContainer.replaceChildren(...definitions.map(channel => {
+      const label = document.createElement('label');
+      label.className = `animation-graph-overlay-toggle channel-${channel.replaceAll('.', '-')}`;
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = visibleChannels.has(channel);
+      input.dataset.graphOverlay = channel;
+      input.disabled = channel === activeChannel;
+      const text = document.createElement('span');
+      text.textContent = getAnimationNLAGraphChannelLabel(channel).replace('Location ', 'Loc ').replace('Base Color · ', 'Color ');
+      label.append(input, text);
+      return label;
+    }));
+  }
+  const curveLists = context.strip.channelInfluenceCurves || {};
+  const graphKeys = curveLists[activeChannel] || [];
+  if (!graphKeys.some(key => key.frame === selectedAnimationNlaGraphKeyFrame)) {
+    selectedAnimationNlaGraphKeyFrame = graphKeys.length ? graphKeys.reduce((best, key) =>
+      Math.abs(context.toSceneFrame(key.frame) - animationCurrentFrame) < Math.abs(context.toSceneFrame(best.frame) - animationCurrentFrame) ? key : best
+    ).frame : null;
+  }
+  const selectedIndex = graphKeys.findIndex(key => key.frame === selectedAnimationNlaGraphKeyFrame);
+  if (handleModeSelect) {
+    const selectedKey = selectedIndex >= 0 ? graphKeys[selectedIndex] : null;
+    const modes = selectedKey ? Object.values(selectedKey.handleModes || {}) : [];
+    const mode = modes.length ? modes[0] : 'FREE';
+    handleModeSelect.value = modes.length && new Set(modes).size > 1 ? 'MIXED' : mode;
+    handleModeSelect.disabled = blocked || !selectedKey || graphKeys.length < 2;
+  }
+  if (resetButton) resetButton.disabled = blocked || selectedIndex < 0 || graphKeys.length < 2;
+  const navigation = $('#animation-graph-navigation');
+  navigation?.querySelectorAll('button').forEach(button => { button.disabled = !context || blocked; });
+  const selectionStatus = $('#animation-graph-selection-status');
+  if (!channels.length || !activeChannel) {
+    svg.replaceChildren();
+    if (statusLine) statusLine.textContent = 'This NLA lane has no compatible influence channels.';
+    return;
+  }
+  const frameBounds = {
+    startFrame: Math.max(settings.startFrame, context.sceneStart),
+    endFrame: Math.min(settings.endFrame, Math.max(context.sceneEnd, context.sceneStart + 0.25))
+  };
+  if (frameBounds.endFrame <= frameBounds.startFrame) frameBounds.endFrame = Math.min(settings.endFrame, frameBounds.startFrame + 1);
+  if (frameBounds.endFrame <= frameBounds.startFrame) {
+    frameBounds.startFrame = Math.max(1, frameBounds.endFrame - 1);
+  }
+  const view = ANIMATION_GRAPH_VIEW;
+  const viewContext = `nla::${context.track.id}::${context.strip.id}::${overlayGroup}`;
+  const overlaySignature = [...visibleChannels].sort().join('|');
+  const paneViews = svg._graphPaneViews instanceof Map ? svg._graphPaneViews : new Map();
+  if (svg._graphViewContext && svg._graphViewState) paneViews.set(svg._graphViewContext, {
+    viewState: { ...svg._graphViewState }, overlaySignature: svg._graphViewOverlaySignature,
+    visibleChannels: [...(svg._visibleChannels || [])]
+  });
+  const stored = paneViews.get(viewContext);
+  const contextChanged = svg._graphViewContext !== viewContext || !svg._graphViewState;
+  let graphView = contextChanged
+    ? (stored?.viewState || { frameMin: frameBounds.startFrame, frameMax: frameBounds.endFrame, valueMin: 0, valueMax: 1 })
+    : normalizeAnimationGraphView(svg._graphViewState, frameBounds);
+  if (!contextChanged && svg._graphViewOverlaySignature !== overlaySignature) {
+    graphView = { ...graphView, valueMin: 0, valueMax: 1 };
+  }
+  graphView = normalizeAnimationGraphView(graphView, frameBounds);
+  svg._graphViewContext = viewContext;
+  svg._graphViewOverlaySignature = overlaySignature;
+  svg._graphViewState = graphView;
+  paneViews.set(viewContext, { viewState: { ...graphView }, overlaySignature, visibleChannels: [...visibleChannels] });
+  const { frameMin, frameMax, valueMin: minValue, valueMax: maxValue } = graphView;
+  const xForFrame = frame => view.left + ((frame - frameMin) / Math.max(1e-9, frameMax - frameMin)) * (view.right - view.left);
+  const yForValue = value => view.bottom - ((value - minValue) / Math.max(1e-9, maxValue - minValue)) * (view.bottom - view.top);
+  const frameForX = x => frameMin + ((x - view.left) / (view.right - view.left)) * (frameMax - frameMin);
+  const valueForY = y => minValue + ((view.bottom - y) / (view.bottom - view.top)) * (maxValue - minValue);
+  const mapChild = value => context.toSceneFrame(Number(value));
+  const mapScene = value => context.toChildFrame(Number(value));
+  let drawStrip = context.strip;
+  if (draft?.nlaHandle) {
+    const curves = structuredClone(context.strip.channelInfluenceCurves || {});
+    const keys = (curves[draft.channel] || []).map(key => ({ ...key }));
+    const index = keys.findIndex(key => key.frame === draft.frame);
+    if (index >= 0) {
+      const key = keys[index];
+      key.curveHandles = { ...(key.curveHandles || {}), [draft.side]: { ...draft.handle } };
+      key.handleModes = { ...(key.handleModes || {}), [draft.side]: 'FREE' };
+      if (draft.side === 'out') key.interpolation = 'bezier';
+      else if (index > 0) keys[index - 1] = { ...keys[index - 1], interpolation: 'bezier' };
+      curves[draft.channel] = keys;
+      drawStrip = { ...context.strip, channelInfluenceCurves: curves };
+    }
+  }
+  svg.replaceChildren();
+  svg._graphScale = { xForFrame, yForValue, frameForX, valueForY, view, settings: frameBounds,
+    minValue, maxValue, frameMin, frameMax };
+  svg._nlaGraphContext = viewContext;
+  svg.append(createAnimationGraphElement('rect', { x: 0, y: 0, width: view.width, height: view.height, class: 'animation-graph-background' }));
+  for (let index = 0; index <= 6; index++) {
+    const y = view.top + (index / 6) * (view.bottom - view.top);
+    const value = maxValue - (index / 6) * (maxValue - minValue);
+    svg.append(createAnimationGraphElement('line', { x1: view.left, y1: y, x2: view.right, y2: y, class: 'animation-graph-grid' }));
+    svg.append(createAnimationGraphElement('text', { x: view.left - 7, y: y + 3, 'text-anchor': 'end', class: 'animation-graph-axis-label' }, Number(value.toFixed(2))));
+  }
+  for (let index = 0; index <= 8; index++) {
+    const frame = frameMin + (index / 8) * (frameMax - frameMin);
+    const x = xForFrame(frame);
+    svg.append(createAnimationGraphElement('line', { x1: x, y1: view.top, x2: x, y2: view.bottom, class: 'animation-graph-grid' }));
+    svg.append(createAnimationGraphElement('text', { x, y: view.bottom + 18, 'text-anchor': 'middle', class: 'animation-graph-axis-label' }, Number(frame.toFixed(2))));
+  }
+  svg.append(createAnimationGraphElement('line', { x1: view.left, y1: view.bottom, x2: view.right, y2: view.bottom, class: 'animation-graph-axis' }));
+  svg.append(createAnimationGraphElement('line', { x1: view.left, y1: view.top, x2: view.left, y2: view.bottom, class: 'animation-graph-axis' }));
+  for (const visibleChannel of visibleChannels) {
+    const keys = drawStrip.channelInfluenceCurves?.[visibleChannel] || [];
+    for (let index = 0; index < keys.length - 1; index++) {
+      const start = keys[index], end = keys[index + 1];
+      const points = [];
+      for (let sample = 0; sample <= 48; sample++) {
+        const childFrame = start.frame + ((end.frame - start.frame) * sample / 48);
+        const sceneFrame = mapChild(childFrame);
+        const influence = getAnimationNLAStripChannelCurveValue(childFrame, drawStrip, visibleChannel);
+        points.push(`${sample ? 'L' : 'M'}${xForFrame(sceneFrame).toFixed(2)},${yForValue(influence).toFixed(2)}`);
+      }
+      const activeClass = visibleChannel === activeChannel ? ' is-active' : '';
+      svg.append(createAnimationGraphElement('path', { d: points.join(' '), class: `animation-graph-curve channel-${visibleChannel.replaceAll('.', '-')} mode-${start.interpolation}${activeClass}` }));
+    }
+    for (const key of keys) {
+      const sceneFrame = mapChild(key.frame);
+      const selectedKey = visibleChannel === activeChannel && key.frame === selectedAnimationNlaGraphKeyFrame;
+      const markerX = xForFrame(sceneFrame), markerY = yForValue(key.value);
+      svg.append(createAnimationGraphElement('circle', {
+        cx: markerX, cy: markerY, r: 11, fill: 'transparent', stroke: 'transparent',
+        class: 'animation-graph-key-hit-target', 'data-nla-graph-key': 'true',
+        'data-nla-key-frame': key.frame, 'data-nla-key-channel': visibleChannel,
+        tabindex: blocked ? -1 : 0, role: 'button',
+        'aria-label': `${selectedKey ? 'Selected' : 'Select'} ${visibleChannel} NLA influence key at child frame ${key.frame}`
+      }));
+      svg.append(createAnimationGraphElement('circle', {
+        cx: markerX, cy: markerY, r: selectedKey ? 5 : 3.2,
+        class: `animation-graph-key-marker channel-${visibleChannel.replaceAll('.', '-')}${selectedKey ? ' is-selected is-active-key' : ''}`
+      }));
+    }
+  }
+  if (selectedIndex >= 0) {
+    const selectedKey = graphKeys[selectedIndex];
+    const anchorX = xForFrame(mapChild(selectedKey.frame));
+    const anchorY = yForValue(selectedKey.value);
+    const sideConfigs = [
+      { screenSide: 'in', childSide: context.reverse ? 'out' : 'in' },
+      { screenSide: 'out', childSide: context.reverse ? 'in' : 'out' }
+    ];
+    for (const config of sideConfigs) {
+      const side = config.childSide;
+      const neighborIndex = selectedIndex + (side === 'out' ? 1 : -1);
+      if (neighborIndex < 0 || neighborIndex >= graphKeys.length) continue;
+      const segmentStart = side === 'out' ? selectedKey : graphKeys[neighborIndex];
+      const segment = getAnimationNLAStripInfluenceCurveSegmentHandles(drawStrip, activeChannel, segmentStart.frame);
+      if (!segment) continue;
+      const handle = side === 'out' ? segment.out : segment.in;
+      const span = Math.abs(graphKeys[neighborIndex].frame - selectedKey.frame);
+      const childHandleFrame = side === 'out' ? selectedKey.frame + span * handle.time : selectedKey.frame - span * handle.time;
+      const sceneHandleFrame = mapChild(childHandleFrame);
+      const x = xForFrame(sceneHandleFrame), y = yForValue(handle.value);
+      svg.append(createAnimationGraphElement('line', { x1: anchorX, y1: anchorY, x2: x, y2: y, class: `animation-graph-handle-line handle-${config.screenSide}` }));
+      const circle = createAnimationGraphElement('circle', {
+        cx: x, cy: y, r: 7,
+        class: `animation-graph-handle handle-${config.screenSide} handle-mode-${(side === 'out' ? segment.outMode : segment.inMode).toLowerCase()}`,
+        'data-nla-graph-handle': 'true', 'data-graph-handle': config.screenSide,
+        'data-nla-child-side': side, 'data-anchor-frame': selectedKey.frame, 'data-channel': activeChannel,
+        tabindex: blocked ? -1 : 0, role: 'slider',
+        'aria-label': `${getAnimationNLAGraphChannelLabel(activeChannel)} ${config.screenSide} Bezier handle`
+      });
+      circle.dataset.handleTime = String(handle.time);
+      circle.dataset.handleValue = String(handle.value);
+      circle.setAttribute('aria-valuemin', '0');
+      circle.setAttribute('aria-valuemax', '1');
+      circle.setAttribute('aria-valuenow', String(handle.value));
+      circle.setAttribute('aria-valuetext', `${(handle.time * 100).toFixed(0)}% segment, ${(handle.value * 100).toFixed(0)}% influence`);
+      if (blocked) circle.classList.add('is-disabled');
+      svg.append(circle);
+    }
+    svg.append(createAnimationGraphElement('circle', { cx: anchorX, cy: anchorY, r: 5, class: 'animation-graph-key-selected' }));
+  }
+  const playheadX = xForFrame(Math.max(frameMin, Math.min(frameMax, animationCurrentFrame)));
+  const playhead = createAnimationGraphElement('line', { id: 'animation-graph-playhead', x1: playheadX, y1: view.top, x2: playheadX, y2: view.bottom, class: 'animation-graph-playhead' });
+  playhead._xForFrame = xForFrame;
+  svg.append(playhead);
+  const totalKeys = [...visibleChannels].reduce((sum, channel) => sum + (drawStrip.channelInfluenceCurves?.[channel]?.length || 0), 0);
+  const metaLabel = context.grouped ? `Meta Strip ${context.track.metaStrip.startFrame}–${getAnimationNLAMetaStripTimelineEndFrame(context.track)}${context.reverse ? ' · reversed' : ''}` : 'child strip timeline';
+  if (statusLine) statusLine.textContent = `${context.object.name || 'Target'} · ${context.track.kind} NLA · ${context.strip.name} · ${getAnimationNLAGraphChannelLabel(activeChannel)} · ${totalKeys} visible keys · child keys stored independently · ${metaLabel}`;
+  if (selectionStatus) selectionStatus.textContent = selectedIndex >= 0
+    ? `NLA influence key · child frame ${selectedAnimationNlaGraphKeyFrame} · scene frame ${mapChild(selectedAnimationNlaGraphKeyFrame).toFixed(2)} · drag handles to edit bezier tangents.`
+    : 'Tap a curve key to select it. Insert/update keys from NLA Per-Channel Influence; drag the visible handles to edit Bezier tangents.';
+  if (resetButton) resetButton.disabled = true;
+  svg.setAttribute('aria-label', `${context.object.name || 'Target'} ${context.strip.name} NLA influence graph, child strip keys mapped through ${metaLabel}.`);
+}
+
+function beginAnimationNLAGraphPointer(event) {
+  const context = getAnimationNLAGraphContext();
+  const svg = $('#animation-graph-canvas');
+  const scale = svg?._graphScale;
+  if (!context || !svg || !scale || graphInteractionBlocked() || (event.pointerType === 'mouse' && event.button !== 0)) return;
+  const handleElement = event.target.closest?.('[data-nla-graph-handle]');
+  if (handleElement) {
+    const frame = Number(handleElement.dataset.anchorFrame);
+    const side = handleElement.dataset.nlaChildSide;
+    const channel = handleElement.dataset.channel;
+    const keys = context.strip.channelInfluenceCurves?.[channel] || [];
+    const index = keys.findIndex(key => key.frame === frame);
+    const neighbor = keys[index + (side === 'out' ? 1 : -1)];
+    if (index < 0 || !neighbor) return;
+    const bounds = svg.getBoundingClientRect();
+    const point = graphPointerPoint(event, svg, scale);
+    const childFrame = context.toChildFrame(scale.frameForX(point.x));
+    const time = Math.abs(childFrame - frame) / Math.max(1e-9, Math.abs(neighbor.frame - frame));
+    const value = scale.valueForY(point.y);
+    animationNlaGraphHandleDrag = {
+      pointerId: event.pointerId, object: context.object, trackId: context.track.id,
+      stripId: context.strip.id, channel, frame, side,
+      bounds, scale, startX: event.clientX, startY: event.clientY,
+      handle: { time: Math.max(0.02, Math.min(0.5, time)), value: Math.max(0, Math.min(1, value)) }
+    };
+    svg.setPointerCapture?.(event.pointerId);
+    event.preventDefault();
+    return;
+  }
+  const marker = event.target.closest?.('[data-nla-graph-key]');
+  if (marker) {
+    const frame = Number(marker.dataset.nlaKeyFrame);
+    const channel = marker.dataset.nlaKeyChannel;
+    if (!Number.isInteger(frame) || !context.strip.channelInfluenceCurves?.[channel]?.some(key => key.frame === frame)) return;
+    selectedAnimationNlaInfluenceChannel = channel;
+    selectedAnimationNlaGraphKeyFrame = frame;
+    const sceneFrame = context.toSceneFrame(frame);
+    setAnimationFrame(sceneFrame);
+    refreshAnimationNlaUI();
+    refreshAnimationGraphEditor();
+    event.preventDefault();
+    return;
+  }
+  beginAnimationGraphNavigationDrag(event);
+}
+
+function updateAnimationNLAGraphHandleDrag(event) {
+  const drag = animationNlaGraphHandleDrag;
+  if (!drag || drag.pointerId !== event.pointerId) return false;
+  const context = getAnimationNLAGraphContext();
+  const svg = $('#animation-graph-canvas');
+  if (!context || !svg) return true;
+  const point = graphPointerPoint(event, svg, drag.scale);
+  const childFrame = context.toChildFrame(drag.scale.frameForX(point.x));
+  const keys = context.strip.channelInfluenceCurves?.[drag.channel] || [];
+  const index = keys.findIndex(key => key.frame === drag.frame);
+  const neighbor = keys[index + (drag.side === 'out' ? 1 : -1)];
+  if (!neighbor) return true;
+  const time = Math.max(0.02, Math.min(0.5, Math.abs(childFrame - drag.frame) / Math.max(1e-9, Math.abs(neighbor.frame - drag.frame))));
+  const value = Math.max(0, Math.min(1, drag.scale.valueForY(point.y)));
+  drag.handle = { time, value };
+  refreshAnimationGraphEditor({ draft: { nlaHandle: true, channel: drag.channel, frame: drag.frame, side: drag.side, handle: drag.handle } });
+  event.preventDefault();
+  return true;
+}
+
+async function finishAnimationNLAGraphHandleDrag(event, cancel = false) {
+  const drag = animationNlaGraphHandleDrag;
+  if (!drag || drag.pointerId !== event.pointerId) return false;
+  animationNlaGraphHandleDrag = null;
+  if (!cancel) {
+    await run('animation.nla.influence.handle.set', {
+      object: drag.object, trackId: drag.trackId, stripId: drag.stripId,
+      channel: drag.channel, frame: drag.frame, side: drag.side, handle: drag.handle
+    });
+  }
+  refreshAnimationNlaUI();
+  refreshAnimationGraphEditor();
+  event.preventDefault();
+  return true;
+}
+
+async function nudgeAnimationNLAGraphHandle(event) {
+  const control = event.target.closest?.('[data-nla-graph-handle]');
+  if (!control || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return false;
+  const context = getAnimationNLAGraphContext();
+  const scale = $('#animation-graph-canvas')?._graphScale;
+  if (!context || !scale || graphInteractionBlocked()) return false;
+  const frame = Number(control.dataset.anchorFrame);
+  const side = control.dataset.nlaChildSide;
+  const channel = control.dataset.channel;
+  const timeCurrent = Number(control.dataset.handleTime);
+  const valueCurrent = Number(control.dataset.handleValue);
+  const keys = context.strip.channelInfluenceCurves?.[channel] || [];
+  const index = keys.findIndex(key => key.frame === frame);
+  const neighbor = keys[index + (side === 'out' ? 1 : -1)];
+  if (index < 0 || !neighbor) return false;
+  event.preventDefault();
+  const time = event.key === 'Home' ? 0.02 : event.key === 'End' ? 0.5
+    : Math.max(0.02, Math.min(0.5, timeCurrent + (event.key === 'ArrowRight' ? 0.02 : event.key === 'ArrowLeft' ? -0.02 : 0)));
+  const value = Math.max(0, Math.min(1, valueCurrent + (event.key === 'ArrowUp' ? 0.01 : event.key === 'ArrowDown' ? -0.01 : 0)));
+  await run('animation.nla.influence.handle.set', {
+    object: context.object, trackId: context.track.id, stripId: context.strip.id,
+    channel, frame, side, handle: { time, value }
+  });
+  refreshAnimationGraphEditor();
+  return true;
+}
+
 function refreshAnimationGraphEditor({ draft = null } = {}) {
+  if ($('#animation-graph-source')?.value === 'nla') {
+    refreshAnimationNLAGraphEditor({ draft });
+    return;
+  }
+
   const svg = $('#animation-graph-canvas');
   const channelSelect = $('#animation-graph-channel');
   const statusLine = $('#animation-graph-status');
@@ -1151,6 +1556,7 @@ function refreshAnimationGraphEditor({ draft = null } = {}) {
   if (!svg || !channelSelect) return;
   const splitToggle = $('#animation-graph-split-toggle');
   if (splitToggle) {
+    splitToggle.disabled = false;
     splitToggle.setAttribute('aria-pressed', String(animationGraphSplitPanesEnabled));
     splitToggle.textContent = animationGraphSplitPanesEnabled ? 'Single Pane' : 'Split Panes';
     splitToggle.title = animationGraphSplitPanesEnabled ? 'Return to one editable Graph Editor pane' : 'Show Location and Scale, or Color and PBR, in separate panes';
@@ -1713,6 +2119,10 @@ function beginAnimationGraphNavigationDrag(event) {
 }
 
 function beginAnimationGraphHandleDrag(event) {
+  if ($('#animation-graph-source')?.value === 'nla') {
+    beginAnimationNLAGraphPointer(event);
+    return;
+  }
   const svg = $('#animation-graph-canvas');
   const handleElement = event.target.closest?.('[data-graph-handle]');
   const keyMarker = event.target.closest?.('[data-graph-key-frame]');
@@ -1753,6 +2163,7 @@ function beginAnimationGraphHandleDrag(event) {
 }
 
 function updateAnimationGraphHandleDrag(event) {
+  if (animationNlaGraphHandleDrag) { updateAnimationNLAGraphHandleDrag(event); return; }
   const boxDrag = animationGraphBoxDrag;
   if (boxDrag && boxDrag.pointerId === event.pointerId) {
     const svg = $('#animation-graph-canvas');
@@ -1824,6 +2235,7 @@ function updateAnimationGraphHandleDrag(event) {
 }
 
 async function finishAnimationGraphHandleDrag(event, cancel = false) {
+  if (animationNlaGraphHandleDrag) { await finishAnimationNLAGraphHandleDrag(event, cancel); return; }
   const boxDrag = animationGraphBoxDrag;
   if (boxDrag && boxDrag.pointerId === event.pointerId) {
     animationGraphBoxDrag = null;
@@ -1893,6 +2305,7 @@ async function finishAnimationGraphHandleDrag(event, cancel = false) {
 }
 
 async function nudgeAnimationGraphHandle(event) {
+  if ($('#animation-graph-source')?.value === 'nla' && await nudgeAnimationNLAGraphHandle(event)) return;
   const control = event.target.closest?.('[data-graph-handle]');
   if (!control || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
   const svg = $('#animation-graph-canvas');
@@ -2322,6 +2735,7 @@ function refreshAnimationNlaUI() {
       : `${laneCount} selected-target NLA track${laneCount === 1 ? '' : 's'} · ${stripCount} strips. Add a library Action as a non-destructive strip; NLA data is stored separately from keyframe tracks.`;
   }
   if (select) select.disabled = !entries.length || blocked;
+  if ($('#animation-graph-source')?.value === 'nla') refreshAnimationGraphEditor();
 }
 
 function refreshAnimationActionsUI() {
@@ -3614,6 +4028,26 @@ function registerCommands() {
     refreshAnimationTimelineUI();
     refreshAnimatedMaterialControls();
     notify(`${result.updatedKey ? 'Updated' : 'Inserted'} ${channel} NLA influence key · frame ${result.key.frame} · ${(result.key.value * 100).toFixed(0)}%.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.nla.influence.handle.set', ({ object, trackId, stripId, channel, frame, side, handle } = {}) => {
+    const result = sceneDocument.setAnimationNLAStripInfluenceHandle(object, trackId, stripId, channel, frame, side, handle);
+    if (!result.changed) { notify(result.reason || 'The NLA influence handle could not be saved.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationNlaUI();
+    refreshAnimationTimelineUI();
+    refreshAnimatedMaterialControls();
+    refreshAnimationGraphEditor();
+    notify(`Updated ${channel} NLA ${side} Bezier handle at child frame ${frame}.`, 'success');
+    return true;
+  });
+  commandBus.register('animation.nla.influence.handle_mode.set', ({ object, trackId, stripId, channel, frame, mode } = {}) => {
+    const result = sceneDocument.setAnimationNLAStripInfluenceHandleMode(object, trackId, stripId, channel, frame, mode);
+    if (!result.changed) { notify(result.reason || 'The NLA influence handle mode could not be changed.', 'error'); return false; }
+    sceneDocument.applyTransformAnimation(animationCurrentFrame);
+    refreshAnimationNlaUI();
+    refreshAnimationGraphEditor();
+    notify(`Set ${channel} NLA influence handles to ${String(mode).toLowerCase().replaceAll('_', ' ')}.`, 'success');
     return true;
   });
   commandBus.register('animation.nla.influence.key.remove', ({ object, trackId, stripId, channel, frame } = {}) => {
@@ -8536,7 +8970,11 @@ $('#animation-nla-assign').addEventListener('click', () => {
 });
 $('#animation-nla-strip-select').addEventListener('change', event => {
   selectedAnimationNlaStripKey = event.target.value || null;
+  selectedAnimationNlaGraphKeyFrame = null;
+  const context = getAnimationNLAGraphContext();
+  if (context) selectedAnimationNlaInfluenceChannel = (ANIMATION_NLA_CHANNELS[context.track.kind] || [])[0] || 'location.x';
   refreshAnimationNlaUI();
+  if ($('#animation-graph-source')?.value === 'nla') refreshAnimationGraphEditor();
 });
 $('#animation-nla-update').addEventListener('click', () => {
   const selected = getSelectedAnimationNlaStripRecord();
@@ -8628,7 +9066,10 @@ $('#animation-nla-transition-remove').addEventListener('click', () => {
 });
 $('#animation-nla-influence-channel').addEventListener('change', event => {
   selectedAnimationNlaInfluenceChannel = event.target.value || 'location.x';
+  selectedAnimationNlaGraphKeyFrame = null;
+  if ($('#animation-graph-source')?.value === 'nla') $('#animation-graph-channel').value = selectedAnimationNlaInfluenceChannel;
   refreshAnimationNlaUI();
+  if ($('#animation-graph-source')?.value === 'nla') refreshAnimationGraphEditor();
 });
 $('#animation-nla-influence-key').addEventListener('click', () => {
   const selected = getSelectedAnimationNlaStripRecord();
@@ -8662,7 +9103,26 @@ $('#animation-action-delete').addEventListener('click', () => {
   if (!selectedAnimationActionId) return;
   void run('animation.action.delete', { actionId: selectedAnimationActionId });
 });
-$('#animation-graph-channel').addEventListener('change', () => refreshAnimationGraphEditor());
+$('#animation-graph-source').addEventListener('change', () => {
+  animationNlaGraphHandleDrag = null;
+  animationGraphBoxSelectMode = false;
+  const svg = $('#animation-graph-canvas');
+  if (svg) { svg._graphViewState = null; svg._graphViewContext = null; }
+  if ($('#animation-graph-source').value === 'nla') {
+    const context = getAnimationNLAGraphContext();
+    if (context) selectedAnimationNlaInfluenceChannel = (ANIMATION_NLA_CHANNELS[context.track.kind] || [])[0] || 'location.x';
+  }
+  refreshAnimationGraphEditor();
+  refreshAnimationNlaUI();
+});
+$('#animation-graph-channel').addEventListener('change', event => {
+  if ($('#animation-graph-source')?.value === 'nla') {
+    selectedAnimationNlaInfluenceChannel = event.target.value;
+    selectedAnimationNlaGraphKeyFrame = null;
+    refreshAnimationNlaUI();
+  }
+  refreshAnimationGraphEditor();
+});
 $('#animation-graph-split-toggle').addEventListener('click', () => {
   animationGraphSplitPanesEnabled = !animationGraphSplitPanesEnabled;
   try { localStorage.setItem('bl3nd-animation-graph-split', animationGraphSplitPanesEnabled ? '1' : '0'); } catch {}
@@ -8686,6 +9146,25 @@ $('#animation-graph-navigation').addEventListener('click', event => {
   const control = event.target.closest?.('[data-graph-view-action]');
   const svg = $('#animation-graph-canvas');
   const scale = svg?._graphScale;
+  if ($('#animation-graph-source')?.value === 'nla') {
+    const context = getAnimationNLAGraphContext();
+    if (!control || control.disabled || !svg || !scale || !context) return;
+    const action = control.dataset.graphViewAction;
+    const bounds = { startFrame: scale.settings.startFrame, endFrame: scale.settings.endFrame };
+    const current = svg._graphViewState;
+    const anchor = { frame: (current.frameMin + current.frameMax) / 2, value: 0.5 };
+    if (action === 'fit' || action === 'reset') {
+      svg._graphViewState = normalizeAnimationGraphView({
+        frameMin: bounds.startFrame, frameMax: bounds.endFrame, valueMin: 0, valueMax: 1
+      }, bounds);
+    } else {
+      const timeFactor = action === 'time-in' ? 0.8 : action === 'time-out' ? 1.25 : 1;
+      const valueFactor = action === 'value-in' ? 0.8 : action === 'value-out' ? 1.25 : 1;
+      svg._graphViewState = zoomAnimationGraphView(current, anchor, { timeFactor, valueFactor }, bounds);
+    }
+    refreshAnimationGraphEditor();
+    return;
+  }
   const track = getSelectedAnimationGraphTrack();
   if (!control || control.disabled || !svg || !scale || !track) return;
   const action = control.dataset.graphViewAction;
@@ -8759,8 +9238,28 @@ $('#animation-graph-key-tools').addEventListener('click', event => {
   if (!control || control.disabled) return;
   void moveSelectedAnimationGraphKeys(Number(control.dataset.graphKeyStep));
 });
-$('#animation-graph-handle-mode').addEventListener('change', event => run('animation.graph.handle_mode.set', { mode: event.target.value }));
+$('#animation-graph-handle-mode').addEventListener('change', event => {
+  if ($('#animation-graph-source')?.value === 'nla') {
+    const context = getAnimationNLAGraphContext();
+    if (!context || !Number.isInteger(selectedAnimationNlaGraphKeyFrame)) return;
+    void run('animation.nla.influence.handle_mode.set', {
+      object: context.object, trackId: context.track.id, stripId: context.strip.id,
+      channel: selectedAnimationNlaInfluenceChannel, frame: selectedAnimationNlaGraphKeyFrame, mode: event.target.value
+    });
+    return;
+  }
+  void run('animation.graph.handle_mode.set', { mode: event.target.value });
+});
 $('#animation-graph-reset-handles').addEventListener('click', () => {
+  if ($('#animation-graph-source')?.value === 'nla') {
+    const context = getAnimationNLAGraphContext();
+    if (!context || !Number.isInteger(selectedAnimationNlaGraphKeyFrame)) return;
+    void run('animation.nla.influence.handle_mode.set', {
+      object: context.object, trackId: context.track.id, stripId: context.strip.id,
+      channel: selectedAnimationNlaInfluenceChannel, frame: selectedAnimationNlaGraphKeyFrame, mode: 'AUTO'
+    });
+    return;
+  }
   const track = getSelectedAnimationGraphTrack();
   if (!track || !selectedAnimationDopeKey) return;
   const object = track.object;
@@ -8769,6 +9268,25 @@ $('#animation-graph-reset-handles').addEventListener('click', () => {
 });
 $('#animation-graph-canvas').addEventListener('pointerdown', beginAnimationGraphHandleDrag);
 $('#animation-graph-canvas').addEventListener('keydown', event => {
+  if ($('#animation-graph-source')?.value === 'nla') {
+    const marker = event.target.closest?.('[data-nla-graph-key]');
+    if (marker && ['Enter', ' '].includes(event.key)) {
+      const frame = Number(marker.dataset.nlaKeyFrame);
+      const channel = marker.dataset.nlaKeyChannel;
+      const context = getAnimationNLAGraphContext();
+      if (context && Number.isInteger(frame)) {
+        event.preventDefault();
+        selectedAnimationNlaInfluenceChannel = channel;
+        selectedAnimationNlaGraphKeyFrame = frame;
+        setAnimationFrame(context.toSceneFrame(frame));
+        refreshAnimationNlaUI();
+        refreshAnimationGraphEditor();
+      }
+      return;
+    }
+    void nudgeAnimationGraphHandle(event);
+    return;
+  }
   const marker = event.target.closest?.('[data-graph-key-frame]');
   if (marker && ['Enter', ' '].includes(event.key)) {
     const track = getSelectedAnimationGraphTrack();

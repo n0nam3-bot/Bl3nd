@@ -14,6 +14,7 @@ import {
   getAnimationNLAStripChannelCurveValue,
   getAnimationNLAStripChannelInfluence,
   getAnimationNLAStripInfluence,
+  getAnimationNLAStripInfluenceCurveSegmentHandles,
   getAnimationNLAStripTimelineEndFrame,
   getAnimationNLATransitionProgress,
   mixAnimationNLATransform,
@@ -26,6 +27,8 @@ import {
   updateAnimationNLAMetaStrip,
   updateAnimationNLAStrip,
   setAnimationNLAStripInfluenceKey,
+  setAnimationNLAStripInfluenceHandle,
+  setAnimationNLAStripInfluenceHandleMode,
   blendAnimationNLATransform,
   blendAnimationNLAMaterial,
   updateAnimationNLATransition
@@ -590,4 +593,47 @@ test('NLA timing updates cannot silently discard existing per-channel influence 
   const changed = updateAnimationNLAStrip(keyed.tracks, [action], created.track.id, created.strip.id, { startFrame: 30 }, 0);
   assert.equal(changed.changed, false);
   assert.match(changed.reason, /per-channel influence keys outside the strip/);
+});
+
+
+test('NLA Graph Bezier handles are editable and an incoming handle activates the preceding segment', () => {
+  const action = transformAction();
+  const created = appendAnimationNLAStrip([], action, { startFrame: 10 }, baseTransform);
+  const first = setAnimationNLAStripInfluenceKey(created.tracks, [action], created.track.id, created.strip.id, 'location.x', 12, 0.2, 'linear', 0);
+  const second = setAnimationNLAStripInfluenceKey(first.tracks, [action], created.track.id, created.strip.id, 'location.x', 18, 0.8, 'linear', 0);
+  assert.equal(second.changed, true);
+  const edited = setAnimationNLAStripInfluenceHandle(second.tracks, [action], created.track.id, created.strip.id, 'location.x', 18, 'in', { time: 0.42, value: 0.98 }, 0);
+  assert.equal(edited.changed, true);
+  const curve = edited.strip.channelInfluenceCurves['location.x'];
+  assert.equal(curve[0].interpolation, 'bezier', 'editing the incoming side must enable the segment that owns it');
+  assert.equal(curve[1].interpolation, 'linear', 'incoming handle editing must not change the selected key outgoing interpolation');
+  assert.deepEqual(curve[1].curveHandles.in, { time: 0.42, value: 0.98 });
+  const handles = getAnimationNLAStripInfluenceCurveSegmentHandles(edited.strip, 'location.x', 12);
+  assert.equal(handles.inMode, 'FREE');
+  assert.deepEqual(handles.in, { time: 0.42, value: 0.98 });
+  assert.ok(getAnimationNLAStripChannelCurveValue(15, edited.strip, 'location.x') > 0.6);
+
+  const outgoing = setAnimationNLAStripInfluenceHandle(second.tracks, [action], created.track.id, created.strip.id, 'location.x', 12, 'out', { time: 0.42, value: 0.02 }, 0);
+  assert.equal(outgoing.changed, true);
+  assert.equal(outgoing.strip.channelInfluenceCurves['location.x'][0].interpolation, 'bezier');
+  assert.ok(getAnimationNLAStripChannelCurveValue(15, outgoing.strip, 'location.x') < 0.4);
+});
+
+test('NLA Graph Bezier handle modes round-trip and preserve independent incoming/outgoing ownership', () => {
+  const action = transformAction();
+  const created = appendAnimationNLAStrip([], action, { startFrame: 10 }, baseTransform);
+  let result = setAnimationNLAStripInfluenceKey(created.tracks, [action], created.track.id, created.strip.id, 'location.y', 12, 0.15, 'bezier', 0);
+  result = setAnimationNLAStripInfluenceKey(result.tracks, [action], created.track.id, created.strip.id, 'location.y', 16, 0.85, 'bezier', 0);
+  result = setAnimationNLAStripInfluenceKey(result.tracks, [action], created.track.id, created.strip.id, 'location.y', 19, 0.4, 'linear', 0);
+  const modeResult = setAnimationNLAStripInfluenceHandleMode(result.tracks, [action], created.track.id, created.strip.id, 'location.y', 16, 'AUTO_CLAMPED', 0);
+  assert.equal(modeResult.changed, true);
+  const keys = modeResult.strip.channelInfluenceCurves['location.y'];
+  assert.equal(keys[0].interpolation, 'bezier');
+  assert.equal(keys[1].interpolation, 'bezier');
+  assert.equal(keys[1].handleModes.in, 'AUTO_CLAMPED');
+  assert.equal(keys[1].handleModes.out, 'AUTO_CLAMPED');
+  const normalized = normalizeAnimationNLATracks(modeResult.tracks, [action], 0);
+  assert.deepEqual(normalized[0].strips[0].channelInfluenceCurves['location.y'], keys);
+  assert.equal(setAnimationNLAStripInfluenceHandleMode(modeResult.tracks, [action], created.track.id, created.strip.id, 'location.y', 16, 'invalid', 0).changed, false);
+  assert.equal(setAnimationNLAStripInfluenceHandle(modeResult.tracks, [action], created.track.id, created.strip.id, 'location.y', 19, 'out', { time: 0.2, value: 0.7 }, 0).changed, false);
 });
