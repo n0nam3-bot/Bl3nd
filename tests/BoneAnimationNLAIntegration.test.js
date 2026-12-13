@@ -74,15 +74,15 @@ test('Bone Action and NLA controls have direct CommandBus and mobile/desktop UI 
   assert.match(html, /Original bone keys remain editable and are never overwritten by NLA playback/);
 });
 
-test('NLA helper is in the service-worker shell and release markers agree on v0.1.324', () => {
+test('NLA helper is in the service-worker shell and release markers agree on v0.1.325', () => {
   const worker = read('sw.js');
   const html = read('index.html');
   const version = JSON.parse(read('version.json'));
   assert.match(worker, /\.\/src\/core\/BoneAnimationNLA\.js/);
-  assert.match(worker, /0\.1\.324/);
-  assert.match(html, /app-release" content="0\.1\.324"/);
-  assert.match(html, /APP_RELEASE = '0\.1\.324'/);
-  assert.equal(version.version, '0.1.324');
+  assert.match(worker, /0\.1\.325/);
+  assert.match(html, /app-release" content="0\.1\.325"/);
+  assert.match(html, /APP_RELEASE = '0\.1\.325'/);
+  assert.equal(version.version, '0.1.325');
 });
 
 test('Armature snapshots retain valid per-bone channel envelope keys and prune stale references', async () => {

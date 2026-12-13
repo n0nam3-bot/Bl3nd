@@ -640,6 +640,7 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 #animation-graph-channel,#animation-graph-handle-mode{width:100%;height:34px;padding:5px 8px;background:#171a20;border:1px solid #3b414c;border-radius:5px;color:var(--text);font-size:11px}
 .animation-graph-canvas{display:block;width:100%;height:280px;margin:8px 0 6px;border:1px solid #343b46;border-radius:6px;background:#171a20;overflow:visible;touch-action:none;user-select:none}
 .animation-graph-background{fill:#171a20}
+.animation-graph-strip-range{fill:#80a7d2;opacity:.075;pointer-events:none}
 .animation-graph-grid{stroke:#343c47;stroke-width:1;vector-effect:non-scaling-stroke}
 .animation-graph-axis{stroke:#687383;stroke-width:1.2;vector-effect:non-scaling-stroke}
 .animation-graph-axis-label{fill:#9ba7b6;font-size:10px}
@@ -650,6 +651,9 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 .animation-graph-curve.channel-location-x{stroke:#edaa70}
 .animation-graph-curve.channel-location-y{stroke:#80c6a7}
 .animation-graph-curve.channel-location-z{stroke:#8fb5ee}
+.animation-graph-curve.channel-rotation-x{stroke:#e7a16f}
+.animation-graph-curve.channel-rotation-y{stroke:#8cc6b0}
+.animation-graph-curve.channel-rotation-z{stroke:#a99ae8}
 .animation-graph-curve.channel-scale-x{stroke:#d9c27a}
 .animation-graph-curve.channel-scale-y{stroke:#c08fdf}
 .animation-graph-curve.channel-scale-z{stroke:#73cbd2}
@@ -665,6 +669,9 @@ test('fine transform helpers preserve invalid and non-finite values for caller v
 .animation-graph-key-marker.channel-location-x{color:#edaa70}
 .animation-graph-key-marker.channel-location-y{color:#80c6a7}
 .animation-graph-key-marker.channel-location-z{color:#8fb5ee}
+.animation-graph-key-marker.channel-rotation-x{color:#e7a16f}
+.animation-graph-key-marker.channel-rotation-y{color:#8cc6b0}
+.animation-graph-key-marker.channel-rotation-z{color:#a99ae8}
 .animation-graph-key-marker.channel-scale-x{color:#d9c27a}
 .animation-graph-key-marker.channel-scale-y{color:#c08fdf}
 .animation-graph-key-marker.channel-scale-z{color:#73cbd2}

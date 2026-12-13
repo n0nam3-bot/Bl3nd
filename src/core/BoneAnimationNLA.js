@@ -304,6 +304,46 @@ export function setBoneAnimationNLAEnvelopeKey(inputStrips, actions, stripId, bo
   return { changed: true, strips: updated, strip: nextStrip, key };
 }
 
+/** Move an envelope key in time and/or value as one atomic strip update. */
+export function moveBoneAnimationNLAEnvelopeKey(inputStrips, actions, stripId, boneId, channel, sourceFrameInput, destinationFrameInput, valueInput) {
+  const strips = normalizeBoneAnimationNLAStrips(inputStrips, actions);
+  const strip = strips.find(item => item.id === String(stripId || ''));
+  if (!strip) return { changed: false, reason: 'Select an existing Bone NLA strip before moving an envelope key.' };
+  if (!BONE_NLA_ENVELOPE_CHANNEL_SET.has(String(channel))) return { changed: false, reason: 'Choose a supported bone transform channel.' };
+  const action = (Array.isArray(actions) ? actions : []).find(item => item?.id === strip.actionId);
+  if (!(action?.tracks || []).some(track => track.boneId === String(boneId))) return { changed: false, reason: 'The selected Bone Action does not contain that bone.' };
+  const sourceFrame = Math.round(Number(sourceFrameInput));
+  const destinationFrame = Math.round(Number(destinationFrameInput));
+  const value = Number(valueInput);
+  if (!Number.isInteger(sourceFrame) || sourceFrame < strip.startFrame || sourceFrame > strip.timelineEndFrame ||
+      !Number.isInteger(destinationFrame) || destinationFrame < strip.startFrame || destinationFrame > strip.timelineEndFrame) {
+    return { changed: false, reason: `Envelope keys must stay inside strip frames ${strip.startFrame}–${strip.timelineEndFrame}.` };
+  }
+  if (!Number.isFinite(value) || value < 0 || value > 1) return { changed: false, reason: 'Envelope influence must be between 0 and 1.' };
+  const targetBoneId = String(boneId);
+  const current = strip.channelEnvelopes?.[targetBoneId]?.[channel];
+  if (!Array.isArray(current)) return { changed: false, reason: 'There is no envelope curve for that bone channel.' };
+  const source = current.find(key => key.frame === sourceFrame);
+  if (!source) return { changed: false, reason: `No envelope key exists at frame ${sourceFrame}.` };
+  if (destinationFrame !== sourceFrame && current.some(key => key.frame === destinationFrame)) {
+    return { changed: false, reason: `An envelope key already exists at frame ${destinationFrame}.` };
+  }
+  const nextKeys = current.filter(key => key.frame !== sourceFrame);
+  const key = { ...source, frame: destinationFrame, value: Math.round(value * 10000) / 10000 };
+  nextKeys.push(key);
+  nextKeys.sort((a, b) => a.frame - b.frame);
+  const channelEnvelopes = Object.assign(Object.create(null), JSON.parse(JSON.stringify(strip.channelEnvelopes || {})));
+  const boneCurves = Object.assign(Object.create(null), channelEnvelopes[targetBoneId] || {});
+  boneCurves[channel] = nextKeys;
+  channelEnvelopes[targetBoneId] = boneCurves;
+  const updated = normalizeBoneAnimationNLAStrips(strips.map(item => item.id === strip.id ? { ...item, channelEnvelopes } : item), actions);
+  const nextStrip = updated.find(item => item.id === strip.id);
+  if (!nextStrip?.channelEnvelopes?.[targetBoneId]?.[channel]?.some(item => item.frame === destinationFrame && item.value === key.value)) {
+    return { changed: false, reason: 'The moved envelope key exceeded the strip storage limits.' };
+  }
+  return { changed: true, strips: updated, strip: nextStrip, key, sourceFrame };
+}
+
 export function removeBoneAnimationNLAEnvelopeKey(inputStrips, actions, stripId, boneId, channel, frameInput) {
   const strips = normalizeBoneAnimationNLAStrips(inputStrips, actions);
   const strip = strips.find(item => item.id === String(stripId || ''));

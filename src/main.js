@@ -411,6 +411,8 @@ let selectedAnimationNlaStripKey = null;
 let selectedAnimationNlaTransitionKey = null;
 let selectedAnimationNlaInfluenceChannel = 'location.x';
 let selectedAnimationNlaGraphKeyFrame = null;
+let selectedAnimationBoneNlaGraphKeyFrame = null;
+let animationBoneNlaGraphKeyDrag = null;
 let animationNlaGraphHandleDrag = null;
 let animationGraphBoxSelectMode = false;
 let animationGraphKeyDrag = null;
@@ -1159,7 +1161,8 @@ function getAnimationNLAGraphChannelGroup(channel) {
 function getAnimationNLAGraphChannelLabel(channel) {
   const labels = {
     'location.x': 'Location X', 'location.y': 'Location Y', 'location.z': 'Location Z',
-    rotation: 'Rotation', 'scale.x': 'Scale X', 'scale.y': 'Scale Y', 'scale.z': 'Scale Z',
+    rotation: 'Rotation', 'rotation.x': 'Rotation X', 'rotation.y': 'Rotation Y', 'rotation.z': 'Rotation Z',
+    'scale.x': 'Scale X', 'scale.y': 'Scale Y', 'scale.z': 'Scale Z',
     'color.r': 'Base Color · Red', 'color.g': 'Base Color · Green', 'color.b': 'Base Color · Blue',
     roughness: 'Roughness', metalness: 'Metalness', detailStrength: 'Normal Detail Strength'
   };
@@ -1181,6 +1184,272 @@ function getAnimationNLAGraphContext() {
   return { ...selected, grouped, toSceneFrame, toChildFrame, childStart, childEnd,
     sceneStart: Math.min(sceneStart, sceneEnd), sceneEnd: Math.max(sceneStart, sceneEnd),
     reverse: grouped && track.metaStrip.reverse === true };
+}
+
+function getBoneNLAGraphContext() {
+  const armature = sceneDocument.getArmature(sceneDocument.activeArmatureId);
+  if (!armature) return null;
+  const stripId = $('#armature-bone-nla-strip-select')?.value || '';
+  const strip = (armature.boneNlaStrips || []).find(item => item.id === stripId) || null;
+  if (!strip) return null;
+  const boneId = $('#armature-bone-nla-envelope-bone')?.value || '';
+  const action = (armature.boneActions || []).find(item => item.id === strip.actionId) || null;
+  if (!boneId || !(action?.tracks || []).some(track => track.boneId === boneId)) return null;
+  const channel = $('#armature-bone-nla-envelope-channel')?.value || 'location.x';
+  if (!BONE_NLA_ENVELOPE_CHANNELS.includes(channel)) return null;
+  return { armature, strip, action, boneId, channel, keys: strip.channelEnvelopes?.[boneId]?.[channel] || [] };
+}
+
+function getBoneNLAGraphChannelGroup(channel) {
+  return String(channel).startsWith('location.') ? 'Location'
+    : String(channel).startsWith('rotation.') ? 'Rotation' : 'Scale';
+}
+
+function refreshBoneNLAGraphEditor({ draft = null } = {}) {
+  const svg = $('#animation-graph-canvas');
+  const channelSelect = $('#animation-graph-channel');
+  const statusLine = $('#animation-graph-status');
+  const handleModeSelect = $('#animation-graph-handle-mode');
+  const overlayContainer = $('#animation-graph-overlays');
+  const resetButton = $('#animation-graph-reset-handles');
+  const splitToggle = $('#animation-graph-split-toggle');
+  if (!svg || !channelSelect) return;
+  const context = getBoneNLAGraphContext();
+  const blocked = graphInteractionBlocked();
+  if (splitToggle) splitToggle.disabled = true;
+  $('#animation-graph-panes')?.classList.remove('is-split');
+  $('#animation-graph-secondary-pane').hidden = true;
+  $('#animation-graph-secondary-fit').disabled = true;
+  $('#animation-graph-secondary-reset').disabled = true;
+  $('#animation-graph-key-tools')?.querySelectorAll('button').forEach(button => { button.disabled = true; });
+  $('#animation-graph-box-select')?.setAttribute('aria-pressed', 'false');
+  animationGraphBoxSelectMode = false;
+  svg.classList.remove('is-box-selecting');
+  syncAnimationGraphClipboardControls(null, true);
+  if (handleModeSelect) handleModeSelect.disabled = true;
+  if (resetButton) resetButton.disabled = true;
+  if (!context) {
+    channelSelect.replaceChildren();
+    overlayContainer?.replaceChildren();
+    svg.replaceChildren();
+    svg._graphScale = null;
+    svg._graphViewState = null;
+    if (statusLine) statusLine.textContent = 'Select an armature, Bone NLA strip and Action bone in Scene → Armature & Bones.';
+    $('#animation-graph-navigation')?.querySelectorAll('button').forEach(button => { button.disabled = true; });
+    $('#animation-graph-selection-status').textContent = 'Bone NLA graph keys are stored in scene-frame space. Drag a key to retime it or change its 0–1 influence.';
+    return;
+  }
+  const channels = BONE_NLA_ENVELOPE_CHANNELS;
+  const priorChannel = channelSelect.value;
+  channelSelect.replaceChildren(...channels.map(id => {
+    const option = document.createElement('option');
+    option.value = id;
+    option.textContent = getAnimationNLAGraphChannelLabel(id);
+    return option;
+  }));
+  const activeChannel = channels.includes(priorChannel) && priorChannel === context.channel ? priorChannel : context.channel;
+  channelSelect.value = activeChannel;
+  const overlayGroup = getBoneNLAGraphChannelGroup(activeChannel);
+  const definitions = channels.filter(channel => getBoneNLAGraphChannelGroup(channel) === overlayGroup);
+  const groupChanged = svg._overlayGroup !== `bone-nla:${overlayGroup}`;
+  const priorVisible = Array.isArray(svg._visibleChannels) ? svg._visibleChannels : [];
+  const allowed = new Set(definitions);
+  const visibleChannels = groupChanged || !priorVisible.length
+    ? new Set(allowed) : new Set(priorVisible.filter(channel => allowed.has(channel)));
+  visibleChannels.add(activeChannel);
+  svg._overlayGroup = `bone-nla:${overlayGroup}`;
+  svg._visibleChannels = [...visibleChannels];
+  if (overlayContainer) {
+    overlayContainer.replaceChildren(...definitions.map(channel => {
+      const label = document.createElement('label');
+      label.className = `animation-graph-overlay-toggle channel-${channel.replaceAll('.', '-')}`;
+      const input = document.createElement('input');
+      input.type = 'checkbox'; input.checked = visibleChannels.has(channel);
+      input.dataset.graphOverlay = channel; input.disabled = channel === activeChannel;
+      const text = document.createElement('span');
+      text.textContent = getAnimationNLAGraphChannelLabel(channel).replace('Location ', 'Loc ').replace('Rotation ', 'Rot ').replace('Scale ', 'Scale ');
+      label.append(input, text); return label;
+    }));
+  }
+  const strip = context.strip;
+  let drawStrip = strip;
+  let drawFrame = selectedAnimationBoneNlaGraphKeyFrame;
+  if (draft?.boneNla) {
+    const channelsByBone = Object.assign(Object.create(null), strip.channelEnvelopes || {});
+    const boneCurves = Object.assign(Object.create(null), channelsByBone[context.boneId] || {});
+    const keys = (boneCurves[activeChannel] || []).filter(key => key.frame !== draft.sourceFrame).map(key => ({ ...key }));
+    if (!keys.some(key => key.frame === draft.frame) && draft.frame >= strip.startFrame && draft.frame <= strip.timelineEndFrame) {
+      keys.push({ frame: draft.frame, value: draft.value, interpolation: (strip.channelEnvelopes?.[context.boneId]?.[activeChannel] || []).find(key => key.frame === draft.sourceFrame)?.interpolation || 'LINEAR' });
+      keys.sort((a, b) => a.frame - b.frame);
+      boneCurves[activeChannel] = keys; channelsByBone[context.boneId] = boneCurves;
+      drawStrip = { ...strip, channelEnvelopes: channelsByBone };
+      drawFrame = draft.frame;
+    }
+  }
+  const activeKeys = drawStrip.channelEnvelopes?.[context.boneId]?.[activeChannel] || [];
+  if (!activeKeys.some(key => key.frame === selectedAnimationBoneNlaGraphKeyFrame)) {
+    selectedAnimationBoneNlaGraphKeyFrame = activeKeys.length
+      ? activeKeys.reduce((best, key) => Math.abs(key.frame - animationCurrentFrame) < Math.abs(best.frame - animationCurrentFrame) ? key : best).frame
+      : null;
+    drawFrame = selectedAnimationBoneNlaGraphKeyFrame;
+  }
+  const frameBounds = { startFrame: strip.startFrame, endFrame: Math.max(strip.startFrame + 1, strip.timelineEndFrame) };
+  const view = ANIMATION_GRAPH_VIEW;
+  const viewContext = `bone-nla::${context.armature.id}::${strip.id}::${context.boneId}::${overlayGroup}`;
+  const overlaySignature = [...visibleChannels].sort().join('|');
+  const paneViews = svg._graphPaneViews instanceof Map ? svg._graphPaneViews : new Map();
+  if (svg._graphViewContext && svg._graphViewState) paneViews.set(svg._graphViewContext, {
+    viewState: { ...svg._graphViewState }, overlaySignature: svg._graphViewOverlaySignature,
+    visibleChannels: [...(svg._visibleChannels || [])]
+  });
+  const stored = paneViews.get(viewContext);
+  const contextChanged = svg._graphViewContext !== viewContext || !svg._graphViewState;
+  let graphView = contextChanged
+    ? (stored?.viewState || { frameMin: frameBounds.startFrame, frameMax: frameBounds.endFrame, valueMin: 0, valueMax: 1 })
+    : normalizeAnimationGraphView(svg._graphViewState, frameBounds);
+  if (!contextChanged && svg._graphViewOverlaySignature !== overlaySignature) graphView = { ...graphView, valueMin: 0, valueMax: 1 };
+  graphView = normalizeAnimationGraphView(graphView, frameBounds);
+  svg._graphViewContext = viewContext;
+  svg._graphViewOverlaySignature = overlaySignature;
+  svg._graphViewState = graphView;
+  paneViews.set(viewContext, { viewState: { ...graphView }, overlaySignature, visibleChannels: [...visibleChannels] });
+  const { frameMin, frameMax, valueMin, valueMax } = graphView;
+  const xForFrame = frame => view.left + ((frame - frameMin) / Math.max(1e-9, frameMax - frameMin)) * (view.right - view.left);
+  const yForValue = value => view.bottom - ((value - valueMin) / Math.max(1e-9, valueMax - valueMin)) * (view.bottom - view.top);
+  const frameForX = x => frameMin + ((x - view.left) / (view.right - view.left)) * (frameMax - frameMin);
+  const valueForY = y => valueMin + ((view.bottom - y) / (view.bottom - view.top)) * (valueMax - valueMin);
+  svg.replaceChildren();
+  svg._graphScale = { xForFrame, yForValue, frameForX, valueForY, view, settings: frameBounds,
+    minValue: valueMin, maxValue: valueMax, frameMin, frameMax };
+  svg._boneNlaGraphContext = viewContext;
+  svg.append(createAnimationGraphElement('rect', { x: 0, y: 0, width: view.width, height: view.height, class: 'animation-graph-background' }));
+  const stripLeft = xForFrame(strip.startFrame), stripRight = xForFrame(strip.timelineEndFrame);
+  svg.append(createAnimationGraphElement('rect', { x: Math.min(stripLeft, stripRight), y: view.top, width: Math.max(1, Math.abs(stripRight - stripLeft)), height: view.bottom - view.top, class: 'animation-graph-strip-range' }));
+  for (let index = 0; index <= 6; index++) {
+    const y = view.top + (index / 6) * (view.bottom - view.top);
+    const value = valueMax - (index / 6) * (valueMax - valueMin);
+    svg.append(createAnimationGraphElement('line', { x1: view.left, y1: y, x2: view.right, y2: y, class: 'animation-graph-grid' }));
+    svg.append(createAnimationGraphElement('text', { x: view.left - 7, y: y + 3, 'text-anchor': 'end', class: 'animation-graph-axis-label' }, Number(value.toFixed(2))));
+  }
+  for (let index = 0; index <= 8; index++) {
+    const frame = frameMin + (index / 8) * (frameMax - frameMin);
+    const x = xForFrame(frame);
+    svg.append(createAnimationGraphElement('line', { x1: x, y1: view.top, x2: x, y2: view.bottom, class: 'animation-graph-grid' }));
+    svg.append(createAnimationGraphElement('text', { x, y: view.bottom + 18, 'text-anchor': 'middle', class: 'animation-graph-axis-label' }, Number(frame.toFixed(2))));
+  }
+  svg.append(createAnimationGraphElement('line', { x1: view.left, y1: view.bottom, x2: view.right, y2: view.bottom, class: 'animation-graph-axis' }));
+  svg.append(createAnimationGraphElement('line', { x1: view.left, y1: view.top, x2: view.left, y2: view.bottom, class: 'animation-graph-axis' }));
+  for (const channel of visibleChannels) {
+    const keys = drawStrip.channelEnvelopes?.[context.boneId]?.[channel] || [];
+    const points = [];
+    for (let sample = 0; sample <= 64; sample++) {
+      const frame = strip.startFrame + ((strip.timelineEndFrame - strip.startFrame) * sample / 64);
+      const value = getBoneAnimationNLAEnvelopeValue(drawStrip, context.boneId, channel, frame);
+      points.push(`${sample ? 'L' : 'M'}${xForFrame(frame).toFixed(2)},${yForValue(value).toFixed(2)}`);
+    }
+    svg.append(createAnimationGraphElement('path', {
+      d: points.join(' '), class: `animation-graph-curve channel-${channel.replaceAll('.', '-')}${channel === activeChannel ? ' is-active' : ''}`
+    }));
+    for (const key of keys) {
+      const selected = channel === activeChannel && key.frame === drawFrame;
+      const markerX = xForFrame(key.frame), markerY = yForValue(key.value);
+      svg.append(createAnimationGraphElement('circle', {
+        cx: markerX, cy: markerY, r: 11, fill: 'transparent', stroke: 'transparent',
+        class: 'animation-graph-key-hit-target', 'data-bone-nla-graph-key': 'true',
+        'data-bone-nla-key-frame': key.frame, 'data-bone-nla-key-channel': channel,
+        tabindex: blocked ? -1 : 0, role: 'button',
+        'aria-label': `${selected ? 'Selected' : 'Select'} ${channel} Bone NLA envelope key at frame ${key.frame}`
+      }));
+      svg.append(createAnimationGraphElement('circle', {
+        cx: markerX, cy: markerY, r: selected ? 5 : 3.2,
+        class: `animation-graph-key-marker channel-${channel.replaceAll('.', '-')}${selected ? ' is-selected is-active-key' : ''}`
+      }));
+    }
+  }
+  const playheadX = xForFrame(Math.max(frameMin, Math.min(frameMax, animationCurrentFrame)));
+  svg.append(createAnimationGraphElement('line', { id: 'animation-graph-playhead', x1: playheadX, y1: view.top, x2: playheadX, y2: view.bottom, class: 'animation-graph-playhead' }));
+  const visibleKeys = [...visibleChannels].reduce((sum, channel) => sum + (drawStrip.channelEnvelopes?.[context.boneId]?.[channel]?.length || 0), 0);
+  const selectedKey = activeKeys.find(key => key.frame === selectedAnimationBoneNlaGraphKeyFrame);
+  if (statusLine) statusLine.textContent = `${context.armature.name} · Bone NLA · ${strip.name} · ${context.boneId} · ${activeChannel} · ${visibleKeys} visible envelope keys · scene-frame space`;
+  $('#animation-graph-selection-status').textContent = selectedKey
+    ? `Bone NLA envelope key · frame ${selectedKey.frame} · influence ${(selectedKey.value * 100).toFixed(1)}% · drag horizontally to retime or vertically to change influence.`
+    : 'Tap an envelope diamond to select it. Drag keys to retime and adjust their 0–1 influence; Insert/Remove Key remain available in Armature & Bones.';
+  $('#animation-graph-navigation')?.querySelectorAll('button').forEach(button => { button.disabled = blocked; });
+  svg.setAttribute('aria-label', `${context.armature.name} ${strip.name} ${context.boneId} Bone NLA envelope graph`);
+}
+
+function beginBoneNLAGraphPointer(event) {
+  const context = getBoneNLAGraphContext();
+  const svg = $('#animation-graph-canvas');
+  const scale = svg?._graphScale;
+  if (!context || !svg || !scale || graphInteractionBlocked() || (event.pointerType === 'mouse' && event.button !== 0)) return;
+  const marker = event.target.closest?.('[data-bone-nla-graph-key]');
+  if (!marker) { beginAnimationGraphNavigationDrag(event); return; }
+  const frame = Number(marker.dataset.boneNlaKeyFrame);
+  const channel = marker.dataset.boneNlaKeyChannel;
+  const key = context.strip.channelEnvelopes?.[context.boneId]?.[channel]?.find(item => item.frame === frame);
+  if (!Number.isInteger(frame) || !key) return;
+  if (channel !== context.channel) {
+    $('#armature-bone-nla-envelope-channel').value = channel;
+    $('#animation-graph-channel').value = channel;
+  }
+  selectedAnimationBoneNlaGraphKeyFrame = frame;
+  $('#armature-bone-nla-envelope-frame').value = String(frame);
+  $('#armature-bone-nla-envelope-value').value = String(key.value);
+  $('#armature-bone-nla-envelope-interpolation').value = key.interpolation;
+  setAnimationFrame(frame);
+  animationBoneNlaGraphKeyDrag = {
+    pointerId: event.pointerId, armatureId: context.armature.id, stripId: context.strip.id,
+    boneId: context.boneId, channel, sourceFrame: frame, sourceValue: key.value,
+    startX: event.clientX, startY: event.clientY, bounds: svg.getBoundingClientRect(), scale,
+    mode: null, frame, value: key.value, valid: true
+  };
+  svg.setPointerCapture?.(event.pointerId);
+  refreshArmatureRigUI();
+  refreshAnimationGraphEditor();
+  event.preventDefault();
+}
+
+function updateBoneNLAGraphKeyDrag(event) {
+  const drag = animationBoneNlaGraphKeyDrag;
+  if (!drag || drag.pointerId !== event.pointerId) return false;
+  const svg = $('#animation-graph-canvas');
+  const point = graphPointerPoint(event, svg, drag.scale);
+  const deltaX = event.clientX - drag.startX;
+  const deltaY = event.clientY - drag.startY;
+  if (!drag.mode && Math.max(Math.abs(deltaX), Math.abs(deltaY)) >= 4) drag.mode = Math.abs(deltaY) > Math.abs(deltaX) ? 'value' : 'time';
+  if (!drag.mode) return true;
+  const frame = drag.mode === 'time' ? Math.round(drag.scale.frameForX(point.x)) : drag.sourceFrame;
+  const value = drag.mode === 'value' ? Math.max(0, Math.min(1, drag.scale.valueForY(point.y))) : drag.sourceValue;
+  const context = getBoneNLAGraphContext();
+  const curve = context?.strip.channelEnvelopes?.[drag.boneId]?.[drag.channel] || [];
+  const collision = frame < (context?.strip.startFrame || 1) || frame > (context?.strip.timelineEndFrame || 1000) ||
+    (frame !== drag.sourceFrame && curve.some(key => key.frame === frame));
+  drag.valid = !collision;
+  drag.frame = frame; drag.value = value;
+  if (!collision) refreshAnimationGraphEditor({ draft: { boneNla: true, sourceFrame: drag.sourceFrame, frame, value } });
+  $('#animation-graph-selection-status').textContent = collision
+    ? `Cannot move key to frame ${frame}: outside the selected strip or occupied by another key.`
+    : `Moving envelope key · frame ${frame} · influence ${(value * 100).toFixed(1)}% · release to apply, cancel to restore.`;
+  event.preventDefault();
+  return true;
+}
+
+async function finishBoneNLAGraphKeyDrag(event, cancel = false) {
+  const drag = animationBoneNlaGraphKeyDrag;
+  if (!drag || drag.pointerId !== event.pointerId) return false;
+  animationBoneNlaGraphKeyDrag = null;
+  if (!cancel && drag.mode && drag.valid && (drag.frame !== drag.sourceFrame || Math.abs(drag.value - drag.sourceValue) > 1e-6)) {
+    const result = await run('armature.bone.nla.envelope_key.move', {
+      armatureId: drag.armatureId, stripId: drag.stripId, boneId: drag.boneId,
+      channel: drag.channel, sourceFrame: drag.sourceFrame, destinationFrame: drag.frame, value: drag.value
+    });
+    if (result) selectedAnimationBoneNlaGraphKeyFrame = drag.frame;
+  }
+  refreshArmatureRigUI();
+  refreshAnimationGraphEditor();
+  event.preventDefault();
+  return true;
 }
 
 function refreshAnimationNLAGraphEditor({ draft = null } = {}) {
@@ -1546,6 +1815,10 @@ async function nudgeAnimationNLAGraphHandle(event) {
 }
 
 function refreshAnimationGraphEditor({ draft = null } = {}) {
+  if ($('#animation-graph-source')?.value === 'bone-nla') {
+    refreshBoneNLAGraphEditor({ draft });
+    return;
+  }
   if ($('#animation-graph-source')?.value === 'nla') {
     refreshAnimationNLAGraphEditor({ draft });
     return;
@@ -2123,6 +2396,10 @@ function beginAnimationGraphNavigationDrag(event) {
 }
 
 function beginAnimationGraphHandleDrag(event) {
+  if ($('#animation-graph-source')?.value === 'bone-nla') {
+    beginBoneNLAGraphPointer(event);
+    return;
+  }
   if ($('#animation-graph-source')?.value === 'nla') {
     beginAnimationNLAGraphPointer(event);
     return;
@@ -2167,6 +2444,7 @@ function beginAnimationGraphHandleDrag(event) {
 }
 
 function updateAnimationGraphHandleDrag(event) {
+  if (animationBoneNlaGraphKeyDrag) { updateBoneNLAGraphKeyDrag(event); return; }
   if (animationNlaGraphHandleDrag) { updateAnimationNLAGraphHandleDrag(event); return; }
   const boxDrag = animationGraphBoxDrag;
   if (boxDrag && boxDrag.pointerId === event.pointerId) {
@@ -2239,6 +2517,7 @@ function updateAnimationGraphHandleDrag(event) {
 }
 
 async function finishAnimationGraphHandleDrag(event, cancel = false) {
+  if (animationBoneNlaGraphKeyDrag) { await finishBoneNLAGraphKeyDrag(event, cancel); return; }
   if (animationNlaGraphHandleDrag) { await finishAnimationNLAGraphHandleDrag(event, cancel); return; }
   const boxDrag = animationGraphBoxDrag;
   if (boxDrag && boxDrag.pointerId === event.pointerId) {
@@ -4728,6 +5007,19 @@ function registerCommands() {
     if (selector) selector.value = result.strip.id;
     refreshArmatureRigUI();
     status(`Set Bone NLA envelope · ${boneId} · ${channel} · frame ${result.key.frame}`);
+    return result;
+  });
+  commandBus.register('armature.bone.nla.envelope_key.move', ({ armatureId = sceneDocument.activeArmatureId, stripId, boneId, channel, sourceFrame, destinationFrame, value } = {}) => {
+    const result = sceneDocument.moveArmatureBoneNLAEnvelopeKey(armatureId, stripId, boneId, channel, sourceFrame, destinationFrame, value);
+    if (!result.changed) { if (result.reason) notify(result.reason, 'error'); return false; }
+    selectedAnimationBoneNlaGraphKeyFrame = result.key.frame;
+    sceneDocument.applyArmatureBoneAnimation(animationCurrentFrame);
+    refresh();
+    const selector = $('#armature-bone-nla-strip-select');
+    if (selector) selector.value = result.strip.id;
+    refreshArmatureRigUI();
+    refreshAnimationGraphEditor();
+    status(`Moved Bone NLA envelope key · ${channel} · frame ${result.key.frame} · ${(result.key.value * 100).toFixed(1)}%`);
     return result;
   });
   commandBus.register('armature.bone.nla.envelope_key.remove', ({ armatureId = sceneDocument.activeArmatureId, stripId, boneId, channel, frame = animationCurrentFrame } = {}) => {
@@ -8160,6 +8452,7 @@ function refreshArmatureRigUI() {
     ? `${actionRecords.length}/32 Actions · ${strips.length}/64 NLA strips · ${sceneDocument.getArmatureBoneNLAStripCount()}/512 scene strips. Original Dope Sheet keys remain untouched; enabled strips evaluate before IK and skinning.`
     : 'Create an Action from keyed bones, then add it as an NLA strip.';
   refreshArmatureBoneAnimationUI();
+  if ($('#animation-graph-source')?.value === 'bone-nla') refreshAnimationGraphEditor();
 }
 
 function refreshVertexGroupUI() {
@@ -10078,10 +10371,14 @@ $('#animation-action-delete').addEventListener('click', () => {
 });
 $('#animation-graph-source').addEventListener('change', () => {
   animationNlaGraphHandleDrag = null;
+  animationBoneNlaGraphKeyDrag = null;
   animationGraphBoxSelectMode = false;
   const svg = $('#animation-graph-canvas');
   if (svg) { svg._graphViewState = null; svg._graphViewContext = null; }
-  if ($('#animation-graph-source').value === 'nla') {
+  if ($('#animation-graph-source').value === 'bone-nla') {
+    const context = getBoneNLAGraphContext();
+    if (context) selectedAnimationBoneNlaGraphKeyFrame = null;
+  } else if ($('#animation-graph-source').value === 'nla') {
     const context = getAnimationNLAGraphContext();
     if (context) selectedAnimationNlaInfluenceChannel = (ANIMATION_NLA_CHANNELS[context.track.kind] || [])[0] || 'location.x';
   }
@@ -10089,6 +10386,13 @@ $('#animation-graph-source').addEventListener('change', () => {
   refreshAnimationNlaUI();
 });
 $('#animation-graph-channel').addEventListener('change', event => {
+  if ($('#animation-graph-source')?.value === 'bone-nla') {
+    const channel = event.target.value;
+    const envelopeChannel = $('#armature-bone-nla-envelope-channel');
+    if (envelopeChannel) envelopeChannel.value = channel;
+    selectedAnimationBoneNlaGraphKeyFrame = null;
+    refreshArmatureRigUI();
+  }
   if ($('#animation-graph-source')?.value === 'nla') {
     selectedAnimationNlaInfluenceChannel = event.target.value;
     selectedAnimationNlaGraphKeyFrame = null;
@@ -10119,8 +10423,9 @@ $('#animation-graph-navigation').addEventListener('click', event => {
   const control = event.target.closest?.('[data-graph-view-action]');
   const svg = $('#animation-graph-canvas');
   const scale = svg?._graphScale;
-  if ($('#animation-graph-source')?.value === 'nla') {
-    const context = getAnimationNLAGraphContext();
+  if (['nla', 'bone-nla'].includes($('#animation-graph-source')?.value)) {
+    const boneNla = $('#animation-graph-source')?.value === 'bone-nla';
+    const context = boneNla ? getBoneNLAGraphContext() : getAnimationNLAGraphContext();
     if (!control || control.disabled || !svg || !scale || !context) return;
     const action = control.dataset.graphViewAction;
     const bounds = { startFrame: scale.settings.startFrame, endFrame: scale.settings.endFrame };
@@ -10241,6 +10546,44 @@ $('#animation-graph-reset-handles').addEventListener('click', () => {
 });
 $('#animation-graph-canvas').addEventListener('pointerdown', beginAnimationGraphHandleDrag);
 $('#animation-graph-canvas').addEventListener('keydown', event => {
+  if ($('#animation-graph-source')?.value === 'bone-nla') {
+    const marker = event.target.closest?.('[data-bone-nla-graph-key]');
+    const context = getBoneNLAGraphContext();
+    if (marker && context && ['Enter', ' '].includes(event.key)) {
+      const frame = Number(marker.dataset.boneNlaKeyFrame);
+      const channel = marker.dataset.boneNlaKeyChannel;
+      const key = context.strip.channelEnvelopes?.[context.boneId]?.[channel]?.find(item => item.frame === frame);
+      if (key && BONE_NLA_ENVELOPE_CHANNELS.includes(channel)) {
+        event.preventDefault();
+        $('#armature-bone-nla-envelope-channel').value = channel;
+        $('#animation-graph-channel').value = channel;
+        selectedAnimationBoneNlaGraphKeyFrame = frame;
+        $('#armature-bone-nla-envelope-frame').value = String(frame);
+        $('#armature-bone-nla-envelope-value').value = String(key.value);
+        $('#armature-bone-nla-envelope-interpolation').value = key.interpolation;
+        setAnimationFrame(frame);
+        refreshArmatureRigUI();
+        refreshAnimationGraphEditor();
+      }
+      return;
+    }
+    if (marker && context && ['Delete', 'Backspace'].includes(event.key)) {
+      const frame = Number(marker.dataset.boneNlaKeyFrame);
+      const channel = marker.dataset.boneNlaKeyChannel;
+      const key = context.strip.channelEnvelopes?.[context.boneId]?.[channel]?.find(item => item.frame === frame);
+      if (key && BONE_NLA_ENVELOPE_CHANNELS.includes(channel)) {
+        event.preventDefault();
+        $('#armature-bone-nla-envelope-channel').value = channel;
+        $('#animation-graph-channel').value = channel;
+        selectedAnimationBoneNlaGraphKeyFrame = frame;
+        void run('armature.bone.nla.envelope_key.remove', {
+          armatureId: context.armature.id, stripId: context.strip.id, boneId: context.boneId, channel, frame
+        });
+      }
+      return;
+    }
+    return;
+  }
   if ($('#animation-graph-source')?.value === 'nla') {
     const marker = event.target.closest?.('[data-nla-graph-key]');
     if (marker && ['Enter', ' '].includes(event.key)) {
@@ -10550,7 +10893,11 @@ $('#armature-bone-action-rename').addEventListener('click', () => run('armature.
 $('#armature-bone-action-delete').addEventListener('click', () => run('armature.bone.action.delete', {
   armatureId: sceneDocument.activeArmatureId, actionId: $('#armature-bone-action-select')?.value || null
 }));
-$('#armature-bone-nla-strip-select').addEventListener('change', refreshArmatureRigUI);
+$('#armature-bone-nla-strip-select').addEventListener('change', () => {
+  selectedAnimationBoneNlaGraphKeyFrame = null;
+  refreshArmatureRigUI();
+  if ($('#animation-graph-source')?.value === 'bone-nla') refreshAnimationGraphEditor();
+});
 $('#armature-bone-nla-add').addEventListener('click', () => run('armature.bone.nla.add', {
   armatureId: sceneDocument.activeArmatureId, actionId: $('#armature-bone-action-select')?.value || null,
   settings: {
@@ -10582,9 +10929,17 @@ $('#armature-bone-nla-update').addEventListener('click', () => run('armature.bon
 $('#armature-bone-nla-remove').addEventListener('click', () => run('armature.bone.nla.remove', {
   armatureId: sceneDocument.activeArmatureId, stripId: $('#armature-bone-nla-strip-select')?.value || null
 }));
-$('#armature-bone-nla-envelope-bone').addEventListener('change', refreshArmatureRigUI);
-$('#armature-bone-nla-envelope-channel').addEventListener('change', refreshArmatureRigUI);
-$('#armature-bone-nla-envelope-frame').addEventListener('change', refreshArmatureRigUI);
+$('#armature-bone-nla-envelope-bone').addEventListener('change', () => {
+  selectedAnimationBoneNlaGraphKeyFrame = null; refreshArmatureRigUI();
+  if ($('#animation-graph-source')?.value === 'bone-nla') refreshAnimationGraphEditor();
+});
+$('#armature-bone-nla-envelope-channel').addEventListener('change', () => {
+  selectedAnimationBoneNlaGraphKeyFrame = null;
+  if ($('#animation-graph-source')?.value === 'bone-nla') $('#animation-graph-channel').value = $('#armature-bone-nla-envelope-channel').value;
+  refreshArmatureRigUI();
+  if ($('#animation-graph-source')?.value === 'bone-nla') refreshAnimationGraphEditor();
+});
+$('#armature-bone-nla-envelope-frame').addEventListener('change', () => { refreshArmatureRigUI(); if ($('#animation-graph-source')?.value === 'bone-nla') refreshAnimationGraphEditor(); });
 $('#armature-bone-nla-envelope-key-set').addEventListener('click', () => run('armature.bone.nla.envelope_key.set', {
   armatureId: sceneDocument.activeArmatureId, stripId: $('#armature-bone-nla-strip-select')?.value || null,
   boneId: $('#armature-bone-nla-envelope-bone')?.value || null,

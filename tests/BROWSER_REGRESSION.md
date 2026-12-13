@@ -3919,3 +3919,21 @@ Run on Android Chrome/WebGPU and desktop Chrome/Edge after v0.1.324 deploys. Con
 5. Undo/Redo envelope edits, update strip timing and influence, rename the Action, save/refresh and use local recovery. Confirm curves remain attached to stable bone IDs and scene-frame positions. Delete/reparent referenced bones and verify normalization prunes stale envelope curves with stale Action tracks/strips.
 
 Scope check: v0.1.324 adds bounded per-bone/per-channel scene-frame influence envelopes (Location/Rotation/Scale XYZ) with Constant, Linear and Bezier interpolation. Curves are edited in Scene → Armature & Bones; they are not yet displayed or manipulated in the global Graph Editor, baked to Motion Paths or sampled by animated skeletal GLB export. Live Android/desktop acceptance remains pending owner testing.
+
+## Bone NLA Graph Editor (v0.1.325)
+
+Run on Android Chrome/WebGPU and desktop Chrome/Edge after v0.1.325 is deployed. In Scene → Armature & Bones, select an armature with a Bone Action and NLA strip. Choose one Action bone and add at least two keys to one channel envelope (for example Location X) at distinct scene frames. Open Graph Editor → Curve Set → Bone NLA Envelopes.
+
+Confirm the graph context follows the selected armature, strip, Action bone and channel; the strip range is shaded; the playhead is visible; the graph uses scene-frame coordinates; and keys appear at the correct scene frames. Switch between Location, Rotation and Scale channel groups, toggle sibling overlays, and verify the active channel remains editable. Unkeyed channels should show full influence (1.0).
+
+Tap/click a key marker and verify the Armature panel loads the same frame, influence and interpolation. Drag horizontally to a free frame and verify the move commits as one Undo step; drag vertically and verify the 0–1 value changes. Attempt to drag onto an occupied key or outside the strip and confirm it is rejected without mutation. Escape/pointer cancel should preserve the source key. Delete from the graph keyboard when focused or use Remove Current Key in the Armature panel. Undo/Redo, refresh and local recovery must preserve the curve.
+
+Retest the existing Dope Sheet Keys and Object / Material NLA Curves source modes, Bezier handle editing, pan/zoom/Fit, overlay toggles, normal object/material key selection and playback. Bone NLA graph mode currently edits key position/value and uses the authored Linear/Smooth/Bezier interpolation; custom Bezier handle editing and a dedicated Bone NLA strip row in the Dope Sheet remain future work.
+
+
+## Bone NLA Graph Editor keyboard overlay targeting (v0.1.325)
+
+1. In Graph Editor → Curve Set → Bone NLA Envelopes, choose an Action bone and create keys on Location X and Location Y at different scene frames. Enable both channel overlays.
+2. Use Tab to focus a Location Y envelope diamond without first clicking it. Press Enter or Space and confirm the Armature panel channel selector, Graph Editor channel selector, scene playhead, frame/value controls and active marker all switch to that exact key.
+3. With the Location Y diamond still focused, press Delete/Backspace. Confirm only that key is removed; the Location X key at the same or a nearby frame remains. Undo/Redo must restore/remove only the targeted channel key.
+4. Repeat with Rotation and Scale overlays. Verify keyboard deletion never uses the previously active channel when a different overlay marker has focus. Click/tap selection and pointer drag behavior remain unchanged.

@@ -53,7 +53,7 @@ import { assignVertexGroupWeights, createVertexGroupRecord, getVertexGroupTopolo
 import { deformVertexPositionsCPU, getSkinningBindingKey, normalizeInverseBindMatrix } from './Skinning.js';
 import { createTwoBoneIKConstraintRecord, removeTwoBoneIKConstraintRecord, solveTwoBoneIK, updateTwoBoneIKConstraintRecord } from './BoneIK.js';
 import { BONE_ANIMATION_LIMITS, evaluateBoneAnimationKeyframes, insertBoneAnimationKeyframe, removeBoneAnimationKeyframe } from './BoneAnimation.js';
-import { BONE_ANIMATION_NLA_LIMITS, appendBoneAnimationNLAStrip, createBoneAnimationActionRecord, deleteBoneAnimationActionRecord, evaluateBoneAnimationNLA, removeBoneAnimationNLAEnvelopeKey, removeBoneAnimationNLAStrip, renameBoneAnimationActionRecord, setBoneAnimationNLAEnvelopeKey, updateBoneAnimationNLAStrip } from './BoneAnimationNLA.js';
+import { BONE_ANIMATION_NLA_LIMITS, appendBoneAnimationNLAStrip, createBoneAnimationActionRecord, deleteBoneAnimationActionRecord, evaluateBoneAnimationNLA, removeBoneAnimationNLAEnvelopeKey, moveBoneAnimationNLAEnvelopeKey, removeBoneAnimationNLAStrip, renameBoneAnimationActionRecord, setBoneAnimationNLAEnvelopeKey, updateBoneAnimationNLAStrip } from './BoneAnimationNLA.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -2633,6 +2633,16 @@ export class SceneDocument {
     const updated = this.replaceArmatureRecord({ ...current, boneNlaStrips: result.strips });
     if (!updated) return { changed: false, reason: 'The Bone NLA envelope key could not be saved.' };
     return { changed: true, armature: updated, strip: result.strip, key: result.key };
+  }
+
+  moveArmatureBoneNLAEnvelopeKey(armatureId = this.activeArmatureId, stripId, boneId, channel, sourceFrame, destinationFrame, value) {
+    const current = this.getArmature(armatureId);
+    if (!current) return { changed: false, reason: 'Select an armature before moving a Bone NLA envelope key.' };
+    const result = moveBoneAnimationNLAEnvelopeKey(current.boneNlaStrips || [], current.boneActions || [], stripId, boneId, channel, sourceFrame, destinationFrame, value);
+    if (!result.changed) return result;
+    const updated = this.replaceArmatureRecord({ ...current, boneNlaStrips: result.strips });
+    if (!updated) return { changed: false, reason: 'The moved Bone NLA envelope key could not be saved.' };
+    return { changed: true, armature: updated, strip: result.strip, key: result.key, sourceFrame: result.sourceFrame };
   }
 
   removeArmatureBoneNLAEnvelopeKey(armatureId = this.activeArmatureId, stripId, boneId, channel, frame) {
