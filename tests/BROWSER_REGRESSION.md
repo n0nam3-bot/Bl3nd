@@ -1,3 +1,24 @@
+## v0.1.309 — Animated GLB / glTF Export
+
+### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2
+
+1. In Animation Timeline, choose GLB and export a scene with animated meshes. Repeat with glTF JSON. Confirm both files download, open in an independent glTF viewer, contain the full visible scene, and play Location / Rotation / Scale over the configured timeline at the selected FPS.
+2. Repeat with scene cameras and Point / Spot Lights. Include a parented animated mesh and a spot light whose target direction changes. Verify hierarchy and local TRS animation; camera FOV and non-transform light properties are not part of this first pass.
+3. Test ordinary Dope Sheet keys and assigned Transform Actions with non-default speed, offset and looping. Compare frames against live playback. Test multiple selected targets and ensure every exported target is sampled together.
+4. Test NLA Transform and Material lanes with Replace and Add blending, repeated and reversed strips, Blend In / Blend Out, Meta Strip reverse/time scale, crossfade transitions and per-channel influence Bezier keys/handles. Check transitions and mapped key events around their boundaries against the live scene.
+5. Animate Material Base Color, Roughness and Metalness. Test Normal Texture Strength on a material slot with a supported Normal map. The viewer must support `KHR_animation_pointer` for these material channels; viewers without it may display the first-sample material but will not animate those factors.
+6. Change the shared Sampling interval through Every frame, Every 2, 4, 8, 12 and 24 frames. Verify authored keys, Action/NLA event boundaries, influence keys, fade points, transition start/end/midpoint and timeline endpoints remain represented. Required event sets that exceed 120 samples and scenes with more than 16 animated targets must reject with a clear status instead of silently dropping required events.
+7. Verify the export is non-destructive: after success, inspect the current playhead pose, mesh/camera/light transforms, material values, Spot target direction, Action assignments, NLA lanes, Undo/Redo and local recovery. Repeat with an induced exporter failure if available; the source scene must still be restored. Export must not add an Undo entry or rewrite authored keys/Actions/NLA data.
+8. Confirm existing static GLB / glTF / OBJ / STL export remains unchanged and all new guidance lives inside the existing Animation Help disclosure. Record browser/backend, device size, export format, viewer and KHR extension support, sample interval, target count, Transform/Material composition and restoration results. Automated source tests do not substitute for live browser/device and independent-viewer acceptance.
+
+Animated Point/Spot Light transforms are supported. Animated Area Lights fail closed because glTF punctual lights do not represent Area Lights.
+
+### Scope boundaries
+
+- Animated export is a bounded sampled bake, not a lossless transfer of every editor concept. Transform animation uses core glTF TRS channels. Material animation uses `KHR_animation_pointer`; viewers must support that extension to animate PBR factors.
+- Up to 16 animated scene targets and 120 samples are supported per export. Authored source events and endpoints are mandatory; optional regular samples are thinned to fit. A required-event set that cannot fit rejects before sampling.
+- Drivers, constraints, bones, shape keys/morph targets, animated camera FOV, non-transform light properties, audio sync, animation rendering and guaranteed round-trip import of animation are not implemented by this increment.
+
 ## v0.1.308 — NLA Influence Graph Editor (includes the deployed v0.1.307 NLA model)
 
 ### Android Chrome / WebGPU and desktop Chrome / Edge WebGL2

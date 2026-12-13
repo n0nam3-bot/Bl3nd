@@ -142,8 +142,8 @@ test('NLA module is cached offline and release markers agree', () => {
   const html = read('index.html');
   const version = JSON.parse(read('version.json'));
   assert.match(worker, /\.\/src\/core\/AnimationNLA\.js/);
-  assert.match(worker, /0\.1\.308/);
-  assert.match(html, /app-release" content="0\.1\.308"/);
-  assert.equal(version.version, '0.1.308');
-  assert.match(worker, /0\.1\.308/);
+  assert.match(worker, /0\.1\.309/);
+  assert.match(html, /app-release" content="0\.1\.309"/);
+  assert.equal(version.version, '0.1.309');
+  assert.match(worker, /0\.1\.309/);
 });

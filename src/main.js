@@ -2975,6 +2975,10 @@ function refreshAnimationTimelineUI() {
   if (motionPathStatus && !viewport.animationMotionPathGroup) motionPathStatus.textContent = animationMotionPathStatus;
   const bakeButton = $('#animation-bake-transform');
   if (bakeButton) bakeButton.disabled = !targets.length || targets.length > ANIMATION_BAKE_LIMITS.maxTargets || interactionBlocked || animationPlaybackActive;
+  const animatedExportButton = $('#animation-export-animated');
+  if (animatedExportButton) animatedExportButton.disabled = interactionBlocked || animationPlaybackActive;
+  const animatedExportFormat = $('#animation-export-format');
+  if (animatedExportFormat) animatedExportFormat.disabled = interactionBlocked || animationPlaybackActive;
   const bakeStep = $('#animation-bake-step');
   if (bakeStep) bakeStep.disabled = interactionBlocked || animationPlaybackActive;
   const materialKeyInsert = $('#material-animation-key-insert');
@@ -8905,6 +8909,31 @@ $('#animation-bake-material').addEventListener('click', () => {
   const targets = sceneDocument.getSelectedAnimationTargets().filter(object => sceneDocument.objects.includes(object));
   if (!targets.length) return;
   void run('animation.bake.material', { objects: targets, slotIndex: activeMaterialSlotIndex, sampleStep: Number($('#animation-bake-step')?.value ?? 4) });
+});
+$('#animation-export-animated').addEventListener('click', async () => {
+  if (modifierStack.busy || viewport.renderCaptureActive || modalTransform.active || viewport.modalOperationActive || animationPlaybackActive) {
+    notify('Finish playback, rendering, modifier evaluation or the active tool before exporting animation.');
+    return;
+  }
+  if (modifierStack.isPreviewing) { modifierStack.restoreStagePreview(); refreshModifiers(); }
+  const button = $('#animation-export-animated');
+  const format = $('#animation-export-format')?.value === 'gltf' ? 'gltf' : 'glb';
+  const status = $('#animation-export-status');
+  if (button) button.disabled = true;
+  const formatControl = $('#animation-export-format');
+  const sampleControl = $('#animation-bake-step');
+  if (formatControl) formatControl.disabled = true;
+  if (sampleControl) sampleControl.disabled = true;
+  if (status) status.textContent = `Sampling scene animation for ${format.toUpperCase()} export…`;
+  try {
+    const result = await modelIO.exportAnimatedFile({ format, sampleStep: Number($('#animation-bake-step')?.value ?? 4) });
+    if (status) status.textContent = `${result.filename} exported · ${result.frameCount} samples · ${result.transformTargets} Transform targets · ${result.materialChannels} Material channels${result.thinned ? ' · optional samples reduced to stay within the 120-frame limit' : ''}.`;
+  } catch (error) {
+    if (status) status.textContent = error?.message || 'Animated model export failed.';
+    notify(error?.message || 'Animated model export failed.', 'error');
+  } finally {
+    refreshAnimationTimelineUI();
+  }
 });
 $('#animation-interpolation').addEventListener('change', event => run('animation.keyframe.interpolation.set', { interpolation: event.target.value }));
 $('#material-animation-interpolation').addEventListener('change', event => run('animation.material_keyframe.interpolation.set', { interpolation: event.target.value }));
